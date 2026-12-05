@@ -1,0 +1,63 @@
+# 开发与验证 SaveMyLiver
+
+如果只想快速安装试用，请从[首页的 Quick Start](../README.md#quick-start)开始。本页面向活动包贡献者、Agent 技能开发者和维护者。除非另有说明，命令都在项目根目录的 PowerShell 中执行。
+
+## 单一轻量开发环境
+
+项目只使用一个默认 `.venv` 环境（包含 `pydantic`、`PyYAML`、`mcp`、`Pillow`、`opencv-python-headless`、`pytest` 和 `ruff`，不含任何 GB 级深度学习库）：
+
+```powershell
+uv sync
+```
+
+开发、校验活动包和运行全部离线测试均不需要本机安装四款游戏。
+
+## 创建并演进活动包
+
+```powershell
+uv run savemyliver new hsr my-event --name "我的活动"
+uv run savemyliver validate event_packs/hsr/my-event
+uv run savemyliver index
+uv run savemyliver show hsr.my-event
+```
+
+新生成的活动包位于 `event_packs/<game>/<slug>/`，包含：
+- `event.yaml`：活动元数据、适用分辨率与入口声明；
+- `graph.yaml`：声明式状态转移图（定义界面模板匹配、点击/按键动作、恢复节点与 `terminal` 终点）；
+- `skills/`：限时小游戏或复杂求解逻辑使用的 Python 微技能算子（通过 `SkillContext` 读帧与发键，遇未知分支调用 `ctx.handoff(...)` 移交回 Agent）；
+- `templates/`：随包共享的静态原生像素模板 PNG（通过 MCP `template_save(..., in_pack=True, verify_static_ms=350)` 提取，双帧差分自动拦截流光/倒计时动态噪点）；
+- `references/reflections.jsonl` 与 `fixtures/`：通过 `event_reflect` 沉淀的因果反思经验与已自动遮罩 UID 的脱敏测试切片。
+
+修改已索引的包会自动更新摘要或标记 `stale`。
+
+## 接入统一 MCP 与实机后端
+
+在 AI 宿主（Codex / Claude Code / Antigravity / Pi）中加载 [`.agents/servers/savemyliver.json`](../.agents/servers/savemyliver.json)，即可使用全部 9 个工具（详见[多游戏活动 MCP 路线](operations/game-mcp.md)与[模板与区域取帧](operations/ui-templates.md)）：
+
+- **四游戏路由**：星铁、绝区零、终末地传入 Yomori 通道名（如 `target="Gamer"` / `"Gamer2"`）；鸣潮在本机运行 OKWW-DualPC 并传入 `target="rustdesk:<设备ID>"`。每个游戏窗口同一时刻只保留一个实际输入方。
+- **快慢双系统闭环**：先调 `event_context` 读取已有结构与反思经验；再用 `event_run` 启动本地毫秒级状态图执行，若返回 `status="handoff"`，用返回的 `frame_id` 调 `game_act` 解围、增量更新 `graph.yaml` / `skills/` 并调用 `event_reflect` 记录经验。
+- **辅助诊断命令**：
+  ```powershell
+  uv run savemyliver doctor
+  uv run savemyliver demo
+  uv run savemyliver evidence history --limit 20
+  uv run savemyliver sra probe --url http://127.0.0.1:5073/mcp
+  ```
+  第三方日常脚本与上游目录说明见[上游项目说明](../third_party/README.md)与[工具索引](../tools/README.md)。
+
+## 独立拆出的扩展项目
+
+为保持主仓整洁，星铁遗器离线评分（`savemyliver-hsr-relics`）与本地视觉小模型实验（`savemyliver-gamescaling`）已迁出为独立项目（本机位于 `D:\SaveMyLiver-Labs\`），各自自带独立的 `pyproject.toml` 与 MCP 服务入口；需要时在 Agent 宿主中与 SaveMyLiver MCP 并联挂载即可。
+
+## 按改动运行离线测试与校验
+
+```powershell
+uv run python tools/test_impact.py            # 按当前 Git 改动选测
+uv run python tools/test_impact.py --plan     # 预览选测范围
+uv run python tools/test_impact.py --full     # 全部 Python 和 Node 离线测试
+uv run savemyliver policy                        # 检查活动包契约与内部链接
+uv run ruff check .
+uv run python tools/docs_sync.py links --root .
+```
+
+新增模块时在 `tools/test_impact.py` 的 `RULES` 中登记源码与对应测试文件。文档修改遵循[写作规范](documentation-standard.md)与[同步工作流](documentation-workflow.md)。

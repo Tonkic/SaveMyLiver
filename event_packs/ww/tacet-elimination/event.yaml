@@ -1,0 +1,23 @@
+id: ww.tacet-elimination
+game: ww
+name: 无音消除
+gameplay: activity.match-three.drag
+version: 0.1.0
+status: candidate
+compatibility:
+  resolution: [1920, 1080]
+  game_version: 3.7.0
+execution:
+  preferred_backend: ok-ww
+  supported_backends: [ok-ww]
+entrypoints:
+  ok-ww:
+    type: native
+    path: references/entrypoint.md
+verification:
+  required_scene: simple_stages_completed_and_rewards_confirmed
+  fresh_screenshot: true
+limits:
+  max_retries: 0
+  timeout_seconds: 600
+  max_actions: 100

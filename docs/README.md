@@ -1,0 +1,21 @@
+# 文档导航
+
+`docs/` 只保留项目级入口、架构、维护规范和全局工作流。活动规则、反思经验与截图切片归档在对应的 `event_packs/<game>/<event>/`；游戏级知识归档在对应 `game_packs/<game>/`。
+
+第一次接入使用可直接将 [Agent 快速操作手册](agent-quickstart.md)交给你的 AI Agent；人工编写活动脚本或维护后端请从[开发指南](developer-guide.md)开始。
+
+## 架构与功能
+
+- [Agent 快速操作手册](agent-quickstart.md)：供 Codex、Claude Code、Antigravity、Pi 等直接读取执行的自动部署与运行指南。
+- [架构与执行边界](design.md)：模块职责、状态图快跑引擎、反思记忆与安全边界。
+- [证据、记忆与离线验证](evidence-memory.md)：本地证据、活动记忆和网格规则验证。
+- [星铁 UI 速查](../game_packs/hsr/ui-guide.md)：快捷键、菜单入口和返回操作；[来源与验证](../game_packs/hsr/ui-reference.md)单独维护。
+
+## 运行与维护
+
+- [按游戏选择活动 MCP 路线](operations/game-mcp.md)：星铁、绝区零和终末地使用 Yomori 与统一 MCP；鸣潮由本机 OKWW-DualPC 通过 RustDeskMCP 操作远端游戏。
+- [区域取帧与模板](operations/ui-templates.md)：防闪烁静态模板提取、随包共享与本地匹配。
+- [部署鸣潮专用后端](../adapters/okww-dualpc/README.md)：本机 OKWW-DualPC 与 [RustDeskMCP 指南](operations/rustdesk-mcp.md)。
+- [文档规范](documentation-standard.md) 与 [同步工作流](documentation-workflow.md)：文档编写和自动审阅边界。
+
+运行 `uv run savemyliver policy` 可检查活动包的归属、必需文件和包内链接。

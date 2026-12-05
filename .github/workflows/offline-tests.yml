@@ -1,0 +1,40 @@
+name: Offline tests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    if: github.event.deleted != true
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked offline test dependencies
+        run: uv sync --locked --python 3.12 --extra vision
+      - name: Run affected checks on push or full suite on demand
+        shell: pwsh
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          EVENT_TYPE: ${{ github.event_name }}
+          PYTHONUTF8: '1'
+        run: |
+          $scope = if ($env:EVENT_TYPE -eq 'push' -and $env:BEFORE_SHA -match '^[0-9a-f]{40}$' -and $env:BEFORE_SHA -notmatch '^0+$') {
+            @('--base', $env:BEFORE_SHA)
+          } else {
+            @('--full')
+          }
+          & .\.venv\Scripts\python.exe tools/test_impact.py @scope
+          exit $LASTEXITCODE

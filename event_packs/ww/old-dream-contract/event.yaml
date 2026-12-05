@@ -1,0 +1,23 @@
+id: ww.old-dream-contract
+game: ww
+name: 故梦寻契
+gameplay: activity.observation
+version: 0.1.0
+status: candidate
+compatibility:
+  resolution: [1920, 1080]
+  game_version: 3.7.0
+execution:
+  preferred_backend: ok-ww
+  supported_backends: [ok-ww]
+entrypoints:
+  ok-ww:
+    type: native
+    path: references/entrypoint.md
+verification:
+  required_scene: activity_entry_observed
+  fresh_screenshot: true
+limits:
+  max_retries: 0
+  timeout_seconds: 120
+  max_actions: 1

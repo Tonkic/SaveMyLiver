@@ -1,0 +1,17 @@
+.venv/
+.venv-*/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+/cache/
+data/*
+!data/hsr/
+!data/hsr/**
+runs/
+log/
+dist/
+third_party/*/
+tools/child-session/bin/
+tools/child-session/obj/
+

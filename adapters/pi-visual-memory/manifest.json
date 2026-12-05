@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "local.savemyliver-visual-memory",
+  "name": "SaveMyLiver 历史截图记忆",
+  "version": "0.1.0",
+  "description": "按操作步数缩小发给模型的历史截图，不改原始会话或本地证据。",
+  "safetyNotes": "仅在指定 SaveMyLiver 工作区处理 Responses 请求。在本地启动项目虚拟环境的 Python/Pillow 生成预览。请仅在信任该工作区时启用；插件不发网络请求、不记录截图、不操作游戏。",
+  "main": "main.js",
+  "permissions": ["agent.extension"],
+  "contributes": {"agentExtensions": ["extension.mjs"]}
+}

@@ -1,0 +1,26 @@
+# 按游戏选择活动 MCP 路线
+
+四款游戏共用同一套上层 SaveMyLiver MCP 入口（[`savemyliver.json`](../../.agents/servers/savemyliver.json)，对应 [`src/savemyliver/interfaces/game_mcp.py`](../../src/savemyliver/interfaces/game_mcp.py)），在内部按游戏自动路由到底层传输后端并统一执行窗口互斥锁、`frame_id` 单次消费与后置画面确认。
+
+| 游戏 | 默认操作路线 |
+| --- | --- |
+| 星穹铁道（`hsr`） | SaveMyLiver MCP → Yomori 本机通道（如 `Gamer2`）；星铁日常队列可由 Yomori 会话代理调用 SRA。 |
+| 绝区零（`zzz`） | SaveMyLiver MCP → Yomori 本机通道（如 `Gamer`）；绝区零日常队列可由 Yomori 会话代理调用一条龙。 |
+| 终末地（`ef`） | SaveMyLiver MCP → Yomori 本机通道（如 `Gamer`）；终末地日常队列可由 Yomori 会话代理调用 OK-EF。 |
+| 鸣潮（`ww`） | 任务引擎只运行在用户本机。SaveMyLiver MCP（`rustdesk:<设备ID>`）与本机 OKWW-DualPC 共用本机 RustDeskMCP 操作远端鸣潮；不使用 Yomori。受监督 100 分每日已实机走通，交互式桌面不抢焦与无人值守尚未开放。 |
+
+## 使用统一 SaveMyLiver MCP 操作四款游戏
+
+1. 在 MCP 客户端加载项目级单一配置 [`savemyliver.json`](../../.agents/servers/savemyliver.json)。调用 `game_targets` 查看当前在线的 Yomori 通道（支持通道名如 `Gamer`）与 RustDesk 会话状态。
+2. 调用 `event_context` 读取已有活动包的 `graph.yaml` 状态图与历史反思；若活动包已就绪，调用 `event_run(event_id, target)` 在本地毫秒级运行状态图与 `skills/*.py` 微算子，遇到未知弹窗或超时会自动停机并返回现场 `frame_id` 与相关反思经验供 Agent 热接管。
+3. 探索陌生界面或热接管解围时，调用 `game_observe`（传入 `target="Gamer"` 或 `target="rustdesk:<设备ID>"`，可选 `xywh` 原生像素局部裁剪）获取画面与一次性 `frame_id`，再调用 `game_act` 执行单步输入（支持 `click` / `double_click` / `drag` / `wheel` / `key`，按键传 `"Esc"`、`"Enter"`、`"F8"` 等直观键名，默认在动作后自动重采新画面）。模板提取与匹配使用 `template_save`（支持 `in_pack=True` 与 `verify_static_ms=350` 防闪烁检查）和 `template_check`，反思与 UID 脱敏切片保存使用 `event_reflect`；紧急中断调用 `game_stop`。详见[区域取帧与模板](ui-templates.md)。
+
+## 使用 RustDeskMCP 操作鸣潮的底层约束
+
+远程游戏机只运行鸣潮并保留已有 RustDesk 连接，不安装任务引擎。不要在另一台控制机或虚拟机运行 OKWW。按 [RustDeskMCP 单步指南](rustdesk-mcp.md)核对本次设备 ID 和远端游戏画面；[DXGI 预检](../../adapters/okww-dualpc/README.md)只用于前台诊断。
+
+后台连续战斗接入复用 SaveMyLiver 的 `RustDeskMcpControl`：OKWW 从指定设备取新帧，按远端帧坐标识别目标，经同一连接和输入锁发送动作，再用后续远端帧确认结果。禁止回退到本机桌面采集、激活窗口或 `SendInput`。设备变化、帧过期或缺少任务所需按下与释放能力时停止，不自动重试输入。
+
+## 共用安全规则
+
+每个窗口只允许一个主动输入方。只读观察或模板唯一命中不自动触发点击，收到派发回执也不代表游戏目标达成。目标不唯一、连接或窗口变化、无法确认输入结果时停止，不自动补点。不要把设备 ID、通道、分辨率、按钮坐标或历史实测结论用作其他游戏的默认值。

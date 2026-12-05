@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+import argparse
+import base64
+import io
+import json
+import os
+import urllib.request
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+from savemyliver.knowledge.ui_templates import CropRegion
+
+DEFAULT_YOMORI_MCP_URL = "http://127.0.0.1:23100/mcp/"
+
+
+def build_focus_images(source: Image.Image, region: CropRegion, scale: int = 2) -> tuple[Image.Image, Image.Image]:
+    region.validate(source.size)
+    if scale < 1 or scale > 3:
+        raise ValueError("scale must be between 1 and 3")
+
+    native = source.crop(region.box).convert("RGB")
+    scaled = native.resize((native.width * scale, native.height * scale), Image.Resampling.LANCZOS)
+    return native, scaled
+
+
+def call_mcp(name: str, arguments: dict[str, Any], *, url: str = DEFAULT_YOMORI_MCP_URL) -> dict[str, Any]:
+    token = os.environ.get("YOMORI_MCP_TOKEN", "").strip()
+    body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    }).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, body, headers)
+    with urllib.request.urlopen(request, timeout=20) as response:
+        payload = json.load(response)
+    if "error" in payload:
+        raise RuntimeError(f"MCP rejected {name}: {payload['error'].get('message', 'unknown error')}")
+    result = payload.get("result", {})
+    if result.get("isError"):
+        message = next((item.get("text") for item in result.get("content", []) if item.get("type") == "text"), "unknown error")
+        raise RuntimeError(f"MCP rejected {name}: {message}")
+    return result
+
+
+def _structured(result: dict[str, Any]) -> dict[str, Any]:
+    value = result.get("structuredContent")
+    if not isinstance(value, dict):
+        raise TypeError("MCP response has no structuredContent")
+    return value
+
+
+def connect_channel(channel: str = "", *, disconnect: bool = False) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    if channel:
+        payload["channel"] = channel
+    if disconnect:
+        payload["disconnect"] = True
+    return _structured(call_mcp("yomori_connect", payload))
+
+
+def disconnect_channel(channel: str = "") -> dict[str, Any]:
+    return connect_channel(channel, disconnect=True)
+
+
+def send_input(channel: str, action: str, **params: Any) -> dict[str, Any]:
+    if not action:
+        raise ValueError("action is required")
+    payload: dict[str, Any] = {"action": action}
+    if channel:
+        payload["channel"] = channel
+    for key, value in params.items():
+        if value is not None:
+            payload[key] = value
+    return _structured(call_mcp("yomori_input", payload))
+
+
+def stop_control(channel: str = "", *, stop_queue: bool = False) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    if channel:
+        payload["channel"] = channel
+    if stop_queue:
+        payload["stop_queue"] = True
+    return _structured(call_mcp("yomori_stop", payload))
+
+
+def _observe_image(result: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
+    image = next((item for item in result.get("content", []) if item.get("type") == "image"), None)
+    text = next((item for item in result.get("content", []) if item.get("type") == "text"), None)
+    if not image or not isinstance(image.get("data"), str) or image.get("mimeType") != "image/png":
+        raise RuntimeError("MCP response did not contain a PNG frame")
+    metadata = json.loads(text["text"]) if text and isinstance(text.get("text"), str) else {}
+    return base64.b64decode(image["data"], validate=True), metadata
+
+
+def observe_channel(channel: str = "", *, xywh: list[int] | tuple[int, int, int, int] | None = None) -> tuple[bytes, dict[str, Any]]:
+    payload: dict[str, Any] = {}
+    if channel:
+        payload["channel"] = channel
+    if xywh is not None:
+        payload["xywh"] = list(xywh)
+    return _observe_image(call_mcp("yomori_screenshot", payload))
+
+
+def capture_and_save(channel_id: str, output_dir: Path, region: CropRegion, scale: int = 2) -> dict[str, Any]:
+    status = _structured(call_mcp("yomori_status", {}))
+    needle = channel_id.strip().casefold()
+    channel = next(
+        (
+            item for item in status.get("channels", [])
+            if str(item.get("id", "")).casefold() == needle
+            or str(item.get("name", "")).casefold() == needle
+            or str(item.get("user", "")).casefold() == needle
+        ),
+        None,
+    )
+    if channel is None:
+        raise RuntimeError(f"Yomori channel not found: {channel_id}")
+    if channel.get("state") != "Connected":
+        raise RuntimeError(f"Yomori channel is not connected: {channel.get('state', 'unknown')}")
+
+    resolved_id = str(channel.get("id", channel_id))
+    raw, source_metadata = observe_channel(resolved_id)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    full_path = output_dir / "full.png"
+    full_path.write_bytes(raw)
+
+    with Image.open(io.BytesIO(raw)) as opened:
+        source = opened.convert("RGB")
+        if source.size != (int(source_metadata.get("width", 0)), int(source_metadata.get("height", 0))):
+            raise RuntimeError("PNG dimensions disagree with MCP metadata")
+        if source.size != (int(channel.get("width", 0)), int(channel.get("height", 0))):
+            raise RuntimeError("PNG dimensions disagree with channel status")
+        native, scaled = build_focus_images(source, region, scale)
+        native_path = output_dir / "focus.png"
+        scaled_path = output_dir / f"focus-{scale}x.png"
+        native.save(native_path, format="PNG")
+        scaled.save(scaled_path, format="PNG")
+
+    metadata = {
+        "channelId": resolved_id,
+        "source": {
+            "width": source.width,
+            "height": source.height,
+            "capturedAt": source_metadata.get("capturedAt"),
+            "capturedAtMs": source_metadata.get("capturedAtMs"),
+            "frameSeq": source_metadata.get("frameSeq"),
+            "clientMode": source_metadata.get("clientMode"),
+            "state": source_metadata.get("state"),
+            "pngBytes": len(raw),
+        },
+        "crop": asdict(region),
+        "focus": {
+            "nativeWidth": native.width,
+            "nativeHeight": native.height,
+            "scaledWidth": scaled.width,
+            "scaledHeight": scaled.height,
+            "scale": scale,
+            "resampling": "LANCZOS",
+            "detailWarning": "scaled pixels are interpolated and add no source detail",
+        },
+        "files": {
+            "full": str(full_path),
+            "focus": str(native_path),
+            "scaledFocus": str(scaled_path),
+        },
+    }
+    (output_dir / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    return metadata
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Capture a Yomori frame and create a coordinate-preserving focus crop.")
+    parser.add_argument("--channel-id", required=True, help="Channel ID, display name, or Windows user.")
+    parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--crop", required=True, nargs=4, type=int, metavar=("X", "Y", "WIDTH", "HEIGHT"))
+    parser.add_argument("--scale", default=2, type=int, choices=(1, 2, 3))
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    region = CropRegion(*args.crop)
+    metadata = capture_and_save(args.channel_id, args.output_dir, region, args.scale)
+    print(json.dumps(metadata, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

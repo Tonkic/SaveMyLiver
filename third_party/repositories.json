@@ -1,0 +1,59 @@
+{
+  "cloned_on": "2026-10-31",
+  "shallow": true,
+  "repositories": [
+    {"directory": "OneDragon", "url": "https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon.git", "commit": "cc3e80f3eacbbe11df5af06590cff095d95553a6"},
+    {"directory": "OK-WW", "url": "https://github.com/ok-oldking/ok-wuthering-waves.git", "commit": "43ef519f303bf928400e465f37acd35982bcbc5f"},
+    {
+      "directory": "OKWW-DualPC",
+      "url": "https://github.com/xueyuannnn/okww-dualpc.git",
+      "tag": "v0.2.0-beta.48",
+      "commit": "c6cf20aca9682fc0d0ed32e23251d2fa062189ad",
+      "cloned_on": "2026-11-26",
+      "purpose": "dualpc_upstream_source",
+      "shallow": true,
+      "partial_clone_filter": "blob:none",
+      "sparse_checkout": ["crates", "docs", "dualpc", "native/host", "native/include", "native/platform", "native/ui", "tools_release"],
+      "detached": true,
+      "license_file": "LICENSE.txt",
+      "runtime_installed": false
+    },
+    {"directory": "OK-EF", "url": "https://github.com/AliceJump/ok-end-field.git", "commit": "d80402a4edf7753d9089680efa68124b3248e764"},
+    {"directory": "SRA", "url": "https://github.com/Shasnow/StarRailAssistant.git", "commit": "08193d7b8e8046d72bfc52d667add455a384dbbc"},
+    {
+      "directory": "StarRailCopilot",
+      "url": "https://github.com/LmeSzinc/StarRailCopilot.git",
+      "commit": "562d94138ab9943138bf1b3ed9de470773e418ca",
+      "cloned_on": "2026-11-21",
+      "purpose": "source_reference",
+      "shallow": true,
+      "partial_clone_filter": "blob:none",
+      "sparse_checkout": ["tasks/base", "module/ui"],
+      "detached": true,
+      "license_file": "LICENSE",
+      "runtime_installed": false
+    },
+    {
+      "directory": "Yomori",
+      "url": "https://github.com/AITNR/Yomori.git",
+      "commit": "089d06c7e1961fde0daadbfaaff0e5376f8b9001",
+      "cloned_on": "2026-11-21",
+      "purpose": "rdp_session_adapter",
+      "shallow": true,
+      "detached": true,
+      "license_file": "LICENSE",
+      "runtime_installed": false
+    },
+    {
+      "directory": "hsr-currency-wars-agent",
+      "url": "https://github.com/64673a/hsr-currency-wars-agent.git",
+      "commit": "67b28baa93ac5c4cd1998ee10ef5927cda1e2e7a",
+      "cloned_on": "2026-12-04",
+      "purpose": "hsr_currency_wars_mcp_backend",
+      "shallow": false,
+      "detached": false,
+      "license_file": "LICENSE",
+      "runtime_installed": true
+    }
+  ]
+}
