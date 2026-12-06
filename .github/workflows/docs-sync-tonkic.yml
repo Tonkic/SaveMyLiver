@@ -2,8 +2,8 @@ name: SaveMyLiver documentation sync (TonKic API)
 
 on:
   push:
-    branches-ignore:
-      - "gh-aw/**"
+    branches:
+      - main
 
 concurrency:
   group: savemyliver-docs-sync-${{ github.ref }}

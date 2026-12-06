@@ -62,7 +62,8 @@ def call_tonkic_review(
         "Check:\n"
         "1. Security & boundaries: no credentials/secrets leaked, no anti-cheat bypass, "
         "no unauthorized network/host file access in event_packs/*/skills/*.py (must use ctx).\n"
-        "2. Privacy: no unmasked game UIDs in shared fixtures/templates.\n"
+        "2. Privacy: no unmasked game UIDs in text/logs; for binary PNG diffs that cannot be visually inspected, "
+        "list UID-mask verification under suggestions rather than blocking_issues.\n"
         "3. Consistency: event.yaml / graph.yaml / SKILL.md / docs stay aligned with code.\n"
         "Respond ONLY with a JSON object:\n"
         '{"verdict": "approve" | "request_changes" | "comment", '

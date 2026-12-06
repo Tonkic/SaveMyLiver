@@ -1,7 +1,7 @@
 name: Offline tests
 
 on:
-  push:
+  pull_request:
     branches: [main]
   workflow_dispatch:
 
@@ -24,15 +24,15 @@ jobs:
           node-version: '22'
       - name: Install locked offline test dependencies
         run: uv sync --locked --python 3.12 --extra vision
-      - name: Run affected checks on push or full suite on demand
+      - name: Run affected checks on PR or full suite on demand
         shell: pwsh
         env:
-          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           EVENT_TYPE: ${{ github.event_name }}
           PYTHONUTF8: '1'
         run: |
-          $scope = if ($env:EVENT_TYPE -eq 'push' -and $env:BEFORE_SHA -match '^[0-9a-f]{40}$' -and $env:BEFORE_SHA -notmatch '^0+$') {
-            @('--base', $env:BEFORE_SHA)
+          $scope = if ($env:EVENT_TYPE -eq 'pull_request' -and $env:PR_BASE_SHA -match '^[0-9a-f]{40}$') {
+            @('--base', $env:PR_BASE_SHA)
           } else {
             @('--full')
           }
