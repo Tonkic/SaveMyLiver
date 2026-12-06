@@ -208,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
 
-        add("OK-EF · 日常奖励", args.okef, ["--daily-reward"], 60, mode="exit_code")
+        add("OK-EF · 终末地完整每日并关游戏", args.okef, ["--close-game", "--daily"], 60, mode="exit_code")
         add("绝区零一条龙 · 仅启动器（待验）", args.onedragon, [], 180)
         add("三月七 · 列出任务", args.march7, ["-l"], 1, mode="exit_code")
         if args.sra_python:

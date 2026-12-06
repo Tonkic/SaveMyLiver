@@ -125,3 +125,33 @@ def test_mixed_inline_formats_preserve_original_bytes(tmp_path):
         saved = tmp_path / "capture" / f"screenshot-{number}.{suffix}"
         assert saved.read_bytes() == originals[number]
         assert report["images"][number]["path"] == str(saved.resolve())
+
+
+def test_rdp_foreground_capture_wrapper():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "yomori_sra_runner",
+        Path(__file__).resolve().parents[1] / "tools" / "yomori_sra_runner.py",
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    seen = []
+
+    class FakeOperator:
+        @staticmethod
+        def _screenshot(hwnd, region, background=True):
+            seen.append((hwnd, region, background))
+            return "ok"
+
+    assert not mod.configure_rdp_foreground_capture(FakeOperator, session_name="Console")
+    assert FakeOperator._screenshot(1, (0, 0, 10, 10), True) == "ok"
+    assert seen[-1] == (1, (0, 0, 10, 10), True)
+
+    assert mod.configure_rdp_foreground_capture(FakeOperator, session_name="RDP-Tcp#9")
+    assert not mod.configure_rdp_foreground_capture(FakeOperator, session_name="RDP-Tcp#9")
+    assert FakeOperator._screenshot(2, (0, 0, 20, 20), True) == "ok"
+    assert seen[-1] == (2, (0, 0, 20, 20), False)

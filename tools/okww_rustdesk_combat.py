@@ -21,7 +21,7 @@ from savemyliver.backends.rustdesk.combat import CombatControl
 from savemyliver.execution.window_lease import WindowLease
 
 ROOT = Path(__file__).resolve().parents[1]
-ENGINE = ROOT / 'runs/services/okww-dualpc-beta127/installed/workshop-engine'
+ENGINE = ROOT / 'third_party/OKWW-DualPC-beta127/workshop-engine'
 UOI_NAME = 2
 
 

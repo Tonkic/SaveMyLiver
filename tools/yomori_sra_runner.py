@@ -13,6 +13,8 @@ DEFAULT_STARRAIL_CANDIDATES = (
     Path(r"D:\Star Rail\Game\StarRail.exe"),
 )
 SAVEMYLIVER_DAILY_CONFIG_NAME = "SaveMyLiverDaily"
+SAFE_TASK_OVERLAY_SECTIONS = ("trailblazePower", "receiveRewards", "cosmicStrife")
+DEFAULT_TASK_OVERLAY = Path(__file__).resolve().parents[1] / "runs" / "services" / "sra" / "daily_tasks.json"
 
 
 def _detect_starrail_exe() -> Path | None:
@@ -22,7 +24,48 @@ def _detect_starrail_exe() -> Path | None:
     return None
 
 
-def bootstrap_safe_sra_profile(sra_root: Path, config_name: str = SAVEMYLIVER_DAILY_CONFIG_NAME) -> dict[str, object]:
+def export_safe_task_overlay(source_config: Path, output_path: Path = DEFAULT_TASK_OVERLAY) -> dict[str, object]:
+    """Export only non-credential task sections from a host SRA config JSON to a shared overlay."""
+    raw = json.loads(source_config.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise TypeError(f"Expected JSON object in {source_config}")
+    overlay = {
+        key: raw[key]
+        for key in SAFE_TASK_OVERLAY_SECTIONS
+        if isinstance(raw.get(key), dict)
+    }
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(overlay, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {
+        "source": str(source_config),
+        "overlayPath": str(output_path),
+        "sections": sorted(overlay.keys()),
+    }
+
+
+def merge_safe_task_overlay(base_config: dict[str, object], overlay_path: Path | None) -> tuple[dict[str, object], bool]:
+    """Merge only allowlisted non-credential task sections from overlay_path into base_config."""
+    if overlay_path is None or not overlay_path.is_file():
+        return base_config, False
+    raw = json.loads(overlay_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return base_config, False
+    merged = dict(base_config)
+    changed = False
+    for key in SAFE_TASK_OVERLAY_SECTIONS:
+        section = raw.get(key)
+        if isinstance(section, dict) and merged.get(key) != section:
+            merged[key] = section
+            changed = True
+    return merged, changed
+
+
+def bootstrap_safe_sra_profile(
+    sra_root: Path,
+    config_name: str = SAVEMYLIVER_DAILY_CONFIG_NAME,
+    *,
+    task_overlay: Path | None = DEFAULT_TASK_OVERLAY,
+) -> dict[str, object]:
     """Ensure current user's %APPDATA%\\SRA has non-credential game path and daily reward config."""
     sra_root = sra_root.resolve(strict=True)
     if str(sra_root) not in sys.path:
@@ -50,49 +93,53 @@ def bootstrap_safe_sra_profile(sra_root: Path, config_name: str = SAVEMYLIVER_DA
     config_file = ConfigsDir / f"{config_name}.json"
     created_config = False
     if not config_file.exists():
-        cfg = TasksConfig.from_dict(
-            {
-                "name": config_name,
-                "startGame": {
-                    "enabled": True,
-                    "game.channel": 0,
-                    "game.useGlobalPath": True,
-                    "game.path": str(detected_exe) if detected_exe else "",
-                    "autologin": False,
-                    "relogin": False,
-                },
-                "receiveRewards": {
-                    "enabled": True,
-                    "rewards.assignments": True,
-                    "rewards.dailyTraining": True,
-                    "rewards.giftOfOdyssey": True,
-                    "rewards.mail": True,
-                    "rewards.namelessHonor": True,
-                    "rewards.redeemCode": False,
-                    "rewards.trailblazeProfile": True,
-                },
-                "trailblazePower": {
-                    "enabled": False,
-                },
-                "cosmicStrife": {
-                    "enabled": False,
-                },
-                "missionAccomplished": {
-                    "enabled": True,
-                    "exitGame": True,
-                    "exitApp": False,
-                    "logout": False,
-                    "logoff": False,
-                    "shutdown": False,
-                    "sleep": False,
-                },
-            }
-        )
+        base_dict: dict[str, object] = {
+            "name": config_name,
+            "startGame": {
+                "enabled": True,
+                "game.channel": 0,
+                "game.useGlobalPath": True,
+                "game.path": str(detected_exe) if detected_exe else "",
+                "autologin": False,
+                "relogin": False,
+            },
+            "receiveRewards": {
+                "enabled": True,
+                "rewards.assignments": True,
+                "rewards.dailyTraining": True,
+                "rewards.giftOfOdyssey": True,
+                "rewards.mail": True,
+                "rewards.namelessHonor": True,
+                "rewards.redeemCode": False,
+                "rewards.trailblazeProfile": True,
+            },
+            "trailblazePower": {
+                "enabled": False,
+            },
+            "cosmicStrife": {
+                "enabled": False,
+            },
+            "missionAccomplished": {
+                "enabled": True,
+                "exitGame": True,
+                "exitApp": False,
+                "logout": False,
+                "logoff": False,
+                "shutdown": False,
+                "sleep": False,
+            },
+        }
+        created_config = True
+    else:
+        base_dict = json.loads(config_file.read_text(encoding="utf-8"))
+
+    merged_dict, synced_overlay = merge_safe_task_overlay(base_dict, task_overlay)
+    if created_config or synced_overlay:
+        cfg = TasksConfig.from_dict(merged_dict)
         config_file.write_text(
             json.dumps(cfg.to_dict(), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        created_config = True
 
     return {
         "user": os.environ.get("USERNAME", ""),
@@ -101,7 +148,32 @@ def bootstrap_safe_sra_profile(sra_root: Path, config_name: str = SAVEMYLIVER_DA
         "gamePaths": list(settings_svc.settings.General.gamePaths),
         "configPath": str(config_file),
         "createdConfig": created_config,
+        "syncedOverlay": synced_overlay,
+        "overlayPath": str(task_overlay) if task_overlay else "",
     }
+
+
+def configure_rdp_foreground_capture(
+    operator_cls: type[object],
+    *,
+    session_name: str | None = None,
+) -> bool:
+    """In dedicated RDP sub-sessions, bypass PrintWindow so D3D11 games capture cleanly under RDPEGFX."""
+    effective_session = (
+        os.environ.get("SESSIONNAME", "") if session_name is None else session_name
+    ).strip().upper()
+    if not effective_session.startswith("RDP-"):
+        return False
+    orig = getattr(operator_cls, "_screenshot", None)
+    if orig is None or getattr(orig, "_sml_rdp_fg_wrapped", False):
+        return False
+
+    def _rdp_foreground_screenshot(hwnd: int, region: object, background: bool = True) -> object:
+        return orig(hwnd, region, False)
+
+    _rdp_foreground_screenshot._sml_rdp_fg_wrapped = True  # type: ignore[attr-defined]
+    operator_cls._screenshot = staticmethod(_rdp_foreground_screenshot)  # type: ignore[attr-defined]
+    return True
 
 
 def run_sra(
@@ -116,8 +188,10 @@ def run_sra(
     if str(sra_root) not in sys.path:
         sys.path.insert(0, str(sra_root))
 
+    from SRACore.operators.operator import Operator
     from SRACore.services.app_context import AppContext
 
+    configure_rdp_foreground_capture(Operator)
     context = AppContext(log_level=log_level, working_dir=str(sra_root))
     try:
         if single_task:
@@ -145,6 +219,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Ensure non-credential game path and SaveMyLiverDaily config exist in current user's APPDATA.",
     )
+    parser.add_argument(
+        "--task-overlay",
+        type=Path,
+        default=DEFAULT_TASK_OVERLAY,
+        help="Optional non-credential task overlay JSON merged into SaveMyLiverDaily during bootstrap.",
+    )
+    parser.add_argument(
+        "--export-tasks-from",
+        metavar="CONFIG_NAME",
+        default=None,
+        help="Export non-credential task sections from current user's <CONFIG_NAME>.json into --task-overlay.",
+    )
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--run-config", metavar="NAME", help="Run an SRA task config synchronously.")
     group.add_argument("--single", metavar="TASK", help="Run a single SRA task synchronously.")
@@ -159,17 +245,31 @@ def main(argv: list[str] | None = None) -> int:
     main_py = sra_root / "main.py"
     python_exe = Path(sys.executable).resolve()
 
+    if args.export_tasks_from:
+        if str(sra_root) not in sys.path:
+            sys.path.insert(0, str(sra_root))
+        from SRACore.util.const import ConfigsDir
+
+        source_file = ConfigsDir / f"{args.export_tasks_from}.json"
+        if not source_file.is_file():
+            raise SystemExit(f"Source SRA config not found: {source_file}")
+        exported = export_safe_task_overlay(source_file, args.task_overlay)
+        if args.bootstrap_safe_defaults:
+            exported["profile"] = bootstrap_safe_sra_profile(sra_root, task_overlay=args.task_overlay)
+        print(json.dumps(exported, ensure_ascii=False))
+        return 0
+
     if args.check:
         from yomori_sra_preflight import inspect_install
 
         report: dict[str, object] = inspect_install(main_py, python_exe)
         if args.bootstrap_safe_defaults:
-            report["profile"] = bootstrap_safe_sra_profile(sra_root)
+            report["profile"] = bootstrap_safe_sra_profile(sra_root, task_overlay=args.task_overlay)
         print(json.dumps(report, ensure_ascii=False))
         return 0
 
     if args.bootstrap_safe_defaults:
-        bootstrap_safe_sra_profile(sra_root)
+        bootstrap_safe_sra_profile(sra_root, task_overlay=args.task_overlay)
 
     if not args.run_config and not args.single:
         raise SystemExit("Specify --check, --run-config <NAME>, or --single <TASK>.")
