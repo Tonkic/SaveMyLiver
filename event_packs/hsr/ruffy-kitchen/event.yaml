@@ -2,25 +2,25 @@ id: hsr.ruffy-kitchen
 game: hsr
 name: 剧场版绒绒号：欢闹厨房
 gameplay: kitchen.timed-service
-version: 0.1.0
-status: draft
+version: 0.2.0
+status: candidate
 compatibility:
   resolution:
   - 1920
   - 1080
   game_version: 4.7.0
 execution:
-  preferred_backend: mock
+  preferred_backend: savemyliver
   supported_backends:
-  - mock
+  - savemyliver
 entrypoints:
-  mock:
-    type: python
-    path: scripts/policy.py
+  savemyliver:
+    type: graph
+    path: graph.yaml
 verification:
-  required_scene: chapter_3_goals_completed_and_final_submission_confirmed
+  required_scene: challenge_succeeded_settlement
   fresh_screenshot: true
 limits:
-  max_retries: 0
-  timeout_seconds: 60
-  max_actions: 10
+  max_retries: 2
+  timeout_seconds: 360
+  max_actions: 600
