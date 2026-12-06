@@ -151,7 +151,7 @@ Windows 源码构建按 RustDeskMCP 的 `flutter-build.yml` 固定 LLVM 15.0.6�
 2. 在项目根目录配置本机运行时路径。将变量替换为当前设备、进程、窗口标题和 beta.127 的实际安装目录。先用 `--daily`、周常乐园 `--garden` 或内置活动 `--event {rahai-blocks,galgame,cultivation}` 只读核对返回的状态字段和 `before.png`。
 
    ```powershell
-   $engine = (Resolve-Path 'runs/services/okww-dualpc-beta127/installed/workshop-engine').Path
+   $engine = (Resolve-Path 'third_party/OKWW-DualPC-beta127/workshop-engine').Path
    $mcpProcessId = 12345
    $peer = '123456789'
    $title = '123456789@HOST - Remote Desktop - RustDeskMCP'
