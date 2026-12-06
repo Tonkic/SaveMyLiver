@@ -1,0 +1,60 @@
+entry: open_trial
+max_steps: 30
+stall_polls: 16
+step_interval_ms: 800
+candidates_always:
+  - settlement_complete
+  - close_tutorial_popup
+  - in_trial_combat
+
+nodes:
+  open_trial:
+    match:
+      template: start_trial_btn
+      search_xywh: [1540, 985, 310, 85]
+      threshold: 0.90
+    action:
+      kind: click_match
+      hold_ms: 80
+    next:
+      - close_tutorial_popup
+      - in_trial_combat
+      - settlement_complete
+    max_triggers: 3
+
+  close_tutorial_popup:
+    match:
+      template: tutorial_close_btn
+      search_xywh: [1480, 195, 160, 100]
+      threshold: 0.90
+    action:
+      kind: click_match
+      hold_ms: 80
+    next:
+      - in_trial_combat
+      - close_tutorial_popup
+      - settlement_complete
+    max_triggers: 12
+
+  in_trial_combat:
+    match:
+      template: combat_hud_pause
+      search_xywh: [1395, 900, 130, 130]
+      threshold: 0.90
+    action:
+      kind: skill
+      call: skills/trial_combat.py:run_trial_stage
+    next:
+      - settlement_complete
+      - close_tutorial_popup
+      - in_trial_combat
+    max_triggers: 8
+
+  settlement_complete:
+    match:
+      template: settlement_title
+      search_xywh: [680, 120, 560, 160]
+      threshold: 0.90
+    action:
+      kind: none
+    terminal: true
