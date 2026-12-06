@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -15,6 +16,34 @@ DEFAULT_STARRAIL_CANDIDATES = (
 SAVEMYLIVER_DAILY_CONFIG_NAME = "SaveMyLiverDaily"
 SAFE_TASK_OVERLAY_SECTIONS = ("trailblazePower", "receiveRewards", "cosmicStrife")
 DEFAULT_TASK_OVERLAY = Path(__file__).resolve().parents[1] / "runs" / "services" / "sra" / "daily_tasks.json"
+_SENSITIVE_KEY_RE = re.compile(r"(token|passw|secret|cookie|account|uid|auth|cred|login|api.?key)", re.IGNORECASE)
+_SAFE_CONFIG_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _resolve_config_in_dir(configs_dir: Path, config_name: str) -> Path:
+    """Resolve a single-segment config name strictly inside configs_dir."""
+    if not config_name or "/" in config_name or "\\" in config_name or ".." in config_name or not _SAFE_CONFIG_NAME_RE.fullmatch(config_name):
+        raise ValueError(f"Invalid SRA config name: {config_name!r}")
+    base = configs_dir.resolve()
+    target = (base / f"{config_name}.json").resolve()
+    if not target.is_relative_to(base):
+        raise ValueError(f"SRA config path escapes ConfigsDir: {config_name!r}")
+    return target
+
+
+def _sanitize_section(value: object) -> object:
+    """Recursively strip any credential/UID-like keys from exported/merged task sections."""
+    if isinstance(value, dict):
+        return {
+            k: _sanitize_section(v)
+            for k, v in value.items()
+            if isinstance(k, str) and not _SENSITIVE_KEY_RE.search(k)
+        }
+    if isinstance(value, list):
+        return [_sanitize_section(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
 
 
 def _detect_starrail_exe() -> Path | None:
@@ -30,7 +59,7 @@ def export_safe_task_overlay(source_config: Path, output_path: Path = DEFAULT_TA
     if not isinstance(raw, dict):
         raise TypeError(f"Expected JSON object in {source_config}")
     overlay = {
-        key: raw[key]
+        key: _sanitize_section(raw[key])
         for key in SAFE_TASK_OVERLAY_SECTIONS
         if isinstance(raw.get(key), dict)
     }
@@ -54,9 +83,13 @@ def merge_safe_task_overlay(base_config: dict[str, object], overlay_path: Path |
     changed = False
     for key in SAFE_TASK_OVERLAY_SECTIONS:
         section = raw.get(key)
-        if isinstance(section, dict) and merged.get(key) != section:
-            merged[key] = section
-            changed = True
+        if isinstance(section, dict):
+            sanitized = _sanitize_section(section)
+            existing = merged.get(key)
+            combined = {**existing, **sanitized} if isinstance(existing, dict) and isinstance(sanitized, dict) else sanitized
+            if existing != combined:
+                merged[key] = combined
+                changed = True
     return merged, changed
 
 
@@ -250,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.path.insert(0, str(sra_root))
         from SRACore.util.const import ConfigsDir
 
-        source_file = ConfigsDir / f"{args.export_tasks_from}.json"
+        source_file = _resolve_config_in_dir(ConfigsDir, args.export_tasks_from)
         if not source_file.is_file():
             raise SystemExit(f"Source SRA config not found: {source_file}")
         exported = export_safe_task_overlay(source_file, args.task_overlay)
