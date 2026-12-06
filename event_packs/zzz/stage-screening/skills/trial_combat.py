@@ -135,7 +135,8 @@ async def _check_combat_ended(ctx: SkillContext) -> bool:
             return True
         if _has_combat_hud(ctx):
             return False
-    return True
+    ctx.handoff("combat_hud_missing_without_settlement")
+    return False
 
 
 async def run_trial_stage(ctx: SkillContext) -> str | None:

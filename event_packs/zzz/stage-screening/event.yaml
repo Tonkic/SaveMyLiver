@@ -18,7 +18,7 @@ entrypoints:
     type: graph
     path: graph.yaml
 verification:
-  required_scene: trial_settlement_complete
+  required_scene: settlement_complete
   fresh_screenshot: true
 limits:
   max_retries: 2
