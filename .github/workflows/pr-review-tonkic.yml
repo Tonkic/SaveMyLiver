@@ -10,7 +10,7 @@ concurrency:
 
 jobs:
   review:
-    if: vars.SAVEMYLIVER_DOCS_SYNC_ENABLED == 'true' && !github.event.pull_request.draft
+    if: vars.SAVEMYLIVER_DOCS_SYNC_ENABLED == 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
