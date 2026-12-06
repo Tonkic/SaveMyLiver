@@ -31,7 +31,7 @@ def _has_tutorial_popup(ctx: SkillContext) -> tuple[bool, list[int]]:
 
 
 def _has_settlement(ctx: SkillContext) -> bool:
-    return ctx.find_template("settlement_title", SETTLEMENT_SEARCH, threshold=0.89)["status"] == "unique"
+    return ctx.find_template("settlement_title", SETTLEMENT_SEARCH, threshold=0.90)["status"] == "unique"
 
 
 def _has_combat_hud(ctx: SkillContext) -> bool:
@@ -204,6 +204,10 @@ async def run_trial_stage(ctx: SkillContext) -> str | None:
             elif _is_q_ready(ctx.frame):
                 await _safe_action(ctx, ctx.key("Q", hold_ms=140), timeout_streak)
                 await asyncio.sleep(3.5)
+                await ctx.observe()
+                if _is_assist_ready(ctx.frame):
+                    await _safe_action(ctx, ctx.key("Space", hold_ms=120), timeout_streak)
+                    await asyncio.sleep(0.55)
 
         await asyncio.sleep(0.8)
         await ctx.observe()
@@ -263,6 +267,7 @@ async def run_trial_stage(ctx: SkillContext) -> str | None:
         if _is_e_ready(ctx.frame):
             await _safe_action(ctx, ctx.key("E", hold_ms=120), timeout_streak)
             await asyncio.sleep(0.45)
+            await ctx.observe()
         if _is_assist_ready(ctx.frame) and cycle % 2 == 1:
             await _safe_action(ctx, ctx.key("Space", hold_ms=120), timeout_streak)
             await asyncio.sleep(0.35)
