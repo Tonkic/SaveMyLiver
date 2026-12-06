@@ -1,0 +1,65 @@
+name: SaveMyLiver PR review (TonKic API)
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: savemyliver-pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: vars.SAVEMYLIVER_DOCS_SYNC_ENABLED == 'true' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout base branch (never execute untrusted PR code)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+
+      - name: Fetch PR diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh pr diff "$PR_NUMBER" > /tmp/pr.diff
+
+      - name: Run TonKic Agent PR review
+        id: agent
+        env:
+          TONKIC_API_KEY: ${{ secrets.TONKIC_API_KEY }}
+          TONKIC_API_BASE: ${{ vars.TONKIC_API_BASE }}
+          TONKIC_API_MODEL: gpt-6.2-sol
+          AUTO_MERGE_ALLOWLIST: ${{ secrets.AUTO_MERGE_ALLOWLIST }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_DIFF_FILE: /tmp/pr.diff
+          PR_COMMENT_FILE: /tmp/pr_comment.md
+        run: |
+          set -euo pipefail
+          python3 -I tools/tonkic_pr_review.py
+
+      - name: Post review comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh pr comment "$PR_NUMBER" --body-file /tmp/pr_comment.md
+
+      - name: Auto-merge for secret-allowlisted maintainer
+        if: steps.agent.outputs.allow_auto_merge == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh pr merge "$PR_NUMBER" --squash --auto || gh pr merge "$PR_NUMBER" --squash

@@ -22,6 +22,7 @@
 | 类型 | 名称 | 要求 |
 | --- | --- | --- |
 | Secret | `TONKIC_API_KEY` | 必填。只保存 TonKic API Token，不写入代码、变量或日志 |
+| Secret | `AUTO_MERGE_ALLOWLIST` | 可选。逗号分隔的维护者 GitHub 用户名（如 `Tonkic`）；仅在 `.github/workflows/pr-review-tonkic.yml` 审阅通过且为同仓 PR 时允许自动合并，不对外部可见 |
 | 工作流固定值 | `TONKIC_API_MODEL` | `gpt-6.2-sol`。无需设置同名仓库变量；更换模型时审阅工作流差异。 |
 | Variable | `TONKIC_API_BASE` | 可选。默认 `https://tonkicapi.xyz/v1`；只填写 API 根路径 |
 | Variable | `SAVEMYLIVER_DOCS_SYNC_ENABLED` | 设为 `true` 才启用工作流 |

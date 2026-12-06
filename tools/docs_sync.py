@@ -73,8 +73,23 @@ def review_range(root: Path, event: dict, expected_head: str) -> dict:
     if not isinstance(before, str) or not SHA.fullmatch(before):
         raise ReviewError("Push before SHA is missing or invalid; do not guess a parent")
     if before == "0" * 40:
-        base = git(root, "hash-object", "-w", "-t", "tree", "--stdin", input_data=b"").decode().strip()
-        mode = "new_branch_full_tree"
+        default_branch = (event.get("repository") or {}).get("default_branch")
+        merge_base = None
+        if isinstance(default_branch, str) and default_branch and branch != default_branch:
+            for ref in (f"refs/remotes/origin/{default_branch}", f"refs/heads/{default_branch}"):
+                try:
+                    candidate = git(root, "merge-base", ref, head).decode().strip()
+                except ReviewError:
+                    continue
+                if SHA.fullmatch(candidate) and candidate != head:
+                    merge_base = candidate
+                    break
+        if merge_base:
+            base = merge_base
+            mode = "new_branch_merge_base"
+        else:
+            base = git(root, "hash-object", "-w", "-t", "tree", "--stdin", input_data=b"").decode().strip()
+            mode = "new_branch_full_tree"
     else:
         base = commit(root, before)
         mode = "push_range"
