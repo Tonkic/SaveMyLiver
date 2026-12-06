@@ -15,7 +15,7 @@
 | Yomori | Windows RDP 会话与远程画面适配 | `main` (`2543952b1897`，上游已合并 PR #6/#7/#11) | https://github.com/AITNR/Yomori |
 | BetterGI | 历史分身来源与许可证快照 | `43eecc21bf70`（固定快照） | https://github.com/babalae/better-genshin-impact |
 
-最初四个后端于 2026-10-31 使用 `git clone --depth 1` 克隆。初次克隆记录见 `repositories.json`；后续条目以各自的 `cloned_on` 为准，不改写历史提交。需要完整历史时，在对应目录运行 `git fetch --unshallow`。更新前检查工作区和本地配置，不能强制覆盖。
+各第三方仓库的当前同步提交与状态记录在 `repositories.json`。需要完整历史时，在对应目录运行 `git fetch --unshallow`。更新前检查工作区和本地配置，不能强制覆盖。
 
 OneDragon 已安装独立 `.venv`（Python 3.11，包含 dev 组提供的 MCP）；SRA 已安装独立 `.venv`（共享目录 Python 3.12，standard/server extras）。March7thAssistant 克隆未在本项目安装运行环境。新克隆 OneDragon 包含 MCP，与本机旧 `D:\zzz-one-dragon` 目录不同，二者不能混用。
 
