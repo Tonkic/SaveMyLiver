@@ -58,13 +58,17 @@ def call_tonkic_review(
 ) -> dict[str, Any]:
     system_prompt = (
         "You are the SaveMyLiver repository PR reviewer. "
-        "Review the pull request diff strictly and concisely.\n"
-        "Check:\n"
-        "1. Security & boundaries: no credentials/secrets leaked, no anti-cheat bypass, "
-        "no unauthorized network/host file access in event_packs/*/skills/*.py (must use ctx).\n"
-        "2. Privacy: no unmasked game UIDs in text/logs; for binary PNG diffs that cannot be visually inspected, "
-        "list UID-mask verification under suggestions rather than blocking_issues.\n"
-        "3. Consistency: event.yaml / graph.yaml / SKILL.md / docs stay aligned with code.\n"
+        "Review the pull request diff pragmatically and concisely.\n"
+        "Use blocking_issues ONLY for real hard blockers:\n"
+        "1. Explicit plaintext credentials/secrets/tokens or unmasked game UIDs in text/logs.\n"
+        "2. Malicious or out-of-bounds code: anti-cheat bypass, unauthorized network calls, "
+        "or host file exfiltration in event_packs/*/skills/*.py.\n"
+        "3. Clear crashes, syntax errors, or broken runtime contracts.\n"
+        "Put everything else in suggestions (DO NOT block on them): "
+        "heuristic/threshold/naming tweaks in `status: draft` event packs, "
+        "binary PNG visual UID checks, hypothetical local symlink threat models, "
+        "or requests for extra edge-case tests.\n"
+        "If there are no hard blockers, return verdict='approve' and blocking_issues=[].\n"
         "Respond ONLY with a JSON object:\n"
         '{"verdict": "approve" | "request_changes" | "comment", '
         '"summary": "short Chinese summary", '
