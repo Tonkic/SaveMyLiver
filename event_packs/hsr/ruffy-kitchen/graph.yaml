@@ -1,0 +1,84 @@
+entry: hub_start
+max_steps: 24
+stall_polls: 12
+step_interval_ms: 1000
+candidates_always:
+  - settlement_success
+  - service_round
+  - settlement_retry
+  - stage_confirm_start
+  - stage_42_card
+
+nodes:
+  hub_start:
+    match:
+      template: hub_start_btn
+      search_xywh: [1400, 550, 480, 260]
+      threshold: 0.92
+    action:
+      kind: click_match
+      hold_ms: 80
+    next:
+      - stage_42_card
+      - stage_confirm_start
+      - service_round
+    max_triggers: 3
+
+  stage_42_card:
+    match:
+      template: stage_42_card
+      search_xywh: [750, 310, 450, 300]
+      threshold: 0.91
+    action:
+      kind: click_match
+      hold_ms: 80
+    next:
+      - stage_confirm_start
+      - service_round
+    max_triggers: 3
+
+  stage_confirm_start:
+    match:
+      template: stage_confirm_btn
+      search_xywh: [820, 885, 280, 95]
+      threshold: 0.92
+    action:
+      kind: click_match
+      hold_ms: 80
+    next:
+      - service_round
+    max_triggers: 3
+
+  service_round:
+    match:
+      template: hud_exit_anchor
+      search_xywh: [30, 20, 160, 105]
+      threshold: 0.91
+    action:
+      kind: skill
+      call: skills/kitchen.py:run_service_round
+    next:
+      - settlement_success
+      - settlement_retry
+    max_triggers: 4
+
+  settlement_retry:
+    match:
+      template: settlement_retry
+      search_xywh: [1040, 930, 320, 85]
+      threshold: 0.92
+    action:
+      kind: click_match
+      hold_ms: 80
+    next:
+      - service_round
+    max_triggers: 3
+
+  settlement_success:
+    match:
+      template: settlement_success
+      search_xywh: [680, 40, 560, 150]
+      threshold: 0.91
+    action:
+      kind: none
+    terminal: true
