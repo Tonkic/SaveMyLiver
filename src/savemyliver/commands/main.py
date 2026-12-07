@@ -8,6 +8,12 @@ from pathlib import Path
 from savemyliver.backends.sra.client import observe_sra, sra_session, tool_inventory
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.policy import check_project
+from savemyliver.catalog.profile import (
+    build_profile,
+    inspect_profile_readiness,
+    load_profile,
+    save_profile,
+)
 from savemyliver.catalog.registry import Registry
 from savemyliver.catalog.scaffold import scaffold
 from savemyliver.orchestration.simulation import run_demo
@@ -47,6 +53,12 @@ def parser():
     new.add_argument("slug")
     new.add_argument("--name", required=True)
     sub.add_parser("demo", help="运行内置模拟策略，不操作游戏、不授予 verified")
+    setup = sub.add_parser("setup", help="动态配置本机游玩的二游、通道与对应日常脚本（写入 runs/profile.yaml）")
+    setup.add_argument("--games", nargs="+", help="游玩的二游列表，如 hsr zzz ef ww（支持逗号分隔）")
+    setup.add_argument("--no-daily", action="store_true", help="仅使用限时活动 MCP，不绑定日常脚本")
+    setup.add_argument("--target", action="append", default=[], metavar="GAME=TARGET", help="覆盖游戏目标，如 hsr=Gamer2")
+    setup.add_argument("--daily", action="append", default=[], metavar="GAME=SCRIPT", help="覆盖日常脚本，如 hsr=sra 或 hsr=none")
+    setup.add_argument("--show", action="store_true", help="查看当前本机配置与就绪状态")
     sub.add_parser("doctor", help="检查本地活动包和开发环境，不启动后端")
     sub.add_parser("policy", help="检查项目目录、活动包和文档归属政策")
 
@@ -78,15 +90,38 @@ def dispatch(args):
         if args.timeout <= 0 or args.timeout > 120:
             raise ValueError("timeout must be in (0,120]")
         return asyncio.run(sra_command(args, root))
+    if args.command == "setup":
+        if args.show or not args.games:
+            current = load_profile(root)
+            return {
+                "profile": current.model_dump(mode="json") if current else None,
+                "readiness": inspect_profile_readiness(root, current),
+            }
+        target_overrides = dict(item.split("=", 1) for item in args.target if "=" in item)
+        daily_overrides = dict(item.split("=", 1) for item in args.daily if "=" in item)
+        profile = build_profile(
+            args.games,
+            enable_daily=not args.no_daily,
+            daily_overrides=daily_overrides,
+            target_overrides=target_overrides,
+        )
+        saved = save_profile(root, profile)
+        return {
+            "saved": str(saved),
+            "profile": profile.model_dump(mode="json"),
+            "readiness": inspect_profile_readiness(root, profile),
+        }
     if args.command == "doctor":
         packages = []
         for path in sorted((root / "event_packs").glob("*/*/event.yaml")):
             manifest, _ = load_package(path.parent)
             packages.append(manifest.id)
+        current_profile = load_profile(root)
         return {
             "python": sys.version.split()[0],
             "root": str(root),
             "packages": packages,
+            "profile": inspect_profile_readiness(root, current_profile),
             "live_input_enabled": False,
             "next_check": "savemyliver policy (live backends: Yomori channels, RustDeskMCP, or savemyliver sra probe)",
         }
