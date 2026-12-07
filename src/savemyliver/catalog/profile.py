@@ -108,8 +108,15 @@ def build_profile(
     entries: dict[GameId, GameProfileEntry] = {}
     for code in selected:
         meta = GAME_CATALOG[code]
-        daily = daily_map.get(code, meta["default_daily_script"] if enable_daily else "none")
-        target = target_map.get(code, meta["default_target"])
+        daily = daily_map.get(code, meta["default_daily_script"] if enable_daily else "none").strip().lower()
+        allowed_scripts = {"none", meta["default_daily_script"]}
+        if daily not in allowed_scripts:
+            raise ValueError(
+                f"Unsupported daily script {daily!r} for {code} (allowed: {', '.join(sorted(allowed_scripts))})"
+            )
+        target = target_map.get(code, meta["default_target"]).strip()
+        if not target:
+            raise ValueError(f"Empty target for {code}")
         entries[code] = GameProfileEntry(
             enabled=True,
             backend=meta["backend"],  # type: ignore[arg-type]

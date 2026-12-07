@@ -55,3 +55,20 @@ def test_setup_cli_creates_profile_and_doctor_reports_it(tmp_path) -> None:
 def test_invalid_game_id_rejected() -> None:
     with pytest.raises(ValueError, match="Unsupported game id"):
         build_profile(["unknown"])
+
+
+def test_unsupported_daily_script_rejected() -> None:
+    with pytest.raises(ValueError, match="Unsupported daily script"):
+        build_profile(["hsr"], daily_overrides={"hsr": "custom"})
+
+
+def test_doctor_survives_corrupted_profile_yaml(tmp_path) -> None:
+    (tmp_path / "event_packs").mkdir()
+    bad = tmp_path / "runs" / "profile.yaml"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_text("games: [not-a-mapping", encoding="utf-8")
+
+    doctor_args = parser().parse_args(["--root", str(tmp_path), "doctor"])
+    doctor_out = dispatch(doctor_args)
+    assert doctor_out["profile"]["configured"] is False
+    assert "Failed to load runs/profile.yaml" in doctor_out["profile"]["error"]

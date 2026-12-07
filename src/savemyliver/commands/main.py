@@ -116,12 +116,18 @@ def dispatch(args):
         for path in sorted((root / "event_packs").glob("*/*/event.yaml")):
             manifest, _ = load_package(path.parent)
             packages.append(manifest.id)
-        current_profile = load_profile(root)
+        try:
+            profile_status = inspect_profile_readiness(root, load_profile(root))
+        except Exception as exc:
+            profile_status = {
+                "configured": False,
+                "error": f"Failed to load runs/profile.yaml: {exc}",
+            }
         return {
             "python": sys.version.split()[0],
             "root": str(root),
             "packages": packages,
-            "profile": inspect_profile_readiness(root, current_profile),
+            "profile": profile_status,
             "live_input_enabled": False,
             "next_check": "savemyliver policy (live backends: Yomori channels, RustDeskMCP, or savemyliver sra probe)",
         }
