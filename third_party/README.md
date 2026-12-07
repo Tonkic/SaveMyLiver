@@ -12,7 +12,7 @@
 | StarRailCopilot | 星铁 UI 导航源码快照 | `562d94138ab9`（固定快照） | https://github.com/LmeSzinc/StarRailCopilot |
 | OKWW-DualPC | 鸣潮双机版（含本地补丁，运行包用 `beta.127`） | `31736005aa5c`（运行包 `v0.2.0-beta.127`） | https://github.com/xueyuannnn/okww-dualpc |
 | OK-WW | 鸣潮（仅保留上游来源） | `v3.8.19`（`e061da6976ea`） | https://github.com/ok-oldking/ok-wuthering-waves |
-| Yomori | Windows RDP 会话与远程画面适配 | `main` (`2543952b1897`，上游已合并 PR #6/#7/#11) | https://github.com/AITNR/Yomori |
+| Yomori | Windows RDP 会话与远程画面适配 | `exp/codex-zero-copy-fixes` (`c2870e48017f`，含上游 PR #6/#7/#11/#15 与零拷贝修复) | https://github.com/AITNR/Yomori |
 | BetterGI | 历史分身来源与许可证快照 | `43eecc21bf70`（固定快照） | https://github.com/babalae/better-genshin-impact |
 
 各第三方仓库的当前同步提交与状态记录在 `repositories.json`。需要完整历史时，在对应目录运行 `git fetch --unshallow`。更新前检查工作区和本地配置，不能强制覆盖。
@@ -74,7 +74,7 @@ OneDragon 已安装独立 `.venv`（Python 3.11，包含 dev 组提供的 MCP）
 
 ## Yomori：SaveMyLiver 会话适配
 
-Yomori 用于连接目标账户的 RDP 会话、复制画面和转发受限输入。SaveMyLiver 集成见 [Yomori 适配说明](../adapters/yomori/README.md)；上游源码、许可证和原生 FreeRDP 构建链在 `third_party/Yomori/`（已同步至上游 `main` `2543952b1897`，包含已合入的 Streamable HTTP MCP、Agent 桌面协议及 `direct_gpu` 零拥塞修复；旧临时工作树 `Yomori-direct-gpu-pr` 已清理）。升级后重新验收，不以 Agent 心跳代替游戏、后端、Windows 会话和端口归属检查。
+Yomori 用于连接目标账户的 RDP 会话、复制画面和转发受限输入。SaveMyLiver 集成见 [Yomori 适配说明](../adapters/yomori/README.md)；上游源码、许可证和原生 FreeRDP 构建链在 `third_party/Yomori/`（当前检出 `exp/codex-zero-copy-fixes` `c2870e48017f`，基于上游 `d1751f8` 并包含已合入的 Streamable HTTP MCP `yomori 2.6.0`、Agent 桌面协议与 `direct_gpu` 零拷贝优化；旧 `Yomori-direct-gpu-pr` 已清理）。升级后重新验收，不以 Agent 心跳代替游戏、后端、Windows 会话和端口归属检查。
 
 ## 鸣潮：OKWW-DualPC
 
