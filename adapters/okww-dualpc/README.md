@@ -23,14 +23,14 @@ SaveMyLiver 的 `DualPcCaptureChannel` 可在只读模式下连接指定设备�
 1. 下载 [`v0.2.0-beta.127` 增量包](https://github.com/xueyuannnn/okww-dualpc/releases/tag/v0.2.0-beta.127)和[配套环境包](https://github.com/xueyuannnn/okww-dualpc/releases/tag/environment-win10-11-x64-67a1e8aae098)。在项目根目录用两个实际 ZIP 路径和一个全新的输出目录运行：
 
    ```powershell
-   $dual = 'D:\SaveMyLiver\runs\services\okww-dualpc-beta127\installed'
+   $dual = Join-Path (Get-Location) 'runs\services\okww-dualpc-beta127\installed'
    uv run python .\tools\okww_dualpc_native.py stage --environment $environmentZip --update $updateZip --out $dual
    ```
 
 2. 在与 RustDesk 窗口相同的 Windows 会话中运行。用 `qwinsta` 核对活动会话编号，并替换示例中的编号和 RustDesk 客户端路径。第一次只枚举窗口；第二次使用新的输出目录，并追加已核对的 `--hwnd` 和完整 `--title`。RustDesk 重连后重新枚举，不复用旧句柄。
 
    ```powershell
-   $dual = 'D:\SaveMyLiver\runs\services\okww-dualpc-beta127\installed'
+   $dual = Join-Path (Get-Location) 'runs\services\okww-dualpc-beta127\installed'
    $python = Join-Path $dual 'workshop-engine\runtime\python.exe'
    $out = Join-Path $env:TEMP ('dualpc-preview-' + [guid]::NewGuid())
    & $python -B .\tools\okww_dualpc_native.py inspect --package $dual --session-id 1 `

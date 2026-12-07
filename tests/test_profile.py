@@ -1,50 +1,143 @@
-"""Tests for dynamic local game/script profile and `savemyliver setup`."""
+"""Tests for portable per-device local/profile.yaml, `savemyliver setup`, and SRA runner resolution."""
 
 from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
 
 import pytest
 
 from savemyliver.catalog.profile import (
+    DEFAULT_RUSTDESK_URL,
+    DEFAULT_YOMORI_URL,
     build_profile,
+    configured_targets_summary,
     inspect_profile_readiness,
+    is_placeholder_target,
     load_profile,
+    parse_game_overrides,
+    resolve_endpoints,
+    resolve_game_target,
     save_profile,
 )
 from savemyliver.commands.main import dispatch, parser
 
 
-def test_build_and_save_profile_filters_carriers_and_scripts(tmp_path) -> None:
-    profile = build_profile(["hsr,zzz"], target_overrides={"hsr": "Gamer2"})
-    save_profile(tmp_path, profile)
+def _load_sra_runner():
+    spec = importlib.util.spec_from_file_location(
+        "yomori_sra_runner",
+        Path(__file__).resolve().parents[1] / "tools" / "yomori_sra_runner.py",
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_default_targets_are_generic_placeholders_not_machine_names() -> None:
+    profile = build_profile(["hsr,zzz,ef,ww"])
+    for gid, entry in profile.games.items():
+        assert is_placeholder_target(entry.target), f"{gid} default target should be placeholder"
+        assert "gamer" not in entry.target.lower()
+
+
+def test_build_and_save_profile_writes_local_dir_and_filters_carriers(tmp_path) -> None:
+    profile = build_profile(
+        ["hsr,zzz"],
+        target_overrides={"hsr": "MyHsrChannel", "zzz": "MyZzzChannel"},
+        channel_id_overrides={"hsr": "chan-hsr-1"},
+    )
+    saved = save_profile(tmp_path, profile)
+    assert saved == tmp_path / "local" / "profile.yaml"
+    assert (tmp_path / "local" / "scripts").is_dir()
+
     loaded = load_profile(tmp_path)
     assert loaded is not None
     assert list(loaded.games.keys()) == ["hsr", "zzz"]
     assert loaded.games["hsr"].daily_script == "sra"
     assert loaded.games["zzz"].daily_script == "onedragon"
+    assert resolve_game_target(tmp_path, "hsr") == "MyHsrChannel"
+    assert resolve_game_target(tmp_path, "ef") is None
 
     readiness = inspect_profile_readiness(tmp_path, loaded)
     assert readiness["configured"] is True
+    assert readiness["using_legacy_path"] is False
+    assert readiness["unset_targets"] == []
     assert readiness["required_carriers"] == ["yomori"]
     components = {item["component"] for item in readiness["checks"]}
     assert components == {"yomori", "sra", "onedragon"}
 
+    summary = configured_targets_summary(tmp_path)
+    assert summary["hsr"]["target"] == "MyHsrChannel"
+    assert summary["hsr"]["target_configured"] is True
+    assert summary["hsr"]["channel_id"] == "chan-hsr-1"
+
+
+def test_legacy_runs_profile_yaml_fallback(tmp_path) -> None:
+    legacy = tmp_path / "runs" / "profile.yaml"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(
+        "version: 1\ngames:\n  hsr:\n    enabled: true\n    backend: yomori\n    target: LegacyChan\n    daily_script: none\n",
+        encoding="utf-8",
+    )
+    loaded = load_profile(tmp_path)
+    assert loaded is not None
+    assert loaded.games["hsr"].target == "LegacyChan"
+    readiness = inspect_profile_readiness(tmp_path, loaded)
+    assert readiness["using_legacy_path"] is True
+
 
 def test_ww_only_profile_requires_rustdesk_not_yomori(tmp_path) -> None:
-    profile = build_profile(["ww"], enable_daily=False, target_overrides={"ww": "rustdesk:123456"})
+    profile = build_profile(["ww"], enable_daily=False, target_overrides={"ww": "rustdesk:999888777"})
     readiness = inspect_profile_readiness(tmp_path, profile)
     assert readiness["required_carriers"] == ["rustdesk"]
     assert all(item["component"] != "yomori" for item in readiness["checks"])
     assert all(item["type"] != "daily_script" for item in readiness["checks"])
 
 
+def test_resolve_endpoints_precedence(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("SAVEMYLIVER_YOMORI_URL", raising=False)
+    monkeypatch.delenv("SAVEMYLIVER_RUSTDESK_URL", raising=False)
+    assert resolve_endpoints(tmp_path) == (DEFAULT_YOMORI_URL, DEFAULT_RUSTDESK_URL)
+
+    profile = build_profile(
+        ["hsr"],
+        target_overrides={"hsr": "ChanA"},
+        yomori_url="http://127.0.0.1:23199/mcp/",
+        rustdesk_url="http://127.0.0.1:59999/mcp",
+    )
+    save_profile(tmp_path, profile)
+    assert resolve_endpoints(tmp_path) == ("http://127.0.0.1:23199/mcp/", "http://127.0.0.1:59999/mcp")
+
+    monkeypatch.setenv("SAVEMYLIVER_YOMORI_URL", "http://127.0.0.1:24000/mcp/")
+    assert resolve_endpoints(tmp_path)[0] == "http://127.0.0.1:24000/mcp/"
+    assert resolve_endpoints(tmp_path, yomori_url="http://127.0.0.1:25000/mcp/")[0] == "http://127.0.0.1:25000/mcp/"
+
+
 def test_setup_cli_creates_profile_and_doctor_reports_it(tmp_path) -> None:
     (tmp_path / "event_packs").mkdir()
     setup_args = parser().parse_args(
-        ["--root", str(tmp_path), "setup", "--games", "hsr", "ef", "--no-daily", "--target", "ef=Gamer"]
+        [
+            "--root",
+            str(tmp_path),
+            "setup",
+            "--games",
+            "hsr",
+            "ef",
+            "--no-daily",
+            "--target",
+            "ef=SlotA",
+            "--game-exe",
+            "hsr=C:/Games/StarRail.exe",
+        ]
     )
     setup_out = dispatch(setup_args)
     assert setup_out["readiness"]["enabled_games"] == ["hsr", "ef"]
+    assert setup_out["readiness"]["unset_targets"] == ["hsr"]
     assert setup_out["profile"]["games"]["ef"]["daily_script"] == "none"
+    assert setup_out["profile"]["games"]["hsr"]["game_exe"] == "C:/Games/StarRail.exe"
+    assert resolve_game_target(tmp_path, "hsr") is None
+    assert resolve_game_target(tmp_path, "ef") == "SlotA"
 
     doctor_args = parser().parse_args(["--root", str(tmp_path), "doctor"])
     doctor_out = dispatch(doctor_args)
@@ -52,23 +145,47 @@ def test_setup_cli_creates_profile_and_doctor_reports_it(tmp_path) -> None:
     assert doctor_out["profile"]["enabled_games"] == ["hsr", "ef"]
 
 
-def test_invalid_game_id_rejected() -> None:
+def test_invalid_inputs_and_override_typos_rejected() -> None:
     with pytest.raises(ValueError, match="Unsupported game id"):
         build_profile(["unknown"])
-
-
-def test_unsupported_daily_script_rejected() -> None:
     with pytest.raises(ValueError, match="Unsupported daily script"):
         build_profile(["hsr"], daily_overrides={"hsr": "custom"})
+    with pytest.raises(ValueError, match="expects GAME=VALUE"):
+        parse_game_overrides(["hsr_no_equals"], flag="--target")
+    with pytest.raises(ValueError, match="empty value"):
+        parse_game_overrides(["hsr="], flag="--target")
+    with pytest.raises(ValueError, match="unselected game"):
+        build_profile(["hsr"], target_overrides={"zzz": "SlotA"})
 
 
 def test_doctor_survives_corrupted_profile_yaml(tmp_path) -> None:
     (tmp_path / "event_packs").mkdir()
-    bad = tmp_path / "runs" / "profile.yaml"
+    bad = tmp_path / "local" / "profile.yaml"
     bad.parent.mkdir(parents=True, exist_ok=True)
     bad.write_text("games: [not-a-mapping", encoding="utf-8")
 
     doctor_args = parser().parse_args(["--root", str(tmp_path), "doctor"])
     doctor_out = dispatch(doctor_args)
     assert doctor_out["profile"]["configured"] is False
-    assert "Failed to load runs/profile.yaml" in doctor_out["profile"]["error"]
+    assert "Failed to load local/profile.yaml" in doctor_out["profile"]["error"]
+
+
+def test_sra_runner_reads_game_exe_and_overlay_from_local_profile(tmp_path, monkeypatch) -> None:
+    runner = _load_sra_runner()
+    fake_exe = tmp_path / "CustomStarRail.exe"
+    fake_exe.write_bytes(b"MZ")
+    fake_overlay = tmp_path / "local" / "scripts" / "custom_sra.json"
+    fake_overlay.parent.mkdir(parents=True, exist_ok=True)
+    fake_overlay.write_text("{}", encoding="utf-8")
+
+    profile = build_profile(
+        ["hsr"],
+        target_overrides={"hsr": "ChanHsr"},
+        game_exe_overrides={"hsr": str(fake_exe)},
+        script_config_overrides={"hsr": "local/scripts/custom_sra.json"},
+    )
+    save_profile(tmp_path, profile)
+    monkeypatch.delenv("SAVEMYLIVER_HSR_EXE", raising=False)
+
+    assert runner._detect_starrail_exe(repo_root=tmp_path) == fake_exe
+    assert runner._resolve_default_overlay(repo_root=tmp_path) == fake_overlay

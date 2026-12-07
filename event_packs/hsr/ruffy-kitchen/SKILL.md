@@ -6,7 +6,7 @@ name: ruffy-kitchen
 ## 使用状态图与微技能运行
 
 1. 在活动页打开「剧场版绒绒号：欢闹厨房」，先核对当前话数、营业进度和店铺升级，再确认目标关卡。
-2. 监督式实机使用已核验的星铁 Yomori 内嵌通道，确认 `1920×1080` 分辨率、窗口身份和最新 `frame_id`。通过 SaveMyLiver MCP 调用 `event_context(event_id="hsr.ruffy-kitchen")` 读取包摘要与反思记忆，再执行 `event_run(event_id="hsr.ruffy-kitchen", target="Gamer2")` 驱动 `graph.yaml` 外层状态图与 `skills/kitchen.py:run_service_round` 高频营业技能。
+2. 监督式实机使用你在 `local/profile.yaml` 中为星铁配置并核验的 Yomori 通道，确认 `1920×1080` 分辨率、窗口身份和最新 `frame_id`。通过 SaveMyLiver MCP 调用 `event_context(event_id="hsr.ruffy-kitchen")` 读取包摘要与反思记忆，再执行 `event_run(event_id="hsr.ruffy-kitchen")`（或显式传入 `target="<你的星铁通道>"`）驱动 `graph.yaml` 外层状态图与 `skills/kitchen.py:run_service_round` 高频营业技能。
 3. 遇到新关卡选关卡片、剧情对话或「解锁新漫画」提交页时，`event_run` 会自动停机交接回上层 Agent；先用 `game_observe` 复核现场，再按[规则和操作顺序](references/rules.md)处理，并将新的边界经验通过 `event_reflect` 写入 `references/reflections.jsonl`。
 4. 只以游戏结算页「挑战成功」及达标营业额认定单关完成，随后核对主页营业进度、漫画与奖励。历史截图、日志及失败样本在 `runs/` 原位保留，见[实机记录与证据索引](references/evidence.md)。
 

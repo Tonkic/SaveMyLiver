@@ -11,9 +11,13 @@ from savemyliver.backends.sra.client import observe_sra, sra_session, tool_inven
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.policy import check_project
 from savemyliver.catalog.profile import (
+    DEFAULT_RUSTDESK_URL,
+    DEFAULT_YOMORI_URL,
+    active_profile_path,
     build_profile,
     inspect_profile_readiness,
     load_profile,
+    parse_game_overrides,
     save_profile,
 )
 from savemyliver.catalog.registry import Registry
@@ -55,11 +59,16 @@ def parser():
     new.add_argument("slug")
     new.add_argument("--name", required=True)
     sub.add_parser("demo", help="运行内置模拟策略，不操作游戏、不授予 verified")
-    setup = sub.add_parser("setup", help="动态配置本机游玩的二游、通道与对应日常脚本（写入 runs/profile.yaml）")
+    setup = sub.add_parser("setup", help="动态配置本机游玩的二游、通道与对应日常脚本（写入 local/profile.yaml）")
     setup.add_argument("--games", nargs="+", help="游玩的二游列表，如 hsr zzz ef ww（支持逗号分隔）")
     setup.add_argument("--no-daily", action="store_true", help="仅使用限时活动 MCP，不绑定日常脚本")
-    setup.add_argument("--target", action="append", default=[], metavar="GAME=TARGET", help="覆盖游戏目标，如 hsr=Gamer2")
+    setup.add_argument("--target", action="append", default=[], metavar="GAME=TARGET", help="覆盖游戏目标，如 hsr=<通道名> 或 ww=rustdesk:<设备ID>")
+    setup.add_argument("--channel-id", action="append", default=[], metavar="GAME=ID", help="可选 Yomori 通道 ID，如 hsr=<通道ID>")
     setup.add_argument("--daily", action="append", default=[], metavar="GAME=SCRIPT", help="覆盖日常脚本，如 hsr=sra 或 hsr=none")
+    setup.add_argument("--game-exe", action="append", default=[], metavar="GAME=PATH", help="可选本机游戏可执行文件路径，如 hsr=C:/Games/StarRail/Game/StarRail.exe")
+    setup.add_argument("--script-config", action="append", default=[], metavar="GAME=PATH", help="可选脚本私有配置路径，如 hsr=local/scripts/sra_daily_tasks.json")
+    setup.add_argument("--yomori-url", default=DEFAULT_YOMORI_URL, help="Yomori 本机 MCP 地址")
+    setup.add_argument("--rustdesk-url", default=DEFAULT_RUSTDESK_URL, help="RustDeskMCP 本机地址")
     setup.add_argument("--show", action="store_true", help="查看当前本机配置与就绪状态")
     sub.add_parser("doctor", help="检查本地活动包和开发环境，不启动后端")
     sub.add_parser("policy", help="检查项目目录、活动包和文档归属政策")
@@ -99,13 +108,21 @@ def dispatch(args):
                 "profile": current.model_dump(mode="json") if current else None,
                 "readiness": inspect_profile_readiness(root, current),
             }
-        target_overrides = dict(item.split("=", 1) for item in args.target if "=" in item)
-        daily_overrides = dict(item.split("=", 1) for item in args.daily if "=" in item)
+        target_overrides = parse_game_overrides(args.target, flag="--target")
+        channel_id_overrides = parse_game_overrides(args.channel_id, flag="--channel-id")
+        daily_overrides = parse_game_overrides(args.daily, flag="--daily")
+        game_exe_overrides = parse_game_overrides(args.game_exe, flag="--game-exe")
+        script_config_overrides = parse_game_overrides(args.script_config, flag="--script-config")
         profile = build_profile(
             args.games,
             enable_daily=not args.no_daily,
             daily_overrides=daily_overrides,
             target_overrides=target_overrides,
+            channel_id_overrides=channel_id_overrides,
+            game_exe_overrides=game_exe_overrides,
+            script_config_overrides=script_config_overrides,
+            yomori_url=args.yomori_url,
+            rustdesk_url=args.rustdesk_url,
         )
         saved = save_profile(root, profile)
         return {
@@ -121,9 +138,15 @@ def dispatch(args):
         try:
             profile_status = inspect_profile_readiness(root, load_profile(root))
         except (OSError, ValueError, yaml.YAMLError) as exc:
+            bad_path = active_profile_path(root)
+            try:
+                rel_bad = bad_path.relative_to(root).as_posix()
+            except ValueError:
+                rel_bad = str(bad_path)
             profile_status = {
                 "configured": False,
-                "error": f"Failed to load runs/profile.yaml: {exc}",
+                "profile_path": str(bad_path),
+                "error": f"Failed to load {rel_bad}: {exc}",
             }
         return {
             "python": sys.version.split()[0],

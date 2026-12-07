@@ -4,16 +4,16 @@
 
 | 游戏 | 默认操作路线 |
 | --- | --- |
-| 星穹铁道（`hsr`） | SaveMyLiver MCP → Yomori 本机通道（如 `Gamer2`）；星铁日常队列可由 Yomori 会话代理调用 SRA。 |
-| 绝区零（`zzz`） | SaveMyLiver MCP → Yomori 本机通道（如 `Gamer`）；绝区零日常队列可由 Yomori 会话代理调用一条龙。 |
-| 终末地（`ef`） | SaveMyLiver MCP → Yomori 本机通道（如 `Gamer`）；终末地日常队列可由 Yomori 会话代理调用 OK-EF。 |
+| 星穹铁道（`hsr`） | SaveMyLiver MCP → 用户配置的 Yomori 本机通道（不预设固定名称，在 `local/profile.yaml` 指定）；日常队列可由 Yomori 会话代理调用 SRA。 |
+| 绝区零（`zzz`） | SaveMyLiver MCP → 用户配置的 Yomori 本机通道；日常队列可由 Yomori 会话代理调用一条龙。 |
+| 终末地（`ef`） | SaveMyLiver MCP → 用户配置的 Yomori 本机通道；日常队列可由 Yomori 会话代理调用 OK-EF。 |
 | 鸣潮（`ww`） | 任务引擎只运行在用户本机。SaveMyLiver MCP（`rustdesk:<设备ID>`）与本机 OKWW-DualPC 共用本机 RustDeskMCP 操作远端鸣潮；不使用 Yomori。受监督 100 分每日已实机走通，交互式桌面不抢焦与无人值守尚未开放。 |
 
 ## 使用统一 SaveMyLiver MCP 操作四款游戏
 
-1. 在 MCP 客户端加载项目级单一配置 [`savemyliver.json`](../../.agents/servers/savemyliver.json)。调用 `game_targets` 查看当前在线的 Yomori 通道（支持通道名如 `Gamer`）与 RustDesk 会话状态。
-2. 调用 `event_context` 读取已有活动包的 `graph.yaml` 状态图与历史反思；若活动包已就绪，调用 `event_run(event_id, target)` 在本地毫秒级运行状态图与 `skills/*.py` 微算子，遇到未知弹窗或超时会自动停机并返回现场 `frame_id` 与相关反思经验供 Agent 热接管。
-3. 探索陌生界面或热接管解围时，调用 `game_observe`（传入 `target="Gamer"` 或 `target="rustdesk:<设备ID>"`，可选 `xywh` 原生像素局部裁剪）获取画面与一次性 `frame_id`，再调用 `game_act` 执行单步输入（支持 `click` / `double_click` / `drag` / `wheel` / `key`，按键传 `"Esc"`、`"Enter"`、`"F8"` 等直观键名，默认在动作后自动重采新画面）。模板提取与匹配使用 `template_save`（支持 `in_pack=True` 与 `verify_static_ms=350` 防闪烁检查）和 `template_check`，反思与 UID 脱敏切片保存使用 `event_reflect`；紧急中断调用 `game_stop`。详见[区域取帧与模板](ui-templates.md)。
+1. 在 MCP 客户端加载项目级单一配置 [`savemyliver.json`](../../.agents/servers/savemyliver.json)。先用 `uv run savemyliver setup` 将本机通道名 / 设备 ID 写入 `local/profile.yaml`（参考模板 [`profile.example.yaml`](../examples/profile.example.yaml)），再调用 `game_targets` 查看当前在线的 Yomori 通道、RustDesk 会话与 `configured_targets` 映射。
+2. 调用 `event_context` 读取已有活动包的 `graph.yaml` 状态图与历史反思；若活动包已就绪，调用 `event_run(event_id, target)`（已在 `local/profile.yaml` 配置该游戏目标时可省略 `target` 自动解析）在本地毫秒级运行状态图与 `skills/*.py` 微算子，遇到未知弹窗或超时会自动停机并返回现场 `frame_id` 与相关反思经验供 Agent 热接管。
+3. 探索陌生界面或热接管解围时，调用 `game_observe`（传入 `target="<你的通道名>"` 或 `target="rustdesk:<设备ID>"`，可选 `xywh` 原生像素局部裁剪）获取画面与一次性 `frame_id`，再调用 `game_act` 执行单步输入（支持 `click` / `double_click` / `drag` / `wheel` / `key`，按键传 `"Esc"`、`"Enter"`、`"F8"` 等直观键名，默认在动作后自动重采新画面）。模板提取与匹配使用 `template_save`（支持 `in_pack=True` 与 `verify_static_ms=350` 防闪烁检查）和 `template_check`，反思与 UID 脱敏切片保存使用 `event_reflect`；紧急中断调用 `game_stop`。详见[区域取帧与模板](ui-templates.md)。
 
 ## 使用 RustDeskMCP 操作鸣潮的底层约束
 

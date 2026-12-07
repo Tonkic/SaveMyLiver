@@ -34,7 +34,7 @@ OneDragon 已安装独立 `.venv`（Python 3.11，包含 dev 组提供的 MCP）
    .\tools\ok-ef-gamer.cmd --check
    ```
 
-2. 在 Yomori 打开 **Gamer**，而不是 Gamer2。确认目标会话在线且没有另一套工具在发送输入。在 Gamer 中通过官方鹰角启动器进入终末地主界面；如果启动器提前退出或画面不可见，先恢复会话，不直接运行游戏 exe，也不执行每日。
+2. 在 Yomori 打开你在 `local/profile.yaml` 中为终末地配置的通道（不要与正在运行其他任务的通道混用）。确认目标会话在线且没有另一套工具在发送输入。在目标会话中通过官方鹰角启动器进入终末地主界面；如果启动器提前退出或画面不可见，先恢复会话，不直接运行游戏 exe，也不执行每日。
 3. 在 Gamer 会话中运行 [`tools/ok-ef-gamer.cmd`](../tools/ok-ef-gamer.cmd)（内部调用 [`tools/yomori_okef_runner.py`](../tools/yomori_okef_runner.py)）。无参数时打开助手界面；传入 `--close-game --daily-reward` 时自动按类名解析当前版本 `DailyRewardTask` 的序号（`v2.0.27` 为 `17`，`v2.0.33` 因上游移除 `DailyYingTuoTask` 调整为 `16`），通过 [`tools/yomori_elevated_exec.py`](../tools/yomori_elevated_exec.py) 同会话提权运行并在结束后清理当前会话的 `Endfield.exe` 与 `PlatformProcess.exe`，便于同通道串行衔接下一款游戏。
 4. 在游戏内核对行动手册或通行证的已领取状态。已无可领取奖励时，记为无可领取，不算新增完成。没有新画面时，不把启动回执或任务退出码当作完成证据。
 
@@ -56,7 +56,7 @@ OneDragon 已安装独立 `.venv`（Python 3.11，包含 dev 组提供的 MCP）
    .\tools\cwagent-gamer.cmd --check
    ```
 
-2. 遵守单窗口单输入后端规则：可先用 `sra-gamer.cmd` 在 **Gamer2** 启动 `StarRail.exe`（`1920×1080` 窗口化）进入大世界并确认 SRA 完全退出，再在 Gamer2 会话中运行 [`tools/cwagent-gamer.cmd`](../tools/cwagent-gamer.cmd)（无参数时通过 [`tools/yomori_elevated_exec.py`](../tools/yomori_elevated_exec.py) 同会话提权启动 `cwagent serve`，监听 `127.0.0.1:8770`）。禁止在同一游戏窗口上同时运行 SRA 任务与 `cwagent serve`。
+2. 遵守单窗口单输入后端规则：可先用 `sra-gamer.cmd` 在你为星铁配置的 Yomori 通道中启动 `StarRail.exe`（`1920×1080` 窗口化）进入大世界并确认 SRA 完全退出，再在同一会话中运行 [`tools/cwagent-gamer.cmd`](../tools/cwagent-gamer.cmd)（无参数时通过 [`tools/yomori_elevated_exec.py`](../tools/yomori_elevated_exec.py) 同会话提权启动 `cwagent serve`，监听 `127.0.0.1:8770`）。禁止在同一游戏窗口上同时运行 SRA 任务与 `cwagent serve`。
 3. 外部 Agent 通过 `http://127.0.0.1:8770/mcp` 接入决策：Antigravity 可运行 `integrations/antigravity/install.py --url http://127.0.0.1:8770 --python <共享 Python 路径>` 安装全局插件（服务名 `cwagent_cwagent`）。
 
 2026-12-04 已在 Yomori `Gamer2` 通道（Session 2，`1920×1080`）实机验证完整对局闭环：从大世界导航进入货币战争标准博弈，通过 Antigravity `cwagent_cwagent` MCP 完成 1-1 至 3-7 全节点连胜通关（最终 100 小队生命值、`SSS` 评价、晋升至紫金 7）。实测中定位并修复了 `loop.py` 中 `BOARD_TEXT` 漏排欢愉「有装备可合成」和幻月游戏·愿力「等级N X/Y」常驻面板导致 `ready_prepare` 超时的问题（[PR #1](https://github.com/64673a/hsr-currency-wars-agent/pull/1)），以及 Antigravity `cwagent-play` skill 的插件服务名、`output.txt` / `media_0.jpg` 转存与纯截断恢复说明及 `TECH_DESIGN.md` 实测状态同步（[PR #2](https://github.com/64673a/hsr-currency-wars-agent/pull/2)，`432 passed`）。

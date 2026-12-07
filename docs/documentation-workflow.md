@@ -52,14 +52,14 @@ docs/agent-quickstart.md
 
 ## 本地检查
 
-在 `D:\SaveMyLiver` 执行：
+在仓库根目录执行：
 
 ```powershell
 python -m py_compile tools/tonkic_docs_sync.py tools/docs_sync.py
 uv run --no-sync pytest tests/test_docs_sync.py -q
 uv run --no-sync pytest -q
 uv run --no-sync ruff check tools/tonkic_docs_sync.py tools/docs_sync.py tests/test_docs_sync.py
-uv run --no-sync python tools/docs_sync.py links --root D:\SaveMyLiver
+uv run --no-sync python tools/docs_sync.py links --root .
 uv run --no-sync savemyliver policy
 ```
 

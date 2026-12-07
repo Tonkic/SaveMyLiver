@@ -2,7 +2,7 @@
   "mcpServers": {
     "savemyliver": {
       "command": "uv",
-      "args": ["run", "--project", "D:\\SaveMyLiver", "--locked", "python", "-m", "savemyliver.interfaces.game_mcp", "--root", "D:\\SaveMyLiver"],
+      "args": ["run", "--project", ".", "--locked", "python", "-m", "savemyliver.interfaces.game_mcp", "--root", "."],
       "exposure": "eager",
       "description": "SaveMyLiver unified MCP for HSR/ZZZ/EF (Yomori) and WW (RustDeskMCP): observe, act, event_run, templates, and memory."
     }

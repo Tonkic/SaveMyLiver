@@ -1,7 +1,8 @@
-"""Local per-device game and script profile (stored in gitignored runs/profile.yaml)."""
+"""Local per-device game and script profile (stored in gitignored local/profile.yaml)."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -11,11 +12,14 @@ from pydantic import BaseModel, Field
 GameId = Literal["hsr", "zzz", "ef", "ww"]
 BackendKind = Literal["yomori", "rustdesk"]
 
+DEFAULT_YOMORI_URL = "http://127.0.0.1:23100/mcp/"
+DEFAULT_RUSTDESK_URL = "http://127.0.0.1:59940/mcp"
+
 GAME_CATALOG: dict[GameId, dict[str, str]] = {
     "hsr": {
         "name": "崩坏：星穹铁道",
         "backend": "yomori",
-        "default_target": "Gamer2",
+        "default_target": "yomori:<channel>",
         "default_daily_script": "sra",
         "third_party_dir": "third_party/SRA",
         "upstream_url": "https://github.com/Shasnow/StarRailAssistant",
@@ -23,7 +27,7 @@ GAME_CATALOG: dict[GameId, dict[str, str]] = {
     "zzz": {
         "name": "绝区零",
         "backend": "yomori",
-        "default_target": "Gamer",
+        "default_target": "yomori:<channel>",
         "default_daily_script": "onedragon",
         "third_party_dir": "third_party/OneDragon",
         "upstream_url": "https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon",
@@ -31,7 +35,7 @@ GAME_CATALOG: dict[GameId, dict[str, str]] = {
     "ef": {
         "name": "明日方舟：终末地",
         "backend": "yomori",
-        "default_target": "Gamer",
+        "default_target": "yomori:<channel>",
         "default_daily_script": "ok-ef",
         "third_party_dir": "third_party/OK-EF",
         "upstream_url": "https://github.com/AliceJump/ok-end-field",
@@ -49,24 +53,56 @@ GAME_CATALOG: dict[GameId, dict[str, str]] = {
 YOMORI_RELEASE_URL = "https://github.com/AITNR/Yomori/releases/latest"
 
 
+class EndpointsConfig(BaseModel):
+    yomori_url: str = DEFAULT_YOMORI_URL
+    rustdesk_url: str = DEFAULT_RUSTDESK_URL
+
+
 class GameProfileEntry(BaseModel):
     enabled: bool = True
     backend: BackendKind
     target: str
+    channel_id: str = ""
     daily_script: str = "none"
+    game_exe: str = ""
+    script_config: str = ""
 
 
 class UserProfile(BaseModel):
     version: int = 1
+    endpoints: EndpointsConfig = Field(default_factory=EndpointsConfig)
     games: dict[GameId, GameProfileEntry] = Field(default_factory=dict)
 
 
+def local_dir(root: Path) -> Path:
+    return root / "local"
+
+
 def profile_path(root: Path) -> Path:
+    return local_dir(root) / "profile.yaml"
+
+
+def legacy_profile_path(root: Path) -> Path:
     return root / "runs" / "profile.yaml"
 
 
+def active_profile_path(root: Path) -> Path:
+    primary = profile_path(root)
+    if primary.is_file():
+        return primary
+    legacy = legacy_profile_path(root)
+    if legacy.is_file():
+        return legacy
+    return primary
+
+
+def is_placeholder_target(target: str) -> bool:
+    stripped = target.strip()
+    return not stripped or ("<" in stripped and ">" in stripped)
+
+
 def load_profile(root: Path) -> UserProfile | None:
-    path = profile_path(root)
+    path = active_profile_path(root)
     if not path.is_file():
         return None
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -76,11 +112,68 @@ def load_profile(root: Path) -> UserProfile | None:
 def save_profile(root: Path, profile: UserProfile) -> Path:
     path = profile_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
+    (local_dir(root) / "scripts").mkdir(parents=True, exist_ok=True)
     path.write_text(
         yaml.safe_dump(profile.model_dump(mode="json"), allow_unicode=True, sort_keys=False),
         encoding="utf-8",
     )
     return path
+
+
+def resolve_game_target(root: Path, game_id: str) -> str | None:
+    """Return the configured concrete target for a game, or None if unset/placeholder."""
+    profile = load_profile(root)
+    if profile is None:
+        return None
+    key = game_id.strip().lower()
+    entry = profile.games.get(key)  # type: ignore[arg-type]
+    if entry is None or not entry.enabled or is_placeholder_target(entry.target):
+        return None
+    return entry.target.strip()
+
+
+def resolve_endpoints(
+    root: Path,
+    *,
+    yomori_url: str | None = None,
+    rustdesk_url: str | None = None,
+) -> tuple[str, str]:
+    """Resolve MCP endpoints with precedence: explicit arg > env var > local profile > default."""
+    profile: UserProfile | None = None
+    try:
+        profile = load_profile(root)
+    except (OSError, ValueError, yaml.YAMLError):
+        profile = None
+    eff_yomori = (
+        (yomori_url or "").strip()
+        or os.environ.get("SAVEMYLIVER_YOMORI_URL", "").strip()
+        or (profile.endpoints.yomori_url.strip() if profile else "")
+        or DEFAULT_YOMORI_URL
+    )
+    eff_rustdesk = (
+        (rustdesk_url or "").strip()
+        or os.environ.get("SAVEMYLIVER_RUSTDESK_URL", "").strip()
+        or (profile.endpoints.rustdesk_url.strip() if profile else "")
+        or DEFAULT_RUSTDESK_URL
+    )
+    return eff_yomori, eff_rustdesk
+
+
+def parse_game_overrides(items: list[str], *, flag: str) -> dict[str, str]:
+    """Parse repeatable GAME=VALUE CLI flags without silently dropping typos."""
+    parsed: dict[str, str] = {}
+    for raw in items:
+        if "=" not in raw:
+            raise ValueError(f"{flag} expects GAME=VALUE, got {raw!r}")
+        game, value = raw.split("=", 1)
+        code = game.strip().lower()
+        val = value.strip()
+        if code not in GAME_CATALOG:
+            raise ValueError(f"{flag} references unsupported game {code!r} (choose from {', '.join(GAME_CATALOG)})")
+        if not val:
+            raise ValueError(f"{flag} has empty value for {code!r}")
+        parsed[code] = val
+    return parsed
 
 
 def build_profile(
@@ -89,6 +182,11 @@ def build_profile(
     enable_daily: bool = True,
     daily_overrides: dict[str, str] | None = None,
     target_overrides: dict[str, str] | None = None,
+    channel_id_overrides: dict[str, str] | None = None,
+    game_exe_overrides: dict[str, str] | None = None,
+    script_config_overrides: dict[str, str] | None = None,
+    yomori_url: str = DEFAULT_YOMORI_URL,
+    rustdesk_url: str = DEFAULT_RUSTDESK_URL,
 ) -> UserProfile:
     selected: list[GameId] = []
     for raw in games:
@@ -103,8 +201,24 @@ def build_profile(
     if not selected:
         raise ValueError("Specify at least one game (hsr, zzz, ef, ww)")
 
+    selected_set = set(selected)
     daily_map = daily_overrides or {}
     target_map = target_overrides or {}
+    channel_id_map = channel_id_overrides or {}
+    game_exe_map = game_exe_overrides or {}
+    script_config_map = script_config_overrides or {}
+
+    for flag, mapping in (
+        ("--daily", daily_map),
+        ("--target", target_map),
+        ("--channel-id", channel_id_map),
+        ("--game-exe", game_exe_map),
+        ("--script-config", script_config_map),
+    ):
+        unselected = sorted(k for k in mapping if k not in selected_set)
+        if unselected:
+            raise ValueError(f"{flag} specified for unselected game(s): {', '.join(unselected)}")
+
     entries: dict[GameId, GameProfileEntry] = {}
     for code in selected:
         meta = GAME_CATALOG[code]
@@ -121,28 +235,68 @@ def build_profile(
             enabled=True,
             backend=meta["backend"],  # type: ignore[arg-type]
             target=target,
+            channel_id=channel_id_map.get(code, "").strip(),
             daily_script=daily,
+            game_exe=game_exe_map.get(code, "").strip(),
+            script_config=script_config_map.get(code, "").strip(),
         )
-    return UserProfile(games=entries)
+    return UserProfile(
+        endpoints=EndpointsConfig(
+            yomori_url=yomori_url.strip() or DEFAULT_YOMORI_URL,
+            rustdesk_url=rustdesk_url.strip() or DEFAULT_RUSTDESK_URL,
+        ),
+        games=entries,
+    )
+
+
+def configured_targets_summary(root: Path) -> dict[str, dict[str, object]]:
+    """Summarize enabled per-game targets for MCP discovery (safe on missing/invalid YAML)."""
+    try:
+        profile = load_profile(root)
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+    if profile is None:
+        return {}
+    return {
+        gid: {
+            "backend": entry.backend,
+            "target": entry.target,
+            "target_configured": not is_placeholder_target(entry.target),
+            "channel_id": entry.channel_id,
+            "daily_script": entry.daily_script,
+        }
+        for gid, entry in profile.games.items()
+        if entry.enabled
+    }
 
 
 def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[str, object]:
+    current_path = active_profile_path(root)
     if profile is None:
         return {
             "configured": False,
             "profile_path": str(profile_path(root)),
-            "hint": "Run `uv run savemyliver setup --games hsr,zzz` to configure your games and scripts.",
+            "local_dir": str(local_dir(root)),
+            "hint": (
+                "Run `uv run savemyliver setup --games hsr,zzz "
+                "--target hsr=<channel> --target zzz=<channel>` to configure your games and scripts."
+            ),
         }
     enabled_games = [gid for gid, entry in profile.games.items() if entry.enabled]
     carriers = sorted({profile.games[gid].backend for gid in enabled_games})
+    unset_targets = [gid for gid in enabled_games if is_placeholder_target(profile.games[gid].target)]
     checks: list[dict[str, object]] = []
     if "yomori" in carriers:
         checks.append(
             {
                 "component": "yomori",
                 "type": "carrier",
+                "endpoint": profile.endpoints.yomori_url,
                 "local_clone_present": (root / "third_party" / "Yomori").is_dir(),
-                "install_hint": f"Download latest Yomori release ({YOMORI_RELEASE_URL}) and enable Settings -> Developer -> Local MCP Server.",
+                "install_hint": (
+                    f"Download latest Yomori release ({YOMORI_RELEASE_URL}) and enable "
+                    "Settings -> Developer -> Local MCP Server."
+                ),
             }
         )
     if "rustdesk" in carriers:
@@ -150,6 +304,7 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
             {
                 "component": "rustdesk-mcp",
                 "type": "carrier",
+                "endpoint": profile.endpoints.rustdesk_url,
                 "install_hint": "Run local OKWW-DualPC + RustDeskMCP targeting your remote Wuthering Waves device.",
             }
         )
@@ -165,13 +320,25 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
                     "type": "daily_script",
                     "path": rel_dir,
                     "present": (root / rel_dir).is_dir(),
+                    "script_config": entry.script_config,
+                    "script_config_present": bool(
+                        entry.script_config and (
+                            Path(entry.script_config).is_file()
+                            if Path(entry.script_config).is_absolute()
+                            else (root / entry.script_config).is_file()
+                        )
+                    ),
                     "upstream_url": meta["upstream_url"],
                 }
             )
     return {
         "configured": True,
-        "profile_path": str(profile_path(root)),
+        "profile_path": str(current_path),
+        "using_legacy_path": current_path == legacy_profile_path(root),
+        "local_dir": str(local_dir(root)),
         "enabled_games": enabled_games,
+        "unset_targets": unset_targets,
         "required_carriers": carriers,
+        "endpoints": profile.endpoints.model_dump(mode="json"),
         "checks": checks,
     }

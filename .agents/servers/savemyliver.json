@@ -4,6 +4,6 @@
   "description": "四款游戏统一观察、受控输入、状态图快跑与记忆演进服务（内部路由 Yomori 与 RustDeskMCP）。",
   "transport": "stdio",
   "command": "uv",
-  "args": ["run", "--project", "D:\\SaveMyLiver", "--locked", "python", "-m", "savemyliver.interfaces.game_mcp", "--root", "D:\\SaveMyLiver"],
+  "args": ["run", "--project", ".", "--locked", "python", "-m", "savemyliver.interfaces.game_mcp", "--root", "."],
   "env": {}
 }
