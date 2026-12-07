@@ -28,14 +28,31 @@
 - [`savemyliver-event`](../.agents/skills/savemyliver-event/SKILL.md)：运行已有活动脚本或探索陌生活动
 - [`savemyliver-skill-author`](../.agents/skills/savemyliver-skill-author/SKILL.md)：编写、修补并沉淀可复用的活动脚本包
 
-## 3. 连接游戏载体（Yomori / RustDeskMCP）
+## 3. 按游戏选择载体与日常脚本（动态配置）
 
-调用 MCP 工具 `game_targets` 检查当前在线游戏通道（详见[多游戏活动 MCP 路线](operations/game-mcp.md)）：
+不同设备游玩的二游组合不同，仓库不打包上游框架。先向用户确认**玩哪几款二游**以及**是否需要挂日常脚本**，再运行动态配置命令生成本机私有配置（写入已被 `.gitignore` 忽略的 `runs/profile.yaml`）：
 
-- **星穹铁道（`hsr`）/ 绝区零（`zzz`）/ 终末地（`ef`）**：通过本机 [Yomori](https://github.com/AITNR/Yomori) 独立副会话运行（不抢占用户主桌面鼠标键盘）。
-  - 若 `game_targets` 显示 `yomori.online = false`，只需提示用户在 Yomori「设置 → 开发者」中打开 **「本机 MCP 控制服务」**，并在「通道」页点击对应账户「连接」。
-  - 日常固定任务也可直接通过 Yomori 的 `yomori_tasks` 启动既有队列（SRA / 绝区零一条龙 / OK-EF）。
-- **鸣潮（`ww`）**：在本机运行 OKWW-DualPC 与 [RustDeskMCP](operations/rustdesk-mcp.md)，目标标识格式为 `rustdesk:<设备ID>`。
+```powershell
+# 示例 1：玩星铁和绝区零，同时使用对应日常脚本（SRA / OneDragon）
+uv run savemyliver setup --games hsr,zzz
+
+# 示例 2：仅做限时活动（不装日常脚本），或自定义通道名
+uv run savemyliver setup --games hsr,zzz --no-daily --target hsr=Gamer2 --target zzz=Gamer
+
+# 查看当前配置与缺失载体/脚本清单
+uv run savemyliver setup --show
+```
+
+然后只按 `readiness.checks` 提示安装你勾选的载体与脚本：
+
+- **星穹铁道（`hsr`）/ 绝区零（`zzz`）/ 终末地（`ef`）→ 安装 Yomori**
+  1. 从 [Yomori Releases](https://github.com/AITNR/Yomori/releases/latest) 下载最新版压缩包并解压（新设备无需从源码编译）。
+  2. 打开 Yomori，在 **「设置 → 开发者」** 开启 **「本机 MCP 控制服务」**，并在 **「通道」** 页点击对应副会话账户 **「连接」**。
+  3. 若勾选了日常脚本，按需将对应上游克隆/安装到 `third_party/`（`SRA` / `OneDragon` / `OK-EF`，参见 [第三方后端清单](../third_party/README.md)），不玩的游戏无需安装。
+- **鸣潮（`ww`）→ 本机 OKWW-DualPC + RustDeskMCP**
+  - 在本机运行 OKWW-DualPC 与 [RustDeskMCP](operations/rustdesk-mcp.md)，目标标识格式为 `rustdesk:<设备ID>`（不需要安装 Yomori）。
+
+配置完成后，调用 `uv run savemyliver doctor` 与 MCP 工具 `game_targets` 核对在线通道（详见[多游戏活动 MCP 路线](operations/game-mcp.md)）。
 
 ## 4. 执行任务的准备与闭环
 
