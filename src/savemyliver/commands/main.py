@@ -5,6 +5,8 @@ import sys
 import uuid
 from pathlib import Path
 
+import yaml
+
 from savemyliver.backends.sra.client import observe_sra, sra_session, tool_inventory
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.policy import check_project
@@ -118,7 +120,7 @@ def dispatch(args):
             packages.append(manifest.id)
         try:
             profile_status = inspect_profile_readiness(root, load_profile(root))
-        except Exception as exc:
+        except (OSError, ValueError, yaml.YAMLError) as exc:
             profile_status = {
                 "configured": False,
                 "error": f"Failed to load runs/profile.yaml: {exc}",
