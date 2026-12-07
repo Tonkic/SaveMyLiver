@@ -36,7 +36,7 @@
     {
       "directory": "Yomori",
       "url": "https://github.com/AITNR/Yomori.git",
-      "commit": "2543952b18974460dabed1835ebd01210a6ade4e",
+      "commit": "c2870e48017f393570769d58ec215378bc2ba56b",
       "cloned_on": "2026-11-21",
       "purpose": "rdp_session_adapter",
       "shallow": false,

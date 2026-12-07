@@ -18,7 +18,7 @@ uv run --no-sync python tools/yomori_task_catalog.py `
 
 请替换实际通道 ID，输出文件必须不存在。**不要直接导入正在使用的配置：设置页导入非空任务列表会替换现有任务，而非追加。** 可对照 JSON 在目标通道手工新增单项，或先加 `--preflight-only` 生成只读 `--check` 预检。三个 `.cmd` 入口在非 `--check` 模式下通过 [`yomori_elevated_exec.py`](../../tools/yomori_elevated_exec.py) 在目标管理员账户内提权执行，将子进程退出码回传给 `Yomori.Agent`，并在代理停止或退出时连带终止提权进程树。不要在已有另一个输入后端时启动自动化。
 
-本地 Yomori 补丁（`feat/mstscax-agent-mcp`，基于上游 `AITNR/Yomori` `4cc699c`，已收敛为纯 MCP 改动范围）在唯一默认部署的 Rust `yomori-agent`（`3.1.0`）会话代理中提供轻量 `mcp_call` 桌面观察与输入原语。控制端与目标账户的代理须同步部署；首次升级后在主控运行 `--deploy-agent` 或在「设置 → 环境预检」点击「部署会话代理」（Rust `3.1.0` 已通过本地编译与内存抓屏单测，新二进制待部署后实机复验）。
+Yomori 主线（已合入上游 `AITNR/Yomori` `main` PR #6 / #7）在唯一默认部署的 Rust `yomori-agent`（`>= 3.1.0`）会话代理中提供轻量 `mcp_call` 桌面观察与输入原语。控制端与目标账户的代理须同步部署；首次升级后在主控运行 `--deploy-agent` 或在「设置 → 环境预检」点击「部署会话代理」。
 
 升级主控目录到新版 `AITNR/Yomori` 后的连接与配置要点：
 
@@ -72,7 +72,7 @@ uv run python .\tools\yomori_observe.py `
 
 新版 Yomori 主控内置仅绑定本机回环（`127.0.0.1` / `localhost`）的通用无状态 Streamable HTTP MCP 服务（拒绝携带浏览器 `Origin` 请求头或非本机回环 `Host` 的请求；对无状态 `GET` 探测按规范返回 `405`，兼容 `2025-06-18` / `2025-03-26` / `2024-11-05` 协议协商与 JSON-RPC 批处理），通过目标 Windows 副会话内提权运行的默认 Rust 会话代理（`yomori-agent >= 3.1.0`）直接截取原生物理像素画面并注入键鼠/Unicode 文本事件，原生支持默认的 `mstscax` 连接模式。因为操作完全发生在独立副会话（Session 2 / Session 3）自带焦点的交互式桌面上，主控在本机主桌面（Session 1）失焦、被覆盖或切换页面时均不抢占本机键鼠焦点。
 
-主线配置默认关闭 MCP 监听（`mcp_enabled=false`），开启后默认本机免密直连；外部用户（Claude Desktop、Cursor、Cherry Studio 等）可在「设置 → 开发者 → 本机 MCP 控制服务」一键开启并点击「复制地址」，勾选或取消「允许控制」随时切换读写/纯只读模式，直接填 `http://127.0.0.1:23100/mcp/` 即可使用，无需预配令牌或申请短期租约。仅在有本地隔离需求时，才可按需设置环境变量 `YOMORI_MCP_TOKEN`（兼容标准 `Authorization: Bearer <token>` 与 `?token=<token>`）：
+主线配置默认关闭 MCP 监听（`mcp_enabled=false`），开启后默认本机免密直连；外部用户（Claude Desktop、Cursor、Cherry Studio 等）可在「设置 → 开发者 → 本机 MCP 控制服务」一键开启并点击「复制地址」，勾选或取消「允许控制」随时切换读写/纯只读模式，直接填 `http://127.0.0.1:23100/mcp/` 即可使用，无需预配令牌或申请短期租约。仅在有本地隔离需求时，才可按需设置环境变量 `YOMORI_MCP_TOKEN`（同时兼容 `Authorization: Bearer <token>`、`X-Yomori-Mcp-Token` 与 `?token=<token>`）；**设置后仅对写工具校验令牌**（`yomori_connect`、`yomori_input`、`yomori_tasks` 的 `start`/`stop`/`enable`/`disable`、`yomori_stop`），只读工具（`yomori_status`、`yomori_screenshot`、`yomori_tasks(list)`）依然免密。若希望本机免令牌直连，请确保 Windows 环境变量及启动脚本中未残留旧 `YOMORI_MCP_TOKEN`（旧版 `yomori-mcp 2.0.0` 强制要求写令牌且不识别 `Authorization: Bearer`，遇到「MCP 写令牌无效」请先升级主控并清理旧环境变量）：
 
 ```powershell
 $env:YOMORI_MCP_ENABLE = '1'
