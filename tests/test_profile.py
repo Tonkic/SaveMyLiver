@@ -193,6 +193,22 @@ def test_sra_runner_reads_game_exe_and_overlay_from_local_profile(tmp_path, monk
     assert runner._resolve_default_overlay(repo_root=tmp_path) == fake_overlay
 
 
+def test_sra_runner_explicit_missing_game_exe_raises_and_no_partial_legacy_fallback(tmp_path) -> None:
+    runner = _load_sra_runner()
+    with pytest.raises(FileNotFoundError, match="Explicit --game-exe not found"):
+        runner._detect_starrail_exe(explicit_exe=tmp_path / "missing.exe", repo_root=tmp_path)
+
+    # When local/profile.yaml exists without game_exe, do NOT leak stale value from legacy runs/profile.yaml.
+    legacy = tmp_path / "runs" / "profile.yaml"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(
+        "version: 1\ngames:\n  hsr:\n    enabled: true\n    backend: yomori\n    target: Old\n    game_exe: C:/Old/StarRail.exe\n",
+        encoding="utf-8",
+    )
+    save_profile(tmp_path, build_profile(["hsr"], target_overrides={"hsr": "NewChan"}))
+    assert runner._read_profile_hsr_field(tmp_path, "game_exe") == ""
+
+
 def test_sra_bootstrap_explicit_none_overlay_disables_default() -> None:
     import inspect
 

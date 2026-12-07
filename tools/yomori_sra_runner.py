@@ -57,24 +57,24 @@ def _sanitize_section(value: object) -> object:
 
 
 def _read_profile_hsr_field(repo_root: Path, field: str) -> str:
-    """Read an optional games.hsr.<field> value from local/profile.yaml (or legacy runs/profile.yaml)."""
+    """Read an optional games.hsr.<field> from active profile (local/profile.yaml, or legacy runs/profile.yaml only when local is absent)."""
     try:
         import yaml
     except ImportError:
         return ""
-    for candidate in (repo_root / "local" / "profile.yaml", repo_root / "runs" / "profile.yaml"):
-        if not candidate.is_file():
-            continue
-        try:
-            data = yaml.safe_load(candidate.read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError):
-            continue
-        games = data.get("games") if isinstance(data, dict) else None
-        hsr = games.get("hsr") if isinstance(games, dict) else None
-        val = hsr.get(field) if isinstance(hsr, dict) else None
-        if isinstance(val, str) and val.strip():
-            return val.strip()
-    return ""
+    primary = repo_root / "local" / "profile.yaml"
+    legacy = repo_root / "runs" / "profile.yaml"
+    active = primary if primary.is_file() else legacy
+    if not active.is_file():
+        return ""
+    try:
+        data = yaml.safe_load(active.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return ""
+    games = data.get("games") if isinstance(data, dict) else None
+    hsr = games.get("hsr") if isinstance(games, dict) else None
+    val = hsr.get(field) if isinstance(hsr, dict) else None
+    return val.strip() if isinstance(val, str) and val.strip() else ""
 
 
 def _resolve_default_overlay(repo_root: Path = REPO_ROOT) -> Path:
@@ -90,7 +90,12 @@ def _resolve_default_overlay(repo_root: Path = REPO_ROOT) -> Path:
 
 def _detect_starrail_exe(explicit_exe: Path | None = None, repo_root: Path = REPO_ROOT) -> Path | None:
     if explicit_exe is not None:
-        return explicit_exe if explicit_exe.is_file() else None
+        if explicit_exe.is_file():
+            return explicit_exe.resolve()
+        rel_candidate = repo_root / explicit_exe
+        if not explicit_exe.is_absolute() and rel_candidate.is_file():
+            return rel_candidate.resolve()
+        raise FileNotFoundError(f"Explicit --game-exe not found: {explicit_exe}")
     env_exe = os.environ.get("SAVEMYLIVER_HSR_EXE", "").strip()
     if env_exe:
         p = Path(env_exe)
@@ -182,13 +187,17 @@ def bootstrap_safe_sra_profile(
     general = settings_svc.settings.General
     detected_exe = _detect_starrail_exe(explicit_exe=game_exe)
     updated_settings = False
-    if detected_exe is not None and not general.gamePaths:
-        general.gamePaths = [str(detected_exe)]
-        general.gamePathIndex = 0
-        general.gameArgsFullScreenMode = "窗口化"
-        general.gameArgsWindowSize = "1920x1080"
-        settings_svc.save_settings()
-        updated_settings = True
+    was_empty = not general.gamePaths
+    if detected_exe is not None and (game_exe is not None or was_empty):
+        target_str = str(detected_exe)
+        if list(general.gamePaths) != [target_str] or general.gamePathIndex != 0:
+            general.gamePaths = [target_str]
+            general.gamePathIndex = 0
+            if was_empty:
+                general.gameArgsFullScreenMode = "窗口化"
+                general.gameArgsWindowSize = "1920x1080"
+            settings_svc.save_settings()
+            updated_settings = True
 
     config_file = ConfigsDir / f"{config_name}.json"
     created_config = False
