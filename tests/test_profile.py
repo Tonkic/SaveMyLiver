@@ -172,16 +172,18 @@ def test_doctor_survives_corrupted_profile_yaml(tmp_path) -> None:
 
 def test_sra_runner_reads_game_exe_and_overlay_from_local_profile(tmp_path, monkeypatch) -> None:
     runner = _load_sra_runner()
-    fake_exe = tmp_path / "CustomStarRail.exe"
+    fake_exe = tmp_path / "games" / "CustomStarRail.exe"
+    fake_exe.parent.mkdir(parents=True, exist_ok=True)
     fake_exe.write_bytes(b"MZ")
     fake_overlay = tmp_path / "local" / "scripts" / "custom_sra.json"
     fake_overlay.parent.mkdir(parents=True, exist_ok=True)
     fake_overlay.write_text("{}", encoding="utf-8")
 
+    # Relative game_exe resolves against repo_root, matching script_config behavior.
     profile = build_profile(
         ["hsr"],
         target_overrides={"hsr": "ChanHsr"},
-        game_exe_overrides={"hsr": str(fake_exe)},
+        game_exe_overrides={"hsr": "games/CustomStarRail.exe"},
         script_config_overrides={"hsr": "local/scripts/custom_sra.json"},
     )
     save_profile(tmp_path, profile)
@@ -189,3 +191,14 @@ def test_sra_runner_reads_game_exe_and_overlay_from_local_profile(tmp_path, monk
 
     assert runner._detect_starrail_exe(repo_root=tmp_path) == fake_exe
     assert runner._resolve_default_overlay(repo_root=tmp_path) == fake_overlay
+
+
+def test_sra_bootstrap_explicit_none_overlay_disables_default() -> None:
+    import inspect
+
+    runner = _load_sra_runner()
+    sig = inspect.signature(runner.bootstrap_safe_sra_profile)
+    assert sig.parameters["task_overlay"].default is runner._UNSET
+    base = {"receiveRewards": {"enabled": True}}
+    merged, changed = runner.merge_safe_task_overlay(base, None)
+    assert merged == base and changed is False

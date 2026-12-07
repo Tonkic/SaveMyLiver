@@ -43,14 +43,14 @@
 先向用户确认**玩哪几款二游**、**各自对应的通道名 / 设备 ID** 以及**是否需要挂日常脚本**，再运行动态配置命令生成 `local/profile.yaml`（同时向后兼容旧路径 `runs/profile.yaml`）：
 
 ```powershell
-# 示例 1：玩星铁和绝区零，显式指定各自的 Yomori 通道名（单通道可填同一个名字）
-uv run savemyliver setup --games hsr,zzz --target hsr=<你的星铁通道名> --target zzz=<你的绝区零通道名>
+# 示例 1：玩星铁和绝区零，显式指定各自的 Yomori 通道名（请替换 <...> 占位符，单通道可填同一个名字）
+uv run savemyliver setup --games hsr,zzz --target "hsr=<你的星铁通道名>" --target "zzz=<你的绝区零通道名>"
 
 # 示例 2：仅做限时活动（不装日常脚本），并补充本机游戏路径与脚本配置
-uv run savemyliver setup --games hsr --no-daily --target hsr=<你的通道名> --game-exe "hsr=C:/Games/Star Rail/Game/StarRail.exe"
+uv run savemyliver setup --games hsr --no-daily --target "hsr=<你的通道名>" --game-exe "hsr=C:/Games/Star Rail/Game/StarRail.exe"
 
 # 示例 3：鸣潮用户（走本机 RustDeskMCP，不装 Yomori）
-uv run savemyliver setup --games ww --target ww=rustdesk:<你的远端设备ID>
+uv run savemyliver setup --games ww --target "ww=rustdesk:<你的远端设备ID>"
 
 # 查看当前配置与缺失载体/脚本清单
 uv run savemyliver setup --show

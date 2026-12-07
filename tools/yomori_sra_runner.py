@@ -8,6 +8,9 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Any
+
+_UNSET: Any = object()
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _COMMON_STARRAIL_RELPATHS = (
@@ -96,6 +99,8 @@ def _detect_starrail_exe(explicit_exe: Path | None = None, repo_root: Path = REP
     profile_exe = _read_profile_hsr_field(repo_root, "game_exe")
     if profile_exe:
         p = Path(profile_exe)
+        if not p.is_absolute():
+            p = repo_root / p
         if p.is_file():
             return p
     for drive in ("C", "D", "E", "F"):
@@ -153,12 +158,15 @@ def bootstrap_safe_sra_profile(
     sra_root: Path,
     config_name: str = SAVEMYLIVER_DAILY_CONFIG_NAME,
     *,
-    task_overlay: Path | None = None,
+    task_overlay: Path | None = _UNSET,
     game_exe: Path | None = None,
 ) -> dict[str, object]:
-    """Ensure current user's %APPDATA%\\SRA has non-credential game path and daily reward config."""
-    if task_overlay is None:
-        task_overlay = _resolve_default_overlay()
+    """Ensure current user's %APPDATA%\\SRA has non-credential game path and daily reward config.
+
+    Omit ``task_overlay`` to auto-resolve the default overlay; pass ``task_overlay=None`` explicitly
+    to disable merging any task overlay.
+    """
+    resolved_overlay: Path | None = _resolve_default_overlay() if task_overlay is _UNSET else task_overlay
     sra_root = sra_root.resolve(strict=True)
     if str(sra_root) not in sys.path:
         sys.path.insert(0, str(sra_root))
@@ -225,7 +233,7 @@ def bootstrap_safe_sra_profile(
     else:
         base_dict = json.loads(config_file.read_text(encoding="utf-8"))
 
-    merged_dict, synced_overlay = merge_safe_task_overlay(base_dict, task_overlay)
+    merged_dict, synced_overlay = merge_safe_task_overlay(base_dict, resolved_overlay)
     if created_config or synced_overlay:
         cfg = TasksConfig.from_dict(merged_dict)
         config_file.write_text(
@@ -241,7 +249,7 @@ def bootstrap_safe_sra_profile(
         "configPath": str(config_file),
         "createdConfig": created_config,
         "syncedOverlay": synced_overlay,
-        "overlayPath": str(task_overlay) if task_overlay else "",
+        "overlayPath": str(resolved_overlay) if resolved_overlay else "",
     }
 
 
