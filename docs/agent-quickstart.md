@@ -19,10 +19,10 @@
 
 ## 2. 挂载统一 SaveMyLiver MCP 与技能
 
-将以下 `stdio` MCP 服务接入你所在的 Agent 宿主（仓库内参考配置位于 [`.agents/servers/savemyliver.json`](../.agents/servers/savemyliver.json) 与 [`.pi/mcp.json`](../.pi/mcp.json)，请把 `<REPO_ROOT>` 替换为实际克隆目录绝对路径）：
+将以下 `stdio` MCP 服务接入你所在的 Agent 宿主（仓库内参考配置位于 [`.agents/servers/savemyliver.json`](../.agents/servers/savemyliver.json) 与 [`.pi/mcp.json`](../.pi/mcp.json)，默认使用相对路径 `.`；若宿主从其他工作目录启动，请把 `.` 替换为实际克隆目录绝对路径）：
 
 - **Command**: `uv`
-- **Args**: `["run", "--project", "<REPO_ROOT>", "--locked", "python", "-m", "savemyliver.interfaces.game_mcp", "--root", "<REPO_ROOT>"]`
+- **Args**: `["run", "--project", ".", "--locked", "python", "-m", "savemyliver.interfaces.game_mcp", "--root", "."]`
 
 同时按需阅读仓库内置的两个技能说明：
 - [`savemyliver-event`](../.agents/skills/savemyliver-event/SKILL.md)：运行已有活动脚本或探索陌生活动
@@ -30,14 +30,27 @@
 
 ## 3. 按游戏选择载体与日常脚本（动态配置）
 
-不同设备游玩的二游组合不同，仓库不打包上游框架。先向用户确认**玩哪几款二游**以及**是否需要挂日常脚本**，再运行动态配置命令生成本机私有配置（写入已被 `.gitignore` 忽略的 `runs/profile.yaml`）：
+不同设备游玩的二游、Yomori 通道名、游戏安装路径与日常脚本配置各不相同，仓库**不预设固定通道名**，也不打包上游框架。所有本机私有文件统一存放在已被 `.gitignore` 忽略的 `local/` 目录（模板见 [`profile.example.yaml`](examples/profile.example.yaml)）：
+
+- `local/profile.yaml`：游戏开关、Yomori 通道名 / RustDesk 设备 ID、游戏 `exe` 路径、自定义 MCP 端点与日常脚本绑定
+- `local/notes.md`：本机专属备忘与恢复命令（可选）
+- `local/scripts/`：各第三方脚本的本机私有覆盖配置（如 `sra_daily_tasks.json`）
+
+> **`local/` 与 `runs/` 的分工**（两者均已 `.gitignore`，不提交到 GitHub）：
+> - `local/` 只放**长期保留的轻量本机配置与笔记**（几 KB，方便备份，不混入日志和二进制）；
+> - `runs/` 只放**程序生成的运行期产物与服务部署包**（如 `evidence/`、`observations/`、`locks/`、`reports/`、`services/`），清理运行日志或截图时不会误删 `local/` 里的配置。
+
+先向用户确认**玩哪几款二游**、**各自对应的通道名 / 设备 ID** 以及**是否需要挂日常脚本**，再运行动态配置命令生成 `local/profile.yaml`（同时向后兼容旧路径 `runs/profile.yaml`）：
 
 ```powershell
-# 示例 1：玩星铁和绝区零，同时使用对应日常脚本（SRA / OneDragon）
-uv run savemyliver setup --games hsr,zzz
+# 示例 1：玩星铁和绝区零，显式指定各自的 Yomori 通道名（请替换 <...> 占位符，单通道可填同一个名字）
+uv run savemyliver setup --games hsr,zzz --target "hsr=<你的星铁通道名>" --target "zzz=<你的绝区零通道名>"
 
-# 示例 2：仅做限时活动（不装日常脚本），或自定义通道名
-uv run savemyliver setup --games hsr,zzz --no-daily --target hsr=Gamer2 --target zzz=Gamer
+# 示例 2：仅做限时活动（不装日常脚本），并补充本机游戏路径与脚本配置
+uv run savemyliver setup --games hsr --no-daily --target "hsr=<你的通道名>" --game-exe "hsr=C:/Games/Star Rail/Game/StarRail.exe"
+
+# 示例 3：鸣潮用户（走本机 RustDeskMCP，不装 Yomori）
+uv run savemyliver setup --games ww --target "ww=rustdesk:<你的远端设备ID>"
 
 # 查看当前配置与缺失载体/脚本清单
 uv run savemyliver setup --show

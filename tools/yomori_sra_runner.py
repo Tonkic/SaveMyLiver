@@ -8,14 +8,24 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
-DEFAULT_STARRAIL_CANDIDATES = (
-    Path(r"D:\star rail\Game\StarRail.exe"),
-    Path(r"D:\Star Rail\Game\StarRail.exe"),
+_UNSET: Any = object()
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+_COMMON_STARRAIL_RELPATHS = (
+    Path("Star Rail") / "Game" / "StarRail.exe",
+    Path("Star Rail") / "Games" / "StarRail.exe",
+    Path("star rail") / "Game" / "StarRail.exe",
+    Path("Program Files") / "Star Rail" / "Game" / "StarRail.exe",
+    Path("Program Files") / "HoYoPlay" / "games" / "Star Rail Game" / "StarRail.exe",
+    Path("Games") / "Star Rail" / "Game" / "StarRail.exe",
 )
 SAVEMYLIVER_DAILY_CONFIG_NAME = "SaveMyLiverDaily"
 SAFE_TASK_OVERLAY_SECTIONS = ("trailblazePower", "receiveRewards", "cosmicStrife")
-DEFAULT_TASK_OVERLAY = Path(__file__).resolve().parents[1] / "runs" / "services" / "sra" / "daily_tasks.json"
+LOCAL_TASK_OVERLAY = REPO_ROOT / "local" / "scripts" / "sra_daily_tasks.json"
+LEGACY_TASK_OVERLAY = REPO_ROOT / "runs" / "services" / "sra" / "daily_tasks.json"
+DEFAULT_TASK_OVERLAY = LOCAL_TASK_OVERLAY if LOCAL_TASK_OVERLAY.is_file() else LEGACY_TASK_OVERLAY
 _SENSITIVE_KEY_RE = re.compile(r"(token|passw|secret|cookie|account|uid|auth|cred|login|api.?key)", re.IGNORECASE)
 _SAFE_CONFIG_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -46,10 +56,66 @@ def _sanitize_section(value: object) -> object:
     return str(value)
 
 
-def _detect_starrail_exe() -> Path | None:
-    for candidate in DEFAULT_STARRAIL_CANDIDATES:
-        if candidate.is_file():
-            return candidate
+def _read_profile_hsr_field(repo_root: Path, field: str) -> str:
+    """Read an optional games.hsr.<field> from active profile (local/profile.yaml, or legacy runs/profile.yaml only when local is absent)."""
+    try:
+        import yaml
+    except ImportError:
+        return ""
+    primary = repo_root / "local" / "profile.yaml"
+    legacy = repo_root / "runs" / "profile.yaml"
+    active = primary if primary.is_file() else legacy
+    if not active.is_file():
+        return ""
+    try:
+        data = yaml.safe_load(active.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return ""
+    games = data.get("games") if isinstance(data, dict) else None
+    hsr = games.get("hsr") if isinstance(games, dict) else None
+    val = hsr.get(field) if isinstance(hsr, dict) else None
+    return val.strip() if isinstance(val, str) and val.strip() else ""
+
+
+def _resolve_default_overlay(repo_root: Path = REPO_ROOT) -> Path:
+    configured = _read_profile_hsr_field(repo_root, "script_config")
+    if configured:
+        path = Path(configured)
+        return path if path.is_absolute() else (repo_root / path)
+    local_path = repo_root / "local" / "scripts" / "sra_daily_tasks.json"
+    if local_path.is_file():
+        return local_path
+    return repo_root / "runs" / "services" / "sra" / "daily_tasks.json"
+
+
+def _detect_starrail_exe(explicit_exe: Path | None = None, repo_root: Path = REPO_ROOT) -> Path | None:
+    if explicit_exe is not None:
+        if explicit_exe.is_file():
+            return explicit_exe.resolve()
+        rel_candidate = repo_root / explicit_exe
+        if not explicit_exe.is_absolute() and rel_candidate.is_file():
+            return rel_candidate.resolve()
+        raise FileNotFoundError(f"Explicit --game-exe not found: {explicit_exe}")
+    env_exe = os.environ.get("SAVEMYLIVER_HSR_EXE", "").strip()
+    if env_exe:
+        p = Path(env_exe)
+        if p.is_file():
+            return p
+    profile_exe = _read_profile_hsr_field(repo_root, "game_exe")
+    if profile_exe:
+        p = Path(profile_exe)
+        if not p.is_absolute():
+            p = repo_root / p
+        if p.is_file():
+            return p
+    for drive in ("C", "D", "E", "F"):
+        root = Path(f"{drive}:\\")
+        if not root.exists():
+            continue
+        for rel in _COMMON_STARRAIL_RELPATHS:
+            candidate = root / rel
+            if candidate.is_file():
+                return candidate
     return None
 
 
@@ -97,9 +163,15 @@ def bootstrap_safe_sra_profile(
     sra_root: Path,
     config_name: str = SAVEMYLIVER_DAILY_CONFIG_NAME,
     *,
-    task_overlay: Path | None = DEFAULT_TASK_OVERLAY,
+    task_overlay: Path | None = _UNSET,
+    game_exe: Path | None = None,
 ) -> dict[str, object]:
-    """Ensure current user's %APPDATA%\\SRA has non-credential game path and daily reward config."""
+    """Ensure current user's %APPDATA%\\SRA has non-credential game path and daily reward config.
+
+    Omit ``task_overlay`` to auto-resolve the default overlay; pass ``task_overlay=None`` explicitly
+    to disable merging any task overlay.
+    """
+    resolved_overlay: Path | None = _resolve_default_overlay() if task_overlay is _UNSET else task_overlay
     sra_root = sra_root.resolve(strict=True)
     if str(sra_root) not in sys.path:
         sys.path.insert(0, str(sra_root))
@@ -113,15 +185,19 @@ def bootstrap_safe_sra_profile(
 
     settings_svc = SettingsService()
     general = settings_svc.settings.General
-    detected_exe = _detect_starrail_exe()
+    detected_exe = _detect_starrail_exe(explicit_exe=game_exe)
     updated_settings = False
-    if detected_exe is not None and not general.gamePaths:
-        general.gamePaths = [str(detected_exe)]
-        general.gamePathIndex = 0
-        general.gameArgsFullScreenMode = "窗口化"
-        general.gameArgsWindowSize = "1920x1080"
-        settings_svc.save_settings()
-        updated_settings = True
+    was_empty = not general.gamePaths
+    if detected_exe is not None and (game_exe is not None or was_empty):
+        target_str = str(detected_exe)
+        if list(general.gamePaths) != [target_str] or general.gamePathIndex != 0:
+            general.gamePaths = [target_str]
+            general.gamePathIndex = 0
+            if was_empty:
+                general.gameArgsFullScreenMode = "窗口化"
+                general.gameArgsWindowSize = "1920x1080"
+            settings_svc.save_settings()
+            updated_settings = True
 
     config_file = ConfigsDir / f"{config_name}.json"
     created_config = False
@@ -166,7 +242,7 @@ def bootstrap_safe_sra_profile(
     else:
         base_dict = json.loads(config_file.read_text(encoding="utf-8"))
 
-    merged_dict, synced_overlay = merge_safe_task_overlay(base_dict, task_overlay)
+    merged_dict, synced_overlay = merge_safe_task_overlay(base_dict, resolved_overlay)
     if created_config or synced_overlay:
         cfg = TasksConfig.from_dict(merged_dict)
         config_file.write_text(
@@ -182,7 +258,7 @@ def bootstrap_safe_sra_profile(
         "configPath": str(config_file),
         "createdConfig": created_config,
         "syncedOverlay": synced_overlay,
-        "overlayPath": str(task_overlay) if task_overlay else "",
+        "overlayPath": str(resolved_overlay) if resolved_overlay else "",
     }
 
 
@@ -253,9 +329,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ensure non-credential game path and SaveMyLiverDaily config exist in current user's APPDATA.",
     )
     parser.add_argument(
+        "--game-exe",
+        type=Path,
+        default=None,
+        help=(
+            "Explicit StarRail.exe path (requires --bootstrap-safe-defaults; "
+            "overrides existing SRA gamePaths, whereas SAVEMYLIVER_HSR_EXE and local/profile.yaml only fill empty gamePaths)."
+        ),
+    )
+    parser.add_argument(
         "--task-overlay",
         type=Path,
-        default=DEFAULT_TASK_OVERLAY,
+        default=None,
         help="Optional non-credential task overlay JSON merged into SaveMyLiverDaily during bootstrap.",
     )
     parser.add_argument(
@@ -278,6 +363,11 @@ def main(argv: list[str] | None = None) -> int:
     main_py = sra_root / "main.py"
     python_exe = Path(sys.executable).resolve()
 
+    if args.game_exe is not None and not args.bootstrap_safe_defaults:
+        raise SystemExit("--game-exe requires --bootstrap-safe-defaults.")
+
+    task_overlay = args.task_overlay if args.task_overlay is not None else _resolve_default_overlay()
+
     if args.export_tasks_from:
         if str(sra_root) not in sys.path:
             sys.path.insert(0, str(sra_root))
@@ -286,9 +376,11 @@ def main(argv: list[str] | None = None) -> int:
         source_file = _resolve_config_in_dir(ConfigsDir, args.export_tasks_from)
         if not source_file.is_file():
             raise SystemExit(f"Source SRA config not found: {source_file}")
-        exported = export_safe_task_overlay(source_file, args.task_overlay)
+        exported = export_safe_task_overlay(source_file, task_overlay)
         if args.bootstrap_safe_defaults:
-            exported["profile"] = bootstrap_safe_sra_profile(sra_root, task_overlay=args.task_overlay)
+            exported["profile"] = bootstrap_safe_sra_profile(
+                sra_root, task_overlay=task_overlay, game_exe=args.game_exe
+            )
         print(json.dumps(exported, ensure_ascii=False))
         return 0
 
@@ -297,12 +389,14 @@ def main(argv: list[str] | None = None) -> int:
 
         report: dict[str, object] = inspect_install(main_py, python_exe)
         if args.bootstrap_safe_defaults:
-            report["profile"] = bootstrap_safe_sra_profile(sra_root, task_overlay=args.task_overlay)
+            report["profile"] = bootstrap_safe_sra_profile(
+                sra_root, task_overlay=task_overlay, game_exe=args.game_exe
+            )
         print(json.dumps(report, ensure_ascii=False))
         return 0
 
     if args.bootstrap_safe_defaults:
-        bootstrap_safe_sra_profile(sra_root, task_overlay=args.task_overlay)
+        bootstrap_safe_sra_profile(sra_root, task_overlay=task_overlay, game_exe=args.game_exe)
 
     if not args.run_config and not args.single:
         raise SystemExit("Specify --check, --run-config <NAME>, or --single <TASK>.")

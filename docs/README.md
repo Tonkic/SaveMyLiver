@@ -6,7 +6,7 @@
 
 ## 架构与功能
 
-- [Agent 快速操作手册](agent-quickstart.md)：供 Codex、Claude Code、Antigravity、Pi 等直接读取执行的自动部署与运行指南。
+- [Agent 快速操作手册](agent-quickstart.md)：供 Codex、Claude Code、Antigravity、Pi 等直接读取执行的自动部署与运行指南（本机私有配置模板见 [`profile.example.yaml`](examples/profile.example.yaml)）。
 - [架构与执行边界](design.md)：模块职责、状态图快跑引擎、反思记忆与安全边界。
 - [证据、记忆与离线验证](evidence-memory.md)：本地证据、活动记忆和网格规则验证。
 - [星铁 UI 速查](../game_packs/hsr/ui-guide.md)：快捷键、菜单入口和返回操作；[来源与验证](../game_packs/hsr/ui-reference.md)单独维护。

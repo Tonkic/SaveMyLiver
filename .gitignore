@@ -9,6 +9,7 @@ data/*
 !data/hsr/
 !data/hsr/**
 runs/
+local/
 log/
 dist/
 third_party/*/

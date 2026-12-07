@@ -1,0 +1,47 @@
+# SaveMyLiver 本机私有配置模板
+# 复制到 `local/profile.yaml`（已被 .gitignore 忽略，不会提交到 GitHub），
+# 或直接运行 `uv run savemyliver setup --games hsr,zzz --target hsr=<你的通道名> --target zzz=<你的通道名>` 生成。
+# 本机备忘文档可放 `local/notes.md`，各第三方脚本的私有覆盖配置可放 `local/scripts/`。
+
+version: 1
+
+endpoints:
+  yomori_url: http://127.0.0.1:23100/mcp/
+  rustdesk_url: http://127.0.0.1:59940/mcp
+
+games:
+  hsr:
+    enabled: true
+    backend: yomori
+    target: <你的星铁Yomori通道名>       # 例如单通道或多通道中的任意自定义名称
+    channel_id: ""                        # 可选：Yomori 通道 ID（用于生成任务清单）
+    daily_script: sra                     # 可选：sra | none
+    game_exe: ""                          # 可选：如 C:/Games/Star Rail/Game/StarRail.exe
+    script_config: local/scripts/sra_daily_tasks.json
+
+  zzz:
+    enabled: true
+    backend: yomori
+    target: <你的绝区零Yomori通道名>
+    channel_id: ""
+    daily_script: onedragon               # 可选：onedragon | none
+    game_exe: ""
+    script_config: ""
+
+  ef:
+    enabled: false
+    backend: yomori
+    target: <你的终末地Yomori通道名>
+    channel_id: ""
+    daily_script: ok-ef                   # 可选：ok-ef | none
+    game_exe: ""
+    script_config: ""
+
+  ww:
+    enabled: false
+    backend: rustdesk
+    target: rustdesk:<你的远端设备ID>     # 鸣潮走本机 RustDeskMCP，不使用 Yomori
+    channel_id: ""
+    daily_script: okww-dualpc             # 可选：okww-dualpc | none
+    game_exe: ""
+    script_config: ""

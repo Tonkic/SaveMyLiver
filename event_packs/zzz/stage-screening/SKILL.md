@@ -5,10 +5,10 @@ description: 绝区零「台前试镜」角色试玩关卡（教程引导、实�
 
 # 台前试镜
 
-适用于绝区零 PC 简中 3.4.0 的「台前试镜」角色试玩活动，实机分辨率为 `1920×1080`，通过 SaveMyLiver MCP 经 Yomori `Gamer` 通道（`direct_gpu`）运行。当前包处于 `draft` 状态。
+适用于绝区零 PC 简中 3.4.0 的「台前试镜」角色试玩活动，实机分辨率为 `1920×1080`，通过 SaveMyLiver MCP 经用户配置的 Yomori 通道运行。当前包处于 `draft` 状态。
 
 1. 在游戏内按 `F1` 打开 EVENTS 并选中「台前试镜」，点击想完成的角色卡片（`01` / `02` 等）。
-2. 调用 `event_run("zzz.stage-screening", target="Gamer")` 启动本地状态图与 `skills/trial_combat.py` 微技能：
+2. 调用 `event_run("zzz.stage-screening")`（若未在 `local/profile.yaml` 配置 `zzz` 目标，则显式传入 `target="<你的绝区零通道>"`）启动本地状态图与 `skills/trial_combat.py` 微技能：
    - 自动点击「开始试玩」进入关卡；
    - 自动检测并关闭「战斗引导」弹窗，尝试通用试玩连招推进教学阶段；若遇到角色专属机制卡住超过 2 轮，会自动 `handoff` 返回现场画面供 Agent 读右上角目标并定向解围；
    - 进入「击败敌人：X/Y」实战清怪阶段后，按右下角 `Q`/`E`/`Space` 就绪状态执行连招并周期性前进追敌防挥空；

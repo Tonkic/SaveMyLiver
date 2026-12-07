@@ -147,11 +147,11 @@ def build_savemyliver_dual_channel_tasks(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--channel-id", required=True, help="Primary Yomori channel ID (e.g. Gamer).")
+    parser.add_argument("--channel-id", required=True, help="Primary Yomori channel ID (e.g. <channel_id>).")
     parser.add_argument(
         "--secondary-channel-id",
         default="",
-        help="Second Yomori channel ID (e.g. Gamer2) for 2-channel parallel layout (max 2 concurrent).",
+        help="Optional second Yomori channel ID (e.g. <secondary_channel_id>) for 2-channel parallel layout (max 2 concurrent).",
     )
     parser.add_argument(
         "--savemyliver-wrappers",

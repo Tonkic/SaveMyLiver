@@ -12,7 +12,7 @@ SaveMyLiver 可用 [`yomori_task_catalog.py`](../../tools/yomori_task_catalog.py
 
 ```powershell
 uv run --no-sync python tools/yomori_task_catalog.py `
-  --channel-id 20a1dbbf --secondary-channel-id 1acafc0f `
+  --channel-id "<主通道ID>" --secondary-channel-id "<副通道ID>" `
   --savemyliver-wrappers --output "$env:TEMP\yomori-dual-daily.json"
 ```
 
@@ -60,7 +60,7 @@ Yomori 将通道保存在该主控程序目录对应的 `config.json` 中，Wind
 
 ```powershell
 uv run python .\tools\yomori_observe.py `
-  --channel-id Gamer `
+  --channel-id "<你的通道名>" `
   --output-dir "$env:PI_SCRATCH_DIR\yomori-observe" `
   --crop 990 155 860 860 `
   --scale 2

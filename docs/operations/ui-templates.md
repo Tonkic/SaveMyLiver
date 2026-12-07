@@ -12,11 +12,11 @@
 
 Yomori 的 `yomori_screenshot` 接受可选 `xywh`（全图原生像素），在会话代理端直接把这块区域编码成 PNG。响应的 `width`、`height` 是小图尺寸，`frameSize` 是原图尺寸，`xywh` 标记小图在原图中的位置。不传 `xywh` 则返回整帧。SaveMyLiver MCP 对 Yomori 自动走代理端裁剪，对鸣潮 `rustdesk:<设备ID>` 自动在校验后的远端帧上裁剪。通道、区域或尺寸不符时停止，不猜坐标。
 
-Python 脚本也可从 `savemyliver.backends.yomori.region` 导入 `observe_pixels`，调用 `frame, _, meta = observe_pixels("Gamer", search_xywh)`，再将 `frame` 和同一个 `search_xywh` 传给已加载的匹配器。命中坐标仍相对整帧。
+Python 脚本也可从 `savemyliver.backends.yomori.region` 导入 `observe_pixels`，调用 `frame, _, meta = observe_pixels("<通道名>", search_xywh)`，再将 `frame` 和同一个 `search_xywh` 传给已加载的匹配器。命中坐标仍相对整帧。
 
 ## AI 采集一次，脚本重复定位
 
-1. 调用 `game_observe`，传入 `target`（如 `"Gamer"` 或 `"rustdesk:113999779"`）或 `evidence_ref`（二选一），以及可选全图原生像素 `xywh=[x, y, 宽, 高]`。读取返回的 PNG 和 `frame_id`。例如要看一个按钮，可先预览 `[80, 50, 160, 100]`。
+1. 调用 `game_observe`，传入 `target`（如 `"<通道名>"` 或 `"rustdesk:<设备ID>"`）或 `evidence_ref`（二选一），以及可选全图原生像素 `xywh=[x, y, 宽, 高]`。读取返回的 PNG 和 `frame_id`。例如要看一个按钮，可先预览 `[80, 50, 160, 100]`。
 2. 调用 `template_save`，传入这个 `frame_id`、活动 ID、模板名和预览区内的 `xywh`。例如 `hsr.example-event`、`confirm`、`[100, 70, 32, 18]`。选有纹理、不会随数值或倒计时改变的小块。模板每边限 4–512 像素；低对比度、越界和同名保存都会报错。
 3. 后续检查直接调用 `template_check`，传入 `event`、`name`、`search_xywh`，并从 `frame_id`、`target`、`evidence_ref` 中三选一，可选 `threshold`。使用 `target` 或 `evidence_ref` 时不需要先请求预览，结果只含 `status`、适用时的 `score` 以及唯一命中时的整帧 `xywh`，失败不自动回图，也不签发可执行输入的 `frame_id`。
 

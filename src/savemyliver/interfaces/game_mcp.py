@@ -28,6 +28,11 @@ from savemyliver.backends.yomori.observe import (
 )
 from savemyliver.backends.yomori.region import RegionFrame, observe_pixels
 from savemyliver.catalog.manifest import load_package
+from savemyliver.catalog.profile import (
+    configured_targets_summary,
+    resolve_endpoints,
+    resolve_game_target,
+)
 from savemyliver.execution.window_lease import WindowLease, window_lock_dir
 from savemyliver.knowledge.evidence import EvidenceStore, atomic_write, identifier
 from savemyliver.knowledge.reflections import record_reflection, retrieve_reflections
@@ -258,11 +263,12 @@ def create_server(
             }
         except Exception as exc:  # noqa: BLE001
             report["rustdesk"] = {"online": False, "endpoint": rustdesk_url, "error": str(exc)}
+        report["configured_targets"] = configured_targets_summary(root)
         return report
 
     @server.tool()
     async def game_observe(target: str = "", evidence_ref: str = "", xywh: list[int] | None = None):
-        """Observe a game target (e.g. 'Gamer', 'yomori:Gamer2', 'rustdesk:113999779') or archived evidence_ref."""
+        """Observe a game target (e.g. '<channel>', 'yomori:<channel>', 'rustdesk:<device_id>') or archived evidence_ref."""
         if bool(target.strip()) == bool(evidence_ref.strip()):
             raise ValueError("choose exactly one target or evidence_ref")
         if evidence_ref.strip():
@@ -437,12 +443,24 @@ def create_server(
     @server.tool()
     async def event_run(
         event_id: str,
-        target: str,
+        target: str = "",
         start_node: str = "",
         max_steps: int = 0,
     ):
-        """Run an event pack's fast local graph.yaml + skills/*.py; hands back live frame_id and reflections if stuck."""
-        backend, ident = parse_target(target)
+        """Run an event pack's fast local graph.yaml + skills/*.py; resolves target from local/profile.yaml when omitted."""
+        effective_target = target.strip()
+        if not effective_target:
+            pkg = event_package_dir(root, event_id)
+            manifest, _ = load_package(pkg)
+            configured = resolve_game_target(root, manifest.game)
+            if not configured:
+                raise ValueError(
+                    f"target is required for {event_id}: pass target explicitly or configure "
+                    f"local/profile.yaml via `uv run savemyliver setup --games {manifest.game} "
+                    f"--target {manifest.game}=<channel_or_rustdesk_id>`"
+                )
+            effective_target = configured
+        backend, ident = parse_target(effective_target)
         first_img, first_png, first_src, _, full_size, win_id = await _capture_live(backend, ident, None)
         resolved_target = first_src.get("channel_id", ident) if backend == "yomori" else ident
 
@@ -548,12 +566,18 @@ def create_server(
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
-    parser.add_argument("--yomori-url", default=DEFAULT_YOMORI_MCP_URL)
-    parser.add_argument("--rustdesk-url", default="http://127.0.0.1:59940/mcp")
+    parser.add_argument("--yomori-url", default="")
+    parser.add_argument("--rustdesk-url", default="")
     args = parser.parse_args(argv)
     import cv2  # noqa: F401
 
-    create_server(args.root.resolve(), yomori_url=args.yomori_url, rustdesk_url=args.rustdesk_url).run(transport="stdio")
+    resolved_root = args.root.resolve()
+    yomori_url, rustdesk_url = resolve_endpoints(
+        resolved_root,
+        yomori_url=args.yomori_url or None,
+        rustdesk_url=args.rustdesk_url or None,
+    )
+    create_server(resolved_root, yomori_url=yomori_url, rustdesk_url=rustdesk_url).run(transport="stdio")
 
 
 if __name__ == "__main__":
