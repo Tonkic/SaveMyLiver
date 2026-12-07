@@ -332,7 +332,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--game-exe",
         type=Path,
         default=None,
-        help="Optional explicit StarRail.exe path (overrides SAVEMYLIVER_HSR_EXE and local/profile.yaml).",
+        help=(
+            "Explicit StarRail.exe path (requires --bootstrap-safe-defaults; "
+            "overrides existing SRA gamePaths, whereas SAVEMYLIVER_HSR_EXE and local/profile.yaml only fill empty gamePaths)."
+        ),
     )
     parser.add_argument(
         "--task-overlay",
@@ -359,6 +362,9 @@ def main(argv: list[str] | None = None) -> int:
     sra_root = args.sra_root.resolve(strict=True)
     main_py = sra_root / "main.py"
     python_exe = Path(sys.executable).resolve()
+
+    if args.game_exe is not None and not args.bootstrap_safe_defaults:
+        raise SystemExit("--game-exe requires --bootstrap-safe-defaults.")
 
     task_overlay = args.task_overlay if args.task_overlay is not None else _resolve_default_overlay()
 
