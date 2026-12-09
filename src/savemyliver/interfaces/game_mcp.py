@@ -326,11 +326,9 @@ def create_server(
             full_size = image.size
             box = tuple(xywh) if xywh is not None else (0, 0, full_size[0], full_size[1])
             patch = crop(image, xywh) if xywh is not None else image
-            preview_png = b""
-            if xywh is not None or lossless:
-                buf = io.BytesIO()
-                patch.save(buf, format="PNG")
-                preview_png = buf.getvalue()
+            buf = io.BytesIO()
+            patch.save(buf, format="PNG")
+            preview_png = buf.getvalue()
             obs = ObservedFrame(
                 image=image,
                 source={"backend": "evidence", "evidence_ref": ref, "context": record["context"]},

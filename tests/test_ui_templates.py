@@ -238,7 +238,7 @@ def test_full_frame_uses_high_quality_jpeg_while_preserving_lossless_templates(m
     asyncio.run(run())
 
 
-def test_flat_frame_keeps_smaller_png_instead_of_bloating_with_jpeg():
+def test_flat_frame_keeps_smaller_png_instead_of_bloating_with_jpeg(tmp_path):
     from savemyliver.interfaces.game_mcp import encode_model_preview
 
     flat = Image.new("RGB", (640, 360), (20, 20, 24))
@@ -247,6 +247,18 @@ def test_flat_frame_keeps_smaller_png_instead_of_bloating_with_jpeg():
     raw_png = buf.getvalue()
     encoded, mime = encode_model_preview(flat, raw_png, is_roi=False)
     assert mime == "image/png" and encoded == raw_png
+
+    # MCP tool-level check: full-frame archived evidence also falls back to PNG when smaller.
+    ref = archive(tmp_path, "flat-evidence", flat)
+    srv = create_server(tmp_path)
+
+    async def run():
+        blocks = await srv.call_tool("game_observe", {"evidence_ref": ref})
+        receipt = json.loads(blocks[0].text)
+        assert blocks[1].mimeType == "image/png"
+        assert receipt["preview_mime"] == "image/png"
+
+    asyncio.run(run())
 
 
 def test_create_server_rejects_invalid_jpeg_quality(tmp_path):
