@@ -17,6 +17,7 @@ DEFAULT_MAX_REVIEWS = 5
 MAX_DIFF_CHARS = 120_000
 AUTO_REVIEW_HEADER = "### SaveMyLiver Agent PR 自动审阅"
 CAP_MARKER = "<!-- savemyliver-auto-review-cap -->"
+CAP_FINAL_ROUND_MARKER = "<!-- savemyliver-auto-review-final-round -->"
 REVIEW_BOT_LOGINS = frozenset({"github-actions[bot]", "github-actions"})
 
 
@@ -77,10 +78,16 @@ def count_prior_auto_reviews(comments_payload: Any) -> tuple[int, bool]:
         if user_type != "Bot" or login not in REVIEW_BOT_LOGINS:
             continue
         body = str(comment.get("body") or "")
-        if CAP_MARKER in body:
+        stripped = body.lstrip()
+        first_line = stripped.splitlines()[0].strip() if stripped else ""
+        if first_line == CAP_MARKER:
             cap_already_posted = True
             continue
-        if body.lstrip().startswith(AUTO_REVIEW_HEADER):
+        if first_line == CAP_FINAL_ROUND_MARKER:
+            review_count += 1
+            cap_already_posted = True
+            continue
+        if first_line == AUTO_REVIEW_HEADER:
             review_count += 1
 
     return review_count, cap_already_posted
@@ -252,16 +259,22 @@ def format_comment(
     auto_merge: bool,
     review_round: int | None = None,
     max_reviews: int = DEFAULT_MAX_REVIEWS,
+    final_cap_verdict: str | None = None,
 ) -> str:
     verdict_map = {
         "approve": "通过（APPROVE）",
         "request_changes": "需修改（REQUEST_CHANGES）",
         "comment": "待人工确认（COMMENT）",
     }
-    lines = [
-        AUTO_REVIEW_HEADER,
-        f"- **结论**：{verdict_map.get(review['verdict'], review['verdict'])}",
-    ]
+    lines: list[str] = []
+    if final_cap_verdict in {"cap_rejected", "cap_manual"}:
+        lines.append(CAP_FINAL_ROUND_MARKER)
+    lines.extend(
+        [
+            AUTO_REVIEW_HEADER,
+            f"- **结论**：{verdict_map.get(review['verdict'], review['verdict'])}",
+        ]
+    )
     if review_round is not None:
         lines.append(f"- **轮次**：第 {review_round}/{max_reviews} 次自动审阅")
     lines.append(f"- **摘要**：{review['summary']}")
@@ -271,7 +284,15 @@ def format_comment(
     if review["suggestions"]:
         lines.append("\n**建议**")
         lines.extend(f"- {item}" for item in review["suggestions"])
-    if auto_merge:
+    if final_cap_verdict == "cap_rejected":
+        lines.append(
+            f"\n> 非白名单 PR 已达单 PR 最多 {max_reviews} 次自动审阅上限且未通过，已停止自动审阅并自动拒绝关闭。"
+        )
+    elif final_cap_verdict == "cap_manual":
+        lines.append(
+            f"\n> 该 PR 已达单 PR 最多 {max_reviews} 次自动审阅上限，后续不再自动调用 TonKic API，请维护者人工确认后决定是否合并。"
+        )
+    elif auto_merge:
         lines.append("\n> 已通过自动审阅并满足维护者白名单条件，将自动合并。")
     else:
         lines.append("\n> 请仓库维护者人工确认后再合并。")
@@ -348,25 +369,47 @@ def main() -> int:
         blocking_issues=review["blocking_issues"],
     )
     current_round = prior_reviews + 1
+    approved = review["verdict"] == "approve" and not review["blocking_issues"]
+    allowlisted = is_allowlisted_maintainer(
+        author=author,
+        same_repo=same_repo,
+        allowlist_raw=allowlist_raw,
+    )
+    final_cap_verdict: str | None = None
+    close_pr = False
+    output_verdict = review["verdict"]
+    if current_round >= max_reviews and not approved:
+        if allowlisted:
+            final_cap_verdict = "cap_manual"
+            output_verdict = "cap_manual"
+        else:
+            final_cap_verdict = "cap_rejected"
+            output_verdict = "cap_rejected"
+            close_pr = True
+
     comment_path.write_text(
         format_comment(
             review,
             auto_merge=auto_merge,
             review_round=current_round,
             max_reviews=max_reviews,
+            final_cap_verdict=final_cap_verdict,
         ),
         encoding="utf-8",
     )
     _write_github_outputs(
         {
-            "verdict": review["verdict"],
+            "verdict": output_verdict,
             "allow_auto_merge": "true" if auto_merge else "false",
-            "close_pr": "false",
+            "close_pr": "true" if close_pr else "false",
             "post_comment": "true",
             "review_round": str(current_round),
         }
     )
-    print(f"verdict={review['verdict']} round={current_round}/{max_reviews} allow_auto_merge={auto_merge}")
+    print(
+        f"verdict={output_verdict} round={current_round}/{max_reviews} "
+        f"allow_auto_merge={auto_merge} close_pr={close_pr}"
+    )
     return 0
 
 

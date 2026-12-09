@@ -61,16 +61,17 @@ def test_blocking_issues_prevent_auto_merge() -> None:
     )
 
 
-def test_count_prior_auto_reviews_ignores_spoofed_and_cap_comments() -> None:
+def test_count_prior_auto_reviews_ignores_spoofed_and_body_quoted_markers() -> None:
     pages = [
         [
             _bot_comment(f"{pr_review.AUTO_REVIEW_HEADER}\n- **结论**：需修改"),
+            # Normal review whose LLM body mentions CAP_MARKER must still count as a review round, NOT a cap notice.
+            _bot_comment(f"{pr_review.AUTO_REVIEW_HEADER}\n- **建议**：不要在正文误用 {pr_review.CAP_MARKER}"),
             {"user": {"login": "random-user", "type": "User"}, "body": f"{pr_review.AUTO_REVIEW_HEADER}\nspoofed"},
             {"user": {"login": "random-user", "type": "User"}, "body": f"{pr_review.CAP_MARKER}\nspoofed cap"},
             {"user": {"login": "github-actions", "type": "User"}, "body": f"{pr_review.AUTO_REVIEW_HEADER}\nspoofed"},
         ],
         [
-            _bot_comment(f"{pr_review.AUTO_REVIEW_HEADER}\n- **结论**：需修改"),
             _bot_comment("unrelated bot comment"),
         ],
     ]
@@ -78,10 +79,18 @@ def test_count_prior_auto_reviews_ignores_spoofed_and_cap_comments() -> None:
     assert count == 2
     assert cap_posted is False
 
+    # Pure cap notice (line 1 == CAP_MARKER) does not increment review_count.
     pages.append([_bot_comment(f"{pr_review.CAP_MARKER}\n{pr_review.AUTO_REVIEW_HEADER}\n- **结论**：已达上限")])
     count2, cap_posted2 = pr_review.count_prior_auto_reviews(pages)
     assert count2 == 2
     assert cap_posted2 is True
+
+    # Final-round marker (line 1 == CAP_FINAL_ROUND_MARKER) counts as both a round and a posted cap notice.
+    count3, cap_posted3 = pr_review.count_prior_auto_reviews(
+        [_bot_comment(f"{pr_review.CAP_FINAL_ROUND_MARKER}\n{pr_review.AUTO_REVIEW_HEADER}\n- **轮次**：5/5")]
+    )
+    assert count3 == 1
+    assert cap_posted3 is True
 
 
 def test_review_cap_rejects_and_closes_non_allowlisted_pr() -> None:
@@ -192,6 +201,78 @@ def test_main_skips_api_call_when_cap_reached(monkeypatch: pytest.MonkeyPatch, t
     assert outputs["close_pr"] == "true"
     assert outputs["allow_auto_merge"] == "false"
     assert outputs["post_comment"] == "true"
+
+
+def test_fifth_round_unapproved_triggers_immediate_close_or_manual_handoff(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    four_rounds = [_bot_comment(f"{pr_review.AUTO_REVIEW_HEADER}\nround {i}") for i in range(4)]
+    comments_file = tmp_path / "comments.json"
+    diff_file = tmp_path / "pr.diff"
+    comments_file.write_text(json.dumps([four_rounds]), encoding="utf-8")
+    diff_file.write_text("diff --git a/a.py b/a.py\n", encoding="utf-8")
+
+    def fake_review(**kwargs: object) -> dict[str, object]:
+        return {
+            "verdict": "request_changes",
+            "summary": "still has blocker",
+            "blocking_issues": ["broken contract"],
+            "suggestions": [],
+        }
+
+    monkeypatch.setattr(pr_review, "call_tonkic_review", fake_review)
+    monkeypatch.setenv("TONKIC_API_KEY", "test-key")
+    monkeypatch.setenv("PR_COMMENTS_FILE", str(comments_file))
+    monkeypatch.setenv("PR_DIFF_FILE", str(diff_file))
+    monkeypatch.setenv("PR_MAX_REVIEWS", "5")
+    monkeypatch.setenv("PR_SAME_REPO", "true")
+    monkeypatch.setenv("AUTO_MERGE_ALLOWLIST", "Tonkic")
+
+    # Non-allowlisted PR failing its 5th review is rejected and closed in the same run.
+    comment_non = tmp_path / "comment_non.md"
+    out_non = tmp_path / "out_non.txt"
+    monkeypatch.setenv("PR_AUTHOR", "outsider")
+    monkeypatch.setenv("PR_COMMENT_FILE", str(comment_non))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_non))
+    assert pr_review.main() == 0
+    non_outputs = dict(line.split("=", 1) for line in out_non.read_text(encoding="utf-8").splitlines() if "=" in line)
+    assert non_outputs["verdict"] == "cap_rejected"
+    assert non_outputs["close_pr"] == "true"
+    assert non_outputs["review_round"] == "5"
+    assert comment_non.read_text(encoding="utf-8").startswith(pr_review.CAP_FINAL_ROUND_MARKER)
+
+    # Allowlisted maintainer failing 5th review hands off to manual merge without closing.
+    comment_maint = tmp_path / "comment_maint.md"
+    out_maint = tmp_path / "out_maint.txt"
+    monkeypatch.setenv("PR_AUTHOR", "Tonkic")
+    monkeypatch.setenv("PR_COMMENT_FILE", str(comment_maint))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_maint))
+    assert pr_review.main() == 0
+    maint_outputs = dict(
+        line.split("=", 1) for line in out_maint.read_text(encoding="utf-8").splitlines() if "=" in line
+    )
+    assert maint_outputs["verdict"] == "cap_manual"
+    assert maint_outputs["close_pr"] == "false"
+    assert maint_outputs["review_round"] == "5"
+    assert comment_maint.read_text(encoding="utf-8").startswith(pr_review.CAP_FINAL_ROUND_MARKER)
+
+    # Non-allowlisted PR that PASSES on its 5th review stays open for maintainer confirmation.
+    monkeypatch.setattr(
+        pr_review,
+        "call_tonkic_review",
+        lambda **kw: {"verdict": "approve", "summary": "looks good", "blocking_issues": [], "suggestions": []},
+    )
+    comment_pass = tmp_path / "comment_pass.md"
+    out_pass = tmp_path / "out_pass.txt"
+    monkeypatch.setenv("PR_AUTHOR", "outsider")
+    monkeypatch.setenv("PR_COMMENT_FILE", str(comment_pass))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_pass))
+    assert pr_review.main() == 0
+    pass_outputs = dict(line.split("=", 1) for line in out_pass.read_text(encoding="utf-8").splitlines() if "=" in line)
+    assert pass_outputs["verdict"] == "approve"
+    assert pass_outputs["close_pr"] == "false"
+    assert pass_outputs["allow_auto_merge"] == "false"
+    assert comment_pass.read_text(encoding="utf-8").startswith(pr_review.AUTO_REVIEW_HEADER)
 
 
 def test_parse_max_reviews_validation() -> None:
