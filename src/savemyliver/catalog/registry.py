@@ -4,6 +4,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+import yaml
+
 from savemyliver.catalog.compatibility import rejection_reasons
 from savemyliver.catalog.manifest import is_redirect, load_package
 
@@ -83,7 +85,7 @@ class Registry:
             if digest == data["digest"]:
                 return []
             reason = "package_changed"
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError, yaml.YAMLError):
             reason = "package_unavailable_or_invalid"
         data["status"] = "stale"
         return [reason]

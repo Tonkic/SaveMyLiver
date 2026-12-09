@@ -13,7 +13,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import numpy as np
-import yaml
 from PIL import Image
 
 from savemyliver.catalog.manifest import (
@@ -22,6 +21,7 @@ from savemyliver.catalog.manifest import (
     MatchSpec,
     NodeSpec,
     package_file,
+    validate_graph_file,
 )
 from savemyliver.knowledge.evidence import identifier
 from savemyliver.knowledge.storage import safe_path
@@ -53,11 +53,7 @@ def event_package_dir(project: Path, event_id: str) -> Path:
 
 def load_graph(project: Path, event_id: str, relative_path: str = "graph.yaml") -> tuple[Path, GraphSpec]:
     pkg = event_package_dir(project, event_id)
-    graph_file = package_file(pkg, relative_path)
-    raw = yaml.safe_load(graph_file.read_text("utf-8"))
-    if not isinstance(raw, dict):
-        raise TypeError(f"invalid graph YAML in {graph_file}")
-    return pkg, GraphSpec.model_validate(raw)
+    return pkg, validate_graph_file(pkg, relative_path)
 
 
 def _to_rgb_array(frame: Image.Image) -> np.ndarray:

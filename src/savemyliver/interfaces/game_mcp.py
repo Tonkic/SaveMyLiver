@@ -443,7 +443,7 @@ def create_server(
 
             if budget > 0.0:
                 while True:
-                    remaining = deadline - time.monotonic()
+                    remaining = min(budget, deadline - time.monotonic())
                     if remaining <= 0.0:
                         break
                     last_probe = await probe_fn(timeout=min(3.0, remaining))
@@ -458,7 +458,7 @@ def create_server(
                             }
                         last_probe = {"online": False, "error": "probe finished after wait_seconds deadline"}
                         break
-                    remaining = deadline - time.monotonic()
+                    remaining = min(budget, deadline - time.monotonic())
                     if remaining <= 0.0:
                         break
                     await asyncio.sleep(min(0.5, remaining))

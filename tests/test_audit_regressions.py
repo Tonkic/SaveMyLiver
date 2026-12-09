@@ -604,3 +604,40 @@ def test_loopback_mcp_clients_block_redirects_and_bound_error_reads() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+
+
+def test_doctor_isolates_yaml_syntax_errors_and_game_launch_clamps_float_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    scaffold(tmp_path, "hsr", "good-pack", "正常包")
+    bad_dir = tmp_path / "event_packs" / "hsr" / "bad-yaml"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "event.yaml").write_text("id: [unterminated\n", encoding="utf-8")
+
+    # Even if load_package raises raw yaml.YAMLError, doctor isolates it and still checks sibling packs
+    out = dispatch(parser().parse_args(["--root", str(tmp_path), "doctor"]))
+    assert "hsr.good-pack" in out["packages"]
+    assert len(out["package_errors"]) == 1
+    assert out["package_errors"][0]["path"] == "event_packs/hsr/bad-yaml"
+
+    # Large monotonic clock where (started + 0.08) - started == 0.0800000000000125 > 0.08 in IEEE-754
+    seen_timeouts: list[float] = []
+    ticks = iter([10000.0, 10000.0, 10000.09, 10000.09])
+
+    monkeypatch.setattr(game_mcp, "time", SimpleNamespace(monotonic=lambda: next(ticks, 10000.2)))
+    monkeypatch.setattr(game_mcp, "_run_scheduled_task", lambda _name: {"returncode": 0, "stdout": "", "stderr": ""})
+
+    def fake_rpc(_name, _args, *, url="", timeout=3.0):
+        seen_timeouts.append(timeout)
+        raise ConnectionRefusedError("offline")
+
+    monkeypatch.setattr(game_mcp, "call_mcp", fake_rpc)
+    profile = build_profile(["hsr"], yomori_launch_task="SaveMyLiver-Yomori")
+    save_profile(tmp_path, profile)
+
+    srv = game_mcp.create_server(tmp_path)
+    res = asyncio.run(srv.call_tool("game_launch", {"carrier": "yomori", "wait_seconds": 0.08}))
+    payload = res[1] if isinstance(res, tuple) else json.loads(res[0].text)
+    assert payload["status"] == "launched_not_ready"
+    assert len(seen_timeouts) == 2 and seen_timeouts[1] <= 0.08

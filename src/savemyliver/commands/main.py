@@ -191,7 +191,7 @@ def dispatch(args):
             try:
                 manifest, _ = load_package(path.parent)
                 packages.append(manifest.id)
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
                 package_errors.append({"path": str(path.parent.relative_to(root).as_posix()), "error": str(exc)})
         try:
             profile_status = inspect_profile_readiness(root, load_profile(root))
