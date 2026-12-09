@@ -324,3 +324,109 @@ def test_parse_max_reviews_validation() -> None:
         pr_review.parse_max_reviews("0")
     with pytest.raises(ValueError, match="positive integer"):
         pr_review.parse_max_reviews("abc")
+
+
+def test_count_diff_changed_lines_and_dynamic_review_cap() -> None:
+    diff = "\n".join(
+        [
+            "diff --git a/src/a.py b/src/a.py",
+            "index 111..222 100644",
+            "--- a/src/a.py",
+            "+++ b/src/a.py",
+            "@@ -1,3 +1,5 @@",
+            " context line",
+            "-old_line = 1",
+            "+new_line = 2",
+            "+   ",
+            "+---",
+            "\\ No newline at end of file",
+        ]
+    )
+    # Counts old_line, new_line, and +--- inside hunk; ignores headers, context, blank line, and backslash marker
+    assert pr_review.count_diff_changed_lines(diff) == 3
+
+    # Allowlisted same-repo maintainer scales dynamically by changed lines: <=200 -> 5, 201..600 -> 7, >600 -> 10
+    assert pr_review.resolve_max_reviews(None, changed_lines=0, allowlisted=True) == 5
+    assert pr_review.resolve_max_reviews("auto", changed_lines=200, allowlisted=True) == 5
+    assert pr_review.resolve_max_reviews("", changed_lines=201, allowlisted=True) == 7
+    assert pr_review.resolve_max_reviews(None, changed_lines=600, allowlisted=True) == 7
+    assert pr_review.resolve_max_reviews(None, changed_lines=601, allowlisted=True) == 10
+    assert pr_review.resolve_max_reviews(None, changed_lines=5000, allowlisted=True) == 10
+
+    # Non-allowlisted / external fork PRs ALWAYS stay at base limit (5) regardless of diff size
+    assert pr_review.resolve_max_reviews(None, changed_lines=1500, allowlisted=False) == 5
+    assert pr_review.resolve_max_reviews("auto", changed_lines=900, allowlisted=False) == 5
+
+    # Explicit positive integer PR_MAX_REVIEWS overrides dynamic scaling
+    assert pr_review.resolve_max_reviews("8", changed_lines=10, allowlisted=True) == 8
+    assert pr_review.resolve_max_reviews("3", changed_lines=1500, allowlisted=True) == 3
+    with pytest.raises(ValueError, match=">= 1"):
+        pr_review.resolve_max_reviews("0", changed_lines=1000, allowlisted=True)
+
+
+def test_main_allows_round_six_for_large_allowlisted_pr_and_blocks_external_pr(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    five_rounds = [
+        _bot_comment(f"{pr_review.AUTO_REVIEW_HEADER}\n- **结论**：需修改\n- **轮次**：第 {i}/5 次自动审阅")
+        for i in range(1, 5)
+    ] + [
+        _bot_comment(f"{pr_review.CAP_FINAL_ROUND_MARKER}\n{pr_review.AUTO_REVIEW_HEADER}\n- **轮次**：第 5/5 次自动审阅")
+    ]
+    comments_file = tmp_path / "comments.json"
+    comments_file.write_text(json.dumps([five_rounds]), encoding="utf-8")
+
+    # Large diff with 700 non-blank added lines -> dynamic cap 10 for allowlisted maintainer, still 5 for outsider
+    large_diff_lines = ["diff --git a/src/big.py b/src/big.py", "--- a/src/big.py", "+++ b/src/big.py", "@@ -0,0 +1,700 @@"]
+    large_diff_lines.extend(f"+x_{i} = {i}" for i in range(700))
+    diff_file = tmp_path / "large.diff"
+    diff_file.write_text("\n".join(large_diff_lines) + "\n", encoding="utf-8")
+
+    monkeypatch.delenv("PR_MAX_REVIEWS", raising=False)
+    monkeypatch.setenv("TONKIC_API_KEY", "test-key")
+    monkeypatch.setenv("PR_COMMENTS_FILE", str(comments_file))
+    monkeypatch.setenv("PR_DIFF_FILE", str(diff_file))
+    monkeypatch.setenv("PR_SAME_REPO", "true")
+    monkeypatch.setenv("PR_HEAD_SHA", "cafebabe1234")
+    monkeypatch.setenv("AUTO_MERGE_ALLOWLIST", "Tonkic")
+
+    # 1) Allowlisted maintainer with 700 changed lines gets cap=10 and runs round 6/10 -> approves & auto-merges
+    called = {"n": 0}
+
+    def fake_review(**_kw: object) -> dict[str, object]:
+        called["n"] += 1
+        return {"verdict": "approve", "summary": "all blockers fixed", "blocking_issues": [], "suggestions": []}
+
+    monkeypatch.setattr(pr_review, "call_tonkic_review", fake_review)
+    comment_maint = tmp_path / "comment_maint.md"
+    out_maint = tmp_path / "out_maint.txt"
+    monkeypatch.setenv("PR_AUTHOR", "Tonkic")
+    monkeypatch.setenv("PR_COMMENT_FILE", str(comment_maint))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_maint))
+    assert pr_review.main() == 0
+    assert called["n"] == 1
+    maint_outputs = dict(line.split("=", 1) for line in out_maint.read_text(encoding="utf-8").splitlines() if "=" in line)
+    assert maint_outputs["verdict"] == "approve"
+    assert maint_outputs["allow_auto_merge"] == "true"
+    assert maint_outputs["review_round"] == "6"
+    assert maint_outputs["max_reviews"] == "10"
+    assert maint_outputs["changed_lines"] == "700"
+    assert "第 6/10 次自动审阅" in comment_maint.read_text(encoding="utf-8")
+
+    # 2) Non-allowlisted contributor with the SAME 700-line diff stays capped at 5 -> skips API and closes PR
+    monkeypatch.setattr(
+        pr_review,
+        "call_tonkic_review",
+        lambda **_kw: (_ for _ in ()).throw(AssertionError("API must not be called for capped external PR")),
+    )
+    comment_ext = tmp_path / "comment_ext.md"
+    out_ext = tmp_path / "out_ext.txt"
+    monkeypatch.setenv("PR_AUTHOR", "outsider")
+    monkeypatch.setenv("PR_COMMENT_FILE", str(comment_ext))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_ext))
+    assert pr_review.main() == 0
+    ext_outputs = dict(line.split("=", 1) for line in out_ext.read_text(encoding="utf-8").splitlines() if "=" in line)
+    assert ext_outputs["verdict"] == "cap_rejected"
+    assert ext_outputs["close_pr"] == "true"
+    assert ext_outputs["max_reviews"] == "5"

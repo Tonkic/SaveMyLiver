@@ -26,7 +26,7 @@
 | --- | --- | --- |
 | Secret | `TONKIC_API_KEY` | 必填。只保存 TonKic API Token，不写入代码、变量或日志 |
 | Secret | `AUTO_MERGE_ALLOWLIST` | 可选。逗号分隔的维护者 GitHub 用户名（如 `Tonkic`）；仅在 `.github/workflows/pr-review-tonkic.yml` 审阅通过且为同仓 PR 时允许自动合并，不对外部可见 |
-| Variable | `SAVEMYLIVER_PR_MAX_REVIEWS` | 可选。单个 PR 的最大自动审阅次数，默认 `5`；达到上限后停止调用 TonKic API，非白名单 PR 自动拒绝并关闭，白名单同仓 PR 保留为人工确认 |
+| Variable | `SAVEMYLIVER_PR_MAX_REVIEWS` | 可选。单个 PR 的最大自动审阅次数；留空或设为 `auto` 时按 diff 改动行数动态分配（同仓白名单维护者：`<= 200` 行 5 次、`201–600` 行 7 次、`> 600` 行 10 次；非白名单或外部 Fork 固定为 5 次，防止灌水刷额度）；填写正整数时作为所有 PR 的固定上限 |
 | 工作流固定值 | `TONKIC_API_MODEL` | `gpt-6.2-sol`。无需设置同名仓库变量；更换模型时审阅工作流差异。 |
 | Variable | `TONKIC_API_BASE` | 可选。默认 `https://tonkicapi.xyz/v1`；只填写 API 根路径 |
 | Variable | `SAVEMYLIVER_DOCS_SYNC_ENABLED` | 设为 `true` 才同时启用 `docs-sync-tonkic.yml` 与 `pr-review-tonkic.yml` 工作流 |
@@ -42,7 +42,7 @@
 3. `publish` job 重新 checkout 触发 SHA，恢复 Artifact 后运行 `tools/docs_sync.py guard`。只有守卫通过，它才使用写权限创建 `gh-aw/docs-sync/tonkic-*` 分支和草稿 PR。
 4. Agent 分支被排除，避免自身循环触发；人工文档修改仍会进入检查。
 5. 工作流不运行项目测试、不读取测试 CI 结果、不启动游戏。报告中的 `test_evidence` 固定为 `unavailable`，限制中必须明确项目测试和实机未验证。
-6. PR 自动审阅工作流（[`.github/workflows/pr-review-tonkic.yml`](../.github/workflows/pr-review-tonkic.yml)）按已成功发布的 `github-actions[bot]` 历史审阅评论计数（非 API 调用次数；若评论发布失败，重跑仍会再次审阅），默认单个 PR 最多执行 `5` 次自动审阅（可通过 `SAVEMYLIVER_PR_MAX_REVIEWS` 调整）。达到上限后直接跳过 TonKic API 调用：非白名单或外部 Fork PR 未通过（或在最后一轮通过后继续推送新提交）时自动回复并关闭；若恰好在最后一轮通过且 `head` 提交未变，则保留开放供维护者人工确认；在 `AUTO_MERGE_ALLOWLIST` 内的同仓维护者 PR 仅提示一次并保留给人工决定。
+6. PR 自动审阅工作流（[`.github/workflows/pr-review-tonkic.yml`](../.github/workflows/pr-review-tonkic.yml)）按已成功发布的 `github-actions[bot]` 历史审阅评论计数（非 API 调用次数；若评论发布失败，重跑仍会再次审阅）。当 `SAVEMYLIVER_PR_MAX_REVIEWS` 留空或为 `auto` 时，同仓 `AUTO_MERGE_ALLOWLIST` 维护者 PR 按非空 diff 变更行数动态决定上限（`<= 200` 行 5 次、`201–600` 行 7 次、`> 600` 行 10 次），非白名单或外部 Fork PR 固定为 `5` 次以防通过灌水 diff 消耗额度；若设置 `SAVEMYLIVER_PR_MAX_REVIEWS` 为正整数则统一按固定上限生效。达到上限后直接跳过 TonKic API 调用：非白名单或外部 Fork PR 未通过（或在最后一轮通过后继续推送新提交）时自动回复并关闭；若恰好在最后一轮通过且 `head` 提交未变，则保留开放供维护者人工确认；在 `AUTO_MERGE_ALLOWLIST` 内的同仓维护者 PR 仅提示一次并保留给人工决定。
 
 允许修改的文档固定为：
 

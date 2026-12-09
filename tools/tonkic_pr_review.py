@@ -14,6 +14,10 @@ from typing import Any
 DEFAULT_API_BASE = "https://tonkicapi.xyz/v1"
 DEFAULT_MODEL = "gpt-6.2-sol"
 DEFAULT_MAX_REVIEWS = 5
+DYNAMIC_MEDIUM_CHANGED_LINES = 200
+DYNAMIC_LARGE_CHANGED_LINES = 600
+DYNAMIC_MEDIUM_REVIEWS = 7
+DYNAMIC_LARGE_REVIEWS = 10
 MAX_DIFF_CHARS = 120_000
 AUTO_REVIEW_HEADER = "### SaveMyLiver Agent PR 自动审阅"
 CAP_MARKER = "<!-- savemyliver-auto-review-cap -->"
@@ -40,6 +44,58 @@ def parse_max_reviews(raw: str | None) -> int:
     if value < 1:
         raise ValueError(f"PR_MAX_REVIEWS must be >= 1, got {value}")
     return value
+
+
+def count_diff_changed_lines(diff_text: str) -> int:
+    """Count non-blank added/removed lines in a unified diff, ignoring file headers."""
+    if not diff_text:
+        return 0
+    lines = diff_text.splitlines()
+    has_hunk_headers = any(line.startswith("@@ ") for line in lines)
+    changed = 0
+    if has_hunk_headers:
+        in_hunk = False
+        for line in lines:
+            if line.startswith("diff --git "):
+                in_hunk = False
+                continue
+            if line.startswith("@@ "):
+                in_hunk = True
+                continue
+            if in_hunk and line.startswith(("+", "-")) and line[1:].strip():
+                changed += 1
+        return changed
+
+    for line in lines:
+        if line.startswith(("+++ ", "--- ")):
+            continue
+        if line.startswith(("+", "-")) and line[1:].strip():
+            changed += 1
+    return changed
+
+
+def resolve_max_reviews(
+    raw: str | None,
+    *,
+    changed_lines: int = 0,
+    allowlisted: bool = False,
+) -> int:
+    """Resolve per-PR review cap: explicit PR_MAX_REVIEWS override, else dynamic by diff size.
+
+    Dynamic scaling (5 / 7 / 10 rounds for <=200 / 201-600 / >600 non-blank changed lines)
+    applies only to allowlisted same-repo maintainers so external PRs cannot pad diffs
+    to consume extra API rounds.
+    """
+    text = (raw or "").strip()
+    if text and text.lower() != "auto":
+        return parse_max_reviews(text)
+    if not allowlisted:
+        return DEFAULT_MAX_REVIEWS
+    if changed_lines > DYNAMIC_LARGE_CHANGED_LINES:
+        return DYNAMIC_LARGE_REVIEWS
+    if changed_lines > DYNAMIC_MEDIUM_CHANGED_LINES:
+        return DYNAMIC_MEDIUM_REVIEWS
+    return DEFAULT_MAX_REVIEWS
 
 
 def is_allowlisted_maintainer(*, author: str, same_repo: bool, allowlist_raw: str) -> bool:
@@ -353,11 +409,28 @@ def _write_github_outputs(outputs: dict[str, str]) -> None:
 
 def main() -> int:
     comment_path = Path(os.environ["PR_COMMENT_FILE"])
-    max_reviews = parse_max_reviews(os.environ.get("PR_MAX_REVIEWS"))
     author = os.environ.get("PR_AUTHOR", "")
     same_repo = os.environ.get("PR_SAME_REPO", "").lower() == "true"
     head_sha = os.environ.get("PR_HEAD_SHA", "").strip()
     allowlist_raw = os.environ.get("AUTO_MERGE_ALLOWLIST", "")
+    allowlisted = is_allowlisted_maintainer(
+        author=author,
+        same_repo=same_repo,
+        allowlist_raw=allowlist_raw,
+    )
+
+    diff_file = os.environ.get("PR_DIFF_FILE", "").strip()
+    diff_text: str | None = None
+    changed_lines = 0
+    if diff_file and Path(diff_file).is_file():
+        diff_text = Path(diff_file).read_text(encoding="utf-8", errors="replace")
+        changed_lines = count_diff_changed_lines(diff_text)
+
+    max_reviews = resolve_max_reviews(
+        os.environ.get("PR_MAX_REVIEWS"),
+        changed_lines=changed_lines,
+        allowlisted=allowlisted,
+    )
 
     prior_reviews = 0
     cap_already_posted = False
@@ -387,11 +460,14 @@ def main() -> int:
                 "close_pr": "true" if cap_decision["close_pr"] else "false",
                 "post_comment": "true" if cap_decision["post_comment"] else "false",
                 "review_round": str(prior_reviews),
+                "max_reviews": str(max_reviews),
+                "changed_lines": str(changed_lines),
             }
         )
         print(
             f"verdict={cap_decision['verdict']} prior_reviews={prior_reviews}/{max_reviews} "
-            f"close_pr={cap_decision['close_pr']} post_comment={cap_decision['post_comment']}"
+            f"changed_lines={changed_lines} close_pr={cap_decision['close_pr']} "
+            f"post_comment={cap_decision['post_comment']}"
         )
         return 0
 
@@ -401,14 +477,16 @@ def main() -> int:
         return 1
     api_base = os.environ.get("TONKIC_API_BASE", "").strip() or DEFAULT_API_BASE
     model = os.environ.get("TONKIC_API_MODEL", "").strip() or DEFAULT_MODEL
-    diff_path = Path(os.environ["PR_DIFF_FILE"])
+    if diff_text is None:
+        diff_path = Path(os.environ["PR_DIFF_FILE"])
+        diff_text = diff_path.read_text(encoding="utf-8", errors="replace")
     review = call_tonkic_review(
         api_key=api_key,
         api_base=api_base,
         model=model,
         title=os.environ.get("PR_TITLE", ""),
         body=os.environ.get("PR_BODY", ""),
-        diff_text=diff_path.read_text(encoding="utf-8", errors="replace"),
+        diff_text=diff_text,
     )
     auto_merge = should_auto_merge(
         author=author,
@@ -419,11 +497,6 @@ def main() -> int:
     )
     current_round = prior_reviews + 1
     approved = review["verdict"] == "approve" and not review["blocking_issues"]
-    allowlisted = is_allowlisted_maintainer(
-        author=author,
-        same_repo=same_repo,
-        allowlist_raw=allowlist_raw,
-    )
     final_cap_verdict: str | None = None
     close_pr = False
     output_verdict = review["verdict"]
@@ -454,11 +527,13 @@ def main() -> int:
             "close_pr": "true" if close_pr else "false",
             "post_comment": "true",
             "review_round": str(current_round),
+            "max_reviews": str(max_reviews),
+            "changed_lines": str(changed_lines),
         }
     )
     print(
         f"verdict={output_verdict} round={current_round}/{max_reviews} "
-        f"allow_auto_merge={auto_merge} close_pr={close_pr}"
+        f"changed_lines={changed_lines} allow_auto_merge={auto_merge} close_pr={close_pr}"
     )
     return 0
 
