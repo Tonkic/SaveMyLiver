@@ -25,7 +25,7 @@ from savemyliver.catalog.manifest import (
 )
 from savemyliver.knowledge.evidence import identifier
 from savemyliver.knowledge.storage import safe_path
-from savemyliver.knowledge.ui_templates import load_matcher
+from savemyliver.knowledge.ui_templates import compute_frame_diff, load_matcher
 
 __all__ = [
     "ActionSpec",
@@ -171,6 +171,7 @@ async def run_event_graph(
     max_steps: int = 0,
     max_actions: int | None = None,
     timeout_seconds: float | None = None,
+    max_unchanged_actions: int | None = None,
 ) -> tuple[dict[str, Any], Image.Image, bytes]:
     if type(max_steps) is not int or max_steps < 0 or max_steps > 500:
         raise ValueError("max_steps must be an integer in [0, 500]")
@@ -178,10 +179,15 @@ async def run_event_graph(
         raise ValueError("max_actions must be a positive integer")
     if timeout_seconds is not None and (isinstance(timeout_seconds, bool) or float(timeout_seconds) <= 0):
         raise ValueError("timeout_seconds must be positive")
+    if max_unchanged_actions is not None and (
+        type(max_unchanged_actions) is not int or max_unchanged_actions < 0 or max_unchanged_actions > 50
+    ):
+        raise ValueError("max_unchanged_actions must be an integer in [0, 50]")
 
     pkg, graph = load_graph(project, event_id)
     if start_node and start_node not in graph.nodes:
         raise ValueError(f"unknown start_node '{start_node}'")
+    unchanged_limit = graph.max_unchanged_actions if max_unchanged_actions is None else max_unchanged_actions
 
     template_matchers: dict[str, Any] = {}
     for node in graph.nodes.values():
@@ -210,6 +216,10 @@ async def run_event_graph(
     budget = max_steps if max_steps > 0 else graph.max_steps
     stalls = 0
     steps = 0
+    unchanged_streak = 0
+    prev_action_rgb: np.ndarray | None = None
+    prev_action_focus: list[tuple[int, int]] | None = None
+    prev_action_counted = False
     last_img: Image.Image | None = None
     last_png: bytes = b""
 
@@ -258,9 +268,58 @@ async def run_event_graph(
             )
 
         frame_rgb = _to_rgb_array(last_img)
+        unchanged_handoff_diff: dict[str, Any] | None = None
+        if unchanged_limit > 0 and prev_action_rgb is not None:
+            diff = await asyncio.to_thread(
+                compute_frame_diff,
+                prev_action_rgb,
+                frame_rgb,
+                focus_points=prev_action_focus,
+                unchanged_threshold=graph.unchanged_diff_threshold,
+            )
+            if diff.get("comparable") and diff.get("likely_no_effect"):
+                if not prev_action_counted:
+                    unchanged_streak += 1
+                    prev_action_counted = True
+                if unchanged_streak >= unchanged_limit:
+                    unchanged_handoff_diff = diff
+            else:
+                unchanged_streak = 0
+                prev_action_rgb = None
+                prev_action_focus = None
+                prev_action_counted = False
+
         matched_name, matched_box, diagnostics = await asyncio.to_thread(
             _match_candidates, frame_rgb, candidates, graph, template_matchers,
         )
+
+        if unchanged_handoff_diff is not None:
+            is_no_action_terminal = (
+                matched_name is not None
+                and graph.nodes[matched_name].terminal
+                and graph.nodes[matched_name].action.kind == "none"
+            )
+            if not is_no_action_terminal:
+                return (
+                    {
+                        "status": "handoff",
+                        "reason": (
+                            f"frame unchanged after {unchanged_streak} consecutive actions "
+                            f"(last node '{current}')"
+                        ),
+                        "event_id": event_id,
+                        "stuck_after_node": current,
+                        "candidates_checked": candidates,
+                        "candidate_diagnostics": diagnostics,
+                        "unchanged_actions": unchanged_streak,
+                        "last_frame_diff": unchanged_handoff_diff,
+                        "steps": steps,
+                        "actions": action_count,
+                        "history": history[-10:],
+                    },
+                    last_img,
+                    last_png,
+                )
 
         if matched_name is None:
             stalls += 1
@@ -311,20 +370,31 @@ async def run_event_graph(
         steps += 1
         act = node.action
         jump_to: str | None = None
+        action_focus: list[tuple[int, int]] | None = None
+        dispatched_direct = False
 
         try:
             if act.kind == "click_match":
                 cx = matched_box[0] + matched_box[2] // 2 + act.offset_xy[0]
                 cy = matched_box[1] + matched_box[3] // 2 + act.offset_xy[1]
                 await _bounded_act("click", x=cx, y=cy, button=act.button, hold_ms=act.hold_ms)
+                action_focus = [(cx, cy)]
+                dispatched_direct = True
             elif act.kind in {"click", "double_click"}:
                 await _bounded_act(act.kind, x=act.x, y=act.y, button=act.button, hold_ms=act.hold_ms)
+                action_focus = [(int(act.x), int(act.y))]
+                dispatched_direct = True
             elif act.kind == "drag":
                 await _bounded_act("drag", x=act.x, y=act.y, end_x=act.end_x, end_y=act.end_y, button=act.button, hold_ms=act.hold_ms or 180)
+                action_focus = [(int(act.x), int(act.y)), (int(act.end_x), int(act.end_y))]
+                dispatched_direct = True
             elif act.kind == "wheel":
                 await _bounded_act("wheel", x=act.x, y=act.y, delta=act.delta)
+                action_focus = [(int(act.x), int(act.y))]
+                dispatched_direct = True
             elif act.kind == "key":
                 await _bounded_act("key", key=act.key, hold_ms=act.hold_ms)
+                dispatched_direct = True
             elif act.kind == "skill":
                 fn = skill_cache.get(act.call)
                 if fn is None:
@@ -400,6 +470,15 @@ async def run_event_graph(
             )
 
         current = matched_name
+        if dispatched_direct and unchanged_limit > 0:
+            prev_action_rgb = frame_rgb
+            prev_action_focus = action_focus
+            prev_action_counted = False
+        else:
+            prev_action_rgb = None
+            prev_action_focus = None
+            prev_action_counted = False
+            unchanged_streak = 0
         if jump_to:
             forced_next = jump_to
         if graph.step_interval_ms > 0:

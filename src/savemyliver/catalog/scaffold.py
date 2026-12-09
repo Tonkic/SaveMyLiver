@@ -33,6 +33,7 @@ def scaffold(root, game, slug, name):
         "max_steps": 40,
         "stall_polls": 5,
         "step_interval_ms": 250,
+        "max_unchanged_actions": 3,
         "nodes": {
             "start": {
                 "match": {"template": "entry_anchor", "search_xywh": [0, 0, 1920, 1080], "threshold": 0.92},

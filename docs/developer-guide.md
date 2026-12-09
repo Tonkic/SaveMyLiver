@@ -23,7 +23,7 @@ uv run savemyliver show hsr.my-event
 
 新生成的活动包位于 `event_packs/<game>/<slug>/`，包含：
 - `event.yaml`：活动元数据、适用分辨率与入口声明；
-- `graph.yaml`：声明式状态转移图（定义界面模板匹配、点击/按键动作、恢复节点与 `terminal` 终点）；
+- `graph.yaml`：声明式状态转移图（定义界面模板匹配、点击/按键动作、可选 `max_unchanged_actions` 连续无变化急停守卫、恢复节点与 `terminal` 终点）；
 - `skills/`：限时小游戏或复杂求解逻辑使用的 Python 微技能算子（通过 `SkillContext` 读帧与发键，遇未知分支调用 `ctx.handoff(...)` 移交回 Agent）；
 - `templates/`：随包共享的静态原生像素模板 PNG（通过 MCP `template_save(..., in_pack=True, verify_static_ms=350)` 提取，双帧差分自动拦截流光/倒计时动态噪点）；
 - `references/reflections.jsonl` 与 `fixtures/`：通过 `event_reflect` 沉淀的因果反思经验与已自动遮罩 UID 的脱敏测试切片。

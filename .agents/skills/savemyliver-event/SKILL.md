@@ -12,6 +12,6 @@ description: Explore a game event in SaveMyLiver, run existing event graphs via 
 3. 检索已有活动包：调用 `event_context(event_id)`（或运行 `uv run savemyliver index` 与 `uv run savemyliver search`）读取活动清单、`graph.yaml` 节点结构、可用模板与历史反思经验（`reflections`）。
 4. 若活动包已具备 `graph.yaml`，直接调用 `event_run(event_id, target)`（若已在 `local/profile.yaml` 配置该游戏目标，可省略 `target` 自动解析）启动本地高速状态图与微技能算子：
    - 返回 `status="completed"` 时，检查附带的结算画面确认目标达成；
-   - 返回 `status="handoff"` 时，查看返回的现场画面（`frame_id`）、卡住节点（`stuck_after_node`）与自动召回的 `relevant_reflections`，用 `game_act` 现场解围并按 `savemyliver-skill-author` 增量修补脚本后继续运行。
-5. 若是全新活动，使用 `game_observe` 获取 `frame_id`，再用 `game_act` 单步探索规则（默认自动重采操作后画面），边探索边提取静态模板并沉淀为可复用活动包。
-6. 停止条件：窗口或分辨率变化、目标不确定、用户接管时调用 `game_stop`，不要盲目重复点击。
+   - 返回 `status="handoff"` 时，查看返回的现场画面（`frame_id`）、卡住节点（`stuck_after_node`）、`last_frame_diff`（如有）与自动召回的 `relevant_reflections`，用 `game_act` 现场解围并按 `savemyliver-skill-author` 增量修补脚本后继续运行。
+5. 若是全新活动，先用 `game_observe` 获取整帧定位，检查局部按钮时优先改传 `xywh` ROI；每次 `game_act` 后同时核对新图与 `frame_diff`（若 `likely_no_effect=true` 或返回 `advisory` 告警，立即停止盲目重试并排查焦点、`hold_ms` 或坐标），边探索边提取静态模板并尽早下沉为 `graph.yaml`。
+6. 停止条件：窗口或分辨率变化、连续无像素变化且原因不明、目标不确定或用户接管时调用 `game_stop`，不要盲目重复点击。

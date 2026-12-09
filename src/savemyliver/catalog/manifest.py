@@ -144,6 +144,8 @@ class GraphSpec(StrictModel):
     max_steps: int = Field(default=40, ge=1, le=500)
     stall_polls: int = Field(default=5, ge=1, le=60)
     step_interval_ms: int = Field(default=250, ge=0, le=10_000)
+    max_unchanged_actions: int = Field(default=0, ge=0, le=50)
+    unchanged_diff_threshold: float = Field(default=0.002, ge=0.0, le=1.0)
     nodes: dict[str, NodeSpec] = Field(min_length=1)
 
     @model_validator(mode="after")

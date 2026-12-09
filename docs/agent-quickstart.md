@@ -74,8 +74,8 @@ uv run savemyliver setup --show
 1. **优先查已有活动包**：先阅读对应游戏的 `game_packs/<game>/knowledge.md`，再用 `uv run savemyliver search` 或 MCP 工具 `event_context(event_id)` 查看是否已有现成活动包与历史反思经验（`reflections`）。
 2. **有现成脚本直接快跑**：调用 `event_run(event_id, target)` 在本地毫秒级运行 `graph.yaml` 状态图与 `skills/*.py` 微算子：
    - 返回 `status="completed"`：检查附带的结算截图，向用户汇报完成；
-   - 返回 `status="handoff"`：说明遇到未知弹窗或新分支，查看返回的现场截图（`frame_id`）与 `relevant_reflections`，用 `game_act` 解围后增量补全 `graph.yaml` / `skills/*.py`，调用 `event_reflect` 记录经验（自动遮罩账号 UID），再继续调用 `event_run`。
+   - 返回 `status="handoff"`：说明遇到未知弹窗、连续无变化或新分支，查看返回的现场截图（`frame_id`）与 `relevant_reflections`，用 `game_act` 解围后增量补全 `graph.yaml` / `skills/*.py`，调用 `event_reflect` 记录经验（自动遮罩账号 UID），再继续调用 `event_run`。
 3. **新限时活动边玩边沉淀脚本**：
-   - 用 `game_observe` 获取实时画面与一次性 `frame_id`，用 `game_act`（`click` / `double_click` / `wheel` / `key`，Yomori 通道另支持 `drag`，支持 `"Esc"`、`"Enter"`、`"F8"` 等键名）摸清玩法；
+   - 用 `game_observe` 获取实时画面与一次性 `frame_id`（检查局部按钮时优先传 `xywh` ROI），用 `game_act`（`click` / `double_click` / `wheel` / `key`，Yomori 通道另支持 `drag`，支持 `"Esc"`、`"Enter"`、`"F8"` 等键名）摸清玩法，并关注回执中的 `frame_diff` 与 `advisory` 提示；
    - 运行 `uv run savemyliver new <game> <slug> --name "活动名"` 创建草稿包，调用 `template_save(..., in_pack=True, verify_static_ms=350)` 提取无闪烁静态模板，编写 `graph.yaml` 与 `skills/*.py` 并通过 `event_run` 完成剩余关卡。
-4. **安全准则**：每次输入必须基于最新观察到的画面并核对操作后返回的新图；窗口或分辨率变化、遇到账号安全提示或不确定界面时立即调用 `game_stop` 并询问用户，绝不盲目连点。详细工程规范见[开发指南](developer-guide.md)与[架构说明](design.md)。
+4. **安全准则**：每次输入必须基于最新观察到的画面并核对操作后返回的新图；`frame_diff` 仅作变化诊断，不替代目标验真。若窗口或分辨率变化、连续无像素变化且原因不明、遇到账号安全提示或不确定界面，立即调用 `game_stop` 并询问用户，绝不盲目连点。详细工程规范见[开发指南](developer-guide.md)与[架构说明](design.md)。
