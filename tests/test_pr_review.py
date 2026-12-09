@@ -75,22 +75,31 @@ def test_count_prior_auto_reviews_ignores_spoofed_and_body_quoted_markers() -> N
             _bot_comment("unrelated bot comment"),
         ],
     ]
-    count, cap_posted = pr_review.count_prior_auto_reviews(pages)
+    count, cap_posted, last_sha = pr_review.count_prior_auto_reviews(pages)
     assert count == 2
     assert cap_posted is False
+    assert last_sha is None
 
     # Pure cap notice (line 1 == CAP_MARKER) does not increment review_count.
     pages.append([_bot_comment(f"{pr_review.CAP_MARKER}\n{pr_review.AUTO_REVIEW_HEADER}\n- **结论**：已达上限")])
-    count2, cap_posted2 = pr_review.count_prior_auto_reviews(pages)
+    count2, cap_posted2, _ = pr_review.count_prior_auto_reviews(pages)
     assert count2 == 2
     assert cap_posted2 is True
 
     # Final-round marker (line 1 == CAP_FINAL_ROUND_MARKER) counts as both a round and a posted cap notice.
-    count3, cap_posted3 = pr_review.count_prior_auto_reviews(
+    count3, cap_posted3, sha3 = pr_review.count_prior_auto_reviews(
         [_bot_comment(f"{pr_review.CAP_FINAL_ROUND_MARKER}\n{pr_review.AUTO_REVIEW_HEADER}\n- **轮次**：5/5")]
     )
     assert count3 == 1
     assert cap_posted3 is True
+    assert sha3 is None
+
+    # Approved marker records the approved head SHA and clears if a newer unapproved review follows.
+    approved_line = f"{pr_review.APPROVED_MARKER_PREFIX}deadbeef1234{pr_review.APPROVED_MARKER_SUFFIX}"
+    count4, cap4, sha4 = pr_review.count_prior_auto_reviews(
+        [_bot_comment(f"{approved_line}\n{pr_review.AUTO_REVIEW_HEADER}\n- **结论**：通过")]
+    )
+    assert count4 == 1 and cap4 is False and sha4 == "deadbeef1234"
 
 
 def test_review_cap_rejects_and_closes_non_allowlisted_pr() -> None:
@@ -256,7 +265,8 @@ def test_fifth_round_unapproved_triggers_immediate_close_or_manual_handoff(
     assert maint_outputs["review_round"] == "5"
     assert comment_maint.read_text(encoding="utf-8").startswith(pr_review.CAP_FINAL_ROUND_MARKER)
 
-    # Non-allowlisted PR that PASSES on its 5th review stays open for maintainer confirmation.
+    # Non-allowlisted PR that PASSES on its 5th review stays open for maintainer confirmation,
+    # and re-running the workflow on the same approved SHA keeps it open without calling API.
     monkeypatch.setattr(
         pr_review,
         "call_tonkic_review",
@@ -265,6 +275,7 @@ def test_fifth_round_unapproved_triggers_immediate_close_or_manual_handoff(
     comment_pass = tmp_path / "comment_pass.md"
     out_pass = tmp_path / "out_pass.txt"
     monkeypatch.setenv("PR_AUTHOR", "outsider")
+    monkeypatch.setenv("PR_HEAD_SHA", "abcdef123456")
     monkeypatch.setenv("PR_COMMENT_FILE", str(comment_pass))
     monkeypatch.setenv("GITHUB_OUTPUT", str(out_pass))
     assert pr_review.main() == 0
@@ -272,7 +283,37 @@ def test_fifth_round_unapproved_triggers_immediate_close_or_manual_handoff(
     assert pass_outputs["verdict"] == "approve"
     assert pass_outputs["close_pr"] == "false"
     assert pass_outputs["allow_auto_merge"] == "false"
-    assert comment_pass.read_text(encoding="utf-8").startswith(pr_review.AUTO_REVIEW_HEADER)
+    pass_text = comment_pass.read_text(encoding="utf-8")
+    assert pass_text.startswith(f"{pr_review.APPROVED_MARKER_PREFIX}abcdef123456{pr_review.APPROVED_MARKER_SUFFIX}")
+
+    # Rerun on the SAME approved commit: skips API AND keeps PR open (no false rejection).
+    five_rounds = [*four_rounds, _bot_comment(pass_text)]
+    comments_file.write_text(json.dumps([five_rounds]), encoding="utf-8")
+    monkeypatch.setattr(
+        pr_review,
+        "call_tonkic_review",
+        lambda **kw: (_ for _ in ()).throw(AssertionError("API must not be called")),
+    )
+    out_rerun = tmp_path / "out_rerun.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_rerun))
+    assert pr_review.main() == 0
+    rerun_outputs = dict(
+        line.split("=", 1) for line in out_rerun.read_text(encoding="utf-8").splitlines() if "=" in line
+    )
+    assert rerun_outputs["verdict"] == "cap_approved_manual"
+    assert rerun_outputs["close_pr"] == "false"
+    assert rerun_outputs["post_comment"] == "false"
+
+    # Pushing a brand-new commit AFTER the 5th round still triggers rejection & close.
+    out_new_sha = tmp_path / "out_new_sha.txt"
+    monkeypatch.setenv("PR_HEAD_SHA", "999999999999")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_new_sha))
+    assert pr_review.main() == 0
+    new_sha_outputs = dict(
+        line.split("=", 1) for line in out_new_sha.read_text(encoding="utf-8").splitlines() if "=" in line
+    )
+    assert new_sha_outputs["verdict"] == "cap_rejected"
+    assert new_sha_outputs["close_pr"] == "true"
 
 
 def test_parse_max_reviews_validation() -> None:

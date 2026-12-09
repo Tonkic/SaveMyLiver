@@ -41,6 +41,7 @@ jobs:
           AUTO_MERGE_ALLOWLIST: ${{ secrets.AUTO_MERGE_ALLOWLIST }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_DIFF_FILE: /tmp/pr.diff

@@ -18,6 +18,8 @@ MAX_DIFF_CHARS = 120_000
 AUTO_REVIEW_HEADER = "### SaveMyLiver Agent PR 自动审阅"
 CAP_MARKER = "<!-- savemyliver-auto-review-cap -->"
 CAP_FINAL_ROUND_MARKER = "<!-- savemyliver-auto-review-final-round -->"
+APPROVED_MARKER_PREFIX = "<!-- savemyliver-auto-review-approved:"
+APPROVED_MARKER_SUFFIX = " -->"
 REVIEW_BOT_LOGINS = frozenset({"github-actions[bot]", "github-actions"})
 
 
@@ -48,8 +50,16 @@ def is_allowlisted_maintainer(*, author: str, same_repo: bool, allowlist_raw: st
     return bool(author.strip()) and author.strip().lower() in allowlist
 
 
-def count_prior_auto_reviews(comments_payload: Any) -> tuple[int, bool]:
-    """Count prior github-actions[bot] review rounds and detect an existing cap notice.
+def _parse_approved_sha(first_line: str) -> str | None:
+    if first_line.startswith(APPROVED_MARKER_PREFIX) and first_line.endswith(APPROVED_MARKER_SUFFIX):
+        sha = first_line[len(APPROVED_MARKER_PREFIX) : -len(APPROVED_MARKER_SUFFIX)].strip().lower()
+        if re.fullmatch(r"[0-9a-f]{7,64}", sha):
+            return sha
+    return None
+
+
+def count_prior_auto_reviews(comments_payload: Any) -> tuple[int, bool, str | None]:
+    """Count prior github-actions[bot] review rounds, cap notice state, and last approved SHA.
 
     Accepts either a flat JSON list of GitHub issue comment objects or a nested list of
     pages produced by ``gh api --paginate --slurp``. Non-bot comments are ignored so PR
@@ -69,6 +79,7 @@ def count_prior_auto_reviews(comments_payload: Any) -> tuple[int, bool]:
 
     review_count = 0
     cap_already_posted = False
+    last_approved_sha: str | None = None
     for comment in items:
         user = comment.get("user")
         if not isinstance(user, dict):
@@ -86,11 +97,18 @@ def count_prior_auto_reviews(comments_payload: Any) -> tuple[int, bool]:
         if first_line == CAP_FINAL_ROUND_MARKER:
             review_count += 1
             cap_already_posted = True
+            last_approved_sha = None
+            continue
+        approved_sha = _parse_approved_sha(first_line)
+        if approved_sha is not None:
+            review_count += 1
+            last_approved_sha = approved_sha
             continue
         if first_line == AUTO_REVIEW_HEADER:
             review_count += 1
+            last_approved_sha = None
 
-    return review_count, cap_already_posted
+    return review_count, cap_already_posted, last_approved_sha
 
 
 def evaluate_review_cap(
@@ -101,10 +119,22 @@ def evaluate_review_cap(
     same_repo: bool,
     allowlist_raw: str,
     cap_already_posted: bool = False,
+    head_sha: str = "",
+    last_approved_sha: str | None = None,
 ) -> dict[str, Any] | None:
     """Return a cap decision when a PR has exhausted its automated review rounds, else None."""
     if prior_reviews < max_reviews:
         return None
+
+    normalized_head = head_sha.strip().lower()
+    if normalized_head and last_approved_sha and normalized_head == last_approved_sha:
+        return {
+            "verdict": "cap_approved_manual",
+            "allow_auto_merge": False,
+            "close_pr": False,
+            "post_comment": False,
+            "comment": "",
+        }
 
     allowlisted = is_allowlisted_maintainer(
         author=author,
@@ -260,6 +290,7 @@ def format_comment(
     review_round: int | None = None,
     max_reviews: int = DEFAULT_MAX_REVIEWS,
     final_cap_verdict: str | None = None,
+    approved_sha: str = "",
 ) -> str:
     verdict_map = {
         "approve": "通过（APPROVE）",
@@ -269,6 +300,10 @@ def format_comment(
     lines: list[str] = []
     if final_cap_verdict in {"cap_rejected", "cap_manual"}:
         lines.append(CAP_FINAL_ROUND_MARKER)
+    else:
+        clean_sha = approved_sha.strip().lower()
+        if clean_sha and re.fullmatch(r"[0-9a-f]{7,64}", clean_sha):
+            lines.append(f"{APPROVED_MARKER_PREFIX}{clean_sha}{APPROVED_MARKER_SUFFIX}")
     lines.extend(
         [
             AUTO_REVIEW_HEADER,
@@ -311,14 +346,16 @@ def main() -> int:
     max_reviews = parse_max_reviews(os.environ.get("PR_MAX_REVIEWS"))
     author = os.environ.get("PR_AUTHOR", "")
     same_repo = os.environ.get("PR_SAME_REPO", "").lower() == "true"
+    head_sha = os.environ.get("PR_HEAD_SHA", "").strip()
     allowlist_raw = os.environ.get("AUTO_MERGE_ALLOWLIST", "")
 
     prior_reviews = 0
     cap_already_posted = False
+    last_approved_sha: str | None = None
     comments_file = os.environ.get("PR_COMMENTS_FILE", "").strip()
     if comments_file:
         payload = json.loads(Path(comments_file).read_text(encoding="utf-8"))
-        prior_reviews, cap_already_posted = count_prior_auto_reviews(payload)
+        prior_reviews, cap_already_posted, last_approved_sha = count_prior_auto_reviews(payload)
 
     cap_decision = evaluate_review_cap(
         prior_reviews=prior_reviews,
@@ -327,6 +364,8 @@ def main() -> int:
         same_repo=same_repo,
         allowlist_raw=allowlist_raw,
         cap_already_posted=cap_already_posted,
+        head_sha=head_sha,
+        last_approved_sha=last_approved_sha,
     )
     if cap_decision is not None:
         if cap_decision["post_comment"]:
@@ -394,6 +433,7 @@ def main() -> int:
             review_round=current_round,
             max_reviews=max_reviews,
             final_cap_verdict=final_cap_verdict,
+            approved_sha=head_sha if approved else "",
         ),
         encoding="utf-8",
     )
