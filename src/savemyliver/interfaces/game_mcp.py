@@ -724,7 +724,7 @@ def create_server(
 
         with WindowLease(window_lock_dir(root), obs.window_id):
             if obs.backend == "yomori" and yomori_url.strip():
-                _check_yomori_start_handoff_pending("game_act")
+                await _assert_yomori_queue_idle("game_act")
             dispatch = await _dispatch_backend_action(
                 obs.backend, obs.target_id, obs.full_size, act,
                 x=x, y=y, end_x=end_x, end_y=end_y, delta=delta, key=key, button=button, hold_ms=hold_ms,
@@ -1126,10 +1126,11 @@ def create_server(
         - ``start``: start Yomori's global task queue after locking all known Yomori channels
           (from ``yomori_status`` plus all enabled tasks in ``yomori_tasks(list)``, because Yomori's
           hidden ``Finish``/收尾 tasks can also dispatch to channels with no enabled script task in
-          ``list``). WindowLeases cover the ``start`` handshake only (not Yomori's asynchronous
-          background queue execution). ``event_run`` and mutating ``script_mcp_call`` on Yomori
-          targets check ``yomori_status.queue.isRunning == False`` inside their canonical lease;
-          before calling ``game_act``, still confirm idle via ``daily_tasks(action='list')``.
+          ``list``). A cross-process start-handoff sentinel is persisted BEFORE dispatching ``start``
+          and WindowLeases stay held until ``yomori_status.queue.isRunning`` flips to ``True`` (or
+          until timeout, leaving the sentinel active fail-closed). ``game_act``, ``event_run``, and
+          mutating ``script_mcp_call`` on Yomori targets all check ``yomori_status.queue.isRunning == False``
+          and no pending handoff sentinel inside their canonical WindowLease.
         - ``stop``: stop the running Yomori task queue.
         """
         act = action.strip().lower()
@@ -1199,17 +1200,25 @@ def create_server(
                     ordered_leases = sorted(lease_ids)
                     for wid in ordered_leases:
                         stack.enter_context(WindowLease(lock_dir, wid))
+                    # Persist the cross-process start-handoff sentinel BEFORE sending the start RPC
+                    # so that if Yomori accepts start but the HTTP response times out or fails,
+                    # other input paths remain blocked fail-closed during the async startup window.
+                    _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
                     start_res = manage_tasks("start", url=yomori_url)
                     started_flag = bool(start_res.get("started", False)) if isinstance(start_res, dict) else False
                     handoff_ok = False
-                    if started_flag:
+                    if isinstance(start_res, dict) and start_res.get("started") is False:
+                        # Yomori explicitly refused to start a new run; clear the pre-start sentinel.
+                        # (If isRunning is already True, yomori_status itself continues to block.)
+                        _clear_yomori_start_handoff()
+                    elif started_flag:
                         if isinstance(start_res, dict) and start_res.get("isRunning") is True:
                             handoff_ok = True
                             _clear_yomori_start_handoff()
                         else:
                             # Hold all WindowLeases across Yomori's async startup handoff until
-                            # yomori_status.queue.isRunning flips to True so event_run / script_mcp_call
-                            # cannot sneak in during the ~200-300 ms transition window.
+                            # yomori_status.queue.isRunning flips to True so game_act / event_run /
+                            # script_mcp_call cannot sneak in during the ~200-300 ms transition window.
                             deadline = time.monotonic() + max(0.0, float(YOMORI_START_HANDOFF_TIMEOUT_SECONDS))
                             poll_interval = max(0.005, float(YOMORI_START_HANDOFF_POLL_SECONDS))
                             while True:
@@ -1229,8 +1238,8 @@ def create_server(
                                     break
                                 time.sleep(min(poll_interval, remaining))
                             if not handoff_ok:
-                                # Still holding all WindowLeases: persist a short cross-process start-handoff
-                                # guard so callers stay blocked fail-closed if Yomori takes >2s to flip isRunning.
+                                # Still holding all WindowLeases: refresh the cross-process handoff sentinel
+                                # so the full grace window applies after leases are released.
                                 _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
                     return start_res, ordered_leases, handoff_ok
 
@@ -1248,9 +1257,9 @@ def create_server(
                 "checked_window_leases": checked_leases,
                 "note": (
                     "WindowLeases cover the start handshake until yomori_status.queue.isRunning flips to true "
-                    "(or a cross-process start-handoff guard is recorded), not the full background run; "
-                    "event_run and mutating script_mcp_call check queue.isRunning == false inside their canonical lease, "
-                    "and callers should still confirm idle via daily_tasks(action='list') before calling game_act."
+                    "(with a pre-start cross-process handoff sentinel kept on timeout/error), not the full background run; "
+                    "game_act, event_run, and mutating script_mcp_call all verify queue.isRunning == false and no "
+                    "pending handoff sentinel inside their canonical WindowLease."
                 ),
                 **res,
             }
@@ -1330,37 +1339,40 @@ def create_server(
                 f"no script MCP configured for game {gid!r}; configure games.{gid}.script_mcp_url in local/profile.yaml"
             )
 
-        target = resolve_game_target(root, gid)
-        lease_window_id: str | None = None
-        if target:
-            backend, ident = parse_target(target)
-            if backend == "yomori":
-                cid, resolved = await _resolve_yomori_channel_id(ident)
-                if resolved:
-                    lease_window_id = f"yomori:{cid}"
-                else:
-                    fallback_cid = resolve_game_channel_id(root, gid)
-                    if fallback_cid:
-                        lease_window_id = f"yomori:{fallback_cid}"
-            else:
-                lease_window_id = f"rustdesk:{ident}"
-        else:
-            fallback_cid = resolve_game_channel_id(root, gid)
-            if fallback_cid:
-                lease_window_id = f"yomori:{fallback_cid}"
+        lease_state: dict[str, str | None] = {"window_id": None}
 
         @contextlib.asynccontextmanager
         async def _mutating_guard():
-            if not lease_window_id:
+            target = resolve_game_target(root, gid)
+            lease_wid: str | None = None
+            if target:
+                backend, ident = parse_target(target)
+                if backend == "yomori":
+                    cid, resolved = await _resolve_yomori_channel_id(ident)
+                    if resolved:
+                        lease_wid = f"yomori:{cid}"
+                    else:
+                        fallback_cid = resolve_game_channel_id(root, gid)
+                        if fallback_cid:
+                            lease_wid = f"yomori:{fallback_cid}"
+                else:
+                    lease_wid = f"rustdesk:{ident}"
+            else:
+                fallback_cid = resolve_game_channel_id(root, gid)
+                if fallback_cid:
+                    lease_wid = f"yomori:{fallback_cid}"
+
+            if not lease_wid:
                 raise ValueError(
                     f"mutating script MCP tool {tool!r} for {gid!r} requires a verifiable canonical "
                     "target (resolved via yomori_status, configured channel_id, or rustdesk:<peer_id>) "
                     "so SaveMyLiver can bind a real WindowLease"
                 )
+            lease_state["window_id"] = lease_wid
             frames.clear()
             try:
-                with WindowLease(window_lock_dir(root), lease_window_id):
-                    if lease_window_id.startswith("yomori:") and yomori_url.strip():
+                with WindowLease(window_lock_dir(root), lease_wid):
+                    if lease_wid.startswith("yomori:") and yomori_url.strip():
                         await _assert_yomori_queue_idle(f"script_mcp_call({tool})")
                     yield
             finally:
@@ -1377,7 +1389,7 @@ def create_server(
         return {
             "game": gid,
             "endpoint": url,
-            "lease_window_id": None if result["read_only"] else lease_window_id,
+            "lease_window_id": None if result["read_only"] else lease_state["window_id"],
             "frame_cache_cleared": not result["read_only"],
             **(
                 {

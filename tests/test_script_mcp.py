@@ -389,11 +389,12 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(
                 return {"structuredContent": {}}
 
             monkeypatch.setattr(game_mcp, "call_mcp", busy_status)
-            # Read-only tool still works while daily queue runs
+            # Read-only tool succeeds WITHOUT making any yomori_status RPC!
             ro_during_queue = _unpack(
                 await srv_with_yomori.call_tool("script_mcp_call", {"game": "hsr", "tool": "analyze_screen"})
             )
             assert ro_during_queue["read_only"] is True
+            assert queue_probe["count"] == 0
             # Mutating tool is blocked before hitting upstream
             calls_before_mut = len(calls)
             queue_probe["count"] = 0
@@ -838,7 +839,79 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
             assert ok["structured"] == {"started": True, "task": "mail"}
             assert script_calls == ["mail"]
 
+            # If manage_tasks("start") times out / fails mid-request, the pre-start handoff sentinel MUST
+            # remain active so event_run & mutating script_mcp_call stay blocked fail-closed.
+            def failing_start(action: str = "list", **_kw: Any) -> dict[str, Any]:
+                if action == "list":
+                    return {"isRunning": False, "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "c-hsr"}]}
+                if action == "start":
+                    raise TimeoutError("yomori start response timed out after server accepted request")
+                return {"stopped": True}
+
+            monkeypatch.setattr(game_mcp, "manage_tasks", failing_start)
+            with pytest.raises(Exception, match="timed out"):
+                await srv.call_tool("daily_tasks", {"action": "start"})
+            with pytest.raises(Exception, match="start handoff is still pending"):
+                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"})
+            with pytest.raises(Exception, match="start handoff is still pending"):
+                await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "dispatch"}})
+            assert script_calls == ["mail"]
+
         asyncio.run(scenario())
     finally:
         uv_server.should_exit = True
         thread.join(timeout=5.0)
+
+
+def test_game_act_rejects_fresh_frame_while_yomori_daily_queue_is_running(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import io
+
+    from PIL import Image
+
+    img = Image.new("RGB", (120, 80), (15, 25, 35))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    raw_png = buf.getvalue()
+
+    dispatched: list[tuple[str, dict[str, Any]]] = []
+    lock_dir = window_lock_dir(tmp_path)
+    lease_held_during_check = {"held": False}
+
+    monkeypatch.setattr(
+        game_mcp,
+        "observe_channel",
+        lambda *_a, **_kw: (raw_png, {"channelId": "20a1dbbf", "channelName": "Gamer", "width": 120, "height": 80, "frameSeq": 1}),
+    )
+
+    def fake_call_mcp(name: str, args: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        if name == "yomori_status":
+            try:
+                with WindowLease(lock_dir, "yomori:20a1dbbf"):
+                    pass
+            except RuntimeError:
+                lease_held_during_check["held"] = True
+            return {
+                "structuredContent": {
+                    "queue": {"isRunning": True, "currentTask": "SRA每日"},
+                    "channels": [{"id": "20a1dbbf", "name": "Gamer"}],
+                }
+            }
+        dispatched.append((name, dict(args)))
+        return {"structuredContent": {"dispatched": True}}
+
+    monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
+    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+
+    async def scenario() -> None:
+        obs = await srv.call_tool("game_observe", {"target": "Gamer"})
+        blocks = obs[0] if isinstance(obs, tuple) else obs
+        fid = json.loads(blocks[0].text)["frame_id"]
+        with pytest.raises(Exception, match="Yomori daily task queue is currently running"):
+            await srv.call_tool("game_act", {"frame_id": fid, "action": "click", "x": 40, "y": 20, "observe_after_ms": 0})
+
+    asyncio.run(scenario())
+    assert lease_held_during_check["held"] is True
+    assert dispatched == []
