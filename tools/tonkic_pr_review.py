@@ -14,6 +14,9 @@ from typing import Any
 DEFAULT_API_BASE = "https://tonkicapi.xyz/v1"
 DEFAULT_MODEL = "gpt-6.2-sol"
 DEFAULT_MAX_REVIEWS = 5
+CONVERGENCE_START_ROUND = 3
+MAX_PRIOR_BLOCKING_ITEMS = 10
+MAX_PRIOR_BLOCKING_CHARS = 500
 DYNAMIC_MEDIUM_CHANGED_LINES = 200
 DYNAMIC_LARGE_CHANGED_LINES = 600
 DYNAMIC_MEDIUM_REVIEWS = 7
@@ -114,16 +117,9 @@ def _parse_approved_sha(first_line: str) -> str | None:
     return None
 
 
-def count_prior_auto_reviews(comments_payload: Any) -> tuple[int, bool, str | None]:
-    """Count prior github-actions[bot] review rounds, cap notice state, and last approved SHA.
-
-    Accepts either a flat JSON list of GitHub issue comment objects or a nested list of
-    pages produced by ``gh api --paginate --slurp``. Non-bot comments are ignored so PR
-    authors cannot forge or manipulate the count.
-    """
+def _iter_comment_dicts(comments_payload: Any) -> list[dict[str, Any]]:
     if not isinstance(comments_payload, list):
         raise TypeError("PR comments payload must be a JSON list")
-
     items: list[dict[str, Any]] = []
     for entry in comments_payload:
         if isinstance(entry, list):
@@ -132,17 +128,31 @@ def count_prior_auto_reviews(comments_payload: Any) -> tuple[int, bool, str | No
                     items.append(sub)
         elif isinstance(entry, dict):
             items.append(entry)
+    return items
 
+
+def _is_review_bot_comment(comment: dict[str, Any]) -> bool:
+    user = comment.get("user")
+    if not isinstance(user, dict):
+        return False
+    login = str(user.get("login") or "").strip().lower()
+    user_type = str(user.get("type") or "").strip()
+    return user_type == "Bot" and login in REVIEW_BOT_LOGINS
+
+
+def count_prior_auto_reviews(comments_payload: Any) -> tuple[int, bool, str | None]:
+    """Count prior github-actions[bot] review rounds, cap notice state, and last approved SHA.
+
+    Accepts either a flat JSON list of GitHub issue comment objects or a nested list of
+    pages produced by ``gh api --paginate --slurp``. Non-bot comments are ignored so PR
+    authors cannot forge or manipulate the count.
+    """
+    items = _iter_comment_dicts(comments_payload)
     review_count = 0
     cap_already_posted = False
     last_approved_sha: str | None = None
     for comment in items:
-        user = comment.get("user")
-        if not isinstance(user, dict):
-            continue
-        login = str(user.get("login") or "").strip().lower()
-        user_type = str(user.get("type") or "").strip()
-        if user_type != "Bot" or login not in REVIEW_BOT_LOGINS:
+        if not _is_review_bot_comment(comment):
             continue
         body = str(comment.get("body") or "")
         stripped = body.lstrip()
@@ -165,6 +175,57 @@ def count_prior_auto_reviews(comments_payload: Any) -> tuple[int, bool, str | No
             last_approved_sha = None
 
     return review_count, cap_already_posted, last_approved_sha
+
+
+def _parse_blocking_section(body: str) -> list[str]:
+    in_blocking = False
+    issues: list[str] = []
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if not in_blocking:
+            if line == "**阻塞项**":
+                in_blocking = True
+            continue
+        if not line:
+            if issues:
+                break
+            continue
+        if line.startswith(("**", ">", "###")):
+            break
+        if line.startswith("- "):
+            item = line[2:].strip()
+            if item:
+                issues.append(item[:MAX_PRIOR_BLOCKING_CHARS])
+                if len(issues) >= MAX_PRIOR_BLOCKING_ITEMS:
+                    break
+        elif issues:
+            break
+    return issues
+
+
+def extract_last_bot_blocking_issues(comments_payload: Any) -> list[str]:
+    """Extract blocking issues from the most recent authentic bot review comment.
+
+    Ignores non-bot comments and pure cap notices so PR authors cannot spoof or clear
+    prior review findings.
+    """
+    last_review_body = ""
+    for comment in _iter_comment_dicts(comments_payload):
+        if not _is_review_bot_comment(comment):
+            continue
+        body = str(comment.get("body") or "")
+        stripped = body.lstrip()
+        first_line = stripped.splitlines()[0].strip() if stripped else ""
+        if first_line == CAP_MARKER:
+            continue
+        if (
+            first_line in {AUTO_REVIEW_HEADER, CAP_FINAL_ROUND_MARKER}
+            or _parse_approved_sha(first_line) is not None
+        ):
+            last_review_body = body
+    if not last_review_body:
+        return []
+    return _parse_blocking_section(last_review_body)
 
 
 def evaluate_review_cap(
@@ -269,6 +330,71 @@ def extract_json_object(text: str) -> dict[str, Any]:
     return data
 
 
+def build_review_prompts(
+    *,
+    title: str,
+    body: str,
+    diff_text: str,
+    review_round: int = 1,
+    max_reviews: int = DEFAULT_MAX_REVIEWS,
+    prior_blocking_issues: list[str] | None = None,
+) -> tuple[str, str]:
+    """Build system and user prompts with round-aware convergence rules."""
+    system_parts = [
+        "You are the SaveMyLiver repository PR reviewer. "
+        "Review the pull request diff pragmatically and concisely.",
+        "Use blocking_issues ONLY for real, deterministic hard blockers:",
+        "1. Explicit plaintext credentials/secrets/tokens or unmasked game UIDs in text/logs.",
+        "2. Malicious or out-of-bounds code: anti-cheat bypass, unauthorized network calls, "
+        "or host file exfiltration in event_packs/*/skills/*.py.",
+        "3. Clear deterministic crashes, syntax errors, missing basic locking/validation on "
+        "mutating paths, or clearly broken runtime contracts.",
+        "Put everything else in suggestions (DO NOT block on them): "
+        "heuristic/threshold/naming tweaks in `status: draft` event packs, "
+        "binary PNG visual UID checks, hypothetical local symlink threat models, "
+        "requests for extra edge-case tests, or rare multi-process / slow-timeout / "
+        "reentrancy interleaving races when basic locking and status checks already exist.",
+    ]
+    if review_round >= CONVERGENCE_START_ROUND:
+        system_parts.append(
+            f"CONVERGENCE MODE (follow-up review round {review_round}/{max_reviews}): "
+            "Prioritize checking whether the previous bot review's blocking issues are resolved "
+            "and whether the diff still has clear deterministic crashes, security/secret leaks, "
+            "or unguarded write paths. Do NOT escalate new rare multi-process, timeout, or "
+            "reentrancy edge races into blocking_issues; record them under suggestions instead "
+            "so valid PRs converge cleanly."
+        )
+    system_parts.extend(
+        [
+            "If there are no hard blockers, return verdict='approve' and blocking_issues=[].",
+            "Respond ONLY with a JSON object:\n"
+            '{"verdict": "approve" | "request_changes" | "comment", '
+            '"summary": "short Chinese summary", '
+            '"blocking_issues": ["..."], '
+            '"suggestions": ["..."]}',
+        ]
+    )
+    system_prompt = "\n".join(system_parts)
+
+    truncated = diff_text[:MAX_DIFF_CHARS]
+    if len(diff_text) > MAX_DIFF_CHARS:
+        truncated += "\n\n[diff truncated at 120000 chars]"
+
+    user_sections = [
+        f"Review Round: {review_round}/{max_reviews}",
+        f"PR Title: {title}",
+        f"PR Body:\n{body or '(empty)'}",
+    ]
+    cleaned_prior = [item.strip() for item in (prior_blocking_issues or []) if item and item.strip()]
+    if review_round >= CONVERGENCE_START_ROUND and cleaned_prior:
+        prior_lines = "\n".join(f"- {item}" for item in cleaned_prior[:MAX_PRIOR_BLOCKING_ITEMS])
+        user_sections.append(
+            f"Previous Bot Review Blocking Issues (Round {review_round - 1}):\n{prior_lines}"
+        )
+    user_sections.append(f"Diff:\n```diff\n{truncated}\n```")
+    return system_prompt, "\n\n".join(user_sections)
+
+
 def call_tonkic_review(
     *,
     api_key: str,
@@ -277,30 +403,18 @@ def call_tonkic_review(
     title: str,
     body: str,
     diff_text: str,
+    review_round: int = 1,
+    max_reviews: int = DEFAULT_MAX_REVIEWS,
+    prior_blocking_issues: list[str] | None = None,
 ) -> dict[str, Any]:
-    system_prompt = (
-        "You are the SaveMyLiver repository PR reviewer. "
-        "Review the pull request diff pragmatically and concisely.\n"
-        "Use blocking_issues ONLY for real hard blockers:\n"
-        "1. Explicit plaintext credentials/secrets/tokens or unmasked game UIDs in text/logs.\n"
-        "2. Malicious or out-of-bounds code: anti-cheat bypass, unauthorized network calls, "
-        "or host file exfiltration in event_packs/*/skills/*.py.\n"
-        "3. Clear crashes, syntax errors, or broken runtime contracts.\n"
-        "Put everything else in suggestions (DO NOT block on them): "
-        "heuristic/threshold/naming tweaks in `status: draft` event packs, "
-        "binary PNG visual UID checks, hypothetical local symlink threat models, "
-        "or requests for extra edge-case tests.\n"
-        "If there are no hard blockers, return verdict='approve' and blocking_issues=[].\n"
-        "Respond ONLY with a JSON object:\n"
-        '{"verdict": "approve" | "request_changes" | "comment", '
-        '"summary": "short Chinese summary", '
-        '"blocking_issues": ["..."], '
-        '"suggestions": ["..."]}'
+    system_prompt, user_prompt = build_review_prompts(
+        title=title,
+        body=body,
+        diff_text=diff_text,
+        review_round=review_round,
+        max_reviews=max_reviews,
+        prior_blocking_issues=prior_blocking_issues,
     )
-    truncated = diff_text[:MAX_DIFF_CHARS]
-    if len(diff_text) > MAX_DIFF_CHARS:
-        truncated += "\n\n[diff truncated at 120000 chars]"
-    user_prompt = f"PR Title: {title}\n\nPR Body:\n{body or '(empty)'}\n\nDiff:\n```diff\n{truncated}\n```"
     payload = json.dumps(
         {
             "model": model,
@@ -435,10 +549,12 @@ def main() -> int:
     prior_reviews = 0
     cap_already_posted = False
     last_approved_sha: str | None = None
+    prior_blocking_issues: list[str] = []
     comments_file = os.environ.get("PR_COMMENTS_FILE", "").strip()
     if comments_file:
         payload = json.loads(Path(comments_file).read_text(encoding="utf-8"))
         prior_reviews, cap_already_posted, last_approved_sha = count_prior_auto_reviews(payload)
+        prior_blocking_issues = extract_last_bot_blocking_issues(payload)
 
     cap_decision = evaluate_review_cap(
         prior_reviews=prior_reviews,
@@ -480,6 +596,7 @@ def main() -> int:
     if diff_text is None:
         diff_path = Path(os.environ["PR_DIFF_FILE"])
         diff_text = diff_path.read_text(encoding="utf-8", errors="replace")
+    current_round = prior_reviews + 1
     review = call_tonkic_review(
         api_key=api_key,
         api_base=api_base,
@@ -487,6 +604,9 @@ def main() -> int:
         title=os.environ.get("PR_TITLE", ""),
         body=os.environ.get("PR_BODY", ""),
         diff_text=diff_text,
+        review_round=current_round,
+        max_reviews=max_reviews,
+        prior_blocking_issues=prior_blocking_issues if current_round >= CONVERGENCE_START_ROUND else None,
     )
     auto_merge = should_auto_merge(
         author=author,
@@ -495,7 +615,6 @@ def main() -> int:
         verdict=review["verdict"],
         blocking_issues=review["blocking_issues"],
     )
-    current_round = prior_reviews + 1
     approved = review["verdict"] == "approve" and not review["blocking_issues"]
     final_cap_verdict: str | None = None
     close_pr = False
