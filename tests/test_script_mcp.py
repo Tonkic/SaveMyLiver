@@ -499,9 +499,10 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
                 ],
             }
         if action == "start":
-            # Both queue and enabled-task channel leases must be held inside the worker thread during start
+            # Queue lease + ALL known Yomori channel leases (including channels with hidden Finish tasks)
+            # must be held inside the worker thread during start.
             ld = window_lock_dir(tmp_path)
-            for expected_wid in ("yomori:daily-queue", "yomori:c-hsr"):
+            for expected_wid in ("yomori:daily-queue", "yomori:c-hsr", "yomori:c-other"):
                 with pytest.raises(RuntimeError, match="active input owner"):
                     with WindowLease(ld, expected_wid):
                         pass
@@ -509,6 +510,23 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
         return {"ok": True, "action": action}
 
     monkeypatch.setattr(game_mcp, "manage_tasks", fake_manage_tasks)
+    monkeypatch.setattr(
+        game_mcp,
+        "call_mcp",
+        lambda name, _args, **_kw: (
+            {
+                "structuredContent": {
+                    "queue": {"isRunning": False},
+                    "channels": [
+                        {"id": "c-hsr", "name": "Gamer2"},
+                        {"id": "c-other", "name": "Other"},
+                    ],
+                }
+            }
+            if name == "yomori_status"
+            else {"structuredContent": {}}
+        ),
+    )
     srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
     srv_disabled = game_mcp.create_server(tmp_path, yomori_url="", rustdesk_url="")
 
@@ -528,11 +546,16 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
             with pytest.raises(Exception, match="active input owner"):
                 await srv.call_tool("daily_tasks", {"action": "start"})
 
-        # Disabled task's channel lease does NOT block starting the enabled task
-        with WindowLease(lock_dir, "yomori:c-disabled"):
-            started = _unpack(await srv.call_tool("daily_tasks", {"action": "start"}))
-            assert started["async_queue_started"] is True
-            assert started["checked_window_leases"] == ["yomori:c-hsr"]
+        # Active WindowLease on another Yomori channel (even without visible enabled tasks) ALSO blocks start
+        # because Yomori can dispatch hidden TaskKinds.Finish ("收尾") tasks onto other channels
+        with WindowLease(lock_dir, "yomori:c-other"):
+            with pytest.raises(Exception, match="active input owner"):
+                await srv.call_tool("daily_tasks", {"action": "start"})
+
+        # When all known Yomori channels are free, start succeeds and reports all locked channel leases
+        started = _unpack(await srv.call_tool("daily_tasks", {"action": "start"}))
+        assert started["async_queue_started"] is True
+        assert started["checked_window_leases"] == ["yomori:c-hsr", "yomori:c-other"]
 
         # Queue serialization lease blocks concurrent start/enable
         with WindowLease(lock_dir, "yomori:daily-queue"):
@@ -576,8 +599,12 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
             "tasks": [{"index": 1, "name": "别名任务", "enabled": True, "channelId": "", "channel": "UnresolvableAlias"}]
         },
     )
-    monkeypatch.setattr(game_mcp, "call_mcp", lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError("down")))
     with pytest.raises(Exception, match="has no verifiable canonical Yomori channelId"):
+        asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
+
+    # yomori_status unavailable during daily_tasks(start) MUST fail closed
+    monkeypatch.setattr(game_mcp, "call_mcp", lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError("down")))
+    with pytest.raises(Exception, match="yomori_status unavailable"):
         asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
 
 

@@ -1088,10 +1088,13 @@ def create_server(
 
         - ``list``: inspect configured tasks (optional ``channel`` filter).
         - ``enable`` / ``disable``: toggle one task by name or 1-based index (pass ``task``).
-        - ``start``: start all enabled tasks in Yomori's queue after checking active WindowLeases.
-          WindowLeases cover the ``start`` handshake only (not Yomori's asynchronous background
-          queue execution). ``event_run`` automatically checks ``yomori_status.queue.isRunning``
-          at entry; before calling ``game_act``, still confirm idle via ``daily_tasks(action='list')``.
+        - ``start``: start Yomori's global task queue after locking all known Yomori channels
+          (from ``yomori_status`` plus all enabled tasks in ``yomori_tasks(list)``, because Yomori's
+          hidden ``Finish``/收尾 tasks can also dispatch to channels with no enabled script task in
+          ``list``). WindowLeases cover the ``start`` handshake only (not Yomori's asynchronous
+          background queue execution). ``event_run`` and mutating ``script_mcp_call`` on Yomori
+          targets check ``yomori_status.queue.isRunning == False`` inside their canonical lease;
+          before calling ``game_act``, still confirm idle via ``daily_tasks(action='list')``.
         - ``stop``: stop the running Yomori task queue.
         """
         act = action.strip().lower()
@@ -1113,12 +1116,34 @@ def create_server(
                 lease_ids: set[str] = set()
                 with contextlib.ExitStack() as stack:
                     stack.enter_context(WindowLease(lock_dir, "yomori:daily-queue"))
+                    try:
+                        status_cache = extract_structured(
+                            call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0)
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        raise RuntimeError(
+                            f"cannot start daily queue: yomori_status unavailable ({exc})"
+                        ) from exc
+                    if not isinstance(status_cache, dict) or not isinstance(status_cache.get("channels"), list):
+                        raise RuntimeError(
+                            "cannot start daily queue: yomori_status did not return a valid channels list"
+                        )
+                    # Yomori's yomori_tasks(list) omits TaskKinds.Finish ("收尾") tasks, which _vm.Start()
+                    # can still dispatch onto other configured channels. Lock EVERY known Yomori channel
+                    # in addition to all enabled tasks' canonical channelIds.
+                    for ch in status_cache["channels"]:
+                        if not isinstance(ch, dict):
+                            raise RuntimeError(
+                                "cannot start daily queue: yomori_status returned a non-object channel entry"
+                            )
+                        ch_cid = str(ch.get("id") or ch.get("channelId") or "").strip()
+                        if ch_cid:
+                            lease_ids.add(f"yomori:{ch_cid}")
                     listing = manage_tasks("list", url=yomori_url)
                     if not isinstance(listing, dict) or not isinstance(listing.get("tasks"), list):
                         raise RuntimeError(
                             "cannot start daily queue: yomori_tasks(list) did not return a valid tasks list"
                         )
-                    status_cache: dict[str, Any] | None = None
                     for item in listing["tasks"]:
                         if not isinstance(item, dict):
                             raise RuntimeError(
@@ -1128,8 +1153,6 @@ def create_server(
                             continue
                         cid = str(item.get("channelId") or "").strip()
                         if not cid and item.get("channel"):
-                            if status_cache is None:
-                                status_cache = _fetch_yomori_status_sync()
                             matched_cid, resolved = _match_yomori_channel_id(str(item["channel"]), status_cache)
                             cid = matched_cid if resolved else ""
                         if not cid:
