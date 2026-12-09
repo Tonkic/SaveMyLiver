@@ -64,6 +64,9 @@ MAX_OBSERVATION_PIXELS = 16_000_000
 VALID_MOUSE_BUTTONS = frozenset({"left", "right", "middle"})
 DEFAULT_FRAME_TTL_SECONDS = 15.0
 DEFAULT_PREVIEW_JPEG_QUALITY = 88
+YOMORI_START_HANDOFF_TIMEOUT_SECONDS = 2.0
+YOMORI_START_HANDOFF_POLL_SECONDS = 0.05
+YOMORI_START_HANDOFF_GRACE_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -432,8 +435,36 @@ def create_server(
         status = await asyncio.to_thread(_fetch_yomori_status_sync)
         return _match_yomori_channel_id(cleaned, status)
 
+    handoff_marker_path = window_lock_dir(root) / "yomori_queue_handoff.json"
+
+    def _clear_yomori_start_handoff() -> None:
+        handoff_marker_path.unlink(missing_ok=True)
+
+    def _write_yomori_start_handoff(grace_seconds: float) -> None:
+        handoff_marker_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps({"pending_until": time.time() + max(0.0, float(grace_seconds))}).encode("utf-8")
+        atomic_write(handoff_marker_path, payload)
+
+    def _check_yomori_start_handoff_pending(caller: str) -> None:
+        if not handoff_marker_path.exists():
+            return
+        try:
+            raw = json.loads(handoff_marker_path.read_text(encoding="utf-8"))
+            pending_until = float(raw.get("pending_until", 0.0)) if isinstance(raw, dict) else 0.0
+        except (OSError, ValueError, TypeError):
+            raise RuntimeError(
+                f"cannot verify Yomori daily task queue start handoff before {caller}; "
+                "call daily_tasks(action='stop') to reset"
+            ) from None
+        if pending_until > time.time():
+            raise RuntimeError(
+                f"Yomori daily task queue start handoff is still pending; "
+                f"wait briefly or call daily_tasks(action='stop') before {caller}"
+            )
+        _clear_yomori_start_handoff()
+
     def _assert_yomori_queue_idle_sync(caller: str) -> None:
-        """Fail closed unless yomori_status explicitly reports queue.isRunning == False."""
+        """Fail closed unless yomori_status explicitly reports queue.isRunning == False and no start handoff is pending."""
         if not yomori_url.strip():
             return
         try:
@@ -445,6 +476,7 @@ def create_server(
         queue_info = status.get("queue") if isinstance(status, dict) else None
         running = queue_info.get("isRunning") if isinstance(queue_info, dict) else None
         if running is True:
+            _clear_yomori_start_handoff()
             cur_task = str(queue_info.get("currentTask") or queue_info.get("statusText") or "active")
             raise RuntimeError(
                 f"Yomori daily task queue is currently running ({cur_task}); "
@@ -455,6 +487,7 @@ def create_server(
                 f"cannot confirm Yomori daily task queue is idle before {caller}: "
                 "yomori_status did not report boolean queue.isRunning"
             )
+        _check_yomori_start_handoff_pending(caller)
 
     async def _assert_yomori_queue_idle(caller: str) -> None:
         """Verify Yomori's background daily queue is explicitly idle while holding the canonical WindowLease."""
@@ -690,6 +723,8 @@ def create_server(
             raise ValueError("hold_ms must be between 0 and 6000")
 
         with WindowLease(window_lock_dir(root), obs.window_id):
+            if obs.backend == "yomori" and yomori_url.strip():
+                _check_yomori_start_handoff_pending("game_act")
             dispatch = await _dispatch_backend_action(
                 obs.backend, obs.target_id, obs.full_size, act,
                 x=x, y=y, end_x=end_x, end_y=end_y, delta=delta, key=key, button=button, hold_ms=hold_ms,
@@ -1112,7 +1147,7 @@ def create_server(
                 )
             lock_dir = window_lock_dir(root)
 
-            def _start_under_leases() -> tuple[dict[str, Any], list[str]]:
+            def _start_under_leases() -> tuple[dict[str, Any], list[str], bool]:
                 lease_ids: set[str] = set()
                 with contextlib.ExitStack() as stack:
                     stack.enter_context(WindowLease(lock_dir, "yomori:daily-queue"))
@@ -1164,23 +1199,58 @@ def create_server(
                     ordered_leases = sorted(lease_ids)
                     for wid in ordered_leases:
                         stack.enter_context(WindowLease(lock_dir, wid))
-                    return manage_tasks("start", url=yomori_url), ordered_leases
+                    start_res = manage_tasks("start", url=yomori_url)
+                    started_flag = bool(start_res.get("started", False)) if isinstance(start_res, dict) else False
+                    handoff_ok = False
+                    if started_flag:
+                        if isinstance(start_res, dict) and start_res.get("isRunning") is True:
+                            handoff_ok = True
+                            _clear_yomori_start_handoff()
+                        else:
+                            # Hold all WindowLeases across Yomori's async startup handoff until
+                            # yomori_status.queue.isRunning flips to True so event_run / script_mcp_call
+                            # cannot sneak in during the ~200-300 ms transition window.
+                            deadline = time.monotonic() + max(0.0, float(YOMORI_START_HANDOFF_TIMEOUT_SECONDS))
+                            poll_interval = max(0.005, float(YOMORI_START_HANDOFF_POLL_SECONDS))
+                            while True:
+                                try:
+                                    st = extract_structured(
+                                        call_mcp("yomori_status", {}, url=yomori_url, timeout=1.0)
+                                    )
+                                except Exception:  # noqa: BLE001
+                                    st = None
+                                q = st.get("queue") if isinstance(st, dict) else None
+                                if isinstance(q, dict) and q.get("isRunning") is True:
+                                    handoff_ok = True
+                                    _clear_yomori_start_handoff()
+                                    break
+                                remaining = deadline - time.monotonic()
+                                if remaining <= 0:
+                                    break
+                                time.sleep(min(poll_interval, remaining))
+                            if not handoff_ok:
+                                # Still holding all WindowLeases: persist a short cross-process start-handoff
+                                # guard so callers stay blocked fail-closed if Yomori takes >2s to flip isRunning.
+                                _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
+                    return start_res, ordered_leases, handoff_ok
 
             async with daily_tasks_lock:
                 frames.clear()
                 try:
-                    res, checked_leases = await asyncio.to_thread(_start_under_leases)
+                    res, checked_leases, handoff_confirmed = await asyncio.to_thread(_start_under_leases)
                 finally:
                     frames.clear()
             started = bool(res.get("started", False)) if isinstance(res, dict) else False
             return {
                 "action": "start",
                 "async_queue_started": started,
+                "handoff_confirmed": handoff_confirmed,
                 "checked_window_leases": checked_leases,
                 "note": (
-                    "WindowLeases cover the start handshake only, not Yomori's asynchronous background queue execution; "
-                    "event_run checks yomori_status.queue.isRunning at entry, and callers should still confirm idle "
-                    "via daily_tasks(action='list') before calling game_act."
+                    "WindowLeases cover the start handshake until yomori_status.queue.isRunning flips to true "
+                    "(or a cross-process start-handoff guard is recorded), not the full background run; "
+                    "event_run and mutating script_mcp_call check queue.isRunning == false inside their canonical lease, "
+                    "and callers should still confirm idle via daily_tasks(action='list') before calling game_act."
                 ),
                 **res,
             }
@@ -1190,7 +1260,10 @@ def create_server(
 
             def _mutate_queue_under_lease() -> dict[str, Any]:
                 with WindowLease(lock_dir, "yomori:daily-queue"):
-                    return manage_tasks(act, channel=channel, task=task, url=yomori_url)
+                    out = manage_tasks(act, channel=channel, task=task, url=yomori_url)
+                    if act == "stop":
+                        _clear_yomori_start_handoff()
+                    return out
 
             async with daily_tasks_lock:
                 if act == "stop":

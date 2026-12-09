@@ -699,3 +699,146 @@ def test_event_run_fails_closed_when_yomori_status_unavailable_or_missing_queue(
     with pytest.raises(Exception, match="did not report boolean queue.isRunning"):
         asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"}))
     assert observed["count"] == 0
+
+
+def test_daily_tasks_start_holds_leases_across_async_isrunning_handoff(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_TIMEOUT_SECONDS", 1.0)
+    lock_dir = window_lock_dir(tmp_path)
+    poll_state = {"calls": 0, "leases_held_during_false_polls": []}
+
+    def fake_manage_tasks(action: str = "list", *, channel: str = "", task: str = "", url: str = ""):
+        if action == "list":
+            return {"isRunning": False, "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "c-hsr"}]}
+        if action == "start":
+            # Simulates live Yomori returning started=True before WPF flips isRunning=True
+            return {"started": True, "isRunning": False, "statusText": "空闲"}
+        return {"ok": True}
+
+    def fake_call_mcp(name: str, _args: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        if name == "yomori_status":
+            poll_state["calls"] += 1
+            # Call 1 is pre-start channel enumeration; calls 2-3 still report isRunning=False; call 4 flips to True
+            if poll_state["calls"] in (2, 3):
+                held_both = True
+                for wid in ("yomori:daily-queue", "yomori:c-hsr"):
+                    try:
+                        with WindowLease(lock_dir, wid):
+                            held_both = False
+                    except RuntimeError:
+                        pass
+                poll_state["leases_held_during_false_polls"].append(held_both)
+            return {
+                "structuredContent": {
+                    "queue": {"isRunning": poll_state["calls"] >= 4},
+                    "channels": [{"id": "c-hsr", "name": "Gamer2"}],
+                }
+            }
+        return {"structuredContent": {}}
+
+    monkeypatch.setattr(game_mcp, "manage_tasks", fake_manage_tasks)
+    monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
+    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+
+    started = _unpack(asyncio.run(srv.call_tool("daily_tasks", {"action": "start"})))
+    assert started["async_queue_started"] is True
+    assert started["handoff_confirmed"] is True
+    assert poll_state["calls"] == 4
+    assert poll_state["leases_held_during_false_polls"] == [True, True]
+    assert not (lock_dir / "yomori_queue_handoff.json").exists()
+
+
+def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until_stop(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    repo_root = Path(__file__).resolve().parents[1]
+    shutil.copytree(repo_root / "event_packs" / "hsr" / "example-event", tmp_path / "event_packs" / "hsr" / "example-event")
+
+    monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_TIMEOUT_SECONDS", 0.04)
+    monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_GRACE_SECONDS", 10.0)
+
+    script_calls: list[str] = []
+    mock_script = FastMCP("mock-handoff-sra", stateless_http=True, json_response=True)
+
+    @mock_script.tool()
+    def sra_task_single(task: str) -> dict[str, Any]:
+        script_calls.append(task)
+        return {"started": True, "task": task}
+
+    port = _free_port()
+    uv_server = uvicorn.Server(uvicorn.Config(mock_script.streamable_http_app(), host="127.0.0.1", port=port, log_level="error"))
+    thread = threading.Thread(target=uv_server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 8.0
+    while not uv_server.started and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert uv_server.started
+
+    try:
+        endpoint = f"http://127.0.0.1:{port}/mcp"
+        prof = build_profile(
+            ["hsr"],
+            target_overrides={"hsr": "Gamer2"},
+            channel_id_overrides={"hsr": "c-hsr"},
+            script_mcp_overrides={"hsr": endpoint},
+        )
+        save_profile(tmp_path, prof)
+
+        observed = {"count": 0}
+        monkeypatch.setattr(
+            game_mcp,
+            "observe_channel",
+            lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("observe_channel must not run during pending handoff")),
+        )
+        monkeypatch.setattr(
+            game_mcp,
+            "manage_tasks",
+            lambda action="list", **_kw: (
+                {"isRunning": False, "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "c-hsr"}]}
+                if action == "list"
+                else ({"started": True, "isRunning": False} if action == "start" else {"stopped": True})
+            ),
+        )
+        # yomori_status keeps reporting isRunning=False past the handoff poll timeout
+        monkeypatch.setattr(
+            game_mcp,
+            "call_mcp",
+            lambda name, _args, **_kw: (
+                {"structuredContent": {"queue": {"isRunning": False}, "channels": [{"id": "c-hsr", "name": "Gamer2"}]}}
+                if name == "yomori_status"
+                else {"structuredContent": {}}
+            ),
+        )
+        srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+
+        async def scenario() -> None:
+            started = _unpack(await srv.call_tool("daily_tasks", {"action": "start"}))
+            assert started["async_queue_started"] is True
+            assert started["handoff_confirmed"] is False
+
+            # Even while yomori_status still reports isRunning=False, BOTH event_run and mutating script_mcp_call
+            # MUST fail closed because the cross-process start-handoff guard is active.
+            with pytest.raises(Exception, match="start handoff is still pending"):
+                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"})
+            with pytest.raises(Exception, match="start handoff is still pending"):
+                await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "mail"}})
+            assert observed["count"] == 0
+            assert script_calls == []
+
+            # daily_tasks(stop) clears the pending handoff sentinel -> mutating script_mcp_call succeeds again
+            await srv.call_tool("daily_tasks", {"action": "stop"})
+            ok = _unpack(await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "mail"}}))
+            assert ok["structured"] == {"started": True, "task": "mail"}
+            assert script_calls == ["mail"]
+
+        asyncio.run(scenario())
+    finally:
+        uv_server.should_exit = True
+        thread.join(timeout=5.0)
