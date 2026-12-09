@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -17,7 +18,30 @@ BackendKind = Literal["yomori", "rustdesk"]
 
 DEFAULT_YOMORI_URL = "http://127.0.0.1:23100/mcp/"
 DEFAULT_RUSTDESK_URL = "http://127.0.0.1:59940/mcp"
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _SAFE_TASK_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-\\]{1,128}$")
+
+
+def validate_optional_loopback_url(url: str, *, label: str = "MCP endpoint") -> str:
+    """Validate an optional loopback HTTP(S) URL (empty string allowed)."""
+    cleaned = url.strip()
+    if not cleaned:
+        return ""
+    parts = urlsplit(cleaned)
+    try:
+        _ = parts.port
+    except ValueError as exc:
+        raise ValueError(f"{label} has an invalid port") from exc
+    if (
+        parts.scheme not in {"http", "https"}
+        or parts.hostname not in _LOOPBACK_HOSTS
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError(f"{label} must be a loopback HTTP(S) URL without credentials/query")
+    return cleaned
 
 
 def validate_launch_task_name(name: str) -> str:
@@ -93,6 +117,13 @@ class GameProfileEntry(BaseModel):
     daily_script: str = "none"
     game_exe: str = ""
     script_config: str = ""
+    script_mcp_url: str = ""
+    script_mcp_allow_raw_input: bool = False
+
+    @field_validator("script_mcp_url")
+    @classmethod
+    def _check_script_mcp_url(cls, value: str) -> str:
+        return validate_optional_loopback_url(value, label="script_mcp_url")
 
 
 class UserProfile(BaseModel):
@@ -163,6 +194,38 @@ def resolve_game_target(root: Path, game_id: str) -> str | None:
     return None
 
 
+def resolve_game_channel_id(root: Path, game_id: str) -> str:
+    """Return the optional configured Yomori channel_id for a game, or empty string."""
+    try:
+        profile = load_profile(root)
+    except (OSError, ValueError, yaml.YAMLError):
+        return ""
+    if profile is None:
+        return ""
+    key = game_id.strip().lower()
+    entry = profile.games.get(key)  # type: ignore[arg-type]
+    if entry is None or not entry.enabled:
+        return ""
+    return entry.channel_id.strip()
+
+
+def resolve_script_mcp(root: Path, game_id: str) -> tuple[str, bool]:
+    """Return (script_mcp_url, allow_raw_input) for a game, or ('', False) if unset/disabled."""
+    key = game_id.strip().lower()
+    if key not in GAME_CATALOG:
+        raise ValueError(f"Unsupported game id: {game_id!r} (choose from {', '.join(GAME_CATALOG)})")
+    try:
+        profile = load_profile(root)
+    except (OSError, ValueError, yaml.YAMLError):
+        return "", False
+    if profile is None:
+        return "", False
+    entry = profile.games.get(key)  # type: ignore[arg-type]
+    if entry is None or not entry.enabled:
+        return "", False
+    return entry.script_mcp_url.strip(), bool(entry.script_mcp_allow_raw_input)
+
+
 def resolve_launch_tasks(root: Path) -> dict[str, str]:
     """Return validated scheduled task names configured in local/profile.yaml for each carrier."""
     try:
@@ -204,7 +267,7 @@ def resolve_endpoints(
     return eff_yomori, eff_rustdesk
 
 
-def parse_game_overrides(items: list[str], *, flag: str) -> dict[str, str]:
+def parse_game_overrides(items: list[str], *, flag: str, allow_empty: bool = False) -> dict[str, str]:
     """Parse repeatable GAME=VALUE CLI flags without silently dropping typos."""
     parsed: dict[str, str] = {}
     for raw in items:
@@ -215,7 +278,7 @@ def parse_game_overrides(items: list[str], *, flag: str) -> dict[str, str]:
         val = value.strip()
         if code not in GAME_CATALOG:
             raise ValueError(f"{flag} references unsupported game {code!r} (choose from {', '.join(GAME_CATALOG)})")
-        if not val:
+        if not val and not allow_empty:
             raise ValueError(f"{flag} has empty value for {code!r}")
         parsed[code] = val
     return parsed
@@ -230,6 +293,8 @@ def build_profile(
     channel_id_overrides: dict[str, str] | None = None,
     game_exe_overrides: dict[str, str] | None = None,
     script_config_overrides: dict[str, str] | None = None,
+    script_mcp_overrides: dict[str, str] | None = None,
+    script_mcp_allow_raw_games: list[str] | None = None,
     yomori_url: str = DEFAULT_YOMORI_URL,
     rustdesk_url: str = DEFAULT_RUSTDESK_URL,
     yomori_launch_task: str = "",
@@ -254,6 +319,15 @@ def build_profile(
     channel_id_map = channel_id_overrides or {}
     game_exe_map = game_exe_overrides or {}
     script_config_map = script_config_overrides or {}
+    script_mcp_map = script_mcp_overrides or {}
+    allow_raw_set: set[str] = set()
+    for raw in script_mcp_allow_raw_games or []:
+        code = raw.strip().lower()
+        if code not in GAME_CATALOG:
+            raise ValueError(f"--allow-script-raw-input references unsupported game {code!r}")
+        if code not in selected_set:
+            raise ValueError(f"--allow-script-raw-input specified for unselected game(s): {code}")
+        allow_raw_set.add(code)
 
     for flag, mapping in (
         ("--daily", daily_map),
@@ -261,6 +335,7 @@ def build_profile(
         ("--channel-id", channel_id_map),
         ("--game-exe", game_exe_map),
         ("--script-config", script_config_map),
+        ("--script-mcp", script_mcp_map),
     ):
         unselected = sorted(k for k in mapping if k not in selected_set)
         if unselected:
@@ -278,6 +353,9 @@ def build_profile(
         target = target_map.get(code, meta["default_target"]).strip()
         if not target:
             raise ValueError(f"Empty target for {code}")
+        raw_mcp = script_mcp_map.get(code, "").strip()
+        if raw_mcp.lower() == "none":
+            raw_mcp = ""
         entries[code] = GameProfileEntry(
             enabled=True,
             backend=meta["backend"],  # type: ignore[arg-type]
@@ -286,6 +364,8 @@ def build_profile(
             daily_script=daily,
             game_exe=game_exe_map.get(code, "").strip(),
             script_config=script_config_map.get(code, "").strip(),
+            script_mcp_url=raw_mcp,
+            script_mcp_allow_raw_input=code in allow_raw_set,
         )
     return UserProfile(
         endpoints=EndpointsConfig(
@@ -313,6 +393,9 @@ def configured_targets_summary(root: Path) -> dict[str, dict[str, object]]:
             "target_configured": not is_placeholder_target(entry.target),
             "channel_id": entry.channel_id,
             "daily_script": entry.daily_script,
+            "script_mcp_configured": bool(entry.script_mcp_url.strip()),
+            "script_mcp_url": entry.script_mcp_url.strip(),
+            "script_mcp_allow_raw_input": bool(entry.script_mcp_allow_raw_input),
         }
         for gid, entry in profile.games.items()
         if entry.enabled
@@ -362,13 +445,18 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
         if entry.daily_script and entry.daily_script != "none":
             meta = GAME_CATALOG[gid]
             rel_dir = meta["third_party_dir"]
+            clone_present = (root / rel_dir).is_dir()
             checks.append(
                 {
                     "component": entry.daily_script,
                     "game": gid,
                     "type": "daily_script",
                     "path": rel_dir,
-                    "present": (root / rel_dir).is_dir(),
+                    "present": clone_present,
+                    "source_clone_present": clone_present,
+                    "yomori_managed_recommended": entry.backend == "yomori",
+                    "script_mcp_configured": bool(entry.script_mcp_url.strip()),
+                    "script_mcp_url": entry.script_mcp_url.strip(),
                     "script_config": entry.script_config,
                     "script_config_present": bool(
                         entry.script_config and (
@@ -378,8 +466,22 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
                         )
                     ),
                     "upstream_url": meta["upstream_url"],
+                    "install_hint": (
+                        "Recommended: install and orchestrate via Yomori's built-in script catalog "
+                        "(accessible through SaveMyLiver daily_tasks); cloning third_party/ is optional."
+                        if entry.backend == "yomori"
+                        else "Run local OKWW-DualPC + RustDeskMCP targeting your remote Wuthering Waves device."
+                    ),
                 }
             )
+    script_mcps = {
+        gid: {
+            "configured": bool(profile.games[gid].script_mcp_url.strip()),
+            "url": profile.games[gid].script_mcp_url.strip(),
+            "allow_raw_input": bool(profile.games[gid].script_mcp_allow_raw_input),
+        }
+        for gid in enabled_games
+    }
     return {
         "configured": True,
         "profile_path": str(current_path),
@@ -389,5 +491,6 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
         "unset_targets": unset_targets,
         "required_carriers": carriers,
         "endpoints": profile.endpoints.model_dump(mode="json"),
+        "script_mcps": script_mcps,
         "checks": checks,
     }

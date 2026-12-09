@@ -17,10 +17,12 @@ games:
     enabled: true
     backend: yomori
     target: <你的星铁Yomori通道名>       # 例如单通道或多通道中的任意自定义名称
-    channel_id: ""                        # 可选：Yomori 通道 ID（用于生成任务清单）
-    daily_script: sra                     # 可选：sra | none
+    channel_id: ""                        # 可选：Yomori 通道 ID（用于生成任务清单与租约绑定）
+    daily_script: sra                     # 可选：sra | none（推荐优先通过 Yomori 内置脚本目录安装与编排）
     game_exe: ""                          # 可选：如 C:/Games/Star Rail/Game/StarRail.exe
     script_config: local/scripts/sra_daily_tasks.json
+    script_mcp_url: ""                    # 可选：如 SRA 本地 MCP 地址 http://127.0.0.1:<端口>/mcp；留空则 script_mcp_tools("hsr") 返回空
+    script_mcp_allow_raw_input: false     # 默认过滤上游脚本的底层截屏/键鼠原语，防止与 SaveMyLiver 冲突
 
   zzz:
     enabled: true
@@ -30,6 +32,8 @@ games:
     daily_script: onedragon               # 可选：onedragon | none
     game_exe: ""
     script_config: ""
+    script_mcp_url: ""                    # 可选：如 OneDragon 本地 MCP 地址 http://127.0.0.1:23001/mcp；留空则返回空
+    script_mcp_allow_raw_input: false
 
   ef:
     enabled: false
@@ -39,6 +43,8 @@ games:
     daily_script: ok-ef                   # 可选：ok-ef | none
     game_exe: ""
     script_config: ""
+    script_mcp_url: ""                    # OK-EF 无原生 MCP，留空自动返回空
+    script_mcp_allow_raw_input: false
 
   ww:
     enabled: false
@@ -48,3 +54,5 @@ games:
     daily_script: okww-dualpc             # 可选：okww-dualpc | none
     game_exe: ""
     script_config: ""
+    script_mcp_url: ""                    # OKWW-DualPC 无原生 MCP，留空自动返回空
+    script_mcp_allow_raw_input: false

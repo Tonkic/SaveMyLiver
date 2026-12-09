@@ -69,6 +69,8 @@ def parser():
     setup.add_argument("--daily", action="append", default=[], metavar="GAME=SCRIPT", help="覆盖日常脚本，如 hsr=sra 或 hsr=none")
     setup.add_argument("--game-exe", action="append", default=[], metavar="GAME=PATH", help="可选本机游戏可执行文件路径，如 hsr=C:/Games/StarRail/Game/StarRail.exe")
     setup.add_argument("--script-config", action="append", default=[], metavar="GAME=PATH", help="可选脚本私有配置路径，如 hsr=local/scripts/sra_daily_tasks.json")
+    setup.add_argument("--script-mcp", action="append", default=[], metavar="GAME=URL", help="可选：单游戏对应的上游脚本回环 MCP 地址（留空或传 none 表示无脚本 MCP），如 zzz=http://127.0.0.1:23001/mcp")
+    setup.add_argument("--allow-script-raw-input", action="append", default=[], choices=["hsr", "zzz", "ef", "ww"], help="可选：允许指定游戏的脚本 MCP 透传底层截屏/键鼠工具（默认关闭以防与 SaveMyLiver 冲突）")
     setup.add_argument("--yomori-url", default=None, help="Yomori 本机 MCP 地址")
     setup.add_argument("--rustdesk-url", default=None, help="RustDeskMCP 本机地址")
     setup.add_argument("--yomori-launch-task", default=None, help="可选：用于 game_launch 拉起 Yomori 的交互式 Windows 计划任务名")
@@ -114,6 +116,8 @@ def dispatch(args):
             or args.daily
             or args.game_exe
             or args.script_config
+            or args.script_mcp
+            or args.allow_script_raw_input
             or args.yomori_url is not None
             or args.rustdesk_url is not None
             or args.yomori_launch_task is not None
@@ -145,6 +149,7 @@ def dispatch(args):
         daily_overrides = parse_game_overrides(args.daily, flag="--daily")
         game_exe_overrides = parse_game_overrides(args.game_exe, flag="--game-exe")
         script_config_overrides = parse_game_overrides(args.script_config, flag="--script-config")
+        script_mcp_overrides = parse_game_overrides(args.script_mcp, flag="--script-mcp", allow_empty=True)
         eff_yomori = (
             args.yomori_url
             if args.yomori_url is not None
@@ -173,6 +178,8 @@ def dispatch(args):
             channel_id_overrides=channel_id_overrides,
             game_exe_overrides=game_exe_overrides,
             script_config_overrides=script_config_overrides,
+            script_mcp_overrides=script_mcp_overrides,
+            script_mcp_allow_raw_games=args.allow_script_raw_input,
             yomori_url=eff_yomori,
             rustdesk_url=eff_rustdesk,
             yomori_launch_task=eff_yomori_task,

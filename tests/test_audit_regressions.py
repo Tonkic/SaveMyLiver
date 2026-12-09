@@ -204,7 +204,8 @@ def test_event_run_reacquires_canonical_lease_on_status_fallback(monkeypatch, tm
 
     def fake_rpc(name, args, **kw):
         if name == "yomori_status":
-            raise ConnectionRefusedError("status endpoint unavailable")
+            # Reachable & queue confirmed idle, but alias missing from channel list -> forces alias->canonical lease upgrade
+            return {"structuredContent": {"queue": {"isRunning": False}, "channels": []}}
         if name == "yomori_input":
             # Verify canonical lease is held and alias lease was released BEFORE any input!
             canon_held = False

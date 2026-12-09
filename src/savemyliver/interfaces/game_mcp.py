@@ -8,6 +8,7 @@ import base64
 import contextlib
 import io
 import json
+import math
 import subprocess
 import time
 import uuid
@@ -20,10 +21,17 @@ from mcp.types import ImageContent, TextContent
 from PIL import Image
 
 from savemyliver.backends.rustdesk.client import RustDeskMcpAdapter
+from savemyliver.backends.script_mcp import (
+    format_script_mcp_error,
+    inspect_and_call_script_tool,
+    list_script_tools,
+)
 from savemyliver.backends.yomori.observe import (
     DEFAULT_YOMORI_MCP_URL,
+    VALID_YOMORI_TASK_ACTIONS,
     call_mcp,
     extract_structured,
+    manage_tasks,
     observe_channel,
     stop_control,
 )
@@ -32,8 +40,10 @@ from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.profile import (
     configured_targets_summary,
     resolve_endpoints,
+    resolve_game_channel_id,
     resolve_game_target,
     resolve_launch_tasks,
+    resolve_script_mcp,
     validate_launch_task_name,
 )
 from savemyliver.execution.window_lease import WindowLease, window_lock_dir
@@ -54,6 +64,9 @@ MAX_OBSERVATION_PIXELS = 16_000_000
 VALID_MOUSE_BUTTONS = frozenset({"left", "right", "middle"})
 DEFAULT_FRAME_TTL_SECONDS = 15.0
 DEFAULT_PREVIEW_JPEG_QUALITY = 88
+YOMORI_START_HANDOFF_TIMEOUT_SECONDS = 2.0
+YOMORI_START_HANDOFF_POLL_SECONDS = 0.05
+YOMORI_START_HANDOFF_GRACE_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -67,6 +80,8 @@ class ObservedFrame:
     target_id: str
     window_id: str
     requested_xywh: list[int] | None
+    yomori_queue_epoch: int = 0
+    yomori_queue_idle_at_capture: bool = True
 
 
 def parse_target(target: str) -> tuple[str, str]:
@@ -160,6 +175,7 @@ def create_server(
     server = FastMCP("savemyliver")
     frames: dict[str, ObservedFrame] = {}
     rustdesk_sessions: dict[str, RustDeskMcpAdapter] = {}
+    daily_tasks_lock = asyncio.Lock()
 
     async def _get_rustdesk(peer_id: str) -> RustDeskMcpAdapter:
         adapter = rustdesk_sessions.get(peer_id)
@@ -376,18 +392,195 @@ def create_server(
         except Exception as exc:  # noqa: BLE001
             return {"online": False, "endpoint": rustdesk_url, "error": str(exc)}
 
+    def _fetch_yomori_status_sync() -> dict[str, Any]:
+        if not yomori_url.strip():
+            return {}
+        try:
+            res = extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0))
+            return res if isinstance(res, dict) else {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _match_yomori_channel_id(ident: str, status: dict[str, Any]) -> tuple[str, bool]:
+        cleaned = ident.strip()
+        if not cleaned:
+            return "", False
+        channels = status.get("channels") if isinstance(status, dict) else None
+        if not isinstance(channels, list):
+            return cleaned, False
+        needle = cleaned.casefold()
+        matched = next(
+            (
+                item for item in channels
+                if isinstance(item, dict)
+                and needle in {
+                    str(item.get("id", "")).strip().casefold(),
+                    str(item.get("channelId", "")).strip().casefold(),
+                    str(item.get("name", "")).strip().casefold(),
+                    str(item.get("channelName", "")).strip().casefold(),
+                    str(item.get("user", "")).strip().casefold(),
+                    str(item.get("channelUser", "")).strip().casefold(),
+                }
+            ),
+            None,
+        )
+        canonical = (matched.get("id") or matched.get("channelId")) if matched is not None else None
+        if canonical and str(canonical).strip():
+            return str(canonical).strip(), True
+        return cleaned, False
+
+    async def _resolve_yomori_channel_id(ident: str) -> tuple[str, bool]:
+        """Resolve a Yomori alias/user/id to (canonical_id, resolved) via yomori_status."""
+        cleaned = ident.strip()
+        if not cleaned or not yomori_url.strip():
+            return cleaned, False
+        status = await asyncio.to_thread(_fetch_yomori_status_sync)
+        return _match_yomori_channel_id(cleaned, status)
+
+    handoff_marker_path = window_lock_dir(root) / "yomori_queue_handoff.json"
+    queue_epoch_path = window_lock_dir(root) / "yomori_queue_epoch.json"
+
+    def _read_yomori_queue_epoch() -> int:
+        if not queue_epoch_path.exists():
+            return 0
+        try:
+            raw = json.loads(queue_epoch_path.read_text(encoding="utf-8"))
+            val = raw.get("epoch", 0) if isinstance(raw, dict) else 0
+            return val if type(val) is int and val >= 0 else -1
+        except (OSError, ValueError, TypeError):
+            return -1
+
+    def _bump_yomori_queue_epoch() -> int:
+        queue_epoch_path.parent.mkdir(parents=True, exist_ok=True)
+        cur = _read_yomori_queue_epoch()
+        nxt = (cur + 1) if cur >= 0 else int(time.time() * 1000)
+        atomic_write(queue_epoch_path, json.dumps({"epoch": nxt}).encode("utf-8"))
+        return nxt
+
+    def _clear_yomori_start_handoff() -> None:
+        handoff_marker_path.unlink(missing_ok=True)
+
+    def _write_yomori_start_handoff(grace_seconds: float) -> None:
+        handoff_marker_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps({"pending_until": time.time() + max(0.0, float(grace_seconds))}).encode("utf-8")
+        atomic_write(handoff_marker_path, payload)
+
+    def _check_yomori_start_handoff_pending(caller: str) -> None:
+        if not handoff_marker_path.exists():
+            return
+        try:
+            raw = json.loads(handoff_marker_path.read_text(encoding="utf-8"))
+            pending_until = float(raw.get("pending_until", 0.0)) if isinstance(raw, dict) else 0.0
+        except (OSError, ValueError, TypeError):
+            raise RuntimeError(
+                f"cannot verify Yomori daily task queue start handoff before {caller}; "
+                "call daily_tasks(action='stop') to reset"
+            ) from None
+        if pending_until > time.time():
+            raise RuntimeError(
+                f"Yomori daily task queue start handoff is still pending; "
+                f"wait briefly or confirm stopped via daily_tasks(action='stop') before {caller}"
+            )
+        _clear_yomori_start_handoff()
+
+    def _snapshot_yomori_queue_state_sync() -> tuple[int, bool]:
+        """Snapshot cross-process queue epoch and whether Yomori's queue was confirmed idle at capture."""
+        if not yomori_url.strip():
+            return 0, True
+        epoch = _read_yomori_queue_epoch()
+        if epoch < 0:
+            return epoch, False
+        try:
+            status = extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=1.0))
+        except Exception:  # noqa: BLE001
+            return epoch, False
+        q = status.get("queue") if isinstance(status, dict) else None
+        running = q.get("isRunning") if isinstance(q, dict) else None
+        if running is True:
+            _clear_yomori_start_handoff()
+            return epoch, False
+        if running is not False:
+            return epoch, False
+        try:
+            _check_yomori_start_handoff_pending("game_observe")
+        except RuntimeError:
+            return epoch, False
+        return epoch, True
+
+    def _assert_yomori_queue_idle_sync(caller: str) -> None:
+        """Fail closed unless yomori_status explicitly reports queue.isRunning == False and no start handoff is pending."""
+        if not yomori_url.strip():
+            return
+        try:
+            status = extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0))
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(
+                f"cannot confirm Yomori daily task queue is idle before {caller}: yomori_status unavailable ({exc})"
+            ) from exc
+        queue_info = status.get("queue") if isinstance(status, dict) else None
+        running = queue_info.get("isRunning") if isinstance(queue_info, dict) else None
+        if running is True:
+            _clear_yomori_start_handoff()
+            _bump_yomori_queue_epoch()
+            cur_task = str(queue_info.get("currentTask") or queue_info.get("statusText") or "active")
+            raise RuntimeError(
+                f"Yomori daily task queue is currently running ({cur_task}); "
+                f"stop it via daily_tasks(action='stop') or wait for idle before {caller}"
+            )
+        if running is not False:
+            raise RuntimeError(
+                f"cannot confirm Yomori daily task queue is idle before {caller}: "
+                "yomori_status did not report boolean queue.isRunning"
+            )
+        _check_yomori_start_handoff_pending(caller)
+
+    async def _assert_yomori_queue_idle(caller: str) -> None:
+        """Verify Yomori's background daily queue is explicitly idle while holding the canonical WindowLease."""
+        if not yomori_url.strip():
+            return
+        await asyncio.to_thread(_assert_yomori_queue_idle_sync, caller)
+
     @server.tool()
     async def game_targets() -> dict[str, Any]:
-        """List available Yomori channels (HSR/ZZZ/EF) and RustDesk sessions (WW)."""
+        """List available Yomori channels (HSR/ZZZ/EF), RustDesk sessions (WW), and per-game script MCP readiness."""
         tasks = resolve_launch_tasks(root)
         yomori_status = await _probe_yomori()
         yomori_status["launch_task_configured"] = bool(tasks["yomori"])
         rd_status = await _probe_rustdesk()
         rd_status["launch_task_configured"] = bool(tasks["rustdesk"])
+        configured = configured_targets_summary(root)
+
+        async def _probe_one_script_mcp(gid: str, info: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+            url = str(info.get("script_mcp_url", "")).strip()
+            allow_raw = bool(info.get("script_mcp_allow_raw_input", False))
+            if not url:
+                return gid, {"configured": False, "online": False}
+            try:
+                res = await list_script_tools(url, allow_raw_input=allow_raw, timeout=2.0)
+                return gid, {
+                    "configured": True,
+                    "online": True,
+                    "endpoint": url,
+                    "tool_count": len(res["tools"]),
+                    "filtered_count": len(res["filtered_tools"]),
+                }
+            except Exception as exc:  # noqa: BLE001
+                return gid, {
+                    "configured": True,
+                    "online": False,
+                    "endpoint": url,
+                    "error": format_script_mcp_error(exc),
+                }
+
+        probe_pairs = await asyncio.gather(
+            *(_probe_one_script_mcp(gid, info) for gid, info in configured.items())
+        )
+        script_mcps = dict(probe_pairs)
         return {
             "yomori": yomori_status,
             "rustdesk": rd_status,
-            "configured_targets": configured_targets_summary(root),
+            "configured_targets": configured,
+            "script_mcps": script_mcps,
         }
 
     @server.tool()
@@ -518,7 +711,13 @@ def create_server(
             preview_obj: Any = patch
         else:
             backend, ident = parse_target(target)
+            q_epoch_before = _read_yomori_queue_epoch() if backend == "yomori" else 0
             img_obj, preview_png, source, box, full_size, win_id = await _capture_live(backend, ident, xywh)
+            if backend == "yomori":
+                q_epoch_after, q_idle = await asyncio.to_thread(_snapshot_yomori_queue_state_sync)
+                q_idle = q_idle and (q_epoch_before >= 0) and (q_epoch_before == q_epoch_after)
+            else:
+                q_epoch_after, q_idle = 0, True
             obs = ObservedFrame(
                 image=img_obj,
                 source=source,
@@ -529,6 +728,8 @@ def create_server(
                 target_id=source.get("channel_id", ident) if backend == "yomori" else ident,
                 window_id=win_id,
                 requested_xywh=list(xywh) if xywh is not None else None,
+                yomori_queue_epoch=q_epoch_after,
+                yomori_queue_idle_at_capture=q_idle,
             )
             preview_obj = img_obj
 
@@ -575,6 +776,18 @@ def create_server(
             raise ValueError("hold_ms must be between 0 and 6000")
 
         with WindowLease(window_lock_dir(root), obs.window_id):
+            if obs.backend == "yomori" and yomori_url.strip():
+                await _assert_yomori_queue_idle("game_act")
+                if not obs.yomori_queue_idle_at_capture:
+                    raise ValueError(
+                        "observation was captured while Yomori daily task queue was active or unverified; "
+                        "call game_observe again before acting"
+                    )
+                cur_epoch = _read_yomori_queue_epoch()
+                if cur_epoch < 0 or cur_epoch != obs.yomori_queue_epoch:
+                    raise ValueError(
+                        "observation invalidated by a Yomori daily queue cycle; call game_observe again before acting"
+                    )
             dispatch = await _dispatch_backend_action(
                 obs.backend, obs.target_id, obs.full_size, act,
                 x=x, y=y, end_x=end_x, end_y=end_y, delta=delta, key=key, button=button, hold_ms=hold_ms,
@@ -591,7 +804,13 @@ def create_server(
             return [TextContent(type="text", text=json.dumps(summary, ensure_ascii=False))]
 
         await asyncio.sleep(min(observe_after_ms, 3000) / 1000)
+        q_epoch_before = _read_yomori_queue_epoch() if obs.backend == "yomori" else 0
         img_obj, after_png, source, box, full_size, win_id = await _capture_live(obs.backend, obs.target_id, obs.requested_xywh)
+        if obs.backend == "yomori":
+            q_epoch_after, q_idle = await asyncio.to_thread(_snapshot_yomori_queue_state_sync)
+            q_idle = q_idle and (q_epoch_before >= 0) and (q_epoch_before == q_epoch_after)
+        else:
+            q_epoch_after, q_idle = 0, True
         after_obs = ObservedFrame(
             image=img_obj,
             source=source,
@@ -602,6 +821,8 @@ def create_server(
             target_id=obs.target_id,
             window_id=win_id,
             requested_xywh=obs.requested_xywh,
+            yomori_queue_epoch=q_epoch_after,
+            yomori_queue_idle_at_capture=q_idle,
         )
         after_bytes, after_mime = encode_model_preview(
             img_obj,
@@ -793,34 +1014,8 @@ def create_server(
         if backend == "yomori":
             # Fast-path: resolve canonical channelId via lightweight status query before locking,
             # so no pre-lock screenshot is ever reused for live input.
-            try:
-                status = await asyncio.to_thread(
-                    lambda: extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0))
-                )
-            except Exception:  # noqa: BLE001
-                status = {}
-            channels = status.get("channels") if isinstance(status, dict) else None
-            if isinstance(channels, list):
-                needle = ident.strip().casefold()
-                matched = next(
-                    (
-                        item for item in channels
-                        if isinstance(item, dict)
-                        and needle in {
-                            str(item.get("id", "")).strip().casefold(),
-                            str(item.get("channelId", "")).strip().casefold(),
-                            str(item.get("name", "")).strip().casefold(),
-                            str(item.get("channelName", "")).strip().casefold(),
-                            str(item.get("user", "")).strip().casefold(),
-                            str(item.get("channelUser", "")).strip().casefold(),
-                        }
-                    ),
-                    None,
-                )
-                canonical = (matched.get("id") or matched.get("channelId")) if matched is not None else None
-                if canonical:
-                    resolved_target = str(canonical)
-                    lease_window_id = f"yomori:{resolved_target}"
+            resolved_target, _ = await _resolve_yomori_channel_id(ident)
+            lease_window_id = f"yomori:{resolved_target}"
 
         lock_dir = window_lock_dir(root)
         run_state: dict[str, Any] = {
@@ -833,6 +1028,10 @@ def create_server(
 
         with contextlib.ExitStack() as lease_stack:
             lease_stack.enter_context(WindowLease(lock_dir, lease_window_id))
+            if backend == "yomori":
+                # Check Yomori's daily queue AFTER acquiring the WindowLease so daily_tasks(start)
+                # cannot race between the idle check and lease acquisition.
+                await _assert_yomori_queue_idle("event_run")
 
             async def _capture_full():
                 img_obj, png_bytes, src, _, cur_size, cur_win_id = await _capture_live(
@@ -842,10 +1041,13 @@ def create_server(
                     if cur_win_id != run_state["lease_win_id"]:
                         # Status query did not resolve the canonical window/channel ID before locking
                         # (e.g., alias fallback). Release the alias lease, acquire the canonical lease
-                        # BEFORE any input can be dispatched, and capture a fresh frame inside it.
+                        # BEFORE any input can be dispatched, re-check Yomori queue status inside the
+                        # canonical lease, and capture a fresh frame inside it.
                         lease_stack.close()
                         lease_stack.enter_context(WindowLease(lock_dir, cur_win_id))
                         run_state["lease_win_id"] = cur_win_id
+                        if backend == "yomori":
+                            await _assert_yomori_queue_idle("event_run")
                         if backend == "yomori" and src.get("channel_id"):
                             run_state["target"] = str(src["channel_id"])
                         img_obj, png_bytes, src, _, cur_size, cur_win_id = await _capture_live(
@@ -892,6 +1094,10 @@ def create_server(
 
         final_target = run_state["target"]
         final_win_id = run_state["win_id"] or lease_window_id
+        if backend == "yomori":
+            final_epoch, final_idle = await asyncio.to_thread(_snapshot_yomori_queue_state_sync)
+        else:
+            final_epoch, final_idle = 0, True
         final_obs = ObservedFrame(
             image=final_img,
             source={"backend": backend, "target": final_target, "event_id": event_id},
@@ -902,6 +1108,8 @@ def create_server(
             target_id=final_target,
             window_id=final_win_id,
             requested_xywh=None,
+            yomori_queue_epoch=final_epoch,
+            yomori_queue_idle_at_capture=final_idle,
         )
         final_bytes, final_mime = encode_model_preview(
             final_img,
@@ -981,6 +1189,313 @@ def create_server(
             atomic_write(out_path, buf.getvalue())
             saved_fixture = rel
         return record_reflection(root, event_id, title, reflection, kind=kind, node=node, fixture=saved_fixture)
+
+    @server.tool()
+    async def daily_tasks(
+        action: str = "list",
+        channel: str = "",
+        task: str = "",
+    ) -> dict[str, Any]:
+        """List, start, stop, enable, or disable Yomori's built-in daily script task queue (wraps yomori_tasks).
+
+        - ``list``: inspect configured tasks (optional ``channel`` filter).
+        - ``enable`` / ``disable``: toggle one task by name or 1-based index (pass ``task``).
+        - ``start``: start Yomori's global task queue after locking all known Yomori channels
+          (from ``yomori_status`` plus all enabled tasks in ``yomori_tasks(list)``, because Yomori's
+          hidden ``Finish``/收尾 tasks can also dispatch to channels with no enabled script task in
+          ``list``). A cross-process start-handoff sentinel is persisted BEFORE dispatching ``start``
+          and WindowLeases stay held until ``yomori_status.queue.isRunning`` flips to ``True`` (or
+          until timeout, leaving the sentinel active fail-closed). ``game_act``, ``event_run``, and
+          mutating ``script_mcp_call`` on Yomori targets all check ``yomori_status.queue.isRunning == False``
+          and no pending handoff sentinel inside their canonical WindowLease.
+        - ``stop``: stop the running Yomori task queue.
+        """
+        act = action.strip().lower()
+        if act not in VALID_YOMORI_TASK_ACTIONS:
+            allowed = ", ".join(sorted(VALID_YOMORI_TASK_ACTIONS))
+            raise ValueError(f"unsupported daily_tasks action: {action!r} (choose from {allowed})")
+        if not yomori_url.strip():
+            return {"status": "not_enabled", "action": act, "error": "yomori endpoint not configured"}
+
+        if act == "start":
+            if channel.strip() or task.strip():
+                raise ValueError(
+                    "daily_tasks(action='start') runs all enabled tasks in Yomori's queue and does not "
+                    "filter by channel/task; use action='enable'/'disable' with task first"
+                )
+            lock_dir = window_lock_dir(root)
+
+            def _start_under_leases() -> tuple[dict[str, Any], list[str], bool]:
+                lease_ids: set[str] = set()
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(WindowLease(lock_dir, "yomori:daily-queue"))
+                    # Reject duplicate start while an earlier start handoff is still unconfirmed so a
+                    # rejected second start (started=False) can never overwrite or clear the first guard.
+                    _check_yomori_start_handoff_pending("daily_tasks(start)")
+                    try:
+                        status_cache = extract_structured(
+                            call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0)
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        raise RuntimeError(
+                            f"cannot start daily queue: yomori_status unavailable ({exc})"
+                        ) from exc
+                    if not isinstance(status_cache, dict) or not isinstance(status_cache.get("channels"), list):
+                        raise RuntimeError(
+                            "cannot start daily queue: yomori_status did not return a valid channels list"
+                        )
+                    # Yomori's yomori_tasks(list) omits TaskKinds.Finish ("收尾") tasks, which _vm.Start()
+                    # can still dispatch onto other configured channels. Lock EVERY known Yomori channel
+                    # in addition to all enabled tasks' canonical channelIds.
+                    for ch in status_cache["channels"]:
+                        if not isinstance(ch, dict):
+                            raise RuntimeError(
+                                "cannot start daily queue: yomori_status returned a non-object channel entry"
+                            )
+                        ch_cid = str(ch.get("id") or ch.get("channelId") or "").strip()
+                        if ch_cid:
+                            lease_ids.add(f"yomori:{ch_cid}")
+                    listing = manage_tasks("list", url=yomori_url)
+                    if not isinstance(listing, dict) or not isinstance(listing.get("tasks"), list):
+                        raise RuntimeError(
+                            "cannot start daily queue: yomori_tasks(list) did not return a valid tasks list"
+                        )
+                    for item in listing["tasks"]:
+                        if not isinstance(item, dict):
+                            raise RuntimeError(
+                                "cannot start daily queue: yomori_tasks(list) returned a non-object task entry"
+                            )
+                        if not item.get("enabled", False):
+                            continue
+                        cid = str(item.get("channelId") or "").strip()
+                        if not cid and item.get("channel"):
+                            matched_cid, resolved = _match_yomori_channel_id(str(item["channel"]), status_cache)
+                            cid = matched_cid if resolved else ""
+                        if not cid:
+                            label = item.get("name") or item.get("index") or "<unnamed>"
+                            raise RuntimeError(
+                                f"cannot start daily queue: enabled task {label!r} has no verifiable canonical Yomori channelId"
+                            )
+                        lease_ids.add(f"yomori:{cid}")
+                    ordered_leases = sorted(lease_ids)
+                    for wid in ordered_leases:
+                        stack.enter_context(WindowLease(lock_dir, wid))
+                    # Persist the cross-process start-handoff sentinel and bump queue epoch BEFORE
+                    # sending the start RPC so frames captured in other MCP processes are invalidated
+                    # and other input paths remain blocked fail-closed during async startup.
+                    _bump_yomori_queue_epoch()
+                    _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
+                    try:
+                        start_res = manage_tasks("start", url=yomori_url)
+                    except Exception:
+                        # Start outcome is ambiguous (e.g. slow HTTP timeout after Yomori accepted start):
+                        # refresh the handoff sentinel BEFORE releasing WindowLeases so the full grace
+                        # window starts from lease release.
+                        _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
+                        raise
+                    started_val = start_res.get("started") if isinstance(start_res, dict) else None
+                    handoff_ok = False
+                    if started_val is False:
+                        # Yomori explicitly refused to start this fresh request (no earlier handoff was pending);
+                        # clear the pre-start sentinel. (If isRunning is already True, yomori_status itself blocks.)
+                        _clear_yomori_start_handoff()
+                    elif started_val is True:
+                        if start_res.get("isRunning") is True:
+                            handoff_ok = True
+                            _clear_yomori_start_handoff()
+                        else:
+                            # Hold all WindowLeases across Yomori's async startup handoff until
+                            # yomori_status.queue.isRunning flips to True so game_act / event_run /
+                            # script_mcp_call cannot sneak in during the ~200-300 ms transition window.
+                            deadline = time.monotonic() + max(0.0, float(YOMORI_START_HANDOFF_TIMEOUT_SECONDS))
+                            poll_interval = max(0.005, float(YOMORI_START_HANDOFF_POLL_SECONDS))
+                            while True:
+                                try:
+                                    st = extract_structured(
+                                        call_mcp("yomori_status", {}, url=yomori_url, timeout=1.0)
+                                    )
+                                except Exception:  # noqa: BLE001
+                                    st = None
+                                q = st.get("queue") if isinstance(st, dict) else None
+                                if isinstance(q, dict) and q.get("isRunning") is True:
+                                    handoff_ok = True
+                                    _clear_yomori_start_handoff()
+                                    break
+                                remaining = deadline - time.monotonic()
+                                if remaining <= 0:
+                                    break
+                                time.sleep(min(poll_interval, remaining))
+                            if not handoff_ok:
+                                # Still holding all WindowLeases: refresh the cross-process handoff sentinel
+                                # so the full grace window applies after leases are released.
+                                _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
+                    else:
+                        # Ambiguous response (non-dict or non-boolean 'started'): keep fail-closed sentinel refreshed.
+                        _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
+                    return start_res, ordered_leases, handoff_ok
+
+            async with daily_tasks_lock:
+                frames.clear()
+                try:
+                    res, checked_leases, handoff_confirmed = await asyncio.to_thread(_start_under_leases)
+                finally:
+                    frames.clear()
+            started = bool(res.get("started", False)) if isinstance(res, dict) else False
+            return {
+                "action": "start",
+                "async_queue_started": started,
+                "handoff_confirmed": handoff_confirmed,
+                "checked_window_leases": checked_leases,
+                "note": (
+                    "WindowLeases cover the start handshake until yomori_status.queue.isRunning flips to true "
+                    "(with a pre-start cross-process handoff sentinel kept on timeout/error), not the full background run; "
+                    "game_act, event_run, and mutating script_mcp_call all verify queue.isRunning == false and no "
+                    "pending handoff sentinel inside their canonical WindowLease."
+                ),
+                **res,
+            }
+
+        if act in {"stop", "enable", "disable"}:
+            lock_dir = window_lock_dir(root)
+
+            def _mutate_queue_under_lease() -> dict[str, Any]:
+                with WindowLease(lock_dir, "yomori:daily-queue"):
+                    out = manage_tasks(act, channel=channel, task=task, url=yomori_url)
+                    if act == "stop":
+                        _bump_yomori_queue_epoch()
+                        if isinstance(out, dict) and out.get("stopped") is True and out.get("isRunning") is False:
+                            _clear_yomori_start_handoff()
+                    return out
+
+            async with daily_tasks_lock:
+                if act == "stop":
+                    frames.clear()
+                try:
+                    res = await asyncio.to_thread(_mutate_queue_under_lease)
+                finally:
+                    if act == "stop":
+                        frames.clear()
+            return {"action": act, **res}
+
+        res = await asyncio.to_thread(
+            lambda: manage_tasks(act, channel=channel, task=task, url=yomori_url)
+        )
+        return {"action": act, **res}
+
+    @server.tool()
+    async def script_mcp_tools(game: str) -> dict[str, Any]:
+        """Discover high-level MCP tools exposed by a game's configured script (returns empty tools list if none configured).
+
+        Low-level screenshot/click/key primitives are filtered out by default to avoid conflicting with
+        SaveMyLiver's guarded game_observe / game_act / event_run controls.
+        """
+        gid = game.strip().lower()
+        url, allow_raw = resolve_script_mcp(root, gid)
+        if not url:
+            return {
+                "game": gid,
+                "configured": False,
+                "online": False,
+                "allow_raw_input": False,
+                "tools": [],
+                "filtered_tools": [],
+            }
+        try:
+            res = await list_script_tools(url, allow_raw_input=allow_raw, timeout=5.0)
+            return {"game": gid, **res}
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "game": gid,
+                "configured": True,
+                "online": False,
+                "endpoint": url,
+                "allow_raw_input": allow_raw,
+                "tools": [],
+                "filtered_tools": [],
+                "error": format_script_mcp_error(exc),
+            }
+
+    @server.tool()
+    async def script_mcp_call(
+        game: str,
+        tool: str,
+        arguments: dict[str, Any] | None = None,
+        timeout_seconds: float = 30.0,
+    ) -> dict[str, Any]:
+        """Invoke a high-level tool on a game's configured loopback script MCP server (blocks raw input/capture by default)."""
+        if isinstance(timeout_seconds, bool) or not math.isfinite(float(timeout_seconds)) or not (1.0 <= float(timeout_seconds) <= 120.0):
+            raise ValueError("timeout_seconds must be a finite number in [1, 120]")
+        gid = game.strip().lower()
+        url, allow_raw = resolve_script_mcp(root, gid)
+        if not url:
+            raise ValueError(
+                f"no script MCP configured for game {gid!r}; configure games.{gid}.script_mcp_url in local/profile.yaml"
+            )
+
+        lease_state: dict[str, str | None] = {"window_id": None}
+
+        @contextlib.asynccontextmanager
+        async def _mutating_guard():
+            target = resolve_game_target(root, gid)
+            lease_wid: str | None = None
+            if target:
+                backend, ident = parse_target(target)
+                if backend == "yomori":
+                    cid, resolved = await _resolve_yomori_channel_id(ident)
+                    if resolved:
+                        lease_wid = f"yomori:{cid}"
+                    else:
+                        fallback_cid = resolve_game_channel_id(root, gid)
+                        if fallback_cid:
+                            lease_wid = f"yomori:{fallback_cid}"
+                else:
+                    lease_wid = f"rustdesk:{ident}"
+            else:
+                fallback_cid = resolve_game_channel_id(root, gid)
+                if fallback_cid:
+                    lease_wid = f"yomori:{fallback_cid}"
+
+            if not lease_wid:
+                raise ValueError(
+                    f"mutating script MCP tool {tool!r} for {gid!r} requires a verifiable canonical "
+                    "target (resolved via yomori_status, configured channel_id, or rustdesk:<peer_id>) "
+                    "so SaveMyLiver can bind a real WindowLease"
+                )
+            lease_state["window_id"] = lease_wid
+            frames.clear()
+            try:
+                with WindowLease(window_lock_dir(root), lease_wid):
+                    if lease_wid.startswith("yomori:") and yomori_url.strip():
+                        await _assert_yomori_queue_idle(f"script_mcp_call({tool})")
+                    yield
+            finally:
+                frames.clear()
+
+        result = await inspect_and_call_script_tool(
+            url,
+            tool,
+            arguments,
+            allow_raw_input=allow_raw,
+            timeout=float(timeout_seconds),
+            on_before_mutating_call=_mutating_guard,
+        )
+        return {
+            "game": gid,
+            "endpoint": url,
+            "lease_window_id": None if result["read_only"] else lease_state["window_id"],
+            "frame_cache_cleared": not result["read_only"],
+            **(
+                {
+                    "async_note": (
+                        "If this tool started an asynchronous background script task, confirm it has finished "
+                        "or stopped before calling SaveMyLiver game_act or event_run."
+                    )
+                }
+                if not result["read_only"]
+                else {}
+            ),
+            **result,
+        }
 
     return server
 

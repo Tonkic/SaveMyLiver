@@ -146,7 +146,7 @@ def test_graph_runner_executes_nodes_micro_skills_and_handoff(tmp_path: Path):
     orig_rpc = game_mcp.call_mcp
     def fake_call_mcp(name, args, **kw):
         if name == "yomori_status":
-            return {"structuredContent": {"channels": [{"id": "20a1dbbf", "name": "Gamer"}]}}
+            return {"structuredContent": {"queue": {"isRunning": False}, "channels": [{"id": "20a1dbbf", "name": "Gamer"}]}}
         return {"structuredContent": {"dispatched": True}}
 
     game_mcp.observe_channel = fake_observe_channel

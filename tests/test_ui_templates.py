@@ -69,6 +69,7 @@ def test_stdio_unified_mcp_and_script_reuse(tmp_path):
             assert {t.name for t in (await client.list_tools()).tools} == {
                 "game_targets", "game_launch", "game_observe", "game_act", "game_stop",
                 "template_save", "template_check", "event_run", "event_context", "event_reflect",
+                "daily_tasks", "script_mcp_tools", "script_mcp_call",
             }
 
             async def observe(ref, area):
@@ -154,7 +155,9 @@ def test_game_act_consumes_frame_acquires_window_lease_and_reobserves(monkeypatc
         meta = {"channelId": "20a1dbbf", "channelName": "Gamer", "width": SIZE[0], "height": SIZE[1], "frameSeq": seq["n"], "capturedAt": "2026-12-05T00:00:00Z"}
         return buf.getvalue(), meta
 
-    def fake_call_mcp(name, arguments, *, url=""):
+    def fake_call_mcp(name, arguments, *, url="", **_kw):
+        if name == "yomori_status":
+            return {"structuredContent": {"queue": {"isRunning": False}, "channels": [{"id": "20a1dbbf", "name": "Gamer"}]}}
         dispatched.append((name, dict(arguments)))
         return {"structuredContent": {"channelId": "20a1dbbf", "dispatched": True}}
 

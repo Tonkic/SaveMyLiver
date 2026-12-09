@@ -14,7 +14,7 @@ SaveMyLiver 采用领域驱动设计（DDD），以一个 Python 包、一个 CL
 | 知识、模板与反思 | `knowledge/`（含 `ui_templates.py`、`reflections.py`、`evidence.py`、`memory.py`） | 保存抗闪烁模板、UID 遮罩切片、跨用户因果反思（`reflections.jsonl`）与原始证据。 |
 | 运行编排与快跑引擎 | `orchestration/graph_runner.py`、`orchestration/simulation.py` | 本地毫秒级执行 `graph.yaml` 状态图与 `skills/*.py` 算子，遇未知画面热移交回 Agent；`simulation.py` 提供离线 `demo`。 |
 | 执行控制 | `execution/` | 维护 `runs/locks/` 跨进程窗口互斥锁、帧时效与动作预算。 |
-| 统一接口与后端适配 | `interfaces/game_mcp.py`、`backends/` | 向上暴露 10 个统一 MCP 工具（含 `game_launch`），向下将动作路由至 Yomori 或 RustDeskMCP。 |
+| 统一接口与后端适配 | `interfaces/game_mcp.py`、`backends/` | 向上暴露 13 个统一 MCP 工具（含 `game_launch`、Yomori 日常队列 `daily_tasks` 及按游戏过滤的脚本 MCP 桥接 `script_mcp_tools`/`script_mcp_call`），向下将动作路由至 Yomori、RustDeskMCP 或可选的单游戏脚本回环 MCP。 |
 
 新增行为由负责该规则的模块维护。比如新活动要识别领奖按钮，应在活动包定义目标和领奖成功条件，复用知识模块匹配模板，不在后端适配器添加游戏分支。以上是职责边界，不要求每个边界建一个服务或目录；每项功能只有一个实现位置。
 
@@ -76,7 +76,7 @@ MCP、原生后端和 Maa 是执行接入方式，不是必须串联的处理流
 | `knowledge/ui_templates.py`、`interfaces/game_mcp.py` | 提供四游戏统一观察、绑定 `frame_id` 与窗口互斥锁的受控单步输入、只读模板匹配与保存 | 模板匹配或输入派发回执不等于活动目标达成；归档帧不能授权实时输入 |
 | [窗口控制权](../src/savemyliver/execution/README.md) | 在统一的 `runs/locks/` 目录内按窗口标识互斥 | 不拦截不使用此锁的输入，不确认键鼠已释放 |
 | `execution/context.py` 和[模拟后端](../src/savemyliver/execution/mock_adapter.py) | 检查帧、动作预算与模拟挑战完成场景 | 仅用于离线 `demo` 自检 |
-| `backends/yomori/`、`backends/sra/client.py` | 前者通过 Yomori 进程内无状态 MCP 取帧与派发输入；后者提供只读 SRA MCP `probe`/`observe` 截图采样 | `backends/sra/client.py` 不发送输入 |
+| `backends/yomori/`、`backends/script_mcp.py`、`backends/sra/client.py` | 前者通过 Yomori 进程内无状态 MCP 取帧、派发输入与调度 `yomori_tasks`；`script_mcp.py` 为配置了 `script_mcp_url` 的单游戏提供按需回环 MCP 发现与调用（默认过滤底层截屏/键鼠原语并持锁保护）；`sra/client.py` 提供只读 SRA MCP CLI 采样 | `script_mcp.py` 默认屏蔽底层截屏/点击原语；`sra/client.py` 不发送输入 |
 | `backends/rustdesk/`、`backends/okww/`、`tools/rustdesk_dualpc.py`、`tools/okww_rustdesk_combat.py` | 通过本机 RustDeskMCP 获取远端画面、发送受监督单步或单局/日常动作 | 不在远程游戏机部署任务引擎 |
 
 
