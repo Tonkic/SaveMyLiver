@@ -23,6 +23,7 @@
 | --- | --- | --- |
 | Secret | `TONKIC_API_KEY` | 必填。只保存 TonKic API Token，不写入代码、变量或日志 |
 | Secret | `AUTO_MERGE_ALLOWLIST` | 可选。逗号分隔的维护者 GitHub 用户名（如 `Tonkic`）；仅在 `.github/workflows/pr-review-tonkic.yml` 审阅通过且为同仓 PR 时允许自动合并，不对外部可见 |
+| Variable | `SAVEMYLIVER_PR_MAX_REVIEWS` | 可选。单个 PR 的最大自动审阅次数，默认 `5`；达到上限后停止调用 TonKic API，非白名单 PR 自动拒绝并关闭，白名单同仓 PR 保留为人工确认 |
 | 工作流固定值 | `TONKIC_API_MODEL` | `gpt-6.2-sol`。无需设置同名仓库变量；更换模型时审阅工作流差异。 |
 | Variable | `TONKIC_API_BASE` | 可选。默认 `https://tonkicapi.xyz/v1`；只填写 API 根路径 |
 | Variable | `SAVEMYLIVER_DOCS_SYNC_ENABLED` | 设为 `true` 才启用工作流 |
@@ -38,6 +39,7 @@
 3. `publish` job 重新 checkout 触发 SHA，恢复 Artifact 后运行 `tools/docs_sync.py guard`。只有守卫通过，它才使用写权限创建 `gh-aw/docs-sync/tonkic-*` 分支和草稿 PR。
 4. Agent 分支被排除，避免自身循环触发；人工文档修改仍会进入检查。
 5. 工作流不运行项目测试、不读取测试 CI 结果、不启动游戏。报告中的 `test_evidence` 固定为 `unavailable`，限制中必须明确项目测试和实机未验证。
+6. PR 自动审阅工作流（[`.github/workflows/pr-review-tonkic.yml`](../.github/workflows/pr-review-tonkic.yml)）以 `github-actions[bot]` 历史审阅评论计数，默认单个 PR 最多执行 `5` 次自动审阅（可通过 `SAVEMYLIVER_PR_MAX_REVIEWS` 调整）。达到上限后直接跳过 TonKic API 调用：非白名单或外部 Fork PR 自动回复并关闭；在 `AUTO_MERGE_ALLOWLIST` 内的同仓维护者 PR 仅提示一次并保留给人工决定。
 
 允许修改的文档固定为：
 

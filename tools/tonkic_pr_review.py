@@ -13,12 +13,133 @@ from typing import Any
 
 DEFAULT_API_BASE = "https://tonkicapi.xyz/v1"
 DEFAULT_MODEL = "gpt-6.2-sol"
+DEFAULT_MAX_REVIEWS = 5
 MAX_DIFF_CHARS = 120_000
+AUTO_REVIEW_HEADER = "### SaveMyLiver Agent PR 自动审阅"
+CAP_MARKER = "<!-- savemyliver-auto-review-cap -->"
+REVIEW_BOT_LOGINS = frozenset({"github-actions[bot]", "github-actions"})
 
 
 def parse_allowlist(raw: str) -> set[str]:
     """Parse comma/whitespace-separated GitHub usernames without logging them."""
     return {item.strip().lower() for item in re.split(r"[,\s;]+", raw) if item.strip()}
+
+
+def parse_max_reviews(raw: str | None) -> int:
+    """Parse per-PR automated review cap (positive integer, default 5)."""
+    text = (raw or "").strip()
+    if not text:
+        return DEFAULT_MAX_REVIEWS
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise ValueError(f"PR_MAX_REVIEWS must be a positive integer, got {text!r}") from exc
+    if value < 1:
+        raise ValueError(f"PR_MAX_REVIEWS must be >= 1, got {value}")
+    return value
+
+
+def is_allowlisted_maintainer(*, author: str, same_repo: bool, allowlist_raw: str) -> bool:
+    """Return True only for same-repo PRs authored by a user in the secret allowlist."""
+    if not same_repo:
+        return False
+    allowlist = parse_allowlist(allowlist_raw)
+    return bool(author.strip()) and author.strip().lower() in allowlist
+
+
+def count_prior_auto_reviews(comments_payload: Any) -> tuple[int, bool]:
+    """Count prior github-actions[bot] review rounds and detect an existing cap notice.
+
+    Accepts either a flat JSON list of GitHub issue comment objects or a nested list of
+    pages produced by ``gh api --paginate --slurp``. Non-bot comments are ignored so PR
+    authors cannot forge or manipulate the count.
+    """
+    if not isinstance(comments_payload, list):
+        raise TypeError("PR comments payload must be a JSON list")
+
+    items: list[dict[str, Any]] = []
+    for entry in comments_payload:
+        if isinstance(entry, list):
+            for sub in entry:
+                if isinstance(sub, dict):
+                    items.append(sub)
+        elif isinstance(entry, dict):
+            items.append(entry)
+
+    review_count = 0
+    cap_already_posted = False
+    for comment in items:
+        user = comment.get("user")
+        if not isinstance(user, dict):
+            continue
+        login = str(user.get("login") or "").strip().lower()
+        user_type = str(user.get("type") or "").strip()
+        if user_type != "Bot" or login not in REVIEW_BOT_LOGINS:
+            continue
+        body = str(comment.get("body") or "")
+        if CAP_MARKER in body:
+            cap_already_posted = True
+            continue
+        if body.lstrip().startswith(AUTO_REVIEW_HEADER):
+            review_count += 1
+
+    return review_count, cap_already_posted
+
+
+def evaluate_review_cap(
+    *,
+    prior_reviews: int,
+    max_reviews: int,
+    author: str,
+    same_repo: bool,
+    allowlist_raw: str,
+    cap_already_posted: bool = False,
+) -> dict[str, Any] | None:
+    """Return a cap decision when a PR has exhausted its automated review rounds, else None."""
+    if prior_reviews < max_reviews:
+        return None
+
+    allowlisted = is_allowlisted_maintainer(
+        author=author,
+        same_repo=same_repo,
+        allowlist_raw=allowlist_raw,
+    )
+    if allowlisted:
+        comment = "\n".join(
+            [
+                CAP_MARKER,
+                AUTO_REVIEW_HEADER,
+                f"- **结论**：已达自动审阅上限（{prior_reviews}/{max_reviews} 次），转人工处理",
+                f"- **说明**：该 PR 已完成 {prior_reviews} 次自动审阅，不再继续调用 TonKic API。",
+                "",
+                "> 请维护者结合既有审阅记录与离线测试结果人工确认后合并。",
+            ]
+        ) + "\n"
+        return {
+            "verdict": "cap_manual",
+            "allow_auto_merge": False,
+            "close_pr": False,
+            "post_comment": not cap_already_posted,
+            "comment": comment,
+        }
+
+    comment = "\n".join(
+        [
+            CAP_MARKER,
+            AUTO_REVIEW_HEADER,
+            f"- **结论**：已拒绝并关闭（超过 {max_reviews} 次自动审阅上限）",
+            f"- **说明**：非白名单 PR 已完成 {prior_reviews} 次自动审阅仍未通过，为避免无限重试消耗审阅额度，已停止自动审阅并自动关闭该 PR。",
+            "",
+            "> 如需继续贡献，请按历史审阅意见整理完善后重新提交 PR，或联系仓库维护者人工处理。",
+        ]
+    ) + "\n"
+    return {
+        "verdict": "cap_rejected",
+        "allow_auto_merge": False,
+        "close_pr": True,
+        "post_comment": True,
+        "comment": comment,
+    }
 
 
 def should_auto_merge(
@@ -30,10 +151,13 @@ def should_auto_merge(
     blocking_issues: list[str],
 ) -> bool:
     """Only allow auto-merge for same-repo PRs by allowlisted authors with clean approval."""
-    if not same_repo or verdict != "approve" or blocking_issues:
+    if verdict != "approve" or blocking_issues:
         return False
-    allowlist = parse_allowlist(allowlist_raw)
-    return bool(author.strip()) and author.strip().lower() in allowlist
+    return is_allowlisted_maintainer(
+        author=author,
+        same_repo=same_repo,
+        allowlist_raw=allowlist_raw,
+    )
 
 
 def extract_json_object(text: str) -> dict[str, Any]:
@@ -122,17 +246,25 @@ def call_tonkic_review(
     }
 
 
-def format_comment(review: dict[str, Any], *, auto_merge: bool) -> str:
+def format_comment(
+    review: dict[str, Any],
+    *,
+    auto_merge: bool,
+    review_round: int | None = None,
+    max_reviews: int = DEFAULT_MAX_REVIEWS,
+) -> str:
     verdict_map = {
         "approve": "通过（APPROVE）",
         "request_changes": "需修改（REQUEST_CHANGES）",
         "comment": "待人工确认（COMMENT）",
     }
     lines = [
-        "### SaveMyLiver Agent PR 自动审阅",
+        AUTO_REVIEW_HEADER,
         f"- **结论**：{verdict_map.get(review['verdict'], review['verdict'])}",
-        f"- **摘要**：{review['summary']}",
     ]
+    if review_round is not None:
+        lines.append(f"- **轮次**：第 {review_round}/{max_reviews} 次自动审阅")
+    lines.append(f"- **摘要**：{review['summary']}")
     if review["blocking_issues"]:
         lines.append("\n**阻塞项**")
         lines.extend(f"- {item}" for item in review["blocking_issues"])
@@ -146,7 +278,53 @@ def format_comment(review: dict[str, Any], *, auto_merge: bool) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _write_github_outputs(outputs: dict[str, str]) -> None:
+    github_output = os.environ.get("GITHUB_OUTPUT")
+    if github_output:
+        with open(github_output, "a", encoding="utf-8") as fh:
+            fh.writelines(f"{key}={value}\n" for key, value in outputs.items())
+
+
 def main() -> int:
+    comment_path = Path(os.environ["PR_COMMENT_FILE"])
+    max_reviews = parse_max_reviews(os.environ.get("PR_MAX_REVIEWS"))
+    author = os.environ.get("PR_AUTHOR", "")
+    same_repo = os.environ.get("PR_SAME_REPO", "").lower() == "true"
+    allowlist_raw = os.environ.get("AUTO_MERGE_ALLOWLIST", "")
+
+    prior_reviews = 0
+    cap_already_posted = False
+    comments_file = os.environ.get("PR_COMMENTS_FILE", "").strip()
+    if comments_file:
+        payload = json.loads(Path(comments_file).read_text(encoding="utf-8"))
+        prior_reviews, cap_already_posted = count_prior_auto_reviews(payload)
+
+    cap_decision = evaluate_review_cap(
+        prior_reviews=prior_reviews,
+        max_reviews=max_reviews,
+        author=author,
+        same_repo=same_repo,
+        allowlist_raw=allowlist_raw,
+        cap_already_posted=cap_already_posted,
+    )
+    if cap_decision is not None:
+        if cap_decision["post_comment"]:
+            comment_path.write_text(cap_decision["comment"], encoding="utf-8")
+        _write_github_outputs(
+            {
+                "verdict": cap_decision["verdict"],
+                "allow_auto_merge": "false",
+                "close_pr": "true" if cap_decision["close_pr"] else "false",
+                "post_comment": "true" if cap_decision["post_comment"] else "false",
+                "review_round": str(prior_reviews),
+            }
+        )
+        print(
+            f"verdict={cap_decision['verdict']} prior_reviews={prior_reviews}/{max_reviews} "
+            f"close_pr={cap_decision['close_pr']} post_comment={cap_decision['post_comment']}"
+        )
+        return 0
+
     api_key = os.environ.get("TONKIC_API_KEY", "").strip()
     if not api_key:
         print("TONKIC_API_KEY is missing", file=sys.stderr)
@@ -154,7 +332,6 @@ def main() -> int:
     api_base = os.environ.get("TONKIC_API_BASE", "").strip() or DEFAULT_API_BASE
     model = os.environ.get("TONKIC_API_MODEL", "").strip() or DEFAULT_MODEL
     diff_path = Path(os.environ["PR_DIFF_FILE"])
-    comment_path = Path(os.environ["PR_COMMENT_FILE"])
     review = call_tonkic_review(
         api_key=api_key,
         api_base=api_base,
@@ -164,19 +341,32 @@ def main() -> int:
         diff_text=diff_path.read_text(encoding="utf-8", errors="replace"),
     )
     auto_merge = should_auto_merge(
-        author=os.environ.get("PR_AUTHOR", ""),
-        same_repo=os.environ.get("PR_SAME_REPO", "").lower() == "true",
-        allowlist_raw=os.environ.get("AUTO_MERGE_ALLOWLIST", ""),
+        author=author,
+        same_repo=same_repo,
+        allowlist_raw=allowlist_raw,
         verdict=review["verdict"],
         blocking_issues=review["blocking_issues"],
     )
-    comment_path.write_text(format_comment(review, auto_merge=auto_merge), encoding="utf-8")
-    github_output = os.environ.get("GITHUB_OUTPUT")
-    if github_output:
-        with open(github_output, "a", encoding="utf-8") as fh:
-            fh.write(f"verdict={review['verdict']}\n")
-            fh.write(f"allow_auto_merge={'true' if auto_merge else 'false'}\n")
-    print(f"verdict={review['verdict']} allow_auto_merge={auto_merge}")
+    current_round = prior_reviews + 1
+    comment_path.write_text(
+        format_comment(
+            review,
+            auto_merge=auto_merge,
+            review_round=current_round,
+            max_reviews=max_reviews,
+        ),
+        encoding="utf-8",
+    )
+    _write_github_outputs(
+        {
+            "verdict": review["verdict"],
+            "allow_auto_merge": "true" if auto_merge else "false",
+            "close_pr": "false",
+            "post_comment": "true",
+            "review_round": str(current_round),
+        }
+    )
+    print(f"verdict={review['verdict']} round={current_round}/{max_reviews} allow_auto_merge={auto_merge}")
     return 0
 
 
