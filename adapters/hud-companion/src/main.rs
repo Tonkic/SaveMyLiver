@@ -1,0 +1,148 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
+mod mcp;
+mod state;
+#[cfg(windows)]
+mod win32_hud;
+
+use state::{HudState, UiNotifier, DEFAULT_PORT};
+use std::env;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+struct CliOptions {
+    port: u16,
+    config: Option<PathBuf>,
+    start_hidden: bool,
+    headless: bool,
+}
+
+fn parse_cli() -> Result<CliOptions, String> {
+    let mut port = env::var("SAVEMYLIVER_HUD_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .unwrap_or(DEFAULT_PORT);
+    let mut config: Option<PathBuf> = None;
+    let mut start_hidden = false;
+    let mut headless = false;
+
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--port" | "-p" => {
+                let raw = args
+                    .next()
+                    .ok_or_else(|| "--port requires a numeric port value".to_string())?;
+                port = raw
+                    .parse::<u16>()
+                    .map_err(|_| format!("invalid port '{raw}'"))?;
+            }
+            "--config" | "-c" => {
+                let raw = args
+                    .next()
+                    .ok_or_else(|| "--config requires a file path".to_string())?;
+                config = Some(PathBuf::from(raw));
+            }
+            "--hidden" => {
+                start_hidden = true;
+            }
+            "--headless" => {
+                headless = true;
+            }
+            "--help" | "-h" => {
+                eprintln!(
+                    "savemyliver-hud {}\n\
+                     Usage: savemyliver-hud [--port 23150] [--config path/to/companion.json] [--hidden] [--headless]",
+                    env!("CARGO_PKG_VERSION")
+                );
+                std::process::exit(0);
+            }
+            other => {
+                return Err(format!("unknown argument: {other}"));
+            }
+        }
+    }
+
+    Ok(CliOptions {
+        port,
+        config,
+        start_hidden,
+        headless,
+    })
+}
+
+fn main() {
+    let opts = match parse_cli() {
+        Ok(o) => o,
+        Err(err) => {
+            eprintln!("savemyliver-hud: {err}");
+            std::process::exit(2);
+        }
+    };
+
+    #[cfg(windows)]
+    let _single_instance = if !opts.headless {
+        match win32_hud::acquire_single_instance(opts.port) {
+            Some(guard) => Some(guard),
+            None => {
+                // Another instance is already running on this port.
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
+    let state = Arc::new(Mutex::new(HudState::new(
+        format!("http://127.0.0.1:{}/mcp/", opts.port),
+        opts.config,
+        !opts.start_hidden,
+    )));
+
+    let notifier: UiNotifier = {
+        #[cfg(windows)]
+        {
+            if opts.headless {
+                Arc::new(|| {})
+            } else {
+                win32_hud::create_ui_notifier()
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            Arc::new(|| {})
+        }
+    };
+
+    let server = match mcp::start_mcp_server(opts.port, Arc::clone(&state), notifier) {
+        Ok(handle) => handle,
+        Err(err) => {
+            eprintln!("savemyliver-hud: {err}");
+            #[cfg(windows)]
+            if !opts.headless {
+                win32_hud::show_error_dialog(&format!(
+                    "无法启动本地 MCP 服务：\n{err}\n\n可使用 --port 指定其他本地端口。"
+                ));
+            }
+            std::process::exit(1);
+        }
+    };
+
+    #[cfg(windows)]
+    if !opts.headless {
+        if let Err(err) = win32_hud::run_tray_and_hud(Arc::clone(&state)) {
+            eprintln!("savemyliver-hud UI error: {err}");
+            server.stop();
+            std::process::exit(1);
+        }
+        server.stop();
+        return;
+    }
+
+    // Headless mode (for automated smoke checks or non-GUI environments)
+    loop {
+        thread::sleep(Duration::from_secs(3600));
+    }
+}

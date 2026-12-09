@@ -15,5 +15,6 @@ dist/
 third_party/*/
 tools/child-session/bin/
 tools/child-session/obj/
+adapters/hud-companion/target/
 .locks/
 

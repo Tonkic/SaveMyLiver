@@ -28,6 +28,8 @@
 - [`savemyliver-event`](../.agents/skills/savemyliver-event/SKILL.md)：运行已有活动脚本或探索陌生活动
 - [`savemyliver-skill-author`](../.agents/skills/savemyliver-skill-author/SKILL.md)：编写、修补并沉淀可复用的活动脚本包
 
+> 可选桌面伴侣：如需在桌面透明置顶展示多 Agent 实时思考与下一步动作（默认鼠标穿透且防截屏），或由沙盒化 Agent 通过本地白名单拉起桌面程序，可按需构建并接入独立的 Rust 托盘与 HUD MCP 服务（见 [`adapters/hud-companion/README.md`](../adapters/hud-companion/README.md)）。
+
 ## 3. 按游戏选择载体与日常脚本（动态配置）
 
 不同设备游玩的二游、Yomori 通道名、游戏安装路径与日常脚本配置各不相同，仓库**不预设固定通道名**，也不打包上游框架。所有本机私有文件统一存放在已被 `.gitignore` 忽略的 `local/` 目录（模板见 [`profile.example.yaml`](examples/profile.example.yaml)）：

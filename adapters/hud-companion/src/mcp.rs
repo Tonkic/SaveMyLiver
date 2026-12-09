@@ -1,0 +1,1028 @@
+use crate::state::{SharedState, UiNotifier};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_BODY_BYTES: usize = 256 * 1024;
+const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+pub struct McpServerHandle {
+    pub listen_addr: String,
+    stop: Arc<AtomicBool>,
+}
+
+impl McpServerHandle {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(&self.listen_addr);
+    }
+}
+
+pub fn start_mcp_server(
+    port: u16,
+    state: SharedState,
+    notify_ui: UiNotifier,
+) -> Result<McpServerHandle, String> {
+    let bind_addr = format!("127.0.0.1:{port}");
+    let listener = TcpListener::bind(&bind_addr)
+        .map_err(|err| format!("failed to bind loopback MCP server on {bind_addr}: {err}"))?;
+    let actual_addr = listener
+        .local_addr()
+        .map(|a| a.to_string())
+        .unwrap_or(bind_addr);
+
+    if let Ok(mut guard) = state.lock() {
+        guard.listen_url = format!("http://{actual_addr}/mcp/");
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+
+    thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if stop_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(stream) = incoming else {
+                continue;
+            };
+            let state_clone = Arc::clone(&state);
+            let notify_clone = Arc::clone(&notify_ui);
+            thread::spawn(move || {
+                handle_connection(stream, state_clone, notify_clone);
+            });
+        }
+    });
+
+    Ok(McpServerHandle {
+        listen_addr: actual_addr,
+        stop,
+    })
+}
+
+fn handle_connection(stream: TcpStream, state: SharedState, notify_ui: UiNotifier) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let Ok(mut writer) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(stream);
+
+    let req = match read_http_request(&mut reader) {
+        Ok(Some(req)) => req,
+        Ok(None) => return,
+        Err((status, msg)) => {
+            let _ = write_json_response(&mut writer, status, &json!({ "error": msg }), &[]);
+            return;
+        }
+    };
+
+    if !is_loopback_host(req.headers.get("host").map(String::as_str)) {
+        let _ = write_json_response(
+            &mut writer,
+            "403 Forbidden",
+            &json!({ "error": "Host header must be loopback (127.0.0.1, localhost, or [::1])" }),
+            &[],
+        );
+        return;
+    }
+
+    if let Some(origin) = req.headers.get("origin") {
+        if !origin.trim().is_empty() {
+            let _ = write_json_response(
+                &mut writer,
+                "403 Forbidden",
+                &json!({ "error": "Origin header is not allowed on loopback MCP server" }),
+                &[],
+            );
+            return;
+        }
+    }
+
+    let path = req.path.split('?').next().unwrap_or(&req.path);
+
+    if path == "/health" && req.method == "GET" {
+        let snap = match state.lock() {
+            Ok(guard) => guard.snapshot(),
+            Err(_) => {
+                let _ = write_json_response(
+                    &mut writer,
+                    "500 Internal Server Error",
+                    &json!({ "error": "state lock poisoned" }),
+                    &[],
+                );
+                return;
+            }
+        };
+        let _ = write_json_response(
+            &mut writer,
+            "200 OK",
+            &json!({
+                "status": "ok",
+                "service": "savemyliver-hud",
+                "version": env!("CARGO_PKG_VERSION"),
+                "listen_url": snap.listen_url,
+                "active_cards": snap.cards.len(),
+                "visible": snap.visible,
+                "capture_excluded": snap.capture_excluded,
+            }),
+            &[],
+        );
+        let _ = writer.shutdown(Shutdown::Both);
+        return;
+    }
+
+    if path != "/mcp" && path != "/mcp/" {
+        let _ = write_json_response(
+            &mut writer,
+            "404 Not Found",
+            &json!({ "error": format!("unknown path: {path}; use /mcp/ or /health") }),
+            &[],
+        );
+        let _ = writer.shutdown(Shutdown::Both);
+        return;
+    }
+
+    match req.method.as_str() {
+        "OPTIONS" | "DELETE" => {
+            let _ = write_empty_response(
+                &mut writer,
+                "204 No Content",
+                &[("Allow", "POST, OPTIONS, DELETE")],
+            );
+        }
+        "GET" => {
+            let _ = write_json_response(
+                &mut writer,
+                "405 Method Not Allowed",
+                &json!({ "error": "GET SSE stream is not enabled; send JSON-RPC over POST /mcp/" }),
+                &[("Allow", "POST, OPTIONS, DELETE")],
+            );
+        }
+        "POST" => {
+            handle_mcp_post(&req.body, &mut writer, &state, &notify_ui);
+        }
+        _ => {
+            let _ = write_json_response(
+                &mut writer,
+                "405 Method Not Allowed",
+                &json!({ "error": "unsupported HTTP method" }),
+                &[("Allow", "POST, OPTIONS, DELETE")],
+            );
+        }
+    }
+
+    let _ = writer.shutdown(Shutdown::Both);
+}
+
+fn handle_mcp_post(
+    body: &[u8],
+    writer: &mut TcpStream,
+    state: &SharedState,
+    notify_ui: &UiNotifier,
+) {
+    let payload: Value = match serde_json::from_slice(body) {
+        Ok(val) => val,
+        Err(err) => {
+            let resp = jsonrpc_error(Value::Null, -32700, format!("Parse error: {err}"));
+            let _ = write_json_response(writer, "400 Bad Request", &resp, &[]);
+            return;
+        }
+    };
+
+    if let Some(batch) = payload.as_array() {
+        if batch.is_empty() {
+            let resp = jsonrpc_error(Value::Null, -32600, "Empty batch".to_string());
+            let _ = write_json_response(writer, "400 Bad Request", &resp, &[]);
+            return;
+        }
+        let mut responses = Vec::new();
+        for item in batch {
+            if let Some(resp) = dispatch_jsonrpc(item, state, notify_ui) {
+                responses.push(resp);
+            }
+        }
+        if responses.is_empty() {
+            let _ = write_empty_response(writer, "202 Accepted", &[]);
+        } else {
+            let _ = write_json_response(writer, "200 OK", &Value::Array(responses), &[]);
+        }
+        return;
+    }
+
+    match dispatch_jsonrpc(&payload, state, notify_ui) {
+        Some(resp) => {
+            let _ = write_json_response(writer, "200 OK", &resp, &[]);
+        }
+        None => {
+            let _ = write_empty_response(writer, "202 Accepted", &[]);
+        }
+    }
+}
+
+fn dispatch_jsonrpc(
+    req: &Value,
+    state: &SharedState,
+    notify_ui: &UiNotifier,
+) -> Option<Value> {
+    let Some(obj) = req.as_object() else {
+        return Some(jsonrpc_error(
+            Value::Null,
+            -32600,
+            "Invalid JSON-RPC request object".to_string(),
+        ));
+    };
+
+    let id = obj.get("id").cloned();
+    let Some(method) = obj.get("method").and_then(Value::as_str) else {
+        return id.map(|req_id| {
+            jsonrpc_error(req_id, -32600, "Missing JSON-RPC method".to_string())
+        });
+    };
+
+    // Notifications carry no id and expect HTTP 202 with no JSON-RPC response body.
+    let Some(req_id) = id else {
+        return None;
+    };
+
+    let params = obj.get("params").cloned().unwrap_or_else(|| json!({}));
+
+    let resp = match method {
+        "initialize" => {
+            let requested = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or(PROTOCOL_VERSIONS[0]);
+            let negotiated = if PROTOCOL_VERSIONS.contains(&requested) {
+                requested
+            } else {
+                PROTOCOL_VERSIONS[0]
+            };
+            jsonrpc_result(
+                req_id,
+                json!({
+                    "protocolVersion": negotiated,
+                    "capabilities": {
+                        "tools": { "listChanged": false }
+                    },
+                    "serverInfo": {
+                        "name": "savemyliver-hud",
+                        "version": env!("CARGO_PKG_VERSION")
+                    },
+                    "instructions": "Transparent click-through desktop HUD & local allowlisted app launcher. Call hud_update to display live agent reasoning/next actions without blocking user clicks or polluting screenshots."
+                }),
+            )
+        }
+        "ping" => jsonrpc_result(req_id, json!({})),
+        "tools/list" => jsonrpc_result(req_id, json!({ "tools": tool_definitions() })),
+        "tools/call" => handle_tool_call(req_id, &params, state, notify_ui),
+        "resources/list" => jsonrpc_result(req_id, json!({ "resources": [] })),
+        "prompts/list" => jsonrpc_result(req_id, json!({ "prompts": [] })),
+        other => jsonrpc_error(req_id, -32601, format!("Method not found: {other}")),
+    };
+
+    Some(resp)
+}
+
+fn handle_tool_call(
+    req_id: Value,
+    params: &Value,
+    state: &SharedState,
+    notify_ui: &UiNotifier,
+) -> Value {
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return jsonrpc_error(req_id, -32602, "tools/call requires string 'name'".into());
+    };
+    let args = params
+        .get("arguments")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    match name {
+        "hud_update" => {
+            let agent = args.get("agent").and_then(Value::as_str);
+            let title = args.get("title").and_then(Value::as_str);
+            let thought = args.get("thought").and_then(Value::as_str);
+            let next_action = args.get("next_action").and_then(Value::as_str);
+            let status = args.get("status").and_then(Value::as_str);
+            let progress = match args.get("progress") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(v) => match v.as_i64() {
+                    Some(n) => Some(Some(n)),
+                    None => {
+                        return tool_err(
+                            req_id,
+                            "argument 'progress' must be an integer (0..100) or null".to_string(),
+                        )
+                    }
+                },
+            };
+
+            let result = match state.lock() {
+                Ok(mut guard) => guard.upsert_card(agent, title, thought, next_action, status, progress),
+                Err(_) => Err("state lock poisoned".to_string()),
+            };
+
+            match result {
+                Ok(card) => {
+                    notify_ui();
+                    tool_ok(
+                        req_id,
+                        format!(
+                            "Updated HUD card '{}' [{}]: {}",
+                            card.agent,
+                            card.status.as_str(),
+                            card.title
+                        ),
+                        json!({ "ok": true, "card": card }),
+                    )
+                }
+                Err(err) => tool_err(req_id, err),
+            }
+        }
+        "hud_clear" => {
+            let agent = args.get("agent").and_then(Value::as_str);
+            let removed = match state.lock() {
+                Ok(mut guard) => guard.clear_cards(agent),
+                Err(_) => return tool_err(req_id, "state lock poisoned".to_string()),
+            };
+            notify_ui();
+            tool_ok(
+                req_id,
+                format!("Cleared {removed} HUD card(s)."),
+                json!({ "ok": true, "removed": removed }),
+            )
+        }
+        "hud_visibility" => {
+            let visible = args.get("visible").and_then(Value::as_bool);
+            let click_through = args.get("click_through").and_then(Value::as_bool);
+            let corner = args.get("corner").and_then(Value::as_str);
+            let opacity = args.get("opacity").and_then(Value::as_i64);
+
+            let snapshot = match state.lock() {
+                Ok(mut guard) => match guard.update_visibility(visible, click_through, corner, opacity) {
+                    Ok(()) => Ok(guard.snapshot()),
+                    Err(err) => Err(err),
+                },
+                Err(_) => Err("state lock poisoned".to_string()),
+            };
+
+            match snapshot {
+                Ok(snap) => {
+                    notify_ui();
+                    tool_ok(
+                        req_id,
+                        format!(
+                            "HUD visibility={}, click_through={}, corner={}, opacity={}",
+                            snap.visible,
+                            snap.click_through,
+                            snap.corner.as_str(),
+                            snap.opacity
+                        ),
+                        json!({
+                            "ok": true,
+                            "visible": snap.visible,
+                            "click_through": snap.click_through,
+                            "corner": snap.corner,
+                            "opacity": snap.opacity
+                        }),
+                    )
+                }
+                Err(err) => tool_err(req_id, err),
+            }
+        }
+        "hud_status" => {
+            let snapshot = match state.lock() {
+                Ok(mut guard) => {
+                    guard.reload_presets();
+                    guard.snapshot()
+                }
+                Err(_) => return tool_err(req_id, "state lock poisoned".to_string()),
+            };
+            let summary = serde_json::to_string_pretty(&snapshot).unwrap_or_else(|_| "{}".into());
+            tool_ok(req_id, summary, json!(snapshot))
+        }
+        "companion_launch" => {
+            let Some(preset_name) = args.get("name").and_then(Value::as_str) else {
+                return tool_err(
+                    req_id,
+                    "companion_launch requires string argument 'name'".to_string(),
+                );
+            };
+            let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+
+            let outcome = match state.lock() {
+                Ok(mut guard) => guard.launch_preset(preset_name, force),
+                Err(_) => Err("state lock poisoned".to_string()),
+            };
+
+            match outcome {
+                Ok(res) => tool_ok(req_id, res.message.clone(), json!(res)),
+                Err(err) => tool_err(req_id, err),
+            }
+        }
+        unknown => tool_err(req_id, format!("unknown tool '{unknown}'")),
+    }
+}
+
+fn tool_definitions() -> Value {
+    json!([
+        {
+            "name": "hud_update",
+            "description": "Create or update a live status card on the transparent desktop HUD overlay (excluded from screenshots and click-through by default). Supports multiple concurrent agents via distinct 'agent' names.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent": {
+                        "type": "string",
+                        "description": "Agent slot identifier (default: 'default'), e.g. 'antigravity', 'codex', 'hsr-daily'."
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Short task heading shown at the top of the card."
+                    },
+                    "thought": {
+                        "type": "string",
+                        "description": "Current reasoning, observation, or progress note."
+                    },
+                    "next_action": {
+                        "type": "string",
+                        "description": "Planned next step to show under the reasoning."
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": ["idle", "thinking", "running", "waiting", "done", "error"],
+                        "description": "Card status badge and accent color."
+                    },
+                    "progress": {
+                        "type": ["integer", "null"],
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "Optional completion percentage (0-100); pass null to clear an existing progress bar."
+                    }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "hud_clear",
+            "description": "Remove one agent card or clear all cards from the transparent desktop HUD.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent": {
+                        "type": "string",
+                        "description": "Optional agent slot name to clear; omit or pass empty string to clear all cards."
+                    }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "hud_visibility",
+            "description": "Adjust HUD overlay visibility, mouse click-through mode, docked corner, or opacity.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "visible": {
+                        "type": "boolean",
+                        "description": "Show (true) or hide (false) the HUD overlay."
+                    },
+                    "click_through": {
+                        "type": "boolean",
+                        "description": "When true (default), mouse clicks pass through the HUD; when false, the user can drag the HUD."
+                    },
+                    "corner": {
+                        "type": "string",
+                        "enum": ["top_right", "bottom_right", "top_left", "bottom_left"],
+                        "description": "Screen work-area corner where the HUD docks."
+                    },
+                    "opacity": {
+                        "type": "integer",
+                        "minimum": 80,
+                        "maximum": 255,
+                        "description": "Window opacity alpha (80..255, default 228)."
+                    }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "hud_status",
+            "description": "Inspect current HUD visibility, anti-capture status, active agent cards, and locally allowlisted launch presets.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "companion_launch",
+            "description": "Launch a user-allowlisted local desktop program (such as Yomori or RustDeskMCP) from the Session 1 companion tray process so sandboxed agents can bring up visible desktop tools safely. Only preset names defined in local companion.json are allowed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Preset name defined in local companion.json (e.g. 'yomori', 'rustdesk')."
+                    },
+                    "force": {
+                        "type": "boolean",
+                        "description": "If true, skip the loopback tcp_probe already-running check and spawn anyway (default false)."
+                    }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+            }
+        }
+    ])
+}
+
+fn jsonrpc_result(id: Value, result: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result
+    })
+}
+
+fn jsonrpc_error(id: Value, code: i64, message: String) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message
+        }
+    })
+}
+
+fn tool_ok(id: Value, text: String, structured: Value) -> Value {
+    jsonrpc_result(
+        id,
+        json!({
+            "content": [{ "type": "text", "text": text }],
+            "structuredContent": structured,
+            "isError": false
+        }),
+    )
+}
+
+fn tool_err(id: Value, message: String) -> Value {
+    jsonrpc_result(
+        id,
+        json!({
+            "content": [{ "type": "text", "text": message }],
+            "isError": true
+        }),
+    )
+}
+
+struct HttpRequest {
+    method: String,
+    path: String,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+fn read_http_request(
+    reader: &mut BufReader<TcpStream>,
+) -> Result<Option<HttpRequest>, (&'static str, String)> {
+    let mut request_line = String::new();
+    let n = reader
+        .read_line(&mut request_line)
+        .map_err(|e| ("400 Bad Request", format!("read failed: {e}")))?;
+    if n == 0 {
+        return Ok(None);
+    }
+
+    let mut parts = request_line.trim_end_matches(['\r', '\n']).split_whitespace();
+    let method = parts
+        .next()
+        .ok_or(("400 Bad Request", "missing HTTP method".to_string()))?
+        .to_ascii_uppercase();
+    let path = parts
+        .next()
+        .ok_or(("400 Bad Request", "missing HTTP path".to_string()))?
+        .to_string();
+
+    let mut headers = HashMap::new();
+    let mut header_bytes = request_line.len();
+    loop {
+        let mut line = String::new();
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|e| ("400 Bad Request", format!("header read failed: {e}")))?;
+        if read == 0 {
+            break;
+        }
+        header_bytes += read;
+        if header_bytes > MAX_HEADER_BYTES {
+            return Err(("431 Request Header Fields Too Large", "headers too large".into()));
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+
+    if headers
+        .get("expect")
+        .map(|v| v.eq_ignore_ascii_case("100-continue"))
+        .unwrap_or(false)
+    {
+        let _ = reader.get_mut().write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+        let _ = reader.get_mut().flush();
+    }
+
+    let is_chunked = headers
+        .get("transfer-encoding")
+        .map(|v| v.to_ascii_lowercase().contains("chunked"))
+        .unwrap_or(false);
+
+    let body = if is_chunked {
+        read_chunked_body(reader)?
+    } else {
+        let content_length: usize = match headers.get("content-length") {
+            Some(raw) => raw
+                .parse::<usize>()
+                .map_err(|_| ("400 Bad Request", "invalid Content-Length".to_string()))?,
+            None => 0,
+        };
+
+        if content_length > MAX_BODY_BYTES {
+            return Err(("413 Payload Too Large", "request body exceeds 256 KiB".into()));
+        }
+
+        let mut buf = vec![0u8; content_length];
+        if content_length > 0 {
+            reader
+                .read_exact(&mut buf)
+                .map_err(|e| ("400 Bad Request", format!("body read failed: {e}")))?;
+        }
+        buf
+    };
+
+    Ok(Some(HttpRequest {
+        method,
+        path,
+        headers,
+        body,
+    }))
+}
+
+fn read_chunked_body(
+    reader: &mut BufReader<TcpStream>,
+) -> Result<Vec<u8>, (&'static str, String)> {
+    let mut out = Vec::new();
+    loop {
+        let mut size_line = String::new();
+        let n = reader
+            .read_line(&mut size_line)
+            .map_err(|e| ("400 Bad Request", format!("chunk size read failed: {e}")))?;
+        if n == 0 {
+            return Err(("400 Bad Request", "unexpected EOF in chunked body".into()));
+        }
+        let hex_part = size_line
+            .trim()
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        let chunk_len = usize::from_str_radix(hex_part, 16)
+            .map_err(|_| ("400 Bad Request", format!("invalid chunk size '{hex_part}'")))?;
+        if chunk_len == 0 {
+            // Drain optional trailer header lines until the final empty CRLF line
+            for _ in 0..32 {
+                let mut trailer = String::new();
+                let n = reader
+                    .read_line(&mut trailer)
+                    .map_err(|e| ("400 Bad Request", format!("chunk trailer read failed: {e}")))?;
+                if n == 0 || trailer == "\r\n" || trailer == "\n" {
+                    break;
+                }
+            }
+            break;
+        }
+        if out.len().saturating_add(chunk_len) > MAX_BODY_BYTES {
+            return Err(("413 Payload Too Large", "chunked body exceeds 256 KiB".into()));
+        }
+        let mut chunk = vec![0u8; chunk_len];
+        reader
+            .read_exact(&mut chunk)
+            .map_err(|e| ("400 Bad Request", format!("chunk data read failed: {e}")))?;
+        out.extend_from_slice(&chunk);
+        let mut crlf = [0u8; 2];
+        reader
+            .read_exact(&mut crlf)
+            .map_err(|e| ("400 Bad Request", format!("chunk delimiter read failed: {e}")))?;
+        if crlf != *b"\r\n" {
+            return Err(("400 Bad Request", "malformed chunk CRLF terminator".into()));
+        }
+    }
+    Ok(out)
+}
+
+fn is_loopback_host(host: Option<&str>) -> bool {
+    let Some(raw) = host else {
+        return false;
+    };
+    let h = raw.trim().to_ascii_lowercase();
+    if h == "localhost" || h == "127.0.0.1" || h == "[::1]" {
+        return true;
+    }
+    if let Some(rest) = h.strip_prefix("localhost:") {
+        return rest.parse::<u16>().is_ok();
+    }
+    if let Some(rest) = h.strip_prefix("127.0.0.1:") {
+        return rest.parse::<u16>().is_ok();
+    }
+    if let Some(rest) = h.strip_prefix("[::1]:") {
+        return rest.parse::<u16>().is_ok();
+    }
+    false
+}
+
+fn write_json_response(
+    writer: &mut TcpStream,
+    status: &str,
+    payload: &Value,
+    extra_headers: &[(&str, &str)],
+) -> std::io::Result<()> {
+    let body = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+    let mut header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        body.len()
+    );
+    for (k, v) in extra_headers {
+        header.push_str(&format!("{k}: {v}\r\n"));
+    }
+    header.push_str("\r\n");
+    writer.write_all(header.as_bytes())?;
+    writer.write_all(&body)?;
+    writer.flush()
+}
+
+fn write_empty_response(
+    writer: &mut TcpStream,
+    status: &str,
+    extra_headers: &[(&str, &str)],
+) -> std::io::Result<()> {
+    let mut header = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n"
+    );
+    for (k, v) in extra_headers {
+        header.push_str(&format!("{k}: {v}\r\n"));
+    }
+    header.push_str("\r\n");
+    writer.write_all(header.as_bytes())?;
+    writer.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::HudState;
+    use std::sync::atomic::AtomicUsize;
+
+    fn send_raw_http(addr: &str, request: &str) -> (u16, String) {
+        let mut stream = TcpStream::connect(addr).expect("connect test mcp server");
+        stream.write_all(request.as_bytes()).expect("write request");
+        stream.flush().expect("flush");
+        let mut buf = String::new();
+        stream.read_to_string(&mut buf).expect("read response");
+        let status = buf
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|code| code.parse::<u16>().ok())
+            .unwrap_or(0);
+        let body = buf
+            .split_once("\r\n\r\n")
+            .map(|(_, b)| b.to_string())
+            .unwrap_or_default();
+        (status, body)
+    }
+
+    fn post_mcp(addr: &str, body: &Value, extra_headers: &str) -> (u16, String) {
+        let payload = serde_json::to_string(body).unwrap();
+        let req = format!(
+            "POST /mcp/ HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra_headers}\r\n{payload}",
+            payload.len()
+        );
+        send_raw_http(addr, &req)
+    }
+
+    #[test]
+    fn mcp_lifecycle_tools_and_security_guards() {
+        let state = Arc::new(std::sync::Mutex::new(HudState::new(
+            "http://127.0.0.1:0/mcp/".into(),
+            None,
+            true,
+        )));
+        let notify_count = Arc::new(AtomicUsize::new(0));
+        let notify_clone = Arc::clone(&notify_count);
+        let notifier: UiNotifier = Arc::new(move || {
+            notify_clone.fetch_add(1, Ordering::SeqCst);
+        });
+
+        let server = start_mcp_server(0, Arc::clone(&state), notifier).expect("start server");
+        let addr = server.listen_addr.clone();
+
+        // 1. Health endpoint
+        let (code, body) = send_raw_http(
+            &addr,
+            &format!("GET /health HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+        );
+        assert_eq!(code, 200);
+        let health: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(health["service"], "savemyliver-hud");
+
+        // 2. Reject browser Origin header
+        let (code, _) = post_mcp(
+            &addr,
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
+            "Origin: https://evil.example\r\n",
+        );
+        assert_eq!(code, 403);
+
+        // 3. Reject non-loopback Host header
+        let (code, _) = send_raw_http(
+            &addr,
+            "POST /mcp/ HTTP/1.1\r\nHost: evil.example:23150\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert_eq!(code, 403);
+
+        // 4. GET /mcp/ returns 405
+        let (code, _) = send_raw_http(
+            &addr,
+            &format!("GET /mcp/ HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+        );
+        assert_eq!(code, 405);
+
+        // 5. initialize
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}
+            }),
+            "",
+        );
+        assert_eq!(code, 200);
+        let init: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(init["result"]["serverInfo"]["name"], "savemyliver-hud");
+
+        // 6. notification returns 202
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            "",
+        );
+        assert_eq!(code, 202);
+        assert!(body.is_empty());
+
+        // 7. tools/list lists all 5 tools
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            "",
+        );
+        assert_eq!(code, 200);
+        let list: Value = serde_json::from_str(&body).unwrap();
+        let names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "hud_update",
+                "hud_clear",
+                "hud_visibility",
+                "hud_status",
+                "companion_launch"
+            ]
+        );
+
+        // 8. hud_update triggers UI refresh and updates state
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "hud_update",
+                    "arguments": {
+                        "agent": "antigravity",
+                        "title": "验证透明 HUD",
+                        "thought": "MCP 推送正常",
+                        "next_action": "检查窗口显示",
+                        "status": "running",
+                        "progress": 60
+                    }
+                }
+            }),
+            "",
+        );
+        assert_eq!(code, 200);
+        let upd: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(upd["result"]["isError"], false);
+        assert_eq!(notify_count.load(Ordering::SeqCst), 1);
+
+        // 9. hud_visibility updates corner & opacity
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "hud_visibility",
+                    "arguments": { "corner": "bottom_right", "opacity": 210, "click_through": true }
+                }
+            }),
+            "",
+        );
+        assert_eq!(code, 200);
+        let vis: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(vis["result"]["structuredContent"]["corner"], "bottom_right");
+        assert_eq!(vis["result"]["structuredContent"]["opacity"], 210);
+
+        // 10. hud_status reflects updates
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": { "name": "hud_status", "arguments": {} }
+            }),
+            "",
+        );
+        assert_eq!(code, 200);
+        let st: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(st["result"]["structuredContent"]["cards"].as_array().unwrap().len(), 1);
+
+        // 11. companion_launch rejects unconfigured preset
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": { "name": "companion_launch", "arguments": { "name": "powershell" } }
+            }),
+            "",
+        );
+        assert_eq!(code, 200);
+        let launch: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(launch["result"]["isError"], true);
+
+        // 12. hud_clear clears card
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": { "name": "hud_clear", "arguments": { "agent": "antigravity" } }
+            }),
+            "",
+        );
+        assert_eq!(code, 200);
+        let clr: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(clr["result"]["structuredContent"]["removed"], 1);
+
+        // 13. Chunked transfer encoding works for ping
+        let chunk_payload = r#"{"jsonrpc":"2.0","id":8,"method":"ping"}"#;
+        let chunked_req = format!(
+            "POST /mcp/ HTTP/1.1\r\nHost: {addr}\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n{:x}\r\n{chunk_payload}\r\n0\r\n\r\n",
+            chunk_payload.len()
+        );
+        let (code, body) = send_raw_http(&addr, &chunked_req);
+        assert_eq!(code, 200);
+        let pong: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(pong["id"], 8);
+
+        server.stop();
+    }
+}
