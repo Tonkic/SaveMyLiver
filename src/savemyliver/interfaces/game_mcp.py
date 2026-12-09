@@ -459,7 +459,7 @@ def create_server(
         if pending_until > time.time():
             raise RuntimeError(
                 f"Yomori daily task queue start handoff is still pending; "
-                f"wait briefly or call daily_tasks(action='stop') before {caller}"
+                f"wait briefly or confirm stopped via daily_tasks(action='stop') before {caller}"
             )
         _clear_yomori_start_handoff()
 
@@ -1283,7 +1283,12 @@ def create_server(
             def _mutate_queue_under_lease() -> dict[str, Any]:
                 with WindowLease(lock_dir, "yomori:daily-queue"):
                     out = manage_tasks(act, channel=channel, task=task, url=yomori_url)
-                    if act == "stop":
+                    if (
+                        act == "stop"
+                        and isinstance(out, dict)
+                        and out.get("stopped") is True
+                        and out.get("isRunning") is False
+                    ):
                         _clear_yomori_start_handoff()
                     return out
 

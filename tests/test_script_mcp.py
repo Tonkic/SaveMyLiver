@@ -843,7 +843,7 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
                     return {"started": False, "isRunning": False}
                 if action == "list":
                     return {"isRunning": False, "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "c-hsr"}]}
-                return {"stopped": True}
+                return {"stopped": True, "isRunning": False}
 
             monkeypatch.setattr(game_mcp, "manage_tasks", reject_dup_start)
             with pytest.raises(Exception, match="start handoff is still pending"):
@@ -874,7 +874,8 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
                     sentinel_path.write_text(json.dumps({"pending_until": time.time() - 1.0}), encoding="utf-8")
                     time.sleep(0.05)
                     raise TimeoutError("yomori start response timed out after server accepted request")
-                return {"stopped": True}
+                # Unconfirmed stop (Yomori reports stopped=False because IsRunning hadn't flipped yet!)
+                return {"stopped": False, "isRunning": False}
 
             monkeypatch.setattr(game_mcp, "manage_tasks", slow_failing_start)
             with pytest.raises(Exception, match="timed out"):
@@ -882,7 +883,11 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
             refreshed = float(json.loads(sentinel_path.read_text(encoding="utf-8"))["pending_until"])
             assert refreshed > seen_pre_start["pending_until"]
             assert refreshed > time.time() + 5.0
-            # Immediately after timeout, refreshed sentinel MUST still block event_run & mutating script_mcp_call
+            # Unconfirmed stop (stopped=False) MUST NOT clear the pending start-handoff sentinel!
+            unconfirmed_stop = _unpack(await srv.call_tool("daily_tasks", {"action": "stop"}))
+            assert unconfirmed_stop["stopped"] is False
+            assert sentinel_path.is_file()
+            # Even after unconfirmed stop, refreshed sentinel MUST still block event_run & mutating script_mcp_call
             with pytest.raises(Exception, match="start handoff is still pending"):
                 await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"})
             with pytest.raises(Exception, match="start handoff is still pending"):
