@@ -48,7 +48,11 @@ from savemyliver.catalog.profile import (
 )
 from savemyliver.execution.window_lease import WindowLease, window_lock_dir
 from savemyliver.knowledge.evidence import EvidenceStore, atomic_write, identifier
-from savemyliver.knowledge.reflections import record_reflection, retrieve_reflections
+from savemyliver.knowledge.reflections import (
+    record_reflection,
+    retrieve_reflections,
+    validate_reflection_write,
+)
 from savemyliver.knowledge.ui_templates import (
     CropRegion,
     compute_frame_diff,
@@ -73,6 +77,8 @@ MANUAL_ACT_ADVISORY_THRESHOLD = 8
 MANUAL_ACT_ADVISORY_INTERVAL = 4
 FULL_FRAME_ADVISORY_THRESHOLD = 4
 FULL_FRAME_ADVISORY_INTERVAL = 3
+HANDOFF_REFLECTIONS_MAX_CHARS = 2400
+CONTEXT_REFLECTIONS_MAX_CHARS = 3600
 
 
 @dataclass(frozen=True)
@@ -1222,7 +1228,12 @@ def create_server(
             checked = " ".join(str(c) for c in (result.get("candidates_checked") or []))
             query_parts = [p for p in (stuck, checked, "" if reason == "no_candidate_matched" else reason) if p]
             result["relevant_reflections"] = retrieve_reflections(
-                root, event_id, query=" ".join(query_parts), node=stuck, limit=5,
+                root,
+                event_id,
+                query=" ".join(query_parts),
+                node=stuck,
+                limit=5,
+                max_chars=HANDOFF_REFLECTIONS_MAX_CHARS,
             )
         return [
             TextContent(type="text", text=json.dumps(result, ensure_ascii=False)),
@@ -1254,7 +1265,14 @@ def create_server(
             "manifest": manifest.model_dump(),
             "graph": graph_summary,
             "pack_templates": pack_templates,
-            "reflections": retrieve_reflections(root, event_id, query=query, node=node, limit=8),
+            "reflections": retrieve_reflections(
+                root,
+                event_id,
+                query=query,
+                node=node,
+                limit=8,
+                max_chars=CONTEXT_REFLECTIONS_MAX_CHARS,
+            ),
         }
 
     @server.tool()
@@ -1266,26 +1284,66 @@ def create_server(
         node: str = "",
         snapshot_frame_id: str = "",
         fixture_name: str = "",
+        supersedes_id: str = "",
     ) -> dict[str, Any]:
-        """Save a reusable reflection entry (and optional UID-masked fixture PNG) into the event pack."""
+        """Save or distill a reusable reflection entry (and optional UID-masked fixture PNG) into the event pack.
+
+        Pass ``supersedes_id`` (a reflection ``id`` or comma-separated IDs) to replace and compact
+        prior fragmented entries into one concise invariant instead of appending redundant logs.
+        Existing fixture files are never overwritten; pass a distinct ``fixture_name`` for new captures.
+        """
+        validate_reflection_write(
+            root,
+            event_id,
+            title,
+            reflection,
+            kind=kind,
+            supersedes_id=supersedes_id,
+        )
         saved_fixture = ""
+        out_path: Path | None = None
+        created_fixture = False
         if snapshot_frame_id.strip():
             obs = frames.get(snapshot_frame_id.strip())
             if obs is None:
                 raise ValueError("unknown or expired snapshot_frame_id")
             pkg = event_package_dir(root, event_id)
-            if not (pkg / "event.yaml").is_file():
-                raise FileNotFoundError(f"event package manifest not found for {event_id!r}; create the event pack first")
             slug_name = identifier(fixture_name.strip() or f"{node or 'scene'}_{uuid.uuid4().hex[:6]}")
             rel = f"fixtures/{slug_name}.png"
             out_path = pkg / rel
+            if out_path.is_symlink():
+                raise FileExistsError(f"fixture already exists: {rel}; choose a new fixture_name")
             out_path.parent.mkdir(parents=True, exist_ok=True)
             masked = mask_uid(obs.image)
             buf = io.BytesIO()
             masked.save(buf, format="PNG")
-            atomic_write(out_path, buf.getvalue())
+            png_bytes = buf.getvalue()
+            try:
+                with out_path.open("xb") as fh:
+                    created_fixture = True
+                    fh.write(png_bytes)
+            except FileExistsError as exc:
+                raise FileExistsError(f"fixture already exists: {rel}; choose a new fixture_name") from exc
+            except Exception:
+                if created_fixture:
+                    out_path.unlink(missing_ok=True)
+                raise
             saved_fixture = rel
-        return record_reflection(root, event_id, title, reflection, kind=kind, node=node, fixture=saved_fixture)
+        try:
+            return record_reflection(
+                root,
+                event_id,
+                title,
+                reflection,
+                kind=kind,
+                node=node,
+                fixture=saved_fixture,
+                supersedes_id=supersedes_id,
+            )
+        except Exception:
+            if created_fixture and out_path is not None:
+                out_path.unlink(missing_ok=True)
+            raise
 
     @server.tool()
     async def daily_tasks(

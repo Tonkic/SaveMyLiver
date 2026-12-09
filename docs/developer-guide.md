@@ -26,7 +26,7 @@ uv run savemyliver show hsr.my-event
 - `graph.yaml`：声明式状态转移图（定义界面模板匹配、点击/按键动作、可选 `max_unchanged_actions` 连续无变化急停守卫、恢复节点与 `terminal` 终点）；
 - `skills/`：限时小游戏或复杂求解逻辑使用的 Python 微技能算子（通过 `SkillContext` 读帧与发键，遇未知分支调用 `ctx.handoff(...)` 移交回 Agent）；
 - `templates/`：随包共享的静态原生像素模板 PNG（通过 MCP `template_save(..., in_pack=True, verify_static_ms=350)` 提取，双帧差分自动拦截流光/倒计时动态噪点）；
-- `references/reflections.jsonl` 与 `fixtures/`：通过 `event_reflect` 沉淀的因果反思经验与已自动遮罩 UID 的脱敏测试切片。
+- `references/reflections.jsonl` 与 `fixtures/`：通过 `event_reflect` 沉淀的因果反思经验（支持传入 `supersedes_id` 就地合并压缩旧条目，按字符预算召回）与已自动遮罩 UID 且不覆写同名文件的脱敏测试切片。
 
 修改已索引的包后，查询与 `show` 会自动将其标记为 `stale`；重新运行 `uv run savemyliver index` 后会更新已存摘要并保持 `stale` 状态，待重新核验。
 

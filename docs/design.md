@@ -171,8 +171,8 @@ SaveMyLiver 采用**快慢双系统协作**与**本地自动运行、共享 PR �
 - **单步探索**：`game_observe` 返回最新画面与一次性 `frame_id`；`game_act` 校验实时帧未过期并持 `WindowLease` 窗口互斥锁执行输入，默认在操作后自动重采新画面并附带前后帧像素差分诊断（`frame_diff`：`full_diff_ratio`、`action_roi_diff_ratio`、`likely_no_effect`）与连续无变化/长手动步骤提醒（`advisory`），供独立验真并防止盲目连点。
 - **高速脚本执行（`orchestration/graph_runner.py`）**：`event_run` 在同一窗口互斥锁下直接加载 `event_packs/<game>/<slug>/graph.yaml` 状态图与 `skills/*.py` 微技能算子，在本地毫秒级循环匹配模板并派发动作；
   - 命中 `terminal: true` 节点时，返回最终验证画面并标记 `completed`；
-  - 连续未命中候选节点、触发可选的连续无变化动作上限（`max_unchanged_actions`）、超出触发上限或算子主动调用 `ctx.handoff(...)` 时，立即停机返回 `status="handoff"`、当前现场 `frame_id` 及从 `references/reflections.jsonl` 检索出的相关历史反思，由在线 Agent 当场解围并增量修补脚本。
-- **跨用户隐私与合入门禁**：`event_reflect` 导出回归切片（`fixtures/*.png`）时自动调用 `mask_uid` 遮罩画面角落的账号 UID 水印；跨用户脚本合入仓库通过 Git PR Review 与 `pytest` 回归测试把关。
+  - 连续未命中候选节点、触发可选的连续无变化动作上限（`max_unchanged_actions`，默认 `0` 表示禁用，执行 `skill` 节点会重置计数）、超出触发上限或算子主动调用 `ctx.handoff(...)` 时，立即停机返回 `status="handoff"`、当前现场 `frame_id` 及按字符预算召回的相关历史反思，由在线 Agent 当场解围并增量修补脚本。
+- **跨用户隐私与记忆提纯门禁**：`event_reflect` 导出回归切片（`fixtures/*.png`）时自动调用 `mask_uid` 遮罩画面角落的账号 UID 水印且不覆盖已有同名切片，并支持通过 `supersedes_id` 就地合并压缩历史反思避免流水账膨胀；跨用户脚本合入仓库通过 Git PR Review 与 `pytest` 回归测试把关。
 - **离线模拟（`savemyliver demo`）**：`GameContext` 与 `MockAdapter` 仍保留用于无需游戏的快速安装自检。
 
 ### SRA 只读探测与外部实验并联扩展
