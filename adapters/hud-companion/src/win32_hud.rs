@@ -926,7 +926,7 @@ fn handle_tray_command(cmd_id: usize) {
             }
             ID_MENU_CLEAR_CARDS => {
                 if let Ok(mut guard) = ctx.state.lock() {
-                    guard.clear_cards(None);
+                    let _ = guard.clear_cards(None);
                 }
             }
             ID_MENU_RELOAD_CONFIG => {

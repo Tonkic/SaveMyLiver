@@ -406,16 +406,21 @@ fn handle_tool_call(
                     )
                 }
             };
-            let removed = match state.lock() {
+            let result = match state.lock() {
                 Ok(mut guard) => guard.clear_cards(agent),
-                Err(_) => return tool_err(req_id, "state lock poisoned".to_string()),
+                Err(_) => Err("state lock poisoned".to_string()),
             };
-            notify_ui();
-            tool_ok(
-                req_id,
-                format!("Cleared {removed} HUD card(s)."),
-                json!({ "ok": true, "removed": removed }),
-            )
+            match result {
+                Ok(removed) => {
+                    notify_ui();
+                    tool_ok(
+                        req_id,
+                        format!("Cleared {removed} HUD card(s)."),
+                        json!({ "ok": true, "removed": removed }),
+                    )
+                }
+                Err(err) => tool_err(req_id, err),
+            }
         }
         "hud_visibility" => {
             let visible = match opt_bool_arg(&args, "visible") {
@@ -766,6 +771,16 @@ fn read_http_request(
             return Err((
                 "403 Forbidden",
                 "Origin header is not allowed on loopback MCP server".to_string(),
+            ));
+        }
+    }
+
+    if let Some(proto) = headers.get("mcp-protocol-version") {
+        let trimmed = proto.trim();
+        if !trimmed.is_empty() && !PROTOCOL_VERSIONS.contains(&trimmed) {
+            return Err((
+                "400 Bad Request",
+                format!("unsupported MCP-Protocol-Version '{trimmed}'"),
             ));
         }
     }
@@ -1138,7 +1153,7 @@ mod tests {
         let launch: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(launch["result"]["isError"], true);
 
-        // 12a. hud_clear rejects non-string agent instead of clearing all cards
+        // 12a. hud_clear rejects non-string or control-only agent instead of clearing all cards
         let (code, body) = post_mcp(
             &addr,
             &json!({
@@ -1152,6 +1167,21 @@ mod tests {
         assert_eq!(code, 200);
         let bad_clr: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(bad_clr["result"]["isError"], true);
+        assert_eq!(state.lock().unwrap().cards.len(), 1);
+
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 71,
+                "method": "tools/call",
+                "params": { "name": "hud_clear", "arguments": { "agent": "\u{0000}" } }
+            }),
+            "",
+        );
+        assert_eq!(code, 200);
+        let nul_clr: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(nul_clr["result"]["isError"], true);
         assert_eq!(state.lock().unwrap().cards.len(), 1);
 
         // 12b. hud_clear clears card when given valid string agent

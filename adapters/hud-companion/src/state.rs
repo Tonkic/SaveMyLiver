@@ -297,13 +297,21 @@ impl HudState {
         Ok(card)
     }
 
-    pub fn clear_cards(&mut self, agent: Option<&str>) -> usize {
-        match agent.and_then(normalize_agent_key) {
-            Some(key) => usize::from(self.cards.remove(&key).is_some()),
-            None => {
+    pub fn clear_cards(&mut self, agent: Option<&str>) -> Result<usize, String> {
+        match agent {
+            None | Some("") => {
                 let count = self.cards.len();
                 self.cards.clear();
-                count
+                Ok(count)
+            }
+            Some(raw) => {
+                let Some(key) = normalize_agent_key(raw) else {
+                    return Err(
+                        "invalid 'agent' identifier (normalized to empty); omit or pass '' to clear all cards"
+                            .to_string(),
+                    );
+                };
+                Ok(usize::from(self.cards.remove(&key).is_some()))
             }
         }
     }
@@ -346,7 +354,11 @@ impl HudState {
             .map(|(name, preset)| PresetSummary {
                 name: name.clone(),
                 description: preset.description.clone(),
-                exe_exists: Path::new(&preset.exe).is_file(),
+                exe_exists: self
+                    .resolve_preset_path(&preset.exe)
+                    .and_then(|p| fs::canonicalize(p).map_err(|e| e.to_string()))
+                    .map(|p| p.is_file())
+                    .unwrap_or(false),
                 tcp_probe: preset.tcp_probe.clone(),
             })
             .collect();
@@ -402,6 +414,19 @@ impl HudState {
         }
     }
 
+    fn resolve_preset_path(&self, raw: &str) -> Result<PathBuf, String> {
+        let p = PathBuf::from(raw);
+        if p.is_absolute() {
+            return Ok(p);
+        }
+        if let Some(dir) = self.loaded_config_path.as_deref().and_then(Path::parent) {
+            return Ok(dir.join(p));
+        }
+        env::current_dir()
+            .map(|cwd| cwd.join(p))
+            .map_err(|err| format!("failed to resolve working directory: {err}"))
+    }
+
     pub fn prepare_launch(&mut self, name: &str) -> Result<PreparedLaunch, String> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
@@ -421,22 +446,7 @@ impl HudState {
             ));
         };
 
-        let base_dir = self
-            .loaded_config_path
-            .as_deref()
-            .and_then(Path::parent)
-            .map(Path::to_path_buf);
-
-        let raw_exe = PathBuf::from(&preset.exe);
-        let resolved_exe = if raw_exe.is_absolute() {
-            raw_exe
-        } else if let Some(dir) = base_dir.as_ref() {
-            dir.join(raw_exe)
-        } else {
-            env::current_dir()
-                .map_err(|err| format!("failed to resolve working directory: {err}"))?
-                .join(raw_exe)
-        };
+        let resolved_exe = self.resolve_preset_path(&preset.exe)?;
         let canonical_exe = fs::canonicalize(&resolved_exe).map_err(|err| {
             format!(
                 "preset '{trimmed}' executable not found or inaccessible ({}): {err}",
@@ -452,16 +462,7 @@ impl HudState {
 
         let canonical_cwd = match preset.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
-                let raw_cwd = PathBuf::from(raw);
-                let resolved_cwd = if raw_cwd.is_absolute() {
-                    raw_cwd
-                } else if let Some(dir) = base_dir.as_ref() {
-                    dir.join(raw_cwd)
-                } else {
-                    env::current_dir()
-                        .map_err(|err| format!("failed to resolve working directory: {err}"))?
-                        .join(raw_cwd)
-                };
+                let resolved_cwd = self.resolve_preset_path(raw)?;
                 let canon = fs::canonicalize(&resolved_cwd).map_err(|err| {
                     format!(
                         "preset '{trimmed}' working directory not found ({}): {err}",
@@ -711,7 +712,7 @@ mod tests {
         assert_eq!(state.corner, Corner::BottomRight);
         assert_eq!(state.opacity, MIN_OPACITY);
 
-        assert_eq!(state.clear_cards(Some("codex")), 1);
+        assert_eq!(state.clear_cards(Some("codex")).unwrap(), 1);
         assert_eq!(state.cards.len(), 1);
 
         // Agent names with extra internal spaces normalize identically across upsert and clear
@@ -719,10 +720,15 @@ mod tests {
             .upsert_card(Some("my   agent"), Some("spaced"), None, None, None, None)
             .expect("upsert spaced agent");
         assert!(state.cards.contains_key("my agent"));
-        assert_eq!(state.clear_cards(Some("my   agent")), 1);
+        assert_eq!(state.clear_cards(Some("my   agent")).unwrap(), 1);
         assert!(!state.cards.contains_key("my agent"));
 
-        assert_eq!(state.clear_cards(None), 1);
+        // Non-empty strings that normalize to empty (e.g. NUL or spaces) are rejected rather than wiping all cards
+        assert!(state.clear_cards(Some("\0")).is_err());
+        assert!(state.clear_cards(Some("   ")).is_err());
+        assert_eq!(state.cards.len(), 1);
+
+        assert_eq!(state.clear_cards(Some("")).unwrap(), 1);
         assert!(state.cards.is_empty());
     }
 
@@ -761,7 +767,10 @@ mod tests {
         );
         assert_eq!(state.presets.len(), 2);
 
-        // Relative exe is resolved to canonical absolute path bound to config dir
+        // Relative exe is resolved identically by snapshot() and prepare_launch()
+        let snap = state.snapshot();
+        let yomori_summary = snap.presets.iter().find(|p| p.name == "yomori").unwrap();
+        assert!(yomori_summary.exe_exists);
         let prepared = state.prepare_launch("yomori").expect("prepare relative exe");
         assert!(prepared.exe.is_absolute());
         assert_eq!(prepared.exe, fs::canonicalize(&dummy_exe).unwrap());

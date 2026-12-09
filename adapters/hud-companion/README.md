@@ -5,7 +5,7 @@
 ## 核心能力
 
 - **系统托盘常驻**：原生 Win32 托盘图标，左键快速显隐 HUD，右键可切换鼠标穿透、停靠角落、清空卡片、重载本地启动预设或退出。
-- **透明防截屏 HUD**：顶置无焦点透明浮窗（`WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`），默认启用鼠标穿透和 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`，不会拦截点击、不会抢占焦点，也不会出现在桌面或游戏截图中。取消勾选「鼠标穿透」后可直接拖动调整位置。
+- **透明防截屏 HUD**：顶置无焦点透明浮窗（`WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`），默认启用鼠标穿透，并在创建窗口时尝试启用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 尽力将浮窗从常见屏幕捕获中排除（实际生效情况取决于 Windows 版本与具体截屏方式，可通过 `hud_status` 的 `capture_excluded` 字段核对）。取消勾选「鼠标穿透」后可直接拖动调整位置。
 - **事件驱动低开销**：仅在收到 MCP 更新或托盘操作时重绘，静态待机零轮询。
 - **通用独立 MCP 服务**：默认监听 `http://127.0.0.1:23150/mcp/`，任何 AI 工具或任务（不限于 SaveMyLiver 游戏脚本）都可直接接入。
 - **本地白名单启动器**：`companion_launch` 只允许启动用户在本机 `companion.json` 中显式登记的预设程序，用于解决沙盒化 Agent 无法直接在桌面会话拉起可见窗口的问题。
