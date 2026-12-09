@@ -6,6 +6,8 @@ import asyncio
 import importlib
 import io
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,7 +20,7 @@ from savemyliver.backends.okww.combat import CombatDevice
 from savemyliver.backends.okww.remote_device import OkwwRemoteDevice
 from savemyliver.backends.rustdesk.client import RustDeskMcpAdapter, RustDeskMcpError
 from savemyliver.backends.rustdesk.combat import CombatControl
-from savemyliver.backends.yomori.observe import validate_yomori_url
+from savemyliver.backends.yomori.observe import call_mcp, validate_yomori_url
 from savemyliver.backends.yomori.region import RegionFrame, verify_channel_identity
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.profile import (
@@ -551,3 +553,54 @@ def test_tools_pr_review_json_test_impact_profile_and_trial_combat_fail_closed(m
 
     with pytest.raises(HandoffRequired, match="unconfirmed_input_timeout"):
         asyncio.run(tc._safe_action(DummyCtx(), fail_timeout()))
+
+
+def test_loopback_mcp_clients_block_redirects_and_bound_error_reads() -> None:
+    mode = {"response": "redirect"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > 0:
+                self.rfile.read(length)
+            if mode["response"] == "redirect":
+                self.send_response(302)
+                self.send_header("Location", "http://example.invalid/exfiltrate")
+                self.end_headers()
+            else:
+                body = b"X" * 8192
+                self.send_response(500)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        def log_message(self, _fmt: str, *_args) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    endpoint = f"http://127.0.0.1:{port}/mcp"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        mode["response"] = "redirect"
+        with pytest.raises(RuntimeError, match="redirect is disallowed"):
+            call_mcp("yomori_status", {}, url=endpoint, timeout=5.0)
+
+        rd = RustDeskMcpAdapter(url=endpoint, read_only=True, timeout=5.0)
+        with pytest.raises(RustDeskMcpError, match="redirect is disallowed"):
+            asyncio.run(rd.ping())
+
+        mode["response"] = "error"
+        with pytest.raises(RuntimeError, match="MCP HTTP 500") as yomori_err:
+            call_mcp("yomori_status", {}, url=endpoint, timeout=5.0)
+        assert len(str(yomori_err.value)) < 500
+
+        with pytest.raises(RustDeskMcpError, match="RustDeskMCP HTTP 500") as rd_err:
+            asyncio.run(rd.ping())
+        assert len(str(rd_err.value)) < 500
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)

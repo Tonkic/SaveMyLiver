@@ -23,6 +23,22 @@ PROTOCOL_VERSION = "2025-11-25"
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
+MAX_ERROR_BODY_BYTES = 1600
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if fp is not None:
+            fp.close()
+        raise RustDeskMcpError(f"RustDeskMCP HTTP {code} redirect is disallowed for loopback endpoint")
+
+
+_LOCAL_RUSTDESK_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    _NoRedirectHandler(),
+)
+
+
 class RustDeskMcpError(RuntimeError):
     """Raised when RustDeskMCP rejects a transport or session operation."""
 
@@ -120,7 +136,10 @@ class RustDeskMcpAdapter:
         try:
             raw = await asyncio.to_thread(self._read_response, request)
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
+            try:
+                detail = exc.read(MAX_ERROR_BODY_BYTES).decode("utf-8", errors="replace")
+            finally:
+                exc.close()
             raise RustDeskMcpError(f"RustDeskMCP HTTP {exc.code}: {detail[:400]}") from exc
         except (OSError, TimeoutError) as exc:
             raise RustDeskMcpError(f"RustDeskMCP request failed: {exc}") from exc
@@ -140,7 +159,7 @@ class RustDeskMcpAdapter:
         return result
 
     def _read_response(self, request: urllib.request.Request) -> str:
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+        with _LOCAL_RUSTDESK_OPENER.open(request, timeout=self.timeout) as response:
             return response.read().decode("utf-8")
 
     @staticmethod

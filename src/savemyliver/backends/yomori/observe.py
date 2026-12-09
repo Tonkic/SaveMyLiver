@@ -18,6 +18,20 @@ from savemyliver.knowledge.ui_templates import CropRegion
 
 DEFAULT_YOMORI_MCP_URL = "http://127.0.0.1:23100/mcp/"
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+MAX_ERROR_BODY_BYTES = 1600
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if fp is not None:
+            fp.close()
+        raise RuntimeError(f"MCP HTTP {code} redirect is disallowed for loopback endpoint")
+
+
+_LOCAL_MCP_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    _NoRedirectHandler(),
+)
 
 
 def validate_yomori_url(url: str) -> str:
@@ -62,14 +76,17 @@ def call_mcp(
         "params": {"name": name, "arguments": arguments},
     }).encode("utf-8")
     headers = {"Content-Type": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(validated_url, body, headers)
+    if token:
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=max(0.01, float(timeout))) as response:
+        with _LOCAL_MCP_OPENER.open(request, timeout=max(0.01, float(timeout))) as response:
             payload = json.load(response)
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
+        try:
+            detail = exc.read(MAX_ERROR_BODY_BYTES).decode("utf-8", errors="replace")
+        finally:
+            exc.close()
         raise RuntimeError(f"MCP HTTP {exc.code} for {name}: {detail[:400]}") from exc
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"MCP returned invalid JSON for {name}") from exc
