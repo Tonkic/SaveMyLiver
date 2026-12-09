@@ -83,6 +83,29 @@ def test_reflection_supersedes_merges_entries_inherits_fixture_and_deduplicates(
     with pytest.raises(ValueError, match="not found to supersede"):
         record_reflection(tmp_path, "hsr.distill", "缺失ID", "测试", supersedes_id="deadbeef0000")
 
+    # Round-trip write, recall, and supersede with Unicode U+2028/U+2029 inside JSON strings.
+    ls_entry = record_reflection(
+        tmp_path,
+        "hsr.distill",
+        "含行分隔符\u2028标题",
+        "第一段\u2028第二段\u2029第三段",
+        kind="rule",
+        node="unicode_node",
+    )
+    recalled_ls = retrieve_reflections(tmp_path, "hsr.distill", node="unicode_node", limit=5)
+    assert any(item["id"] == ls_entry["id"] and "\u2028" in item["reflection"] and "\u2029" in item["reflection"] for item in recalled_ls)
+    merged_ls = record_reflection(
+        tmp_path,
+        "hsr.distill",
+        "提纯后\u2028标题",
+        "提纯后正文\u2029无损保留",
+        kind="invariant",
+        node="unicode_node",
+        supersedes_id=ls_entry["id"],
+    )
+    assert merged_ls["supersedes"] == [ls_entry["id"]]
+    assert any(item["id"] == merged_ls["id"] for item in load_reflections(tmp_path, "hsr.distill", strict=True))
+
 
 def test_retrieve_reflections_strictly_enforces_max_chars_even_on_huge_first_entry(tmp_path: Path) -> None:
     scaffold(tmp_path, "hsr", "budget", "预算测试")
@@ -113,7 +136,11 @@ def test_retrieve_reflections_strictly_enforces_max_chars_even_on_huge_first_ent
     with pytest.raises(ValueError, match="max_chars"):
         retrieve_reflections(tmp_path, "hsr.budget", max_chars=-1)
     with pytest.raises(ValueError, match="max_chars"):
+        retrieve_reflections(tmp_path, "hsr.budget", max_chars=1)
+    with pytest.raises(ValueError, match="max_chars"):
         retrieve_reflections(tmp_path, "hsr.budget", max_chars=True)
+    # max_chars=2 can serialize empty list "[]" without violating budget.
+    assert retrieve_reflections(tmp_path, "hsr.budget", node="combat", limit=5, max_chars=2) == []
 
 
 def test_event_reflect_never_overwrites_existing_fixture_and_cleans_up_on_write_failure(

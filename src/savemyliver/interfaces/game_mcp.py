@@ -1302,6 +1302,7 @@ def create_server(
         )
         saved_fixture = ""
         out_path: Path | None = None
+        created_fixture = False
         if snapshot_frame_id.strip():
             obs = frames.get(snapshot_frame_id.strip())
             if obs is None:
@@ -1310,13 +1311,23 @@ def create_server(
             slug_name = identifier(fixture_name.strip() or f"{node or 'scene'}_{uuid.uuid4().hex[:6]}")
             rel = f"fixtures/{slug_name}.png"
             out_path = pkg / rel
-            if out_path.exists() or out_path.is_symlink():
+            if out_path.is_symlink():
                 raise FileExistsError(f"fixture already exists: {rel}; choose a new fixture_name")
             out_path.parent.mkdir(parents=True, exist_ok=True)
             masked = mask_uid(obs.image)
             buf = io.BytesIO()
             masked.save(buf, format="PNG")
-            atomic_write(out_path, buf.getvalue())
+            png_bytes = buf.getvalue()
+            try:
+                with out_path.open("xb") as fh:
+                    created_fixture = True
+                    fh.write(png_bytes)
+            except FileExistsError as exc:
+                raise FileExistsError(f"fixture already exists: {rel}; choose a new fixture_name") from exc
+            except Exception:
+                if created_fixture:
+                    out_path.unlink(missing_ok=True)
+                raise
             saved_fixture = rel
         try:
             return record_reflection(
@@ -1330,7 +1341,7 @@ def create_server(
                 supersedes_id=supersedes_id,
             )
         except Exception:
-            if out_path is not None:
+            if created_fixture and out_path is not None:
                 out_path.unlink(missing_ok=True)
             raise
 

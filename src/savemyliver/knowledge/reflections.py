@@ -38,8 +38,9 @@ def reflections_path(project: Path, event_id: str) -> Path:
 
 def _parse_jsonl(raw: str, *, strict: bool = False) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for lineno, line in enumerate(raw.splitlines(), start=1):
-        text = line.strip()
+    # Split strictly on JSONL '\n' (not str.splitlines()) so valid U+2028/U+2029 inside JSON strings stay intact.
+    for lineno, line in enumerate(raw.split("\n"), start=1):
+        text = line.rstrip("\r").strip()
         if not text:
             continue
         try:
@@ -255,8 +256,8 @@ def retrieve_reflections(
 ) -> list[dict[str, Any]]:
     if isinstance(limit, bool) or type(limit) is not int:
         raise ValueError("limit must be an integer")
-    if isinstance(max_chars, bool) or type(max_chars) is not int or max_chars < 0:
-        raise ValueError("max_chars must be a non-negative integer")
+    if isinstance(max_chars, bool) or type(max_chars) is not int or max_chars < 0 or max_chars == 1:
+        raise ValueError("max_chars must be 0 (unlimited) or an integer >= 2")
     if limit <= 0:
         return []
     rows = load_reflections(project, event_id, strict=False)
