@@ -6,13 +6,15 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_LINE_BYTES: usize = 4 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 const MAX_BATCH_LEN: usize = 32;
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+const MAX_DRAIN_BYTES: usize = 16 * 1024;
+const MAX_DRAIN_DURATION: Duration = Duration::from_millis(100);
 const MAX_CONCURRENT_CONNECTIONS: usize = 32;
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
@@ -68,13 +70,14 @@ pub fn start_mcp_server(
             let prev = active_conns.fetch_add(1, Ordering::SeqCst);
             if prev >= MAX_CONCURRENT_CONNECTIONS {
                 active_conns.fetch_sub(1, Ordering::SeqCst);
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(50)));
                 let _ = write_json_response(
                     &mut stream,
                     "503 Service Unavailable",
                     &json!({ "error": "too many concurrent local MCP connections" }),
                     &[],
                 );
-                let _ = stream.shutdown(Shutdown::Both);
+                let _ = stream.shutdown(Shutdown::Write);
                 continue;
             }
             let guard = ActiveConnGuard(Arc::clone(&active_conns));
@@ -107,6 +110,7 @@ fn handle_connection(stream: TcpStream, state: SharedState, notify_ui: UiNotifie
         Ok(None) => return,
         Err((status, msg)) => {
             let _ = write_json_response(&mut writer, status, &json!({ "error": msg }), &[]);
+            graceful_close(reader.get_mut());
             return;
         }
     };
@@ -123,6 +127,7 @@ fn handle_connection(stream: TcpStream, state: SharedState, notify_ui: UiNotifie
                     &json!({ "error": "state lock poisoned" }),
                     &[],
                 );
+                graceful_close(reader.get_mut());
                 return;
             }
         };
@@ -140,7 +145,7 @@ fn handle_connection(stream: TcpStream, state: SharedState, notify_ui: UiNotifie
             }),
             &[],
         );
-        let _ = writer.shutdown(Shutdown::Both);
+        graceful_close(reader.get_mut());
         return;
     }
 
@@ -151,7 +156,7 @@ fn handle_connection(stream: TcpStream, state: SharedState, notify_ui: UiNotifie
             &json!({ "error": format!("unknown path: {path}; use /mcp/ or /health") }),
             &[],
         );
-        let _ = writer.shutdown(Shutdown::Both);
+        graceful_close(reader.get_mut());
         return;
     }
 
@@ -184,7 +189,30 @@ fn handle_connection(stream: TcpStream, state: SharedState, notify_ui: UiNotifie
         }
     }
 
-    let _ = writer.shutdown(Shutdown::Both);
+    graceful_close(reader.get_mut());
+}
+
+/// Half-close write side and briefly drain unread request bytes (RFC 7230 §6.6) on a
+/// worker thread with a strict total deadline so Windows Winsock sends a clean TCP FIN
+/// instead of RST on early-rejected POST errors (for unread bodies within `MAX_DRAIN_BYTES`).
+fn graceful_close(stream: &mut TcpStream) {
+    let _ = stream.shutdown(Shutdown::Write);
+    let deadline = Instant::now() + MAX_DRAIN_DURATION;
+    let mut scratch = [0u8; 1024];
+    let mut drained = 0usize;
+    while drained < MAX_DRAIN_BYTES {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining.is_zero() {
+            break;
+        }
+        let _ = stream.set_read_timeout(Some(remaining));
+        match stream.read(&mut scratch) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => drained += n,
+        }
+    }
 }
 
 fn handle_mcp_post(
@@ -1339,6 +1367,21 @@ mod tests {
         assert_eq!(code, 200);
         let init25: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(init25["result"]["protocolVersion"], "2025-11-25");
+
+        // 13c. Early-rejected 403 POST with unread body drains cleanly without TCP RST
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "ping",
+                "params": { "padding": "x".repeat(4096) }
+            }),
+            "Origin: https://evil.example\r\n",
+        );
+        assert_eq!(code, 403);
+        let err403: Value = serde_json::from_str(&body).unwrap();
+        assert!(err403["error"].as_str().unwrap_or("").contains("Origin"));
 
         server.stop();
     }

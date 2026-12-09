@@ -19,6 +19,7 @@ from savemyliver.knowledge.ui_templates import CropRegion
 DEFAULT_YOMORI_MCP_URL = "http://127.0.0.1:23100/mcp/"
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 MAX_ERROR_BODY_BYTES = 1600
+MAX_MCP_RESPONSE_BYTES = 32 * 1024 * 1024
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -81,7 +82,10 @@ def call_mcp(
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with _LOCAL_MCP_OPENER.open(request, timeout=max(0.01, float(timeout))) as response:
-            payload = json.load(response)
+            raw = response.read(MAX_MCP_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_MCP_RESPONSE_BYTES:
+                raise RuntimeError(f"MCP response exceeded {MAX_MCP_RESPONSE_BYTES} bytes for {name}")
+            payload = json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read(MAX_ERROR_BODY_BYTES).decode("utf-8", errors="replace")

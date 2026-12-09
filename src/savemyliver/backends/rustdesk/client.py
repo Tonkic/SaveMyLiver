@@ -24,6 +24,7 @@ _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 MAX_ERROR_BODY_BYTES = 1600
+MAX_MCP_RESPONSE_BYTES = 32 * 1024 * 1024
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -160,7 +161,10 @@ class RustDeskMcpAdapter:
 
     def _read_response(self, request: urllib.request.Request) -> str:
         with _LOCAL_RUSTDESK_OPENER.open(request, timeout=self.timeout) as response:
-            return response.read().decode("utf-8")
+            raw = response.read(MAX_MCP_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_MCP_RESPONSE_BYTES:
+                raise RustDeskMcpError(f"RustDeskMCP response exceeded {MAX_MCP_RESPONSE_BYTES} bytes")
+            return raw.decode("utf-8")
 
     @staticmethod
     def _result_text(result: dict) -> str:
