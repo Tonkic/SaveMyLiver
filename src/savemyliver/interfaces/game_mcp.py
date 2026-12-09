@@ -387,20 +387,23 @@ def create_server(
         except Exception as exc:  # noqa: BLE001
             return {"online": False, "endpoint": rustdesk_url, "error": str(exc)}
 
-    async def _resolve_yomori_channel_id(ident: str) -> str:
-        """Best-effort resolution of a Yomori alias/user/id to canonical channelId via yomori_status."""
-        if not ident.strip() or not yomori_url.strip():
-            return ident.strip()
+    def _fetch_yomori_status_sync() -> dict[str, Any]:
+        if not yomori_url.strip():
+            return {}
         try:
-            status = await asyncio.to_thread(
-                lambda: extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0))
-            )
+            res = extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0))
+            return res if isinstance(res, dict) else {}
         except Exception:  # noqa: BLE001
-            return ident.strip()
+            return {}
+
+    def _match_yomori_channel_id(ident: str, status: dict[str, Any]) -> tuple[str, bool]:
+        cleaned = ident.strip()
+        if not cleaned:
+            return "", False
         channels = status.get("channels") if isinstance(status, dict) else None
         if not isinstance(channels, list):
-            return ident.strip()
-        needle = ident.strip().casefold()
+            return cleaned, False
+        needle = cleaned.casefold()
         matched = next(
             (
                 item for item in channels
@@ -417,7 +420,17 @@ def create_server(
             None,
         )
         canonical = (matched.get("id") or matched.get("channelId")) if matched is not None else None
-        return str(canonical) if canonical else ident.strip()
+        if canonical and str(canonical).strip():
+            return str(canonical).strip(), True
+        return cleaned, False
+
+    async def _resolve_yomori_channel_id(ident: str) -> tuple[str, bool]:
+        """Resolve a Yomori alias/user/id to (canonical_id, resolved) via yomori_status."""
+        cleaned = ident.strip()
+        if not cleaned or not yomori_url.strip():
+            return cleaned, False
+        status = await asyncio.to_thread(_fetch_yomori_status_sync)
+        return _match_yomori_channel_id(cleaned, status)
 
     @server.tool()
     async def game_targets() -> dict[str, Any]:
@@ -428,16 +441,15 @@ def create_server(
         rd_status = await _probe_rustdesk()
         rd_status["launch_task_configured"] = bool(tasks["rustdesk"])
         configured = configured_targets_summary(root)
-        script_mcps: dict[str, Any] = {}
-        for gid, info in configured.items():
+
+        async def _probe_one_script_mcp(gid: str, info: dict[str, Any]) -> tuple[str, dict[str, Any]]:
             url = str(info.get("script_mcp_url", "")).strip()
             allow_raw = bool(info.get("script_mcp_allow_raw_input", False))
             if not url:
-                script_mcps[gid] = {"configured": False, "online": False}
-                continue
+                return gid, {"configured": False, "online": False}
             try:
                 res = await list_script_tools(url, allow_raw_input=allow_raw, timeout=2.0)
-                script_mcps[gid] = {
+                return gid, {
                     "configured": True,
                     "online": True,
                     "endpoint": url,
@@ -445,12 +457,17 @@ def create_server(
                     "filtered_count": len(res["filtered_tools"]),
                 }
             except Exception as exc:  # noqa: BLE001
-                script_mcps[gid] = {
+                return gid, {
                     "configured": True,
                     "online": False,
                     "endpoint": url,
                     "error": format_script_mcp_error(exc),
                 }
+
+        probe_pairs = await asyncio.gather(
+            *(_probe_one_script_mcp(gid, info) for gid, info in configured.items())
+        )
+        script_mcps = dict(probe_pairs)
         return {
             "yomori": yomori_status,
             "rustdesk": rd_status,
@@ -861,7 +878,7 @@ def create_server(
         if backend == "yomori":
             # Fast-path: resolve canonical channelId via lightweight status query before locking,
             # so no pre-lock screenshot is ever reused for live input.
-            resolved_target = await _resolve_yomori_channel_id(ident)
+            resolved_target, _ = await _resolve_yomori_channel_id(ident)
             lease_window_id = f"yomori:{resolved_target}"
 
         lock_dir = window_lock_dir(root)
@@ -1051,49 +1068,68 @@ def create_server(
                     "filter by channel/task; use action='enable'/'disable' with task first"
                 )
             lock_dir = window_lock_dir(root)
+
+            def _start_under_leases() -> tuple[dict[str, Any], list[str]]:
+                lease_ids: set[str] = set()
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(WindowLease(lock_dir, "yomori:daily-queue"))
+                    listing = manage_tasks("list", url=yomori_url)
+                    if not isinstance(listing, dict) or not isinstance(listing.get("tasks"), list):
+                        raise RuntimeError(
+                            "cannot start daily queue: yomori_tasks(list) did not return a valid tasks list"
+                        )
+                    status_cache: dict[str, Any] | None = None
+                    for item in listing["tasks"]:
+                        if not isinstance(item, dict):
+                            raise RuntimeError(
+                                "cannot start daily queue: yomori_tasks(list) returned a non-object task entry"
+                            )
+                        if not item.get("enabled", False):
+                            continue
+                        cid = str(item.get("channelId") or "").strip()
+                        if not cid and item.get("channel"):
+                            if status_cache is None:
+                                status_cache = _fetch_yomori_status_sync()
+                            matched_cid, resolved = _match_yomori_channel_id(str(item["channel"]), status_cache)
+                            cid = matched_cid if resolved else ""
+                        if not cid:
+                            label = item.get("name") or item.get("index") or "<unnamed>"
+                            raise RuntimeError(
+                                f"cannot start daily queue: enabled task {label!r} has no verifiable canonical Yomori channelId"
+                            )
+                        lease_ids.add(f"yomori:{cid}")
+                    ordered_leases = sorted(lease_ids)
+                    for wid in ordered_leases:
+                        stack.enter_context(WindowLease(lock_dir, wid))
+                    return manage_tasks("start", url=yomori_url), ordered_leases
+
             async with daily_tasks_lock:
                 frames.clear()
-                lease_ids: set[str] = set()
                 try:
-                    with contextlib.ExitStack() as stack:
-                        stack.enter_context(WindowLease(lock_dir, "yomori:daily-queue"))
-                        listing = await asyncio.to_thread(lambda: manage_tasks("list", url=yomori_url))
-                        for item in listing.get("tasks", []) if isinstance(listing, dict) else []:
-                            if not isinstance(item, dict) or not item.get("enabled", False):
-                                continue
-                            cid = str(item.get("channelId") or "").strip()
-                            if not cid and item.get("channel"):
-                                cid = await _resolve_yomori_channel_id(str(item["channel"]))
-                            if not cid:
-                                label = item.get("name") or item.get("index") or "<unnamed>"
-                                raise RuntimeError(
-                                    f"cannot start daily queue: enabled task {label!r} has no verifiable Yomori channel"
-                                )
-                            lease_ids.add(f"yomori:{cid}")
-                        for wid in sorted(lease_ids):
-                            stack.enter_context(WindowLease(lock_dir, wid))
-                        res = await asyncio.to_thread(lambda: manage_tasks("start", url=yomori_url))
+                    res, checked_leases = await asyncio.to_thread(_start_under_leases)
                 finally:
                     frames.clear()
             started = bool(res.get("started", False)) if isinstance(res, dict) else False
             return {
                 "action": "start",
                 "async_queue_started": started,
-                "checked_window_leases": sorted(lease_ids),
+                "checked_window_leases": checked_leases,
                 "note": "Yomori daily queue runs asynchronously; confirm idle via daily_tasks(action='list') before calling game_act or event_run.",
                 **res,
             }
 
         if act in {"stop", "enable", "disable"}:
             lock_dir = window_lock_dir(root)
+
+            def _mutate_queue_under_lease() -> dict[str, Any]:
+                with WindowLease(lock_dir, "yomori:daily-queue"):
+                    return manage_tasks(act, channel=channel, task=task, url=yomori_url)
+
             async with daily_tasks_lock:
                 if act == "stop":
                     frames.clear()
                 try:
-                    with WindowLease(lock_dir, "yomori:daily-queue"):
-                        res = await asyncio.to_thread(
-                            lambda: manage_tasks(act, channel=channel, task=task, url=yomori_url)
-                        )
+                    res = await asyncio.to_thread(_mutate_queue_under_lease)
                 finally:
                     if act == "stop":
                         frames.clear()
@@ -1159,12 +1195,13 @@ def create_server(
         if target:
             backend, ident = parse_target(target)
             if backend == "yomori":
-                cid = await _resolve_yomori_channel_id(ident)
-                if cid == ident:
+                cid, resolved = await _resolve_yomori_channel_id(ident)
+                if resolved:
+                    lease_window_id = f"yomori:{cid}"
+                else:
                     fallback_cid = resolve_game_channel_id(root, gid)
                     if fallback_cid:
-                        cid = fallback_cid
-                lease_window_id = f"yomori:{cid}"
+                        lease_window_id = f"yomori:{fallback_cid}"
             else:
                 lease_window_id = f"rustdesk:{ident}"
         else:
@@ -1176,8 +1213,9 @@ def create_server(
         def _mutating_guard():
             if not lease_window_id:
                 raise ValueError(
-                    f"mutating script MCP tool {tool!r} for {gid!r} requires a configured target or "
-                    "channel_id in local/profile.yaml so SaveMyLiver can bind a real WindowLease"
+                    f"mutating script MCP tool {tool!r} for {gid!r} requires a verifiable canonical "
+                    "target (resolved via yomori_status, configured channel_id, or rustdesk:<peer_id>) "
+                    "so SaveMyLiver can bind a real WindowLease"
                 )
             frames.clear()
             try:

@@ -150,7 +150,10 @@ def test_profile_and_setup_cli_script_mcp_validation(tmp_path: Path) -> None:
     assert sra_check["script_mcp_configured"] is True
 
 
-def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(tmp_path: Path) -> None:
+def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
     mock_script = FastMCP("mock-sra", stateless_http=True, json_response=True)
 
@@ -289,11 +292,52 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(tmp_path:
             save_profile(tmp_path, prof_unbound)
             ro_unbound = _unpack(await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "analyze_screen"}))
             assert ro_unbound["read_only"] is True
-            with pytest.raises(Exception, match="requires a configured target or channel_id"):
+            with pytest.raises(Exception, match="verifiable canonical target"):
                 await srv.call_tool(
                     "script_mcp_call",
                     {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "dispatch"}},
                 )
+
+            # 9b) Yomori alias target without channel_id when yomori_status is unavailable: read-only works, mutating refused
+            prof_alias_only = build_profile(
+                ["hsr"],
+                target_overrides={"hsr": "UnverifiedAlias"},
+                script_mcp_overrides={"hsr": endpoint},
+            )
+            save_profile(tmp_path, prof_alias_only)
+            ro_alias = _unpack(await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "analyze_screen"}))
+            assert ro_alias["read_only"] is True
+            with pytest.raises(Exception, match="verifiable canonical target"):
+                await srv.call_tool(
+                    "script_mcp_call",
+                    {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "dispatch"}},
+                )
+
+            # 10) When target IS already the canonical ID and yomori_status resolves it, ignore stale profile channel_id
+            prof_canonical = build_profile(
+                ["hsr"],
+                target_overrides={"hsr": "canon-live-id"},
+                channel_id_overrides={"hsr": "stale-old-id"},
+                script_mcp_overrides={"hsr": endpoint},
+            )
+            save_profile(tmp_path, prof_canonical)
+            monkeypatch.setattr(
+                game_mcp,
+                "call_mcp",
+                lambda name, _args, **_kw: (
+                    {"structuredContent": {"channels": [{"id": "canon-live-id", "name": "Gamer2"}]}}
+                    if name == "yomori_status"
+                    else {"structuredContent": {}}
+                ),
+            )
+            srv_with_yomori = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+            canon_res = _unpack(
+                await srv_with_yomori.call_tool(
+                    "script_mcp_call",
+                    {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "mail"}},
+                )
+            )
+            assert canon_res["lease_window_id"] == "yomori:canon-live-id"
 
         asyncio.run(scenario())
     finally:
@@ -375,6 +419,12 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
                 ],
             }
         if action == "start":
+            # Both queue and enabled-task channel leases must be held inside the worker thread during start
+            ld = window_lock_dir(tmp_path)
+            for expected_wid in ("yomori:daily-queue", "yomori:c-hsr"):
+                with pytest.raises(RuntimeError, match="active input owner"):
+                    with WindowLease(ld, expected_wid):
+                        pass
             return {"started": True, "isRunning": True, "statusText": "运行中"}
         return {"ok": True, "action": action}
 
@@ -425,5 +475,27 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
             "tasks": [{"index": 1, "name": "孤儿任务", "enabled": True, "channelId": "", "channel": ""}]
         },
     )
-    with pytest.raises(Exception, match="has no verifiable Yomori channel"):
+    with pytest.raises(Exception, match="has no verifiable canonical Yomori channelId"):
+        asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
+
+    # Malformed list response lacking 'tasks' list MUST also be rejected fail-closed
+    monkeypatch.setattr(game_mcp, "manage_tasks", lambda action="list", **_kw: {"unexpected": True})
+    with pytest.raises(Exception, match="valid tasks list"):
+        asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
+
+    # Non-object task entries inside 'tasks' list MUST also be rejected fail-closed
+    monkeypatch.setattr(game_mcp, "manage_tasks", lambda action="list", **_kw: {"tasks": ["corrupt"]})
+    with pytest.raises(Exception, match="non-object task entry"):
+        asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
+
+    # Enabled task with alias only, when yomori_status cannot resolve canonical channelId, MUST be rejected
+    monkeypatch.setattr(
+        game_mcp,
+        "manage_tasks",
+        lambda action="list", **_kw: {
+            "tasks": [{"index": 1, "name": "别名任务", "enabled": True, "channelId": "", "channel": "UnresolvableAlias"}]
+        },
+    )
+    monkeypatch.setattr(game_mcp, "call_mcp", lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError("down")))
+    with pytest.raises(Exception, match="has no verifiable canonical Yomori channelId"):
         asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
