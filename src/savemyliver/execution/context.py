@@ -119,6 +119,9 @@ class GameContext:
         except TimeoutError as exc:
             self.trace.write("stop_failed", reason="timeout", backend_stop_confirmed=False)
             raise RuntimeError("backend stop timed out; stop was not confirmed") from exc
+        except Exception as exc:
+            self.trace.write("stop_failed", reason=f"{type(exc).__name__}: {exc}", backend_stop_confirmed=False)
+            raise
         self.trace.write("stopped")
 
 

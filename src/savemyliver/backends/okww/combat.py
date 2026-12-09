@@ -127,13 +127,19 @@ class CombatDevice(OkwwRemoteDevice):
         self._check()
         for key, since in list(self._key_held_since.items()):
             if key in self.keys and now - since >= HOLD_RENEW_SECONDS:
+                self._key_held_since.pop(key, None)
                 self.rdp.send_key_up(key)
+                self.keys.discard(key)
                 self._dispatch(self.rdp.send_key_down, key)
+                self.keys.add(key)
                 self._key_held_since[key] = time.monotonic()
         for button, since in list(self._button_held_since.items()):
             if button in self.buttons and now - since >= HOLD_RENEW_SECONDS:
+                self._button_held_since.pop(button, None)
                 self.rdp.button_up(button)
+                self.buttons.discard(button)
                 self._dispatch(self.rdp.button_down, button)
+                self.buttons.add(button)
                 self._button_held_since[button] = time.monotonic()
 
     def read_image(self):

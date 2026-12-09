@@ -13,13 +13,9 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
 
-from savemyliver.execution.window_lease import WindowLease
 from savemyliver.knowledge.memory_files import referenced_evidence_runs
-from savemyliver.knowledge.records import (
-    EvidenceContext,
-    MemoryDocument,  # noqa: F401 -- preserve the module's prior export.
-)
-from savemyliver.knowledge.storage import MAX_JSON, read_json, safe_path
+from savemyliver.knowledge.records import EvidenceContext
+from savemyliver.knowledge.storage import MAX_JSON, FileLock, read_json, safe_path
 
 MAX_IMAGE = 64 * 1024 * 1024
 MAX_PIXELS = 16_000_000
@@ -64,8 +60,8 @@ def atomic_write(path, raw):
 @contextmanager
 def store_lock(root, name):
     directory = safe_path(root, ".locks")
-    # Use the existing cooperative OS lock, not a stale lockfile protocol.
-    lock = WindowLease(directory, name)
+    # Use a cooperative OS file lock scoped to offline data stores (independent of WindowLease).
+    lock = FileLock(directory, name)
     safe_path(root, str(lock.path.relative_to(root)))
     with lock:
         yield
@@ -361,7 +357,7 @@ class EvidenceStore:
         for directory in ("event_packs", "game_packs", "docs"):
             base = safe_path(self.project, directory)
             for page in base.rglob("*"):
-                if page.suffix.lower() not in {".md", ".yaml", ".yml", ".json"}:
+                if page.suffix.lower() not in {".md", ".yaml", ".yml", ".json", ".jsonl"}:
                     continue
                 page = safe_path(base, page.relative_to(base))
                 if page.stat().st_size > MAX_JSON:

@@ -25,7 +25,9 @@ def fail(message: str) -> int:
         "test_evidence": "unavailable",
         "limitations": ["项目测试与实机未验证；模型或 API 调用失败。"],
     }
-    Path(os.environ.get("DOCS_REPORT", "/tmp/gh-aw/docs-sync-report.json")).write_text(
+    report_file = Path(os.environ.get("DOCS_REPORT", "/tmp/gh-aw/docs-sync-report.json"))
+    report_file.parent.mkdir(parents=True, exist_ok=True)
+    report_file.write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     print(message, file=sys.stderr)
@@ -135,13 +137,19 @@ def main() -> int:
             if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
                 return fail(f"文档路径无效：{name}")
             pending[name] = text
+        originals = {name: (root / name).read_bytes() for name in pending}
         for name, text in pending.items():
             (root / name).write_text(text, encoding="utf-8", newline="\n")
         diff = subprocess.run(
             ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--", *ALLOWED],
-            capture_output=True, check=True,
+            cwd=root,
+            capture_output=True,
+            check=True,
+            timeout=60,
         ).stdout
         if len(diff) > MAX_PATCH_BYTES:
+            for name, raw_bytes in originals.items():
+                (root / name).write_bytes(raw_bytes)
             return fail("文档补丁超过 100 KB 限制")
         report = {
             "before": context["before"], "head": context["head"], "status": status,

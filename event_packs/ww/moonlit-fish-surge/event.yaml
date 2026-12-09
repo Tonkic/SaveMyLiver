@@ -3,7 +3,7 @@ game: ww
 name: 朝月鱼涌
 gameplay: activity.web-observation
 version: 0.1.0
-status: candidate
+status: draft
 compatibility:
   resolution: [1920, 1080]
   game_version: 3.7.0

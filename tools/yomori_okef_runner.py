@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import ctypes
 import importlib.metadata
 import json
 import os
@@ -99,7 +98,7 @@ def inspect_okef(okef_root: Path) -> dict[str, object]:
     }
 
 
-def _close_session_endfield(elevated_helper: Path, okef_root: Path) -> None:
+def _close_session_endfield(elevated_helper: Path, okef_root: Path, *, timeout: float = 30.0) -> None:
     cleanup_code = (
         "import ctypes, os, subprocess; "
         "sid = ctypes.c_ulong(); "
@@ -107,35 +106,42 @@ def _close_session_endfield(elevated_helper: Path, okef_root: Path) -> None:
         "[subprocess.run(['taskkill', '/F', '/FI', f'SESSION eq {sid.value}', '/IM', img], capture_output=True) "
         "for img in ('Endfield.exe', 'PlatformProcess.exe')]"
     )
-    subprocess.run(
-        [
-            sys.executable,
-            "-X",
-            "utf8",
-            str(elevated_helper),
-            "--cwd",
-            str(okef_root),
-            "--",
-            sys.executable,
-            "-X",
-            "utf8",
-            "-c",
-            cleanup_code,
-        ],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        subprocess.run(
+            [
+                sys.executable,
+                "-X",
+                "utf8",
+                str(elevated_helper),
+                "--cwd",
+                str(okef_root),
+                "--timeout",
+                str(int(timeout)),
+                "--",
+                sys.executable,
+                "-X",
+                "utf8",
+                "-c",
+                cleanup_code,
+            ],
+            capture_output=True,
+            check=False,
+            timeout=timeout + 5.0,
+        )
+    except subprocess.TimeoutExpired:
+        print(f"[yomori_okef_runner] timed out after {timeout:.0f}s closing session Endfield processes", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
-    parser = argparse.ArgumentParser(description=__doc__, add_help=False)
+    parser = argparse.ArgumentParser(description=__doc__, add_help=True)
     parser.add_argument("--okef-root", required=True, type=Path)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--close-game", action="store_true")
-    parser.add_argument("--daily", action="store_true")
-    parser.add_argument("--daily-reward", action="store_true")
-    parser.add_argument("--task-class", default="")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--daily", action="store_true")
+    mode.add_argument("--daily-reward", action="store_true")
+    mode.add_argument("--task-class", default="")
     known, passthrough = parser.parse_known_args(raw)
 
     okef_root = known.okef_root.resolve(strict=True)
@@ -186,6 +192,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    # Keep ctypes import active on non-Windows static analyzers too
-    _ = (ctypes, os)
     raise SystemExit(main())

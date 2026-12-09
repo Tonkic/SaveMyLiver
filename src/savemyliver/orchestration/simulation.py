@@ -4,9 +4,9 @@ from pathlib import Path
 
 from savemyliver.catalog.manifest import load_package
 from savemyliver.execution.context import GameContext, Trace, execute_policy
-
-from ..execution.mock_adapter import MockAdapter
-from ..execution.window_lease import WindowLease, window_lock_dir
+from savemyliver.execution.mock_adapter import MockAdapter
+from savemyliver.execution.window_lease import WindowLease, window_lock_dir
+from savemyliver.orchestration.run_history import RunHistory
 
 
 async def start_challenge(ctx):
@@ -56,5 +56,5 @@ async def run_demo(root: Path, registry):
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
         trace.write("finished", **result)
-        registry.record_run(result)
+        RunHistory(registry.db).record_run(result)
     return result

@@ -5,16 +5,35 @@ import base64
 import io
 import json
 import os
+import urllib.error
 import urllib.request
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from PIL import Image
 
 from savemyliver.knowledge.ui_templates import CropRegion
 
 DEFAULT_YOMORI_MCP_URL = "http://127.0.0.1:23100/mcp/"
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def validate_yomori_url(url: str) -> str:
+    """Validate that a Yomori MCP endpoint stays on a loopback HTTP(S) host without credentials."""
+    cleaned = url.strip()
+    parts = urlsplit(cleaned)
+    if (
+        parts.scheme not in {"http", "https"}
+        or parts.hostname not in _LOOPBACK_HOSTS
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError("Yomori MCP endpoint must be a loopback HTTP(S) URL without credentials/query")
+    return cleaned
 
 
 def build_focus_images(source: Image.Image, region: CropRegion, scale: int = 2) -> tuple[Image.Image, Image.Image]:
@@ -34,6 +53,7 @@ def call_mcp(
     url: str = DEFAULT_YOMORI_MCP_URL,
     timeout: float = 20.0,
 ) -> dict[str, Any]:
+    validated_url = validate_yomori_url(url)
     token = os.environ.get("YOMORI_MCP_TOKEN", "").strip()
     body = json.dumps({
         "jsonrpc": "2.0",
@@ -44,39 +64,62 @@ def call_mcp(
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    request = urllib.request.Request(url, body, headers)
-    with urllib.request.urlopen(request, timeout=max(0.01, float(timeout))) as response:
-        payload = json.load(response)
+    request = urllib.request.Request(validated_url, body, headers)
+    try:
+        with urllib.request.urlopen(request, timeout=max(0.01, float(timeout))) as response:
+            payload = json.load(response)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"MCP HTTP {exc.code} for {name}: {detail[:400]}") from exc
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"MCP returned invalid JSON for {name}") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"MCP returned non-object response for {name}")
     if "error" in payload:
-        raise RuntimeError(f"MCP rejected {name}: {payload['error'].get('message', 'unknown error')}")
-    result = payload.get("result", {})
+        err = payload["error"]
+        msg = err.get("message", "unknown error") if isinstance(err, dict) else str(err)
+        raise RuntimeError(f"MCP rejected {name}: {msg}")
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        raise RuntimeError(f"MCP response has no result object for {name}")
     if result.get("isError"):
-        message = next((item.get("text") for item in result.get("content", []) if item.get("type") == "text"), "unknown error")
+        message = next((item.get("text") for item in result.get("content", []) if isinstance(item, dict) and item.get("type") == "text"), "unknown error")
         raise RuntimeError(f"MCP rejected {name}: {message}")
     return result
 
 
-def _structured(result: dict[str, Any]) -> dict[str, Any]:
+def extract_structured(result: dict[str, Any]) -> dict[str, Any]:
     value = result.get("structuredContent")
     if not isinstance(value, dict):
         raise TypeError("MCP response has no structuredContent")
     return value
 
 
-def connect_channel(channel: str = "", *, disconnect: bool = False) -> dict[str, Any]:
+def connect_channel(
+    channel: str = "",
+    *,
+    disconnect: bool = False,
+    url: str = DEFAULT_YOMORI_MCP_URL,
+) -> dict[str, Any]:
     payload: dict[str, Any] = {}
     if channel:
         payload["channel"] = channel
     if disconnect:
         payload["disconnect"] = True
-    return _structured(call_mcp("yomori_connect", payload))
+    return extract_structured(call_mcp("yomori_connect", payload, url=url))
 
 
-def disconnect_channel(channel: str = "") -> dict[str, Any]:
-    return connect_channel(channel, disconnect=True)
+def disconnect_channel(channel: str = "", *, url: str = DEFAULT_YOMORI_MCP_URL) -> dict[str, Any]:
+    return connect_channel(channel, disconnect=True, url=url)
 
 
-def send_input(channel: str, action: str, **params: Any) -> dict[str, Any]:
+def send_input(
+    channel: str,
+    action: str,
+    *,
+    url: str = DEFAULT_YOMORI_MCP_URL,
+    **params: Any,
+) -> dict[str, Any]:
     if not action:
         raise ValueError("action is required")
     payload: dict[str, Any] = {"action": action}
@@ -85,16 +128,21 @@ def send_input(channel: str, action: str, **params: Any) -> dict[str, Any]:
     for key, value in params.items():
         if value is not None:
             payload[key] = value
-    return _structured(call_mcp("yomori_input", payload))
+    return extract_structured(call_mcp("yomori_input", payload, url=url))
 
 
-def stop_control(channel: str = "", *, stop_queue: bool = False) -> dict[str, Any]:
+def stop_control(
+    channel: str = "",
+    *,
+    stop_queue: bool = False,
+    url: str = DEFAULT_YOMORI_MCP_URL,
+) -> dict[str, Any]:
     payload: dict[str, Any] = {}
     if channel:
         payload["channel"] = channel
     if stop_queue:
         payload["stop_queue"] = True
-    return _structured(call_mcp("yomori_stop", payload))
+    return extract_structured(call_mcp("yomori_stop", payload, url=url))
 
 
 def _observe_image(result: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
@@ -106,17 +154,29 @@ def _observe_image(result: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
     return base64.b64decode(image["data"], validate=True), metadata
 
 
-def observe_channel(channel: str = "", *, xywh: list[int] | tuple[int, int, int, int] | None = None) -> tuple[bytes, dict[str, Any]]:
+def observe_channel(
+    channel: str = "",
+    *,
+    xywh: list[int] | tuple[int, int, int, int] | None = None,
+    url: str = DEFAULT_YOMORI_MCP_URL,
+) -> tuple[bytes, dict[str, Any]]:
     payload: dict[str, Any] = {}
     if channel:
         payload["channel"] = channel
     if xywh is not None:
         payload["xywh"] = list(xywh)
-    return _observe_image(call_mcp("yomori_screenshot", payload))
+    return _observe_image(call_mcp("yomori_screenshot", payload, url=url))
 
 
-def capture_and_save(channel_id: str, output_dir: Path, region: CropRegion, scale: int = 2) -> dict[str, Any]:
-    status = _structured(call_mcp("yomori_status", {}))
+def capture_and_save(
+    channel_id: str,
+    output_dir: Path,
+    region: CropRegion,
+    scale: int = 2,
+    *,
+    url: str = DEFAULT_YOMORI_MCP_URL,
+) -> dict[str, Any]:
+    status = extract_structured(call_mcp("yomori_status", {}, url=url))
     needle = channel_id.strip().casefold()
     channel = next(
         (
@@ -133,7 +193,7 @@ def capture_and_save(channel_id: str, output_dir: Path, region: CropRegion, scal
         raise RuntimeError(f"Yomori channel is not connected: {channel.get('state', 'unknown')}")
 
     resolved_id = str(channel.get("id", channel_id))
-    raw, source_metadata = observe_channel(resolved_id)
+    raw, source_metadata = observe_channel(resolved_id, url=url)
     output_dir.mkdir(parents=True, exist_ok=True)
     full_path = output_dir / "full.png"
     full_path.write_bytes(raw)
@@ -188,13 +248,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--crop", required=True, nargs=4, type=int, metavar=("X", "Y", "WIDTH", "HEIGHT"))
     parser.add_argument("--scale", default=2, type=int, choices=(1, 2, 3))
+    parser.add_argument("--url", default=DEFAULT_YOMORI_MCP_URL, help="Yomori local MCP URL.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     region = CropRegion(*args.crop)
-    metadata = capture_and_save(args.channel_id, args.output_dir, region, args.scale)
+    metadata = capture_and_save(args.channel_id, args.output_dir, region, args.scale, url=args.url)
     print(json.dumps(metadata, ensure_ascii=False))
     return 0
 

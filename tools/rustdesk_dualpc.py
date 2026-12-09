@@ -186,7 +186,7 @@ def main() -> None:
         else WindowLease(window_lock_dir(ROOT), f"rustdesk:{args.peer_id}")
     )
     try:
-        with lease:
+        with lease, control:
             state = control.connect(args.peer_id)
             control.wait_for_new_frame(None, timeout=10)
             guard()
@@ -261,8 +261,6 @@ def main() -> None:
             result["state"] = "stopped_before_input"
         record()
         raise
-    finally:
-        control.disconnect()
 
 
 if __name__ == "__main__":

@@ -137,7 +137,7 @@ def test_graph_runner_executes_nodes_micro_skills_and_handoff(tmp_path: Path):
 
     from savemyliver.interfaces import game_mcp
 
-    def fake_observe_channel(channel="", *, xywh=None):
+    def fake_observe_channel(channel="", *, xywh=None, url=""):
         raw = stuck_frames.pop(0) if len(stuck_frames) > 1 else stuck_frames[0]
         return raw, {"channelId": "20a1dbbf", "channelName": "Gamer", "width": SIZE[0], "height": SIZE[1], "frameSeq": 1}
 

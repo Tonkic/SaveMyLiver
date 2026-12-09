@@ -280,7 +280,7 @@ data/event_memory/<game>/<slug>/<package_digest>/
   WORKING.md                  # 其他工作条目的导出视图
 ```
 
-证据使用 UTC 时间与运行内序号，不跨进程比较 `Frame.captured_at` 的 monotonic 时钟。历史帧带 `historical_only=true`，不能通过 `--observed` 冒充实时 OneDragon 观察。
+证据使用 UTC 时间与运行内序号，不跨进程比较 `Frame.captured_at` 的 monotonic 时钟。历史帧带 `historical_only=true`，不能冒充实时观察或授权实时输入。
 
 ID 使用小写字母、数字、`_` 和 `-`，最长 96 字符；拒绝 Windows 设备名、路径穿越、符号链接和目录 junction。活动 ID 使用 `zzz|ww|ef|hsr.slug` 格式，包摘要为 64 位小写 SHA-256。
 
@@ -313,7 +313,7 @@ uv run savemyliver evidence stats --capacity-bytes 2147483648
 
 | 字段 | 含义 |
 | --- | --- |
-| `protected_runs` | 当前、旧包或历史条目引用过的运行目录 |
+| `protected_runs` | 工作记忆（当前、旧包或历史条目）以及 `event_packs`、`game_packs`、`docs` 文本中显式引用过的运行目录 |
 | `incomplete_files` | 没有对应元数据的残留原图路径；仍计入容量 |
 | `unreferenced_runs` | 未被本次扫描到的记忆引用的实际运行目录 |
 | `delete_enabled` | 始终为 `false` |
@@ -339,9 +339,9 @@ uv run savemyliver evidence stats --capacity-bytes 2147483648
 | 证据缺失或哈希不符 | 保留原记录，定位丢失或改动原因，再重新核实结论 |
 | 包无法读取或身份变化 | 修复包或重新打开正确活动，不绕过身份检查 |
 
-### OneDragon 动作记录不完整
+### 步骤动作记录不完整（`EvidenceStore.start_step` / `update_step` 故障语义）
 
-本节说明独立开发工具的故障语义，不是授权执行真实输入的操作步骤。
+本节说明证据库步骤记录接口的故障状态语义（原独立开发工具 `tools/onedragon_step.py` 已退役移除），不是授权执行真实输入的操作步骤。
 
 | 状态 | 含义与处理方式 |
 | --- | --- |
@@ -351,9 +351,7 @@ uv run savemyliver evidence stats --capacity-bytes 2147483648
 | `observed` | 后置观察已归档，目标仍为 `not_evaluated` |
 | `incomplete` | 输入可能已发生，停止并重新观察，禁止自动重试 |
 
-前置意图写盘失败时不发送输入。意图持久化后，工具让出事件循环处理取消，再核对绝对时间预算与原始实时观察时效。
-
-派发后的取消、超时、传输失败、截图失败或归档失败都会尽力记录 `incomplete`，并报告“输入可能已发生 / input may have occurred”。若存储本身损坏，文件可能仍停留在先前状态，不能把旧状态视为安全重试信号。客户端取消不代表服务端输入已取消，原有短按释放等待机制保持不变。
+前置意图写盘失败时不发送输入。派发后的取消、超时、传输失败、截图失败或归档失败都应记录为 `incomplete`，并报告“输入可能已发生 / input may have occurred”。若存储本身损坏，文件可能仍停留在先前状态，不能把旧状态视为安全重试信号。客户端取消不代表服务端输入已取消。
 
 ## 验证离线流程
 
@@ -362,14 +360,12 @@ uv run savemyliver evidence stats --capacity-bytes 2147483648
 ```powershell
 uv run pytest tests/test_evidence.py tests/test_memory.py tests/test_rule_validation.py tests/test_offline_cli.py -q
 uv run pytest
-uv run ruff check src tests
-uv run ruff check tools/onedragon_step.py
 uv run ruff check .
 ```
 
 `test_complete_offline_cli_workflow` 在临时目录中启动真实 CLI 子进程，使用明确标记为模拟的 PNG/JPEG，完成导入、回看、裁剪、像素、对比、记忆恢复与导出、网格回测和报告保存。测试同时核验包摘要与 registry 的 `stale` 状态未变，不连接游戏。
 
-离线证据、记忆与网格回测链路仅完成离线测试，不替代实时后端验收。通用 `run_skill` 仍拒绝动态分发活动包 Python；第三方版本和依赖不随离线分析操作更新。
+离线证据、记忆与网格回测链路仅完成离线测试，不替代实时后端验收。`GameContext.run_skill` 仍拒绝动态分发活动包 Python（活动包 `graph.yaml` + `skills/*.py` 须通过统一 MCP 的 `event_run` 显式运行）；第三方版本和依赖不随离线分析操作更新。
 
 ## 相关内容
 

@@ -93,6 +93,7 @@ class CombatControl(RustDeskMcpControl):
         state = super().connect(peer_id)
         self.owner = self.adapter.session, self.adapter.actual_session
         if state.get("display") != 0:
+            self.disconnect()
             raise RustDeskMcpError("Combat requires display 0")
         return state
 
@@ -101,10 +102,11 @@ class CombatControl(RustDeskMcpControl):
         self._ensure_input_lock()
         return super().send_mouse(flags, x, y)
 
-    def button_down(self, button):
+    def button_down(self, button) -> float:
         session, actual, _, _ = self.adapter._desktop_target()
         if self.owner != (session, actual) or button not in {"left", "middle", "right"} or button in self.buttons:
             raise RustDeskMcpError("Invalid, overlapping or retargeted button press")
+        started = time.perf_counter()
         self._ensure_input_lock()
         press_id = str(uuid.uuid4())
         # Register before dispatch so uncertain submissions also trigger owner-scoped cleanup.
@@ -112,18 +114,26 @@ class CombatControl(RustDeskMcpControl):
         self.adapter._desktop_owner = self.owner
         self.adapter._desktop_fault = True
         self._call(self.adapter._desktop_input(self.owner, "button_down", button=button, pressId=press_id, holdMs=6000))
+        self.adapter._held_buttons[button] = press_id
         self.adapter._desktop_fault = False
+        return (time.perf_counter() - started) * 1000
 
-    def button_up(self, button):
+    def button_up(self, button) -> float:
         if button not in self.buttons or self.adapter._desktop_fault:
             raise RustDeskMcpError("No confirmed button press; do not retry")
+        started = time.perf_counter()
         self.adapter._desktop_fault = True
         self._call(self.adapter._desktop_input(self.owner, "button_up", pressId=self.buttons[button]))
         del self.buttons[button]
+        self.adapter._held_buttons.pop(button, None)
         self.adapter._desktop_fault = False
+        return (time.perf_counter() - started) * 1000
 
     def disconnect(self):
         # Adapter.stop submits release_all to the original owner before unlocking.
         if self.buttons:
             self.adapter._desktop_fault = True
-        super().disconnect()
+        try:
+            super().disconnect()
+        finally:
+            self.buttons.clear()

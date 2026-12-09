@@ -41,6 +41,7 @@ def scaffold(root, game, slug, name):
             },
             "complete": {
                 "match": {"template": "complete_anchor", "search_xywh": [0, 0, 1920, 1080], "threshold": 0.92},
+                "action": {"kind": "none"},
                 "terminal": True,
             },
         },

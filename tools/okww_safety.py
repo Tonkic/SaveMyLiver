@@ -11,7 +11,3 @@ def require_no_safety_stop(root):
         f"OKWW safety stop is active: {marker}. No run_task will be dispatched. "
         "Preserve the warning and resolve the incident manually; do not auto-retry."
     )
-
-
-def require_okww_package(root, *, working_dir=None):
-    _ = (root, working_dir)

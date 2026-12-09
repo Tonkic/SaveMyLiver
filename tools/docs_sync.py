@@ -88,7 +88,7 @@ def review_range(root: Path, event: dict, expected_head: str) -> dict:
             base = merge_base
             mode = "new_branch_merge_base"
         else:
-            base = git(root, "hash-object", "-w", "-t", "tree", "--stdin", input_data=b"").decode().strip()
+            base = git(root, "hash-object", "-t", "tree", "--stdin", input_data=b"").decode().strip()
             mode = "new_branch_full_tree"
     else:
         base = commit(root, before)
@@ -128,6 +128,7 @@ def check_links(root: Path, names: list[str] | tuple[str, ...]) -> int:
             raise ReviewError(f"Missing or oversized document: {name}")
         text = page.read_text(encoding="utf-8")
         text = re.sub(r"(?ms)^\s*(`{3,}|~{3,}).*?^\s*\1\s*$", "", text)
+        text = re.sub(r"`[^`\n]+`", "", text)
         for target in re.findall(r"\[[^\]\n]*\]\(([^\s)]+)\)", text):
             link = urlsplit(target.strip("<>"))
             if link.scheme or link.netloc:

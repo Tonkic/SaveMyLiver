@@ -6,7 +6,6 @@ from pathlib import Path
 
 from savemyliver.catalog.compatibility import rejection_reasons
 from savemyliver.catalog.manifest import is_redirect, load_package
-from savemyliver.orchestration.run_history import RunHistory
 
 
 class Registry:
@@ -21,7 +20,6 @@ class Registry:
                 indexed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
         """)
-        self._runs = RunHistory(self.db)
 
     def __enter__(self):
         return self
@@ -45,14 +43,15 @@ class Registry:
             packages.append((path.parent.resolve(), manifest, digest))
         result = []
         with self.db:
-            # Delete removed IDs first so a renamed package may reuse its original path.
-            for row in self.db.execute("SELECT id FROM events").fetchall():
-                if row["id"] not in ids:
-                    self.db.execute("DELETE FROM events WHERE id=?", (row["id"],))
+            existing = {
+                row["id"]: dict(row)
+                for row in self.db.execute("SELECT id, path, digest, status FROM events").fetchall()
+            }
+            # Delete all rows inside the transaction before re-inserting so directory swaps
+            # between two indexed packages never collide on the UNIQUE(path) constraint.
+            self.db.execute("DELETE FROM events")
             for root, manifest, digest in packages:
-                previous = self.db.execute(
-                    "SELECT * FROM events WHERE id=?", (manifest.id,)
-                ).fetchone()
+                previous = existing.get(manifest.id)
                 status = manifest.status
                 if status == "verified":
                     status = (
@@ -63,8 +62,6 @@ class Registry:
                 self.db.execute(
                     """
                     INSERT INTO events(id,path,digest,manifest,status) VALUES(?,?,?,?,?)
-                    ON CONFLICT(id) DO UPDATE SET path=excluded.path,digest=excluded.digest,
-                    manifest=excluded.manifest,status=excluded.status,indexed_at=CURRENT_TIMESTAMP
                 """,
                     (manifest.id, str(root), digest, manifest.model_dump_json(), status),
                 )
@@ -120,12 +117,8 @@ class Registry:
         return results
 
     def mark_stale(self, event_id: str):
-        self.get(event_id)
+        row = self.db.execute("SELECT 1 FROM events WHERE id=?", (event_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"event not indexed: {event_id}; run index first")
         with self.db:
             self.db.execute("UPDATE events SET status='stale' WHERE id=?", (event_id,))
-
-    def record_run(self, result: dict):
-        self._runs.record_run(result)
-
-    def history(self, event_id: str):
-        return self._runs.history(event_id)

@@ -9,8 +9,8 @@ from pydantic import Field, ValidationError, model_validator
 
 from savemyliver.catalog.manifest import StrictModel
 from savemyliver.knowledge import grid_route
-from savemyliver.knowledge.evidence import EvidenceContext
 from savemyliver.knowledge.grid_route import Board, advance
+from savemyliver.knowledge.records import EvidenceContext
 
 Coordinate = Annotated[list[int], Field(min_length=2, max_length=2)]
 Cells = Annotated[list[Coordinate], Field(max_length=4096)]

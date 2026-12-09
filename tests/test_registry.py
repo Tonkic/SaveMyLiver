@@ -10,6 +10,7 @@ import yaml
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.registry import Registry
 from savemyliver.commands.main import main, scaffold
+from savemyliver.orchestration.run_history import RunHistory
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "event_packs" / "hsr" / "example-event"
 
@@ -121,7 +122,7 @@ def test_cli_demo_keeps_candidate(workspace, capsys, size):
     assert main(prefix + ["demo"]) == 0
     with Registry(root / "data" / "events.sqlite") as registry:
         assert registry.get("hsr.example-event")["status"] == "candidate"
-        history = registry.history("hsr.example-event")
+        history = RunHistory(registry.db).history("hsr.example-event")
         assert len(history) == 2
         assert all(row["mode"] == "simulation" and row["success"] == 1 for row in history)
         assert all(Path(row["trace_path"]).is_file() for row in history)

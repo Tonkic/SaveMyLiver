@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import math
 import sys
 import uuid
 from pathlib import Path
@@ -22,6 +23,7 @@ from savemyliver.catalog.profile import (
 )
 from savemyliver.catalog.registry import Registry
 from savemyliver.catalog.scaffold import scaffold
+from savemyliver.orchestration.run_history import RunHistory
 from savemyliver.orchestration.simulation import run_demo
 
 
@@ -67,10 +69,10 @@ def parser():
     setup.add_argument("--daily", action="append", default=[], metavar="GAME=SCRIPT", help="覆盖日常脚本，如 hsr=sra 或 hsr=none")
     setup.add_argument("--game-exe", action="append", default=[], metavar="GAME=PATH", help="可选本机游戏可执行文件路径，如 hsr=C:/Games/StarRail/Game/StarRail.exe")
     setup.add_argument("--script-config", action="append", default=[], metavar="GAME=PATH", help="可选脚本私有配置路径，如 hsr=local/scripts/sra_daily_tasks.json")
-    setup.add_argument("--yomori-url", default=DEFAULT_YOMORI_URL, help="Yomori 本机 MCP 地址")
-    setup.add_argument("--rustdesk-url", default=DEFAULT_RUSTDESK_URL, help="RustDeskMCP 本机地址")
-    setup.add_argument("--yomori-launch-task", default="", help="可选：用于 game_launch 拉起 Yomori 的交互式 Windows 计划任务名")
-    setup.add_argument("--rustdesk-launch-task", default="", help="可选：用于 game_launch 拉起 RustDeskMCP 的交互式 Windows 计划任务名")
+    setup.add_argument("--yomori-url", default=None, help="Yomori 本机 MCP 地址")
+    setup.add_argument("--rustdesk-url", default=None, help="RustDeskMCP 本机地址")
+    setup.add_argument("--yomori-launch-task", default=None, help="可选：用于 game_launch 拉起 Yomori 的交互式 Windows 计划任务名")
+    setup.add_argument("--rustdesk-launch-task", default=None, help="可选：用于 game_launch 拉起 RustDeskMCP 的交互式 Windows 计划任务名")
     setup.add_argument("--show", action="store_true", help="查看当前本机配置与就绪状态")
     sub.add_parser("doctor", help="检查本地活动包和开发环境，不启动后端")
     sub.add_parser("policy", help="检查项目目录、活动包和文档归属政策")
@@ -100,21 +102,69 @@ def dispatch(args):
     if args.command == "new":
         return scaffold(root, args.game, args.slug, args.name)
     if args.command == "sra":
-        if args.timeout <= 0 or args.timeout > 120:
+        if not math.isfinite(args.timeout) or not (0 < args.timeout <= 120):
             raise ValueError("timeout must be in (0,120]")
         return asyncio.run(sra_command(args, root))
     if args.command == "setup":
-        if args.show or not args.games:
+        has_mutations = bool(
+            args.games
+            or args.no_daily
+            or args.target
+            or args.channel_id
+            or args.daily
+            or args.game_exe
+            or args.script_config
+            or args.yomori_url is not None
+            or args.rustdesk_url is not None
+            or args.yomori_launch_task is not None
+            or args.rustdesk_launch_task is not None
+        )
+        if args.show:
+            if has_mutations:
+                raise ValueError("--show cannot be combined with profile modification flags")
             current = load_profile(root)
             return {
                 "profile": current.model_dump(mode="json") if current else None,
                 "readiness": inspect_profile_readiness(root, current),
             }
+        if not args.games:
+            if has_mutations:
+                raise ValueError("--games is required when modifying profile settings")
+            current = load_profile(root)
+            return {
+                "profile": current.model_dump(mode="json") if current else None,
+                "readiness": inspect_profile_readiness(root, current),
+            }
+        existing = None
+        try:
+            existing = load_profile(root)
+        except (OSError, ValueError, yaml.YAMLError):
+            existing = None
         target_overrides = parse_game_overrides(args.target, flag="--target")
         channel_id_overrides = parse_game_overrides(args.channel_id, flag="--channel-id")
         daily_overrides = parse_game_overrides(args.daily, flag="--daily")
         game_exe_overrides = parse_game_overrides(args.game_exe, flag="--game-exe")
         script_config_overrides = parse_game_overrides(args.script_config, flag="--script-config")
+        eff_yomori = (
+            args.yomori_url
+            if args.yomori_url is not None
+            else (existing.endpoints.yomori_url if existing else DEFAULT_YOMORI_URL)
+        )
+        eff_rustdesk = (
+            args.rustdesk_url
+            if args.rustdesk_url is not None
+            else (existing.endpoints.rustdesk_url if existing else DEFAULT_RUSTDESK_URL)
+        )
+        eff_yomori_task = (
+            args.yomori_launch_task
+            if args.yomori_launch_task is not None
+            else (existing.endpoints.yomori_launch_task if existing else "")
+        )
+        eff_rustdesk_task = (
+            args.rustdesk_launch_task
+            if args.rustdesk_launch_task is not None
+            else (existing.endpoints.rustdesk_launch_task if existing else "")
+        )
         profile = build_profile(
             args.games,
             enable_daily=not args.no_daily,
@@ -123,10 +173,10 @@ def dispatch(args):
             channel_id_overrides=channel_id_overrides,
             game_exe_overrides=game_exe_overrides,
             script_config_overrides=script_config_overrides,
-            yomori_url=args.yomori_url,
-            rustdesk_url=args.rustdesk_url,
-            yomori_launch_task=args.yomori_launch_task,
-            rustdesk_launch_task=args.rustdesk_launch_task,
+            yomori_url=eff_yomori,
+            rustdesk_url=eff_rustdesk,
+            yomori_launch_task=eff_yomori_task,
+            rustdesk_launch_task=eff_rustdesk_task,
         )
         saved = save_profile(root, profile)
         return {
@@ -136,9 +186,13 @@ def dispatch(args):
         }
     if args.command == "doctor":
         packages = []
+        package_errors = []
         for path in sorted((root / "event_packs").glob("*/*/event.yaml")):
-            manifest, _ = load_package(path.parent)
-            packages.append(manifest.id)
+            try:
+                manifest, _ = load_package(path.parent)
+                packages.append(manifest.id)
+            except (OSError, ValueError) as exc:
+                package_errors.append({"path": str(path.parent.relative_to(root).as_posix()), "error": str(exc)})
         try:
             profile_status = inspect_profile_readiness(root, load_profile(root))
         except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -156,6 +210,7 @@ def dispatch(args):
             "python": sys.version.split()[0],
             "root": str(root),
             "packages": packages,
+            **({"package_errors": package_errors} if package_errors else {}),
             "profile": profile_status,
             "live_input_enabled": False,
             "next_check": "savemyliver policy (live backends: Yomori channels, RustDeskMCP, or savemyliver sra probe)",
@@ -175,7 +230,8 @@ def dispatch(args):
             row["manifest"] = json.loads(row["manifest"])
             return row
         if args.command == "history":
-            return registry.history(args.event_id)
+            registry.get(args.event_id)
+            return RunHistory(registry.db).history(args.event_id)
         if args.command == "stale":
             registry.mark_stale(args.event_id)
             return {"id": args.event_id, "status": "stale"}

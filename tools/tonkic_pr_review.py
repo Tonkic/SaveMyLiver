@@ -199,9 +199,14 @@ def should_auto_merge(
 
 def extract_json_object(text: str) -> dict[str, Any]:
     cleaned = text.strip()
-    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
-    if fenced:
-        cleaned = fenced.group(1)
+    if cleaned.startswith("```") and cleaned.endswith("```"):
+        lines = cleaned.splitlines()
+        if len(lines) >= 3:
+            cleaned = "\n".join(lines[1:-1]).strip()
+    else:
+        fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, re.DOTALL)
+        if fenced:
+            cleaned = fenced.group(1)
     data = json.loads(cleaned)
     if not isinstance(data, dict):
         raise TypeError("Model response is not a JSON object")
@@ -265,10 +270,15 @@ def call_tonkic_review(
             raw = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"TonKic API HTTP {exc.code}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"TonKic API connection error: {exc.reason}") from exc
-    content = raw["choices"][0]["message"]["content"]
-    result = extract_json_object(content)
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError(f"TonKic API connection error: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("TonKic API returned invalid JSON") from exc
+    try:
+        content = raw["choices"][0]["message"]["content"]
+        result = extract_json_object(content)
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("TonKic API returned malformed review payload") from exc
     verdict = str(result.get("verdict", "comment")).strip().lower()
     if verdict not in {"approve", "request_changes", "comment"}:
         verdict = "comment"

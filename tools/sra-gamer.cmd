@@ -11,7 +11,12 @@ if not exist "%SRA_ROOT%\.venv\Scripts\python.exe" (
     exit /b 2
 )
 cd /d "%SRA_ROOT%" || exit /b 2
-if /i "%~1"=="--check" (
+set "SKIP_ELEVATE=0"
+for %%A in (%*) do (
+    if /i "%%~A"=="--check" set "SKIP_ELEVATE=1"
+    if /i "%%~A"=="--export-tasks-from" set "SKIP_ELEVATE=1"
+)
+if "%SKIP_ELEVATE%"=="1" (
     "%SRA_ROOT%\.venv\Scripts\python.exe" -X utf8 "%TOOLS_DIR%yomori_sra_runner.py" --sra-root "%SRA_ROOT%" %*
     exit /b %errorlevel%
 )

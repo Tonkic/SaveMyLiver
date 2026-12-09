@@ -4,7 +4,7 @@
 
 ## 单一轻量开发环境
 
-项目只使用一个默认 `.venv` 环境（包含 `pydantic`、`PyYAML`、`mcp`、`Pillow`、`opencv-python-headless`、`pytest` 和 `ruff`，不含任何 GB 级深度学习库）：
+项目只使用一个默认 `.venv` 环境（包含 `pydantic`、`PyYAML`、`mcp`、`numpy`、`Pillow`、`opencv-python-headless`、`pytest` 和 `ruff`，不含任何 GB 级深度学习库）：
 
 ```powershell
 uv sync
@@ -28,7 +28,7 @@ uv run savemyliver show hsr.my-event
 - `templates/`：随包共享的静态原生像素模板 PNG（通过 MCP `template_save(..., in_pack=True, verify_static_ms=350)` 提取，双帧差分自动拦截流光/倒计时动态噪点）；
 - `references/reflections.jsonl` 与 `fixtures/`：通过 `event_reflect` 沉淀的因果反思经验与已自动遮罩 UID 的脱敏测试切片。
 
-修改已索引的包会自动更新摘要或标记 `stale`。
+修改已索引的包后，查询与 `show` 会自动将其标记为 `stale`；重新运行 `uv run savemyliver index` 后会更新已存摘要并保持 `stale` 状态，待重新核验。
 
 ## 接入统一 MCP 与实机后端
 
@@ -41,13 +41,13 @@ uv run savemyliver show hsr.my-event
   uv run savemyliver doctor
   uv run savemyliver demo
   uv run savemyliver evidence history --limit 20
-  uv run savemyliver sra probe --url http://127.0.0.1:5073/mcp
+  uv run savemyliver sra probe --url http://127.0.0.1:5073/mcp  # CLI 默认端口为 5000，SRA 2.25+ 默认监听 5073
   ```
   第三方日常脚本与上游目录说明见[上游项目说明](../third_party/README.md)与[工具索引](../tools/README.md)。
 
 ## 独立拆出的扩展项目
 
-为保持主仓整洁，星铁遗器离线评分（`savemyliver-hsr-relics`）与本地视觉小模型实验（`savemyliver-gamescaling`）已迁出为独立项目（本机位于 `D:\SaveMyLiver-Labs\`），各自自带独立的 `pyproject.toml` 与 MCP 服务入口；需要时在 Agent 宿主中与 SaveMyLiver MCP 并联挂载即可。
+为保持主仓整洁，星铁遗器离线评分（`savemyliver-hsr-relics`）与本地视觉小模型实验（`savemyliver-gamescaling`）已迁出为独立外部项目，各自自带独立的 `pyproject.toml` 与 MCP 服务入口；需要时在 Agent 宿主中与 SaveMyLiver MCP 并联挂载即可。
 
 ## 按改动运行离线测试与校验
 
