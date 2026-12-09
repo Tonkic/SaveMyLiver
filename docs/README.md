@@ -19,4 +19,4 @@
 - [透明 HUD 与托盘伴侣](../adapters/hud-companion/README.md)：独立 Rust 托盘、防截屏透明浮窗与通用本地回环 MCP 服务。
 - [文档规范](documentation-standard.md) 与 [同步工作流](documentation-workflow.md)：文档编写和自动审阅边界。
 
-运行 `uv run savemyliver policy` 可检查活动包的归属、L1 索引长度、必需文件和包内链接。
+运行 `uv run savemyliver policy` 可检查活动包的归属、L1 索引长度、必需文件和包内链接；运行 `uv run savemyliver audit --all` 可对所有活动包执行离线交付审计与对抗回归。

@@ -277,12 +277,12 @@ def save_candidate(project, event, name, frame, xywh, source, *, in_pack: bool =
     return meta
 
 
-def load_matcher(project, event, name):
-    """Pin one validated template for one script run; reload after changing the asset."""
+def load_matcher_from_path(path: Path, event: str, name: str):
+    """Load one validated template matcher directly from an explicit template PNG path."""
     import cv2
     import numpy as np
 
-    path = resolve_template_path(project, event, name)
+    path = Path(path)
     if path.stat().st_size > 2 * 1024 * 1024:
         raise ValueError("template file too large")
     with Image.open(path) as image:
@@ -333,6 +333,11 @@ def load_matcher(project, event, name):
                 "xywh": [search_xywh[0] + x, search_xywh[1] + y, w, h]}
 
     return match
+
+
+def load_matcher(project, event, name):
+    """Pin one validated template for one script run; reload after changing the asset."""
+    return load_matcher_from_path(resolve_template_path(project, event, name), event, name)
 
 
 def find_template(project, event, name, frame, search_xywh, threshold=0.95):
