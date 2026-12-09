@@ -137,7 +137,7 @@ def evaluate_review_cap(
         "verdict": "cap_rejected",
         "allow_auto_merge": False,
         "close_pr": True,
-        "post_comment": True,
+        "post_comment": not cap_already_posted,
         "comment": comment,
     }
 

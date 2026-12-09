@@ -110,6 +110,19 @@ def test_review_cap_rejects_and_closes_non_allowlisted_pr() -> None:
     assert decision["post_comment"] is True
     assert pr_review.CAP_MARKER in decision["comment"]
 
+    # Re-opening an already rejected PR still closes it without spamming duplicate cap notices.
+    reopened = pr_review.evaluate_review_cap(
+        prior_reviews=5,
+        max_reviews=5,
+        author="contributor",
+        same_repo=True,
+        allowlist_raw="Tonkic",
+        cap_already_posted=True,
+    )
+    assert reopened is not None
+    assert reopened["close_pr"] is True
+    assert reopened["post_comment"] is False
+
 
 def test_review_cap_also_closes_external_fork_matching_allowlist_name() -> None:
     decision = pr_review.evaluate_review_cap(

@@ -51,7 +51,7 @@ jobs:
           python3 -I tools/tonkic_pr_review.py
 
       - name: Post review comment
-        if: steps.agent.outputs.post_comment == 'true'
+        if: steps.agent.outputs.post_comment != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
