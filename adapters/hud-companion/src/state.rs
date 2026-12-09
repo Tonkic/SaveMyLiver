@@ -357,7 +357,7 @@ impl HudState {
                 exe_exists: self
                     .resolve_preset_path(&preset.exe)
                     .and_then(|p| fs::canonicalize(p).map_err(|e| e.to_string()))
-                    .map(|p| p.is_file())
+                    .map(|p| is_allowed_executable(&p))
                     .unwrap_or(false),
                 tcp_probe: preset.tcp_probe.clone(),
             })
@@ -453,9 +453,9 @@ impl HudState {
                 resolved_exe.display()
             )
         })?;
-        if !canonical_exe.is_file() {
+        if !is_allowed_executable(&canonical_exe) {
             return Err(format!(
-                "preset '{trimmed}' executable is not a regular file: {}",
+                "preset '{trimmed}' must point to an existing native .exe file on Windows (scripts/batch files are not allowed): {}",
                 canonical_exe.display()
             ));
         }
@@ -577,6 +577,24 @@ pub fn resolve_config_path(explicit: Option<&Path>) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn is_allowed_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        return path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("exe"))
+            .unwrap_or(false);
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
 }
 
 fn probe_loopback_tcp(addr: &str) -> Result<bool, String> {
@@ -740,7 +758,9 @@ mod tests {
         let dir = env::temp_dir().join(format!("savemyliver_hud_test_{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let dummy_exe = dir.join("dummy_yomori.exe");
+        let dummy_bat = dir.join("dummy_script.bat");
         fs::write(&dummy_exe, b"placeholder").expect("write dummy exe");
+        fs::write(&dummy_bat, b"@echo off\r\n").expect("write dummy bat");
         let cfg_path = dir.join("companion.json");
         let json = format!(
             r#"{{
@@ -754,6 +774,10 @@ mod tests {
                   "description": "Non-loopback probe",
                   "exe": "dummy_yomori.exe",
                   "tcp_probe": "8.8.8.8:53"
+                }},
+                "bad_bat": {{
+                  "description": "Batch file should be rejected",
+                  "exe": "dummy_script.bat"
                 }}
               }}
             }}"#
@@ -765,7 +789,7 @@ mod tests {
             Some(cfg_path.clone()),
             true,
         );
-        assert_eq!(state.presets.len(), 2);
+        assert_eq!(state.presets.len(), 3);
 
         // Relative exe is resolved identically by snapshot() and prepare_launch()
         let snap = state.snapshot();
@@ -774,6 +798,13 @@ mod tests {
         let prepared = state.prepare_launch("yomori").expect("prepare relative exe");
         assert!(prepared.exe.is_absolute());
         assert_eq!(prepared.exe, fs::canonicalize(&dummy_exe).unwrap());
+
+        // Batch files are rejected on Windows so cmd.exe is never invoked implicitly
+        #[cfg(windows)]
+        {
+            let err = state.prepare_launch("bad_bat").unwrap_err();
+            assert!(err.contains(".exe"));
+        }
 
         // Unknown preset must be rejected
         let err = state.launch_preset("calc.exe", false).unwrap_err();
@@ -790,6 +821,7 @@ mod tests {
 
         drop(listener);
         let _ = fs::remove_file(&dummy_exe);
+        let _ = fs::remove_file(&dummy_bat);
         let _ = fs::remove_file(&cfg_path);
         let _ = fs::remove_dir(&dir);
     }

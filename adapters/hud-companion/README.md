@@ -65,7 +65,7 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
 | `hud_update` | 新增或更新某个 Agent 槽位的状态卡片（省略字段保留原值，最多同时保留 16 个槽位） | `agent`、`title`、`thought`、`next_action`、`status`（`idle`/`thinking`/`running`/`waiting`/`done`/`error`）、`progress`（`0..100`） |
 | `hud_clear` | 清除单个 Agent 卡片或全部卡片 | `agent`（省略或留空时清空全部） |
 | `hud_visibility` | 调整浮窗可见性、鼠标穿透、停靠角落或透明度 | `visible`、`click_through`、`corner`（`top_right`/`bottom_right`/`top_left`/`bottom_left`）、`opacity`（`80..255`） |
-| `hud_status` | 查看当前 HUD 状态、防截屏结果、活跃卡片与本地已加载的启动预设摘要 | 无 |
+| `hud_status` | 查看当前 HUD 状态、窗口亲和性结果（`capture_excluded` 表示 Windows 是否接受 `WDA_EXCLUDEFROMCAPTURE`）、活跃卡片与本地已加载的启动预设摘要 | 无 |
 | `companion_launch` | 按本地白名单预设名在当前桌面会话拉起程序；若配置了回环 `tcp_probe` 且端口已就绪则跳过重复拉起 | `name`（必填）、`force`（可选，默认 `false`） |
 
 ## 配置本地启动预设（`companion.json`）
@@ -98,9 +98,9 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
 
 ## 安全边界
 
-- **仅限本地回环**：固定绑定 `127.0.0.1:<port>`；拒绝携带非空 `Origin` 头（防网页 CSRF）或非回环 `Host` 头（防 DNS Rebinding）的请求，请求头/行与请求体均设上限（请求体最大 256 KiB，并发连接上限 32）。
+- **仅限本地回环**：固定绑定 `127.0.0.1:<port>`；拒绝携带非空 `Origin` 头（防网页 CSRF）或非回环 `Host` 头（防 DNS Rebinding）的请求，请求头/行、请求体（256 KiB）、JSON-RPC 批处理条数（最多 32 条）、单次响应体积（512 KiB）与并发连接数（32）均设上限。
 - **本机调用方边界**：回环绑定与 `Origin`/`Host` 校验用于阻断远程与浏览器调用，**不会区分同一台电脑上的不同本地进程**。若你不希望本机其他 Agent 触发桌面程序拉起，请保持 `companion.json` 为空，或仅登记可信且幂等的桌面启动器。
-- **不接受远程任意命令**：`companion_launch` 仅接受本地 `companion.json` 中已登记的预设名，直接以 `Command::new(exe).args(args)` 拉起，不经过 `cmd` / PowerShell 壳解释。
+- **不接受远程任意命令**：`companion_launch` 仅接受本地 `companion.json` 中已登记的预设名，在 Windows 上仅允许规范化后的 `.exe` 原生可执行文件（拒绝 `.bat`/`.cmd` 等脚本），直接以 `Command::new(exe).args(args)` 拉起，不经过 `cmd` / PowerShell 壳解释。
 - **不修改游戏或绕过反作弊**：仅提供桌面只读浮窗展示和用户授权的本地程序启动。
 
 ## 当前验证状态与限制

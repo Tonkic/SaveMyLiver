@@ -11,6 +11,8 @@ use std::time::Duration;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_LINE_BYTES: usize = 4 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
+const MAX_BATCH_LEN: usize = 32;
+const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 32;
 const PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
 
@@ -206,9 +208,30 @@ fn handle_mcp_post(
             let _ = write_json_response(writer, "400 Bad Request", &resp, &[]);
             return;
         }
-        let mut responses = Vec::new();
+        if batch.len() > MAX_BATCH_LEN {
+            let resp = jsonrpc_error(
+                Value::Null,
+                -32600,
+                format!("Batch exceeds maximum allowed size of {MAX_BATCH_LEN} requests"),
+            );
+            let _ = write_json_response(writer, "400 Bad Request", &resp, &[]);
+            return;
+        }
+        let mut responses = Vec::with_capacity(batch.len());
+        let mut approx_bytes: usize = 2;
         for item in batch {
             if let Some(resp) = dispatch_jsonrpc(item, state, notify_ui) {
+                let item_len = serde_json::to_vec(&resp).map(|b| b.len()).unwrap_or(0);
+                approx_bytes = approx_bytes.saturating_add(item_len + 1);
+                if approx_bytes > MAX_RESPONSE_BYTES {
+                    let err = jsonrpc_error(
+                        Value::Null,
+                        -32603,
+                        format!("Batch response exceeds maximum size of {MAX_RESPONSE_BYTES} bytes"),
+                    );
+                    let _ = write_json_response(writer, "413 Payload Too Large", &err, &[]);
+                    return;
+                }
                 responses.push(resp);
             }
         }
@@ -624,7 +647,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hud_status",
-            "description": "Inspect current HUD visibility, anti-capture status, active agent cards, and locally allowlisted launch presets.",
+            "description": "Inspect current HUD visibility, best-effort display affinity flag (capture_excluded indicates whether Windows accepted WDA_EXCLUDEFROMCAPTURE), active agent cards, and locally allowlisted launch presets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -1259,6 +1282,15 @@ mod tests {
         assert_eq!(code, 200);
         let bad_id: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(bad_id["error"]["code"], -32600);
+
+        // 12e. Oversized JSON-RPC batch (>32 items) is rejected with 400 / -32600 before executing
+        let huge_batch: Vec<Value> = (0..=MAX_BATCH_LEN)
+            .map(|i| json!({"jsonrpc": "2.0", "id": i, "method": "ping"}))
+            .collect();
+        let (code, body) = post_mcp(&addr, &Value::Array(huge_batch), "");
+        assert_eq!(code, 400);
+        let batch_err: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(batch_err["error"]["code"], -32600);
 
         // 13. Chunked transfer encoding works for ping
         let chunk_payload = r#"{"jsonrpc":"2.0","id":8,"method":"ping"}"#;
