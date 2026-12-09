@@ -3,14 +3,24 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_LINE_BYTES: usize = 4 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
+const MAX_CONCURRENT_CONNECTIONS: usize = 32;
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+struct ActiveConnGuard(Arc<AtomicUsize>);
+
+impl Drop for ActiveConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 pub struct McpServerHandle {
     pub listen_addr: String,
@@ -43,18 +53,33 @@ pub fn start_mcp_server(
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_flag = Arc::clone(&stop);
+    let active_conns = Arc::new(AtomicUsize::new(0));
 
     thread::spawn(move || {
         for incoming in listener.incoming() {
             if stop_flag.load(Ordering::SeqCst) {
                 break;
             }
-            let Ok(stream) = incoming else {
+            let Ok(mut stream) = incoming else {
                 continue;
             };
+            let prev = active_conns.fetch_add(1, Ordering::SeqCst);
+            if prev >= MAX_CONCURRENT_CONNECTIONS {
+                active_conns.fetch_sub(1, Ordering::SeqCst);
+                let _ = write_json_response(
+                    &mut stream,
+                    "503 Service Unavailable",
+                    &json!({ "error": "too many concurrent local MCP connections" }),
+                    &[],
+                );
+                let _ = stream.shutdown(Shutdown::Both);
+                continue;
+            }
+            let guard = ActiveConnGuard(Arc::clone(&active_conns));
             let state_clone = Arc::clone(&state);
             let notify_clone = Arc::clone(&notify_ui);
             thread::spawn(move || {
+                let _guard = guard;
                 handle_connection(stream, state_clone, notify_clone);
             });
         }
@@ -594,16 +619,42 @@ struct HttpRequest {
     body: Vec<u8>,
 }
 
-fn read_http_request(
+fn read_line_bounded(
     reader: &mut BufReader<TcpStream>,
-) -> Result<Option<HttpRequest>, (&'static str, String)> {
-    let mut request_line = String::new();
+    max_bytes: usize,
+    too_large_status: &'static str,
+    too_large_msg: &str,
+) -> Result<Option<String>, (&'static str, String)> {
+    let mut buf = Vec::new();
+    let limit = (max_bytes as u64).saturating_add(1);
     let n = reader
-        .read_line(&mut request_line)
+        .by_ref()
+        .take(limit)
+        .read_until(b'\n', &mut buf)
         .map_err(|e| ("400 Bad Request", format!("read failed: {e}")))?;
     if n == 0 {
         return Ok(None);
     }
+    if buf.len() > max_bytes || (!buf.ends_with(b"\n") && buf.len() == max_bytes) {
+        return Err((too_large_status, too_large_msg.to_string()));
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|_| ("400 Bad Request", "invalid UTF-8 in HTTP header/chunk line".to_string()))
+}
+
+fn read_http_request(
+    reader: &mut BufReader<TcpStream>,
+) -> Result<Option<HttpRequest>, (&'static str, String)> {
+    let Some(request_line) = read_line_bounded(
+        reader,
+        MAX_LINE_BYTES,
+        "414 URI Too Long",
+        "request line exceeds 4 KiB",
+    )?
+    else {
+        return Ok(None);
+    };
 
     let mut parts = request_line.trim_end_matches(['\r', '\n']).split_whitespace();
     let method = parts
@@ -618,17 +669,20 @@ fn read_http_request(
     let mut headers = HashMap::new();
     let mut header_bytes = request_line.len();
     loop {
-        let mut line = String::new();
-        let read = reader
-            .read_line(&mut line)
-            .map_err(|e| ("400 Bad Request", format!("header read failed: {e}")))?;
-        if read == 0 {
-            break;
-        }
-        header_bytes += read;
-        if header_bytes > MAX_HEADER_BYTES {
+        let remaining = MAX_HEADER_BYTES.saturating_sub(header_bytes);
+        if remaining == 0 {
             return Err(("431 Request Header Fields Too Large", "headers too large".into()));
         }
+        let Some(line) = read_line_bounded(
+            reader,
+            remaining.min(MAX_LINE_BYTES),
+            "431 Request Header Fields Too Large",
+            "header line too large",
+        )?
+        else {
+            break;
+        };
+        header_bytes += line.len();
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
@@ -688,13 +742,15 @@ fn read_chunked_body(
 ) -> Result<Vec<u8>, (&'static str, String)> {
     let mut out = Vec::new();
     loop {
-        let mut size_line = String::new();
-        let n = reader
-            .read_line(&mut size_line)
-            .map_err(|e| ("400 Bad Request", format!("chunk size read failed: {e}")))?;
-        if n == 0 {
+        let Some(size_line) = read_line_bounded(
+            reader,
+            256,
+            "400 Bad Request",
+            "chunk size line too large",
+        )?
+        else {
             return Err(("400 Bad Request", "unexpected EOF in chunked body".into()));
-        }
+        };
         let hex_part = size_line
             .trim()
             .split(';')
@@ -706,11 +762,16 @@ fn read_chunked_body(
         if chunk_len == 0 {
             // Drain optional trailer header lines until the final empty CRLF line
             for _ in 0..32 {
-                let mut trailer = String::new();
-                let n = reader
-                    .read_line(&mut trailer)
-                    .map_err(|e| ("400 Bad Request", format!("chunk trailer read failed: {e}")))?;
-                if n == 0 || trailer == "\r\n" || trailer == "\n" {
+                let Some(trailer) = read_line_bounded(
+                    reader,
+                    MAX_LINE_BYTES,
+                    "431 Request Header Fields Too Large",
+                    "chunk trailer line too large",
+                )?
+                else {
+                    break;
+                };
+                if trailer == "\r\n" || trailer == "\n" {
                     break;
                 }
             }

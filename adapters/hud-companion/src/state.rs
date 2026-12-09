@@ -227,12 +227,7 @@ impl HudState {
         status: Option<&str>,
         progress: Option<Option<i64>>,
     ) -> Result<AgentCard, String> {
-        let key = sanitize_single_line(agent.unwrap_or("default"), 48);
-        let key = if key.is_empty() {
-            "default".to_string()
-        } else {
-            key
-        };
+        let key = normalize_agent_key(agent.unwrap_or("default")).unwrap_or_else(|| "default".to_string());
 
         let parsed_status = match status {
             Some(raw) if !raw.trim().is_empty() => Some(AgentStatus::parse(raw)?),
@@ -293,8 +288,8 @@ impl HudState {
     }
 
     pub fn clear_cards(&mut self, agent: Option<&str>) -> usize {
-        match agent.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(name) => usize::from(self.cards.remove(name).is_some()),
+        match agent.and_then(normalize_agent_key) {
+            Some(key) => usize::from(self.cards.remove(&key).is_some()),
             None => {
                 let count = self.cards.len();
                 self.cards.clear();
@@ -525,6 +520,15 @@ fn probe_loopback_tcp(addr: &str) -> Result<bool, String> {
     Ok(false)
 }
 
+fn normalize_agent_key(raw: &str) -> Option<String> {
+    let key = sanitize_single_line(raw, 48);
+    if key.is_empty() {
+        None
+    } else {
+        Some(key)
+    }
+}
+
 fn sanitize_single_line(raw: &str, max_chars: usize) -> String {
     let collapsed = raw
         .chars()
@@ -617,6 +621,15 @@ mod tests {
 
         assert_eq!(state.clear_cards(Some("codex")), 1);
         assert_eq!(state.cards.len(), 1);
+
+        // Agent names with extra internal spaces normalize identically across upsert and clear
+        state
+            .upsert_card(Some("my   agent"), Some("spaced"), None, None, None, None)
+            .expect("upsert spaced agent");
+        assert!(state.cards.contains_key("my agent"));
+        assert_eq!(state.clear_cards(Some("my   agent")), 1);
+        assert!(!state.cards.contains_key("my agent"));
+
         assert_eq!(state.clear_cards(None), 1);
         assert!(state.cards.is_empty());
     }

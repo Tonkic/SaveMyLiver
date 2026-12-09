@@ -98,7 +98,8 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
 
 ## 安全边界
 
-- **仅限本地回环**：固定绑定 `127.0.0.1:<port>`；拒绝携带非空 `Origin` 头（防网页 CSRF）或非回环 `Host` 头（防 DNS Rebinding）的请求，请求体上限 256 KiB。
+- **仅限本地回环**：固定绑定 `127.0.0.1:<port>`；拒绝携带非空 `Origin` 头（防网页 CSRF）或非回环 `Host` 头（防 DNS Rebinding）的请求，请求头/行与请求体均设上限（请求体最大 256 KiB，并发连接上限 32）。
+- **本机调用方边界**：回环绑定与 `Origin`/`Host` 校验用于阻断远程与浏览器调用，**不会区分同一台电脑上的不同本地进程**。若你不希望本机其他 Agent 触发桌面程序拉起，请保持 `companion.json` 为空，或仅登记可信且幂等的桌面启动器。
 - **不接受远程任意命令**：`companion_launch` 仅接受本地 `companion.json` 中已登记的预设名，直接以 `Command::new(exe).args(args)` 拉起，不经过 `cmd` / PowerShell 壳解释。
 - **不修改游戏或绕过反作弊**：仅提供桌面只读浮窗展示和用户授权的本地程序启动。
 

@@ -994,27 +994,29 @@ fn sync_hud_window() {
 
     let width = scale(384, dpi);
     let work_area = get_work_area();
-    let work_w = (work_area.right - work_area.left).max(400);
-    let work_h = (work_area.bottom - work_area.top).max(300);
-    let max_height = ((work_h as f32) * 0.72) as i32;
+    let work_h = (work_area.bottom - work_area.top).max(1);
+    let max_height = ((work_h as f32) * 0.72).max(1.0) as i32;
     let desired_height = measure_hud_height(hud_hwnd, &snap, width, dpi).min(max_height);
 
     let margin = scale(16, dpi);
     let (x, y) = if let Some((dx, dy)) = dragged_pos {
-        let clamped_x = dx.clamp(work_area.left, work_area.right - width.min(work_w));
-        let clamped_y = dy.clamp(work_area.top, work_area.bottom - desired_height.min(work_h));
-        (clamped_x, clamped_y)
+        let max_x = (work_area.right - width).max(work_area.left);
+        let max_y = (work_area.bottom - desired_height).max(work_area.top);
+        (dx.clamp(work_area.left, max_x), dy.clamp(work_area.top, max_y))
     } else {
         match snap.corner {
-            Corner::TopRight => (work_area.right - width - margin, work_area.top + margin),
+            Corner::TopRight => (
+                (work_area.right - width - margin).max(work_area.left),
+                work_area.top + margin,
+            ),
             Corner::BottomRight => (
-                work_area.right - width - margin,
-                work_area.bottom - desired_height - margin,
+                (work_area.right - width - margin).max(work_area.left),
+                (work_area.bottom - desired_height - margin).max(work_area.top),
             ),
             Corner::TopLeft => (work_area.left + margin, work_area.top + margin),
             Corner::BottomLeft => (
                 work_area.left + margin,
-                work_area.bottom - desired_height - margin,
+                (work_area.bottom - desired_height - margin).max(work_area.top),
             ),
         }
     };
