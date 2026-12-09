@@ -120,11 +120,19 @@ def _static_check_skill_symbol(pkg: Path, spec: str) -> None:
             for tgt in stmt.targets:
                 if isinstance(tgt, ast.Name):
                     defined.add(tgt.id)
-        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None and isinstance(stmt.target, ast.Name):
             defined.add(stmt.target.id)
-        elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
+        elif isinstance(stmt, ast.Import):
             for alias in stmt.names:
                 defined.add(alias.asname or alias.name.split(".", 1)[0])
+        elif isinstance(stmt, ast.ImportFrom):
+            for alias in stmt.names:
+                if alias.name != "*":
+                    defined.add(alias.asname or alias.name)
+        elif isinstance(stmt, ast.Delete):
+            for tgt in stmt.targets:
+                if isinstance(tgt, ast.Name):
+                    defined.discard(tgt.id)
     if func_name not in defined:
         raise ValueError(f"skill symbol '{func_name}' not defined at top level in {mod_rel}")
 
@@ -558,10 +566,25 @@ def _audit_reflections(pkg: Path) -> dict[str, Any]:
             warnings.append(f"line {idx} reflection length ({len(body)} chars) exceeds {MAX_RECOMMENDED_REFLECTION_CHARS}; consider distilling")
         fx = str(item.get("fixture", "")).strip()
         if fx:
-            try:
-                package_file(pkg, fx)
-            except ValueError as exc:
-                failures.append({"line": idx, "fixture": fx, "error": str(exc)})
+            fx_posix = PurePosixPath(fx)
+            if (
+                "\\" in fx
+                or fx_posix.is_absolute()
+                or ".." in fx_posix.parts
+                or len(fx_posix.parts) < 2
+                or fx_posix.parts[0] != "fixtures"
+                or fx_posix.suffix.lower() != ".png"
+            ):
+                failures.append({
+                    "line": idx,
+                    "fixture": fx,
+                    "error": "fixture must be a PNG file under 'fixtures/'",
+                })
+            else:
+                try:
+                    package_file(pkg, fx)
+                except ValueError as exc:
+                    failures.append({"line": idx, "fixture": fx, "error": str(exc)})
 
     if len(rows) > MAX_RECOMMENDED_REFLECTIONS:
         warnings.append(

@@ -135,6 +135,16 @@ def test_audit_real_repo_and_complete_synthetic_pack(tmp_path: Path) -> None:
     assert bad_return["verdict"] == "FAIL"
     assert next(c for c in bad_return["checks"] if c["name"] == "graph_structure")["status"] == "FAIL"
     assert not sentinel.exists()
+
+    # Bare type annotation without assignment (AnnAssign with value=None) does NOT bind a runtime module attribute.
+    (pkg / "skills" / "worker.py").write_text("step: object\n", encoding="utf-8")
+    bare_ann = audit_package(tmp_path, "hsr.clean-pack")
+    assert bare_ann["verdict"] == "FAIL"
+    assert next(c for c in bare_ann["checks"] if c["name"] == "graph_structure")["status"] == "FAIL"
+
+    # Annotated assignment WITH value binds the symbol and passes static check.
+    (pkg / "skills" / "worker.py").write_text("async def _impl(ctx):\n    return 'done'\nstep: object = _impl\n", encoding="utf-8")
+    assert audit_package(tmp_path, "hsr.clean-pack")["verdict"] == "PASS"
     (pkg / "skills" / "worker.py").write_text("async def step(ctx):\n    return 'done'\n", encoding="utf-8")
 
     # Corrupted non-UTF-8 references/rules.md produces structured manifest_contract FAIL instead of crashing audit_all.
@@ -146,9 +156,16 @@ def test_audit_real_repo_and_complete_synthetic_pack(tmp_path: Path) -> None:
     assert next(c for c in bad_rules["packages"][0]["checks"] if c["name"] == "manifest_contract")["status"] == "FAIL"
     rules_path.write_bytes(orig_rules)
 
-    # Broken reflection JSONL triggers FAIL.
+    # Broken reflection JSONL and non-fixture file references trigger FAIL.
     (pkg / "references" / "reflections.jsonl").write_text("{broken\n", encoding="utf-8")
     assert audit_package(tmp_path, "hsr.clean-pack")["verdict"] == "FAIL"
+    (pkg / "references" / "reflections.jsonl").write_text(
+        json.dumps({"id": "abc", "kind": "rule", "title": "t", "reflection": "body", "fixture": "references/rules.md"}) + "\n",
+        encoding="utf-8",
+    )
+    bad_fx = audit_package(tmp_path, "hsr.clean-pack")
+    assert bad_fx["verdict"] == "FAIL"
+    assert next(c for c in bad_fx["checks"] if c["name"] == "reflections_hygiene")["status"] == "FAIL"
     (pkg / "references" / "reflections.jsonl").unlink()
 
     # Search ROI smaller than template triggers structured graph_structure FAIL even with --no-adversarial.
