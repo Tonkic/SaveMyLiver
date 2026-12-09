@@ -111,5 +111,5 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
 
 ## 当前验证状态与限制
 
-- **已验证**：`cargo test --locked` 单元与本地回环 MCP 集成测试（4 项测试，覆盖状态管理、毛玻璃画布渲染、JSON-RPC 2.0 校验、`MCP-Protocol-Version: 2025-11-25` 协商、批处理/响应体积上限、`chunked` 传输、`Origin`/`Host` 403 拦截与优雅半关闭排空防 Windows TCP RST、未知预设与 `.bat` 拦截、回环 `tcp_probe` 幂等跳过）；官方 Python `mcp` SDK（`streamable_http_client` + `ClientSession`）实测握手与工具调用通过；本机 Windows 实机启动验证单实例互斥、`capture_excluded=true`、`hud_update`/`hud_visibility`/`hud_status`/`hud_clear`、未知预设与 `Origin` 403 完整 JSON 错误响应、多卡片与折叠胶囊模式正常响应及约 2.52 MiB 私有内存占用（Release 419.5 KiB）。
+- **已验证**：`cargo test --locked` 单元与本地回环 MCP 集成测试（4 项测试，覆盖状态管理、毛玻璃画布渲染、JSON-RPC 2.0 校验、`MCP-Protocol-Version: 2025-11-25` 协商、批处理/响应体积上限、`chunked` 传输、`Origin`/`Host` 403 拦截与 16 KiB/100 ms 限额内优雅半关闭排空防 Windows TCP RST、未知预设与 `.bat` 拦截、回环 `tcp_probe` 幂等跳过）；官方 Python `mcp` SDK（`streamable_http_client` + `ClientSession`）实测握手与工具调用通过；本机 Windows 实机启动验证单实例互斥、`capture_excluded=true`、`hud_update`/`hud_visibility`/`hud_status`/`hud_clear`、未知预设拦截、已测请求体大小（≤16 KiB 排空上限内）下的 `Origin` 403 完整 JSON 错误响应（未读请求体超过 16 KiB 时关闭仍可能触发 TCP RST）、多卡片与折叠胶囊模式正常响应及约 2.52 MiB 私有内存占用（Release 419.5 KiB）。
 - **尚未验证**：多显示器热插拔 DPI 切换、长时挂机稳定性、跨不同第三方 MCP 宿主的实机接入差异，以及通过托盘/浮窗右键菜单实际触发多款外部程序启动。

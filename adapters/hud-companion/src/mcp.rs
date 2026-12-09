@@ -6,7 +6,7 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_LINE_BYTES: usize = 4 * 1024;
@@ -14,6 +14,7 @@ const MAX_BODY_BYTES: usize = 256 * 1024;
 const MAX_BATCH_LEN: usize = 32;
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_DRAIN_BYTES: usize = 16 * 1024;
+const MAX_DRAIN_DURATION: Duration = Duration::from_millis(100);
 const MAX_CONCURRENT_CONNECTIONS: usize = 32;
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
@@ -69,13 +70,14 @@ pub fn start_mcp_server(
             let prev = active_conns.fetch_add(1, Ordering::SeqCst);
             if prev >= MAX_CONCURRENT_CONNECTIONS {
                 active_conns.fetch_sub(1, Ordering::SeqCst);
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(50)));
                 let _ = write_json_response(
                     &mut stream,
                     "503 Service Unavailable",
                     &json!({ "error": "too many concurrent local MCP connections" }),
                     &[],
                 );
-                graceful_close(&mut stream);
+                let _ = stream.shutdown(Shutdown::Write);
                 continue;
             }
             let guard = ActiveConnGuard(Arc::clone(&active_conns));
@@ -190,14 +192,22 @@ fn handle_connection(stream: TcpStream, state: SharedState, notify_ui: UiNotifie
     graceful_close(reader.get_mut());
 }
 
-/// Half-close write side and briefly drain unread request bytes (RFC 7230 §6.6) so
-/// Windows Winsock sends a clean TCP FIN instead of RST on early-rejected POST errors.
+/// Half-close write side and briefly drain unread request bytes (RFC 7230 §6.6) on a
+/// worker thread with a strict total deadline so Windows Winsock sends a clean TCP FIN
+/// instead of RST on early-rejected POST errors (for unread bodies within `MAX_DRAIN_BYTES`).
 fn graceful_close(stream: &mut TcpStream) {
     let _ = stream.shutdown(Shutdown::Write);
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let deadline = Instant::now() + MAX_DRAIN_DURATION;
     let mut scratch = [0u8; 1024];
     let mut drained = 0usize;
     while drained < MAX_DRAIN_BYTES {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining.is_zero() {
+            break;
+        }
+        let _ = stream.set_read_timeout(Some(remaining));
         match stream.read(&mut scratch) {
             Ok(0) | Err(_) => break,
             Ok(n) => drained += n,
