@@ -178,11 +178,91 @@ def test_game_act_consumes_frame_acquires_window_lease_and_reobserves(monkeypatc
 
         # Fresh observation -> guarded click -> automatic post-action observation returns after_frame_id.
         obs_blocks2 = await srv.call_tool("game_observe", {"target": "Gamer"})
+        assert len(obs_blocks2) == 2 and obs_blocks2[1].mimeType in {"image/png", "image/jpeg"}
         fid2 = json.loads(obs_blocks2[0].text)["frame_id"]
         act_blocks = await srv.call_tool("game_act", {"frame_id": fid2, "action": "click", "x": 40, "y": 20, "observe_after_ms": 10})
-        assert len(act_blocks) == 2 and act_blocks[1].mimeType == "image/png"
+        assert len(act_blocks) == 2 and act_blocks[1].mimeType in {"image/png", "image/jpeg"}
         summary = json.loads(act_blocks[0].text)
         assert summary["consumed_frame_id"] == fid2 and summary["after_frame_id"] != fid2
+        assert summary["after_frame"]["preview_mime"] == act_blocks[1].mimeType
         assert dispatched == [("yomori_input", {"channel": "20a1dbbf", "action": "click", "button": "left", "x": 40, "y": 20})]
 
     asyncio.run(run())
+
+
+def test_full_frame_uses_high_quality_jpeg_while_preserving_lossless_templates(monkeypatch, tmp_path):
+    from savemyliver.interfaces import game_mcp
+
+    # Textured 640x360 frame (realistic photo/game entropy) so PNG >> high-quality 4:4:4 JPEG.
+    rng = random.Random(123)
+    src = Image.frombytes("RGB", (640, 360), rng.randbytes(640 * 360 * 3))
+    tpl_patch = Image.frombytes("RGB", (24, 18), random.Random(7).randbytes(24 * 18 * 3))
+    src.paste(tpl_patch, (120, 80))
+
+    raw_buf = io.BytesIO()
+    src.save(raw_buf, format="PNG")
+    raw_png = raw_buf.getvalue()
+
+    def fake_observe_channel(channel="", *, xywh=None):
+        return raw_png, {"channelId": "c1", "channelName": "Chan", "width": 640, "height": 360, "frameSeq": 1, "capturedAt": "2026-12-09T00:00:00Z"}
+
+    monkeypatch.setattr(game_mcp, "observe_channel", fake_observe_channel)
+    srv = create_server(tmp_path)
+
+    async def run():
+        # Default full-frame observe returns native-resolution JPEG smaller than source PNG.
+        blocks = await srv.call_tool("game_observe", {"target": "Chan"})
+        receipt = json.loads(blocks[0].text)
+        assert blocks[1].mimeType == "image/jpeg"
+        assert receipt["preview_mime"] == "image/jpeg"
+        jpeg_bytes = base64.b64decode(blocks[1].data)
+        assert len(jpeg_bytes) < len(raw_png)
+        with Image.open(io.BytesIO(jpeg_bytes)) as decoded:
+            assert decoded.format == "JPEG" and decoded.size == (640, 360)
+
+        # template_save from that frame_id STILL crops exact lossless pixels from memory, not JPEG!
+        saved = await srv.call_tool(
+            "template_save",
+            {"frame_id": receipt["frame_id"], "event": EVENT, "name": "lossless_check", "xywh": [120, 80, 24, 18]},
+        )
+        saved_meta = saved[1] if isinstance(saved, tuple) else json.loads(saved[0].text)
+        assert saved_meta["name"] == "lossless_check"
+        with Image.open(template_path(tmp_path, EVENT, "lossless_check")) as saved_tpl:
+            assert saved_tpl.convert("RGB").tobytes() == tpl_patch.tobytes()
+
+        # Explicit lossless=True returns full-frame PNG on demand.
+        png_blocks = await srv.call_tool("game_observe", {"target": "Chan", "lossless": True})
+        assert png_blocks[1].mimeType == "image/png"
+        assert json.loads(png_blocks[0].text)["preview_mime"] == "image/png"
+
+    asyncio.run(run())
+
+
+def test_flat_frame_keeps_smaller_png_instead_of_bloating_with_jpeg(tmp_path):
+    from savemyliver.interfaces.game_mcp import encode_model_preview
+
+    flat = Image.new("RGB", (640, 360), (20, 20, 24))
+    buf = io.BytesIO()
+    flat.save(buf, format="PNG")
+    raw_png = buf.getvalue()
+    encoded, mime = encode_model_preview(flat, raw_png, is_roi=False)
+    assert mime == "image/png" and encoded == raw_png
+
+    # MCP tool-level check: full-frame archived evidence also falls back to PNG when smaller.
+    ref = archive(tmp_path, "flat-evidence", flat)
+    srv = create_server(tmp_path)
+
+    async def run():
+        blocks = await srv.call_tool("game_observe", {"evidence_ref": ref})
+        receipt = json.loads(blocks[0].text)
+        assert blocks[1].mimeType == "image/png"
+        assert receipt["preview_mime"] == "image/png"
+
+    asyncio.run(run())
+
+
+def test_create_server_rejects_invalid_jpeg_quality(tmp_path):
+    with pytest.raises(ValueError, match="preview_jpeg_quality"):
+        create_server(tmp_path, preview_jpeg_quality=50)
+    with pytest.raises(ValueError, match="preview_jpeg_quality"):
+        create_server(tmp_path, preview_jpeg_quality=True)

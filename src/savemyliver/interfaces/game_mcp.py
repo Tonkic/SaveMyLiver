@@ -42,6 +42,7 @@ from savemyliver.orchestration.graph_runner import event_package_dir, load_graph
 MAX_ROI_BASE64_BYTES = 256 * 1024
 MAX_FULL_PNG_BYTES = 8 * 1024 * 1024
 DEFAULT_FRAME_TTL_SECONDS = 15.0
+DEFAULT_PREVIEW_JPEG_QUALITY = 88
 
 
 @dataclass(frozen=True)
@@ -86,13 +87,45 @@ def _frame_to_pil(image_obj: Any) -> Image.Image:
     return image_obj.image if isinstance(image_obj, RegionFrame) else image_obj
 
 
+def encode_model_preview(
+    image_obj: Any,
+    raw_png: bytes,
+    *,
+    is_roi: bool,
+    lossless: bool = False,
+    jpeg_quality: int = DEFAULT_PREVIEW_JPEG_QUALITY,
+) -> tuple[bytes, str]:
+    """Encode an AI-facing preview without degrading local lossless frames.
+
+    Small ROI crops and explicit ``lossless=True`` requests remain pixel-exact PNG.
+    Full-frame previews use native-resolution 4:4:4 JPEG (``subsampling=0``) so UI
+    text stays crisp while shrinking payloads ~6-10x.
+    """
+    if is_roi or lossless:
+        return raw_png, "image/png"
+    buf = io.BytesIO()
+    _frame_to_pil(image_obj).convert("RGB").save(
+        buf,
+        format="JPEG",
+        quality=jpeg_quality,
+        subsampling=0,
+    )
+    jpeg_bytes = buf.getvalue()
+    if raw_png and len(raw_png) <= len(jpeg_bytes):
+        return raw_png, "image/png"
+    return jpeg_bytes, "image/jpeg"
+
+
 def create_server(
     root: Path,
     *,
     yomori_url: str = DEFAULT_YOMORI_MCP_URL,
     rustdesk_url: str = "http://127.0.0.1:59940/mcp",
     frame_ttl_seconds: float = DEFAULT_FRAME_TTL_SECONDS,
+    preview_jpeg_quality: int = DEFAULT_PREVIEW_JPEG_QUALITY,
 ) -> FastMCP:
+    if type(preview_jpeg_quality) is not int or not (60 <= preview_jpeg_quality <= 98):
+        raise ValueError("preview_jpeg_quality must be an integer in [60, 98]")
     server = FastMCP("savemyliver")
     frames: dict[str, ObservedFrame] = {}
     rustdesk_sessions: dict[str, RustDeskMcpAdapter] = {}
@@ -209,11 +242,15 @@ def create_server(
             return await adapter.act({"type": "keyboard_hotkey", "keys": keys})
         raise ValueError("RustDesk drag via MCP requires supervised combat/dualpc controller")
 
-    def _store_frame(obs: ObservedFrame, preview_png: bytes) -> tuple[str, dict[str, Any]]:
-        if obs.requested_xywh is not None and 4 * ((len(preview_png) + 2) // 3) > MAX_ROI_BASE64_BYTES:
+    def _store_frame(
+        obs: ObservedFrame,
+        preview_bytes: bytes,
+        preview_mime: str = "image/png",
+    ) -> tuple[str, dict[str, Any]]:
+        if obs.requested_xywh is not None and 4 * ((len(preview_bytes) + 2) // 3) > MAX_ROI_BASE64_BYTES:
             frames.clear()
             raise ValueError("preview exceeds 256 KiB in base64; request a smaller ROI")
-        if len(preview_png) > MAX_FULL_PNG_BYTES:
+        if len(preview_bytes) > MAX_FULL_PNG_BYTES:
             frames.clear()
             raise ValueError("frame exceeds 8 MiB; request an xywh ROI")
         frame_id = uuid.uuid4().hex
@@ -225,6 +262,8 @@ def create_server(
             "frame_size": list(obs.full_size),
             "window_id": obs.window_id,
             "action_authorized": obs.backend != "evidence",
+            "preview_mime": preview_mime,
+            "preview_bytes": len(preview_bytes),
             "source": obs.source,
         }
         return frame_id, receipt
@@ -267,8 +306,18 @@ def create_server(
         return report
 
     @server.tool()
-    async def game_observe(target: str = "", evidence_ref: str = "", xywh: list[int] | None = None):
-        """Observe a game target (e.g. '<channel>', 'yomori:<channel>', 'rustdesk:<device_id>') or archived evidence_ref."""
+    async def game_observe(
+        target: str = "",
+        evidence_ref: str = "",
+        xywh: list[int] | None = None,
+        lossless: bool = False,
+    ):
+        """Observe a game target (e.g. '<channel>', 'yomori:<channel>', 'rustdesk:<device_id>') or archived evidence_ref.
+
+        Full-frame previews sent to the model default to native-resolution high-quality 4:4:4 JPEG
+        while keeping the exact lossless RGB frame in memory for template extraction; pass
+        ``lossless=True`` or an ``xywh`` ROI for lossless PNG.
+        """
         if bool(target.strip()) == bool(evidence_ref.strip()):
             raise ValueError("choose exactly one target or evidence_ref")
         if evidence_ref.strip():
@@ -291,6 +340,7 @@ def create_server(
                 window_id=f"evidence:{ref}",
                 requested_xywh=list(xywh) if xywh is not None else None,
             )
+            preview_obj: Any = patch
         else:
             backend, ident = parse_target(target)
             img_obj, preview_png, source, box, full_size, win_id = await _capture_live(backend, ident, xywh)
@@ -305,11 +355,19 @@ def create_server(
                 window_id=win_id,
                 requested_xywh=list(xywh) if xywh is not None else None,
             )
+            preview_obj = img_obj
 
-        _, receipt = _store_frame(obs, preview_png)
+        preview_bytes, preview_mime = encode_model_preview(
+            preview_obj,
+            preview_png,
+            is_roi=xywh is not None,
+            lossless=lossless,
+            jpeg_quality=preview_jpeg_quality,
+        )
+        _, receipt = _store_frame(obs, preview_bytes, preview_mime)
         return [
             TextContent(type="text", text=json.dumps(receipt, ensure_ascii=False)),
-            ImageContent(type="image", mimeType="image/png", data=base64.b64encode(preview_png).decode("ascii")),
+            ImageContent(type="image", mimeType=preview_mime, data=base64.b64encode(preview_bytes).decode("ascii")),
         ]
 
     @server.tool()
@@ -370,12 +428,18 @@ def create_server(
             window_id=win_id,
             requested_xywh=obs.requested_xywh,
         )
-        after_id, after_receipt = _store_frame(after_obs, after_png)
+        after_bytes, after_mime = encode_model_preview(
+            img_obj,
+            after_png,
+            is_roi=obs.requested_xywh is not None,
+            jpeg_quality=preview_jpeg_quality,
+        )
+        after_id, after_receipt = _store_frame(after_obs, after_bytes, after_mime)
         summary["after_frame_id"] = after_id
         summary["after_frame"] = after_receipt
         return [
             TextContent(type="text", text=json.dumps(summary, ensure_ascii=False)),
-            ImageContent(type="image", mimeType="image/png", data=base64.b64encode(after_png).decode("ascii")),
+            ImageContent(type="image", mimeType=after_mime, data=base64.b64encode(after_bytes).decode("ascii")),
         ]
 
     @server.tool()
@@ -492,7 +556,13 @@ def create_server(
             window_id=win_id,
             requested_xywh=None,
         )
-        fid, frame_receipt = _store_frame(final_obs, final_png)
+        final_bytes, final_mime = encode_model_preview(
+            final_img,
+            final_png,
+            is_roi=False,
+            jpeg_quality=preview_jpeg_quality,
+        )
+        fid, frame_receipt = _store_frame(final_obs, final_bytes, final_mime)
         result["frame_id"] = fid
         result["frame"] = frame_receipt
         if result["status"] == "handoff":
@@ -502,7 +572,7 @@ def create_server(
             )
         return [
             TextContent(type="text", text=json.dumps(result, ensure_ascii=False)),
-            ImageContent(type="image", mimeType="image/png", data=base64.b64encode(final_png).decode("ascii")),
+            ImageContent(type="image", mimeType=final_mime, data=base64.b64encode(final_bytes).decode("ascii")),
         ]
 
     @server.tool()
