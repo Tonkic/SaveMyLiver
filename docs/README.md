@@ -16,6 +16,7 @@
 - [按游戏选择活动 MCP 路线](operations/game-mcp.md)：星铁、绝区零和终末地使用 Yomori 与统一 MCP；鸣潮由本机 OKWW-DualPC 通过 RustDeskMCP 操作远端游戏。
 - [区域取帧与模板](operations/ui-templates.md)：防闪烁静态模板提取、随包共享与本地匹配。
 - [部署鸣潮专用后端](../adapters/okww-dualpc/README.md)：本机 OKWW-DualPC 与 [RustDeskMCP 指南](operations/rustdesk-mcp.md)。
+- [透明 HUD 与托盘伴侣](../adapters/hud-companion/README.md)：独立 Rust 托盘、防截屏透明浮窗与通用本地回环 MCP 服务。
 - [文档规范](documentation-standard.md) 与 [同步工作流](documentation-workflow.md)：文档编写和自动审阅边界。
 
 运行 `uv run savemyliver policy` 可检查活动包的归属、必需文件和包内链接。
