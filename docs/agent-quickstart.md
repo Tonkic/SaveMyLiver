@@ -15,7 +15,7 @@
    uv run savemyliver index
    uv run savemyliver doctor
    ```
-   > 说明：`uv sync` 仅安装 5 个纯轮子轻量核心包（含 `mcp`、`Pillow`、`opencv-python-headless`），无需安装任何深度学习重包。可先运行 `uv run savemyliver demo` 自检离线闭环。
+   > 说明：`uv sync` 仅安装 6 个纯轮子轻量核心包（含 `mcp`、`numpy`、`Pillow`、`opencv-python-headless`），无需安装任何深度学习重包。可先运行 `uv run savemyliver demo` 自检离线闭环。
 
 ## 2. 挂载统一 SaveMyLiver MCP 与技能
 
@@ -48,7 +48,7 @@
 # 示例 1：玩星铁和绝区零，显式指定各自的 Yomori 通道名（请替换 <...> 占位符，单通道可填同一个名字）
 uv run savemyliver setup --games hsr,zzz --target "hsr=<你的星铁通道名>" --target "zzz=<你的绝区零通道名>"
 
-# 示例 2：仅做限时活动（不装日常脚本），并补充本机游戏路径与脚本配置
+# 示例 2：仅做限时活动（不装日常脚本），并补充本机游戏路径
 uv run savemyliver setup --games hsr --no-daily --target "hsr=<你的通道名>" --game-exe "hsr=C:/Games/Star Rail/Game/StarRail.exe"
 
 # 示例 3：鸣潮用户（走本机 RustDeskMCP，不装 Yomori）
@@ -76,6 +76,6 @@ uv run savemyliver setup --show
    - 返回 `status="completed"`：检查附带的结算截图，向用户汇报完成；
    - 返回 `status="handoff"`：说明遇到未知弹窗或新分支，查看返回的现场截图（`frame_id`）与 `relevant_reflections`，用 `game_act` 解围后增量补全 `graph.yaml` / `skills/*.py`，调用 `event_reflect` 记录经验（自动遮罩账号 UID），再继续调用 `event_run`。
 3. **新限时活动边玩边沉淀脚本**：
-   - 用 `game_observe` 获取实时画面与一次性 `frame_id`，用 `game_act`（`click` / `drag` / `wheel` / `key`，支持 `"Esc"`、`"Enter"`、`"F8"` 等键名）摸清玩法；
+   - 用 `game_observe` 获取实时画面与一次性 `frame_id`，用 `game_act`（`click` / `double_click` / `wheel` / `key`，Yomori 通道另支持 `drag`，支持 `"Esc"`、`"Enter"`、`"F8"` 等键名）摸清玩法；
    - 运行 `uv run savemyliver new <game> <slug> --name "活动名"` 创建草稿包，调用 `template_save(..., in_pack=True, verify_static_ms=350)` 提取无闪烁静态模板，编写 `graph.yaml` 与 `skills/*.py` 并通过 `event_run` 完成剩余关卡。
 4. **安全准则**：每次输入必须基于最新观察到的画面并核对操作后返回的新图；窗口或分辨率变化、遇到账号安全提示或不确定界面时立即调用 `game_stop` 并询问用户，绝不盲目连点。详细工程规范见[开发指南](developer-guide.md)与[架构说明](design.md)。

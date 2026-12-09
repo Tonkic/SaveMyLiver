@@ -5,6 +5,9 @@ from dataclasses import dataclass, field
 
 Cell = tuple[int, int]
 DIRECTIONS = {"w": (-1, 0), "s": (1, 0), "a": (0, -1), "d": (0, 1)}
+_REVERSE_DIRECTIONS = {value: key for key, value in DIRECTIONS.items()}
+_OPPOSITE = {"w": "s", "s": "w", "a": "d", "d": "a"}
+_CLOCKWISE = {"w": "d", "d": "s", "s": "a", "a": "w"}
 
 
 @dataclass(frozen=True)
@@ -25,24 +28,24 @@ class Board:
 
     def allows(self, source, target, turns=0):
         delta = (target[0] - source[0], target[1] - source[1])
-        reverse = {value: key for key, value in DIRECTIONS.items()}
-        if delta not in reverse:
+        key = _REVERSE_DIRECTIONS.get(delta)
+        if key is None:
             return False
-        key = reverse[delta]
-        opposite = {"w": "s", "s": "w", "a": "d", "d": "a"}
-        clockwise = {"w": "d", "d": "s", "s": "a", "a": "w"}
+        opp = _OPPOSITE[key]
         if source in self.forced and key != self.forced[source]:
             return False
-        if target in self.forced and opposite[key] == self.forced[target]:
+        if target in self.forced and opp == self.forced[target]:
             return False
+
+        rot = turns % 4
 
         def rotated(cell):
             ports = self.ports.get(cell, "wsad")
-            for _ in range(turns % 4):
-                ports = "".join(clockwise[port] for port in ports)
+            for _ in range(rot):
+                ports = "".join(_CLOCKWISE[port] for port in ports)
             return ports
 
-        return key in rotated(source) and opposite[key] in rotated(target)
+        return key in rotated(source) and opp in rotated(target)
 
     def validate(self, prefix):
         cells = (
@@ -170,7 +173,7 @@ def solve(board: Board, prefix: list[Cell], max_nodes=200_000):
                         continue
                     traversed.append(destination)
                 options.append((nxt not in board.targets, key, traversed))
-        for _, key, traversed in sorted(options):
+        for _, _key, traversed in sorted(options):
             seen.update(traversed)
             route.extend(traversed)
             if visit():
@@ -185,15 +188,19 @@ def solve(board: Board, prefix: list[Cell], max_nodes=200_000):
 
 
 def keys_for(route):
-    reverse = {delta: key for key, delta in DIRECTIONS.items()}
-    return [reverse[(b[0] - a[0], b[1] - a[1])] for a, b in itertools.pairwise(route)]
+    return [_REVERSE_DIRECTIONS[(b[0] - a[0], b[1] - a[1])] for a, b in itertools.pairwise(route)]
 
 
 def actions_for(board, route, prefix_length):
     """One key enters a channel chain; automatic edges receive no extra keys."""
     board.validate(route)
     index = prefix_length - 1
-    if not 0 <= index < len(route) or route[index] in board.forced:
+    unsettled_teleport = (
+        0 <= index < len(route)
+        and route[index] in board.teleports
+        and (index == 0 or route[index - 1] != board.teleports[route[index]])
+    )
+    if not 0 <= index < len(route) or route[index] in board.forced or unsettled_teleport:
         raise ValueError("action prefix must end at a settled cell")
     while index < len(route) - 1:
         key = keys_for(route[index : index + 2])[0]

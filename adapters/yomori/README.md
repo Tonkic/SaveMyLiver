@@ -50,16 +50,16 @@ Yomori 将通道保存在该主控程序目录对应的 `config.json` 中，Wind
 2. 恢复前先导出当前通道。导入带有远程用户设置和非空通道列表的文件会**替换整份通道清单**，同时应用文件中的远程设置，不会逐条合并。只缺一条且想保留现有通道时，优先在界面补建，并核对任务绑定；补建会生成新 ID。
 3. 确认备份包含要保留的全部通道，再用「设置 → 导入配置」恢复。备份中的空任务列表不会清掉现有任务。恢复后核对账户、通道 ID、连接模式和任务绑定；若界面提示未保存 RDP 凭据，在通道页处理，不填写 MCP 令牌。导入不代替实机复连验证。
 
-## 从主桌面读取 Gamer 画面
+## 从主桌面读取目标通道画面
 
-一个 Gamer 通道对应一个 Windows 账户，不对应某款游戏。可以在这个会话里切换游戏，不需要为每款游戏新建通道。每次切换后，重新核对所用游戏的进程、窗口、尺寸和后端；不要复用上一款游戏的观察或输入目标。
+每个 Yomori 通道对应一个独立的 Windows 账户，不绑定某款游戏。可以在同一会话里切换游戏，不需要为每款游戏新建通道。每次切换后，重新核对所用游戏的进程、窗口、尺寸和后端；不要复用上一款游戏的观察或输入目标。
 
 ### 为 AI 生成局部识别帧
 
-`yomori_screenshot` 默认返回完整的 `1920×1080` 原始 PNG。拼图等局部任务应保留完整帧用于坐标核验，再使用观察脚本生成局部输入。
+`yomori_screenshot` 默认返回完整的 `1920×1080` 原始 PNG。拼图等局部任务应保留完整帧用于坐标核验，再使用模块入口生成局部输入。
 
 ```powershell
-uv run python .\tools\yomori_observe.py `
+uv run python -m savemyliver.backends.yomori.observe `
   --channel-id "<你的通道名>" `
   --output-dir "$env:PI_SCRATCH_DIR\yomori-observe" `
   --crop 990 155 860 860 `
@@ -101,7 +101,7 @@ Yomori 面向通用客户端暴露 6 个带安全注解（`readOnlyHint` / `dest
 
 ### 不经过浏览器获取图像
 
-`yomori_screenshot`（及 SaveMyLiver 统一入口 `game_observe`）直接返回 MCP `image/png` 内容块。支持原生 MCP 图像的客户端可以直接接收，不需要保存 HTML 或再截图。
+Yomori 原生 `yomori_screenshot` 直接返回 MCP `image/png` 内容块；SaveMyLiver 统一入口 `game_observe` 对整帧默认返回原分辨率 4:4:4 `image/jpeg`（局部 `xywh`、`lossless=True` 或原 PNG 更小时返回 `image/png`）。支持原生 MCP 图像的客户端可以直接接收，不需要保存 HTML 或再截图。
 
 1. 通用外部客户端可直接添加 `http://127.0.0.1:23100/mcp/`（Streamable HTTP）；在 SaveMyLiver 工作区中则直接加载 [`.agents/servers/savemyliver.json`](../../.agents/servers/savemyliver.json) 统一操作四款游戏。
 2. 多通道同时在线时显式指定通道名（如 `Gamer` 或 `Gamer2`），不要混用两个账户的画面与输入目标。
@@ -111,8 +111,8 @@ Yomori 面向通用客户端暴露 6 个带安全注解（`readOnlyHint` / `dest
 
 ### 使用鼠标点击并检查结果
 
-1. 确认 Gamer 会话在线，并核对游戏账户、PID、路径、前台窗口和新画面。本机 Yomori 预览不必获得焦点；远端窗口若被遮挡、最小化或身份不明，先观察，不盲点。
-2. 在 SaveMyLiver 中先调用 `game_observe` 取得最新 `frame_id`，再调用 `game_act`（`action="click"`）；外部客户端直接调用 `yomori_input`（`channel="Gamer", action="click"`）。坐标使用远程桌面原生像素，不使用本机预览缩放后的坐标。
+1. 确认目标通道会话在线，并核对游戏账户、PID、路径、前台窗口和新画面。本机 Yomori 预览不必获得焦点；远端窗口若被遮挡、最小化或身份不明，先观察，不盲点。
+2. 在 SaveMyLiver 中先调用 `game_observe` 取得最新 `frame_id`，再调用 `game_act`（`action="click"`）；外部客户端直接调用 `yomori_input`（`channel="<你的通道名>", action="click"`）。坐标使用远程桌面原生像素，不使用本机预览缩放后的坐标。
 3. 检查操作后的新画面，确认实际游戏反馈。
 
 回执中的 `dispatched=true` 仅表示副会话代理已完成 `SendInput` 派发，调用方必须独立验图。按下并保持的按键在完成、`yomori_stop`、TCP 断连或满 6 秒上限后均由代理在 `finally` 中自动补发松开事件。
@@ -125,9 +125,9 @@ Yomori 面向通用客户端暴露 6 个带安全注解（`readOnlyHint` / `dest
 
 主桌面失焦与最小化不是同一状态。2026-11-25 后续签到操作发现，主控最小化后会暂停全局解码；MCP 可能继续返回旧帧，连接仍显示 `Connected`，重连后也可能没有首帧。`capturedAt` 是复制帧的时间，不能证明原始画面新鲜。不要依据不变的截图连续点击，也不要把无画面变化直接判断为输入失败。
 
-当前操作要求主控保持普通窗口状态，可以失焦，但不能最小化或收进托盘。发现停帧时先停止输入、释放租约并恢复主控；如仍无新帧，在核验目标进程后重启同一主控并重连原通道，不建立第二条 RDP 连接。本次通过该恢复流程确认先前的单次签到点击已经生效，随后只关闭奖励确认框，没有重复领奖。
+当前操作要求主控保持普通窗口状态，可以失焦，但不能最小化或收进托盘。发现停帧时先调用 `game_stop` / `yomori_stop` 停止输入并恢复主控；如仍无新帧，在核验目标进程后重启同一主控并重连原通道，不建立第二条 RDP 连接。2026-11-25 历史演练通过该恢复流程确认先前的单次签到点击已经生效，随后只关闭奖励确认框，没有重复领奖。
 
-新版 `YomoriMcpServer` 已在代码层接入按通道保活解码（`yomori_observe` 15 秒滑动保活与 `yomori_acquire_control` 租约期后台解码保活，最小化时仅停 UI 呈现不停后台解码）及原生帧序号 `frameSeq` / `capturedAtMs`；实机最小化长时连续控制的端到端验收仍须按次独立核对 `frameSeq` 递增，不省略后置画面确认。
+现行无状态 6 工具版 `YomoriMcpServer`（`mstscax` + Rust 会话代理）已移除早期 `yomori_acquire_control` 租约机制，直接通过副会话代理取帧并返回原生帧序号 `frameSeq` 与 `capturedAtMs`；实机最小化长时连续控制的端到端验收仍须按次独立核对 `frameSeq` 递增，不省略后置画面确认。
 
 ### 排查主控退出与断线后的停帧
 

@@ -79,7 +79,8 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
 
 1. `--config` 参数或 `SAVEMYLIVER_COMPANION_CONFIG` 指定路径
 2. 与 `savemyliver-hud.exe` 同目录的 `companion.json`
-3. 仓库根目录下的 `local/companion.json`
+3. 当前工作目录下的 `local/companion.json`
+4. 当前工作目录下的 `companion.json`
 
 配置示例：
 
@@ -88,7 +89,7 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
   "presets": {
     "yomori": {
       "description": "启动本机 Yomori 主控",
-      "exe": "C:\\path\\to\\Yomori\\Yomori.App.exe",
+      "exe": "C:\\path\\to\\Yomori\\Yomori.exe",
       "args": [],
       "cwd": "C:\\path\\to\\Yomori",
       "tcp_probe": "127.0.0.1:23100",

@@ -4,13 +4,13 @@
 
 只在用户本机运行 OKWW-DualPC。远端只运行鸣潮并保留已有 RustDesk 连接，不安装 OKWW；不要使用另一台控制机、虚拟机或 Gamer 会话运行助手。后台任务的目标链路是：本机 OKWW → SaveMyLiver 的 RustDeskMCP 适配器 → 同一设备的鸣潮。画面从远端读取，输入发给远端，不激活本机 RustDesk 窗口。
 
-SaveMyLiver 的 `DualPcCaptureChannel` 可在只读模式下连接指定设备，将远端帧交给 beta.56 的 `NativeReader`。实测读取器返回的 1920×1080 BGR 像素与同次 MCP 帧一致；此通道不发送输入，也不会自动接管正在运行的 OKWW 任务。
+早期 beta.56 的只读 `DualPcCaptureChannel` 已随升级到 beta.127 退役移除；当前统一使用 `CombatControl` / `RustDeskMcpControl` 连接指定设备读取 1920×1080 原生帧并受监督派发输入。
 
 [原生每日入口](../../docs/operations/rustdesk-mcp.md#运行一次-okww-每日)默认使用本机 beta.127，通过同一个 RustDeskMCP 会话读取画面和发送输入。先执行只读检查，再在人工监督下运行每日并目视复核奖励结果；无人值守重放仍未开放。
 
 2026-12-03，已校验 beta.127 更新包并复用配套 Python 环境。无界面验证注册了原生每日及其依赖，共 9 个任务。
 
-2026-12-04 至 2026-12-05，beta.127 通过[重建的 RustDeskMCP 客户端](../../docs/operations/rustdesk-mcp.md#运行一次-okww-每日)与设备 `113999779` 的 DX11《鸣潮》客户端完成受监督完整每日、每周乐园与「第二索拉：未名之梦」活动实测：经 `tools/okww_rustdesk_combat.py` 完成 180 点以上结晶波片消耗（模拟领域）、达成 100/100「活跃行迹」积分并领完 5 个每日宝箱及邮件（证据见 `runs/services/rustdesk/dualpc/daily-bc507889e20d459c949e2ccc82c2afeb/`）；升级本机 `RustDeskMCP` 至快速 PNG 编码候选 `desktop-input-fastpng-14dc9f4674bc`（1920×1080 单帧 HTTP 耗时降至 `17.2–37.4` 毫秒、端到端取帧稳态约 `36–47` 毫秒），并通过 `--execute-garden` 从 `0/6000` 跑满 `6000/6000`「周度游历」游历值、领完全部 6 个周度里程碑宝箱（证据见 `runs/services/rustdesk/dualpc/garden-433fa173d9da46b78f123e6e44dddc82/`）。针对上游 `okww-dualpc` `v0.2.0-beta.127` 内置的「3.8 拉海洛方块·逆转」（`rahai-blocks`）、「第二索拉：未名之梦」（`galgame`）和「养成目标刷取」（`cultivation`），已在 `tools/okww_rustdesk_combat.py` 接入 `--event` / `--execute-event`、`CombatDevice` 连续拖拽支持及第二索拉界面兼容钩子，并于 2026-12-05 完成 `--execute-event galgame` 两周目实机执行与收尾核验（从 `0/14`、`0/15` 推进至 `限时奖励 14/14`、`常驻奖励 12/15`，经 `runs/services/rustdesk/dualpc/event-galgame-cd8c415ba0ec466fbf803ce38fe38e98/` 目视复核剩余 3 条非星声成就，全部星声奖励已领完；`rahai-blocks` 与 `cultivation` 目前仍仅完成只读预检与离线测试，未做实机通关验收）。上述运行在隔离桌面下传入 `--allow-isolated-desktop`（`foreground_monitored: false`），交互式桌面不抢焦监测与断线异常恢复仍需按次核验；远端便携版 RustDesk 无系统服务时受 Windows UIPI 限制无法操作高权限窗口，且远端 DX12 曾出现场景切换崩溃，建议在启动器勾选「使用DX11启动」、将图像质量设为流畅档位并保持游戏内分辨率为 `1920×1080`。
+2026-12-04 至 2026-12-05，beta.127 通过[重建的 RustDeskMCP 客户端](../../docs/operations/rustdesk-mcp.md#运行一次-okww-每日)与目标远端设备（`<目标设备ID>`）的 DX11《鸣潮》客户端完成受监督完整每日、每周乐园与「第二索拉：未名之梦」活动实测：经 `tools/okww_rustdesk_combat.py` 完成 180 点以上结晶波片消耗（模拟领域）、达成 100/100「活跃行迹」积分并领完 5 个每日宝箱及邮件（证据见 `runs/services/rustdesk/dualpc/daily-bc507889e20d459c949e2ccc82c2afeb/`）；升级本机 `RustDeskMCP` 至快速 PNG 编码候选 `desktop-input-fastpng-14dc9f4674bc`（1920×1080 单帧 HTTP 耗时降至 `17.2–37.4` 毫秒、端到端取帧稳态约 `36–47` 毫秒），并通过 `--execute-garden` 从 `0/6000` 跑满 `6000/6000`「周度游历」游历值、领完全部 6 个周度里程碑宝箱（证据见 `runs/services/rustdesk/dualpc/garden-433fa173d9da46b78f123e6e44dddc82/`）。针对上游 `okww-dualpc` `v0.2.0-beta.127` 内置的「3.8 拉海洛方块·逆转」（`rahai-blocks`）、「第二索拉：未名之梦」（`galgame`）和「养成目标刷取」（`cultivation`），已在 `tools/okww_rustdesk_combat.py` 接入 `--event` / `--execute-event`、`CombatDevice` 连续拖拽支持及第二索拉界面兼容钩子，并于 2026-12-05 完成 `--execute-event galgame` 两周目实机执行与收尾核验（从 `0/14`、`0/15` 推进至 `限时奖励 14/14`、`常驻奖励 12/15`，经 `runs/services/rustdesk/dualpc/event-galgame-cd8c415ba0ec466fbf803ce38fe38e98/` 目视复核剩余 3 条非星声成就，全部星声奖励已领完；`rahai-blocks` 与 `cultivation` 目前仍仅完成只读预检与离线测试，未做实机通关验收）。上述运行在隔离桌面下传入 `--allow-isolated-desktop`（`foreground_monitored: false`），交互式桌面不抢焦监测与断线异常恢复仍需按次核验；远端便携版 RustDesk 无系统服务时受 Windows UIPI 限制无法操作高权限窗口，且远端 DX12 曾出现场景切换崩溃，建议在启动器勾选「使用DX11启动」、将图像质量设为流畅档位并保持游戏内分辨率为 `1920×1080`。
 
 [现有 MCP 单步入口](../../docs/operations/rustdesk-mcp.md)不是完整的 OKWW 任务后端。[受监督实测](../../docs/operations/rustdesk-mcp.md#鸣潮每日单步实测)已通过 OKWW 识别领取登录奖励和 20 分宝箱，但未验证体力、战斗和连续后台运行。接入并验证这些能力前，不启动完整日常。以下 DXGI 步骤仅供前台只读诊断，不是后台运行方案。
 
@@ -23,14 +23,14 @@ SaveMyLiver 的 `DualPcCaptureChannel` 可在只读模式下连接指定设备�
 1. 下载 [`v0.2.0-beta.127` 增量包](https://github.com/xueyuannnn/okww-dualpc/releases/tag/v0.2.0-beta.127)和[配套环境包](https://github.com/xueyuannnn/okww-dualpc/releases/tag/environment-win10-11-x64-67a1e8aae098)。在项目根目录用两个实际 ZIP 路径和一个全新的输出目录运行：
 
    ```powershell
-   $dual = Join-Path (Get-Location) 'runs\services\okww-dualpc-beta127\installed'
+   $dual = Join-Path (Get-Location) 'third_party\OKWW-DualPC-beta127'
    uv run python .\tools\okww_dualpc_native.py stage --environment $environmentZip --update $updateZip --out $dual
    ```
 
 2. 在与 RustDesk 窗口相同的 Windows 会话中运行。用 `qwinsta` 核对活动会话编号，并替换示例中的编号和 RustDesk 客户端路径。第一次只枚举窗口；第二次使用新的输出目录，并追加已核对的 `--hwnd` 和完整 `--title`。RustDesk 重连后重新枚举，不复用旧句柄。
 
    ```powershell
-   $dual = Join-Path (Get-Location) 'runs\services\okww-dualpc-beta127\installed'
+   $dual = Join-Path (Get-Location) 'third_party\OKWW-DualPC-beta127'
    $python = Join-Path $dual 'workshop-engine\runtime\python.exe'
    $out = Join-Path $env:TEMP ('dualpc-preview-' + [guid]::NewGuid())
    & $python -B .\tools\okww_dualpc_native.py inspect --package $dual --session-id 1 `

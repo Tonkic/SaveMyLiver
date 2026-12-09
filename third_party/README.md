@@ -15,15 +15,15 @@
 | Yomori | Windows RDP 会话与远程画面适配 | `exp/codex-zero-copy-fixes` (`c2870e48017f`，含上游 PR #6/#7/#11/#15 与零拷贝修复) | https://github.com/AITNR/Yomori |
 | BetterGI | 历史分身来源与许可证快照 | `43eecc21bf70`（固定快照） | https://github.com/babalae/better-genshin-impact |
 
-各第三方仓库的当前同步提交与状态记录在 `repositories.json`。需要完整历史时，在对应目录运行 `git fetch --unshallow`。更新前检查工作区和本地配置，不能强制覆盖。
+当前各第三方仓库的同步提交与状态以上表为准；`repositories.json` 保留最初克隆记录，不当作当前运行版本锁。需要完整历史时，在对应目录运行 `git fetch --unshallow`。更新前检查工作区和本地配置，不能强制覆盖。
 
 OneDragon 已安装独立 `.venv`（Python 3.11，包含 dev 组提供的 MCP）；SRA 已安装独立 `.venv`（共享目录 Python 3.12，standard/server extras）。March7thAssistant 克隆未在本项目安装运行环境。新克隆 OneDragon 包含 MCP，与本机旧 `D:\zzz-one-dragon` 目录不同，二者不能混用。
 
-## 在 Gamer 运行 OK-EF
+## 在 Yomori 通道运行 OK-EF
 
 后续只使用 `third_party/OK-EF/`。当前固定到上游正式标签 `v2.0.33`（`d8eb64c51f8a0f31f9607ce3c109512ef2fef75d`）。原 `%LOCALAPPDATA%\ok-ef` 仅用于参考配置，不需要卸载，也不要从旧快捷方式启动。第三方克隆使用自己的 `configs/`、`.venv/` 和共享目录下的 Python 3.12，不读取旧安装的账号、通知、外部命令或定时任务。
 
-1. 确认导航子模块已按上游提交检出并拉取 LFS 内容。使用 `uv >= 0.11.25` 和 Gamer 可访问的 Python 3.12 同步锁定依赖；从 SaveMyLiver 根目录执行 `uv sync --directory third_party/OK-EF --locked --no-dev --python <共享目录中的 Python 3.12 路径>`，再运行 `tools\ok-ef-gamer.cmd --check` 做不启动助手的环境与任务序号预检。模板源子模块 `ok_templates` 用于开发；运行识别使用主克隆内已生成的模板。
+1. 确认导航子模块已按上游提交检出并拉取 LFS 内容。使用 `uv >= 0.11.25` 和副会话账户可访问的 Python 3.12 同步锁定依赖；从 SaveMyLiver 根目录执行 `uv sync --directory third_party/OK-EF --locked --no-dev --python <共享目录中的 Python 3.12 路径>`，再运行 `tools\ok-ef-gamer.cmd --check` 做不启动助手的环境与任务序号预检。模板源子模块 `ok_templates` 用于开发；运行识别使用主克隆内已生成的模板。
 
    在本机可用克隆内的 uv 和 Python 续装，不修改全局 uv：
 
@@ -35,14 +35,14 @@ OneDragon 已安装独立 `.venv`（Python 3.11，包含 dev 组提供的 MCP）
    ```
 
 2. 在 Yomori 打开你在 `local/profile.yaml` 中为终末地配置的通道（不要与正在运行其他任务的通道混用）。确认目标会话在线且没有另一套工具在发送输入。在目标会话中通过官方鹰角启动器进入终末地主界面；如果启动器提前退出或画面不可见，先恢复会话，不直接运行游戏 exe，也不执行每日。
-3. 在 Gamer 会话中运行 [`tools/ok-ef-gamer.cmd`](../tools/ok-ef-gamer.cmd)（内部调用 [`tools/yomori_okef_runner.py`](../tools/yomori_okef_runner.py)）。无参数时打开助手界面；传入 `--close-game --daily-reward` 时自动按类名解析当前版本 `DailyRewardTask` 的序号（`v2.0.27` 为 `17`，`v2.0.33` 因上游移除 `DailyYingTuoTask` 调整为 `16`），通过 [`tools/yomori_elevated_exec.py`](../tools/yomori_elevated_exec.py) 同会话提权运行并在结束后清理当前会话的 `Endfield.exe` 与 `PlatformProcess.exe`，便于同通道串行衔接下一款游戏。
+3. 在目标通道会话中运行 [`tools/ok-ef-gamer.cmd`](../tools/ok-ef-gamer.cmd)（内部调用 [`tools/yomori_okef_runner.py`](../tools/yomori_okef_runner.py)）。无参数时打开助手界面；传入 `--close-game --daily-reward` 时自动按类名解析当前版本 `DailyRewardTask` 的序号（`v2.0.27` 为 `17`，`v2.0.33` 因上游移除 `DailyYingTuoTask` 调整为 `16`），通过 [`tools/yomori_elevated_exec.py`](../tools/yomori_elevated_exec.py) 同会话提权运行并在结束后清理当前会话的 `Endfield.exe` 与 `PlatformProcess.exe`，便于同通道串行衔接下一款游戏。
 4. 在游戏内核对行动手册或通行证的已领取状态。已无可领取奖励时，记为无可领取，不算新增完成。没有新画面时，不把启动回执或任务退出码当作完成证据。
 
 2026-12-04 在 Yomori 软件解码（`decode_backend=software`、`render_backend=software`）条件下，Gamer 通道完成首次协议与登录态保存后，基于 `v2.0.27` 实机完成自动进入游戏、按 `F8` 领取「日常·寻机启事」及额外奖励、核对通行证与退游闭环（`01:04`，退出码 `0`），并通过干净桌面冷启动免登录复验（`01:44`，退出码 `0`）。同日升级到 `v2.0.33` 后，锁定依赖同步与 `ok-ef-gamer.cmd --check`（确认 `dailyRewardTaskIndex=16`）已验证通过；SaveMyLiver 不提供 OK-EF 原生适配器，版本或界面变化后仍须重新核验。
 
-上游运行配置从 `ok-script` 排除 MCP；因此常规 `uv pip check` 会报告缺少 `mcp==2.3.0`。Gamer 启动入口不使用 MCP，不要为消除该提示而更改锁定依赖。
+上游运行配置从 `ok-script` 排除 MCP；因此常规 `uv pip check` 会报告缺少 `mcp==2.3.0`。目标会话启动入口不使用 MCP，不要为消除该提示而更改锁定依赖。
 
-## 在 Gamer2 运行 hsr-currency-wars-agent（货币战争）
+## 在 Yomori 通道运行 hsr-currency-wars-agent（货币战争）
 
 [`third_party/hsr-currency-wars-agent/`](https://github.com/64673a/hsr-currency-wars-agent)（GPL-3.0-only）提供《崩坏：星穹铁道》「货币战争」（S2「入画奇航」）的独立 MCP 与网页后端（`cwagent`）。独立克隆使用共享目录下的 Python 3.12（`third_party/OK-EF/.runtime/cpython-3.12.13-windows-x86_64-none/python.exe`）构建 `.venv`，以便控制台账户与 Yomori 副会话账户共用且不产生跨用户虚拟环境权限冲突。
 
@@ -80,7 +80,7 @@ Yomori 用于连接目标账户的 RDP 会话、复制画面和转发受限输�
 
 [OKWW-DualPC](https://github.com/xueyuannnn/okww-dualpc) 运行在用户本机，通过 RustDeskMCP 获取远端鸣潮画面并向同一设备发送输入。安装和验收步骤见[双机版部署指南](../adapters/okww-dualpc/README.md)。
 
-本地源码位于 `third_party/OKWW-DualPC/`，保留上游许可与本地补丁。上游当前最新发布包为预发布版 `v0.2.0-beta.127`，本机已安装于 `runs/services/okww-dualpc-beta127/installed/`。更新源码前先检查本地修改。
+本地源码位于 `third_party/OKWW-DualPC/`，保留上游许可与本地补丁。上游当前最新发布包为预发布版 `v0.2.0-beta.127`，默认运行引擎目录位于 `third_party/OKWW-DualPC-beta127/workshop-engine`（可通过 `--engine-dir` 覆盖）。更新源码前先检查本地修改。
 
 ### OneDragon 历史接入边界
 

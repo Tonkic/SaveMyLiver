@@ -2,17 +2,17 @@
   "presets": {
     "yomori": {
       "description": "Start local Yomori controller on Session 1 desktop",
-      "exe": "C:\\path\\to\\Yomori\\Yomori.App.exe",
+      "exe": "C:\\path\\to\\Yomori\\Yomori.exe",
       "args": [],
       "cwd": "C:\\path\\to\\Yomori",
       "tcp_probe": "127.0.0.1:23100"
     },
     "rustdesk": {
       "description": "Start local RustDeskMCP server",
-      "exe": "C:\\path\\to\\rustdesk-mcp.exe",
+      "exe": "C:\\path\\to\\RustDeskMCP.exe",
       "args": [],
       "cwd": "C:\\path\\to\\rustdesk-mcp",
-      "tcp_probe": "127.0.0.1:23200"
+      "tcp_probe": "127.0.0.1:59940"
     }
   }
 }

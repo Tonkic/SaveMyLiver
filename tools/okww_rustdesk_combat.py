@@ -1,24 +1,25 @@
 """Observe or run one beta.127 task on an identified RustDeskMCP desktop."""
 
 import argparse
+import contextlib
 import ctypes
 import json
 import os
 import sys
-import tempfile
 import threading
 import time
 import types
 import uuid
 from ctypes import wintypes
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from okww_safety import require_no_safety_stop
 
 from savemyliver.backends.okww.combat import CombatDevice, single_battle
 from savemyliver.backends.rustdesk.client import RustDeskMcpAdapter, RustDeskMcpControl
 from savemyliver.backends.rustdesk.combat import CombatControl
-from savemyliver.execution.window_lease import WindowLease
+from savemyliver.execution.window_lease import WindowLease, window_lock_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / 'third_party/OKWW-DualPC-beta127/workshop-engine'
@@ -839,7 +840,8 @@ def run_event(task, device, checkpoint, report, *, event_name, execute):
 
 def run(pid, execute, peer, title, *, daily=False, garden=False, event=None, engine=ENGINE, evidence_dir=None,
         allow_isolated_desktop=False, skip_additional_tasks=False,
-        daily_farm=None, tacet_index=None, forgery_index=None, no_daily_nightmare=False):
+        daily_farm=None, tacet_index=None, forgery_index=None, no_daily_nightmare=False,
+        url='http://127.0.0.1:59940/mcp'):
     if not peer.isascii() or not peer.isdecimal() or not title.startswith(peer + '@'):
         raise ValueError('Use the reviewed device ID and its complete RustDeskMCP window title')
     if not title.endswith(' - Remote Desktop - RustDeskMCP'):
@@ -847,8 +849,10 @@ def run(pid, execute, peer, title, *, daily=False, garden=False, event=None, eng
     engine = engine.resolve()
     if Path(sys.executable).resolve() != (engine / 'runtime/python.exe').resolve():
         raise RuntimeError('Use runtime/python.exe from the selected OKWW-DualPC installation')
-    if not verify_mcp_listener(pid):
-        raise RuntimeError('Port 59940 is not owned by the expected RustDeskMCP process')
+    parsed_url = urlsplit(url)
+    mcp_port = parsed_url.port or (443 if parsed_url.scheme == 'https' else 80)
+    if not verify_mcp_listener(pid, port=mcp_port):
+        raise RuntimeError(f'Port {mcp_port} is not owned by the expected RustDeskMCP process')
     user = ctypes.windll.user32
     user.GetForegroundWindow.restype = wintypes.HWND
     user.FindWindowW.restype = wintypes.HWND
@@ -869,13 +873,10 @@ def run(pid, execute, peer, title, *, daily=False, garden=False, event=None, eng
     end, changed = threading.Event(), threading.Event()
     last_listener_check = [0.0]
     prefix = f'event-{event}-' if event else ('garden-' if garden else ('daily-' if daily else 'combat-'))
-    if evidence_dir is None and (daily or garden or event):
-        directory = Path(tempfile.mkdtemp(prefix='savemyliver-rustdesk-' + prefix))
-    else:
-        parent = evidence_dir or ROOT / 'runs/services/rustdesk/dualpc'
-        directory = parent.resolve() / (prefix + uuid.uuid4().hex)
-        directory.mkdir(parents=True)
-    original_directory, original_argv = Path.cwd(), sys.argv
+    parent = evidence_dir or ROOT / 'runs/services/rustdesk/dualpc'
+    directory = parent.resolve() / (prefix + uuid.uuid4().hex)
+    directory.mkdir(parents=True)
+    original_directory, original_argv, original_sys_path = Path.cwd(), sys.argv, list(sys.path)
     print('Evidence:', directory, flush=True)
     def guard():
         require_no_safety_stop(ROOT)
@@ -883,8 +884,8 @@ def run(pid, execute, peer, title, *, daily=False, garden=False, event=None, eng
         if (directory / 'STOP').exists() or now >= deadline:
             raise RuntimeError('STOP requested or task exceeded its deadline')
         if now - last_listener_check[0] >= 0.25:
-            if not verify_mcp_listener(pid):
-                raise RuntimeError('RustDeskMCP listener 59940 disappeared or PID changed')
+            if not verify_mcp_listener(pid, port=mcp_port):
+                raise RuntimeError(f'RustDeskMCP listener {mcp_port} disappeared or PID changed')
             last_listener_check[0] = now
         if interactive_desktop:
             if changed.is_set() or not foreground or user.GetForegroundWindow() != foreground:
@@ -897,7 +898,7 @@ def run(pid, execute, peer, title, *, daily=False, garden=False, event=None, eng
         while not end.wait(.025):
             if interactive_desktop and user.GetForegroundWindow() != foreground:
                 changed.set()
-    adapter = RustDeskMcpAdapter(read_only=not execute)
+    adapter = RustDeskMcpAdapter(url=url, read_only=not execute)
     control = CombatControl(adapter) if execute else RustDeskMcpControl(adapter)
     report = {'peer': peer, 'execute': execute, 'phase': 'connect',
               'outcome': 'not_started', 'input_attempts': 0,
@@ -905,8 +906,13 @@ def run(pid, execute, peer, title, *, daily=False, garden=False, event=None, eng
     dev = None
     thread = threading.Thread(target=monitor, daemon=True)
     thread.start()
+    lease = (
+        WindowLease(window_lock_dir(ROOT), 'rustdesk:' + peer)
+        if execute
+        else contextlib.nullcontext()
+    )
     try:
-        with WindowLease(ROOT / 'runs/locks', 'rustdesk:' + peer), control:
+        with lease, control:
             guard()
             state = control.connect(peer)
             guard()
@@ -1001,6 +1007,7 @@ def run(pid, execute, peer, title, *, daily=False, garden=False, event=None, eng
         report.update(outcome='stopped', error=str(exc) or type(exc).__name__)
         raise
     finally:
+        sys.path[:] = original_sys_path
         sys.argv = original_argv
         os.chdir(original_directory)
         end.set()
@@ -1015,6 +1022,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mcp-pid', type=int, required=True)
     parser.add_argument('--peer-id', required=True)
+    parser.add_argument('--url', default='http://127.0.0.1:59940/mcp', help='RustDeskMCP local HTTP endpoint')
     parser.add_argument('--window-title', required=True)
     parser.add_argument('--daily', action='store_true', help='Select the native daily task')
     parser.add_argument('--garden', action='store_true', help='Select the native Weekly Garden task')
@@ -1055,4 +1063,5 @@ if __name__ == '__main__':
         allow_isolated_desktop=args.allow_isolated_desktop,
         skip_additional_tasks=args.skip_additional_tasks,
         daily_farm=args.daily_farm, tacet_index=args.tacet_index,
-        forgery_index=args.forgery_index, no_daily_nightmare=args.no_daily_nightmare)
+        forgery_index=args.forgery_index, no_daily_nightmare=args.no_daily_nightmare,
+        url=args.url)

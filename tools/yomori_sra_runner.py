@@ -25,7 +25,7 @@ SAVEMYLIVER_DAILY_CONFIG_NAME = "SaveMyLiverDaily"
 SAFE_TASK_OVERLAY_SECTIONS = ("trailblazePower", "receiveRewards", "cosmicStrife")
 LOCAL_TASK_OVERLAY = REPO_ROOT / "local" / "scripts" / "sra_daily_tasks.json"
 LEGACY_TASK_OVERLAY = REPO_ROOT / "runs" / "services" / "sra" / "daily_tasks.json"
-DEFAULT_TASK_OVERLAY = LOCAL_TASK_OVERLAY if LOCAL_TASK_OVERLAY.is_file() else LEGACY_TASK_OVERLAY
+DEFAULT_TASK_OVERLAY = LOCAL_TASK_OVERLAY
 _SENSITIVE_KEY_RE = re.compile(r"(token|passw|secret|cookie|account|uid|auth|cred|login|api.?key)", re.IGNORECASE)
 _SAFE_CONFIG_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -77,15 +77,16 @@ def _read_profile_hsr_field(repo_root: Path, field: str) -> str:
     return val.strip() if isinstance(val, str) and val.strip() else ""
 
 
-def _resolve_default_overlay(repo_root: Path = REPO_ROOT) -> Path:
+def _resolve_default_overlay(repo_root: Path = REPO_ROOT, *, for_write: bool = False) -> Path:
     configured = _read_profile_hsr_field(repo_root, "script_config")
     if configured:
         path = Path(configured)
         return path if path.is_absolute() else (repo_root / path)
     local_path = repo_root / "local" / "scripts" / "sra_daily_tasks.json"
-    if local_path.is_file():
+    if for_write or local_path.is_file():
         return local_path
-    return repo_root / "runs" / "services" / "sra" / "daily_tasks.json"
+    legacy_path = repo_root / "runs" / "services" / "sra" / "daily_tasks.json"
+    return legacy_path if legacy_path.is_file() else local_path
 
 
 def _detect_starrail_exe(explicit_exe: Path | None = None, repo_root: Path = REPO_ROOT) -> Path | None:
@@ -199,7 +200,7 @@ def bootstrap_safe_sra_profile(
             settings_svc.save_settings()
             updated_settings = True
 
-    config_file = ConfigsDir / f"{config_name}.json"
+    config_file = _resolve_config_in_dir(ConfigsDir, config_name)
     created_config = False
     if not config_file.exists():
         base_dict: dict[str, object] = {
@@ -358,6 +359,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     args = build_parser().parse_args(argv)
     sra_root = args.sra_root.resolve(strict=True)
     main_py = sra_root / "main.py"
@@ -366,7 +370,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.game_exe is not None and not args.bootstrap_safe_defaults:
         raise SystemExit("--game-exe requires --bootstrap-safe-defaults.")
 
-    task_overlay = args.task_overlay if args.task_overlay is not None else _resolve_default_overlay()
+    task_overlay = (
+        args.task_overlay
+        if args.task_overlay is not None
+        else _resolve_default_overlay(for_write=bool(args.export_tasks_from))
+    )
 
     if args.export_tasks_from:
         if str(sra_root) not in sys.path:

@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from savemyliver.knowledge.evidence import atomic_write
 
 GameId = Literal["hsr", "zzz", "ef", "ww"]
 BackendKind = Literal["yomori", "rustdesk"]
@@ -68,6 +70,8 @@ YOMORI_RELEASE_URL = "https://github.com/AITNR/Yomori/releases/latest"
 
 
 class EndpointsConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     yomori_url: str = DEFAULT_YOMORI_URL
     rustdesk_url: str = DEFAULT_RUSTDESK_URL
     yomori_launch_task: str = ""
@@ -80,6 +84,8 @@ class EndpointsConfig(BaseModel):
 
 
 class GameProfileEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = True
     backend: BackendKind
     target: str
@@ -90,6 +96,8 @@ class GameProfileEntry(BaseModel):
 
 
 class UserProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     version: int = 1
     endpoints: EndpointsConfig = Field(default_factory=EndpointsConfig)
     games: dict[GameId, GameProfileEntry] = Field(default_factory=dict)
@@ -134,10 +142,8 @@ def save_profile(root: Path, profile: UserProfile) -> Path:
     path = profile_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     (local_dir(root) / "scripts").mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        yaml.safe_dump(profile.model_dump(mode="json"), allow_unicode=True, sort_keys=False),
-        encoding="utf-8",
-    )
+    rendered = yaml.safe_dump(profile.model_dump(mode="json"), allow_unicode=True, sort_keys=False)
+    atomic_write(path, rendered.encode("utf-8"))
     return path
 
 
@@ -148,9 +154,13 @@ def resolve_game_target(root: Path, game_id: str) -> str | None:
         return None
     key = game_id.strip().lower()
     entry = profile.games.get(key)  # type: ignore[arg-type]
-    if entry is None or not entry.enabled or is_placeholder_target(entry.target):
+    if entry is None or not entry.enabled:
         return None
-    return entry.target.strip()
+    if not is_placeholder_target(entry.target):
+        return entry.target.strip()
+    if entry.backend == "yomori" and entry.channel_id.strip():
+        return f"yomori:{entry.channel_id.strip()}"
+    return None
 
 
 def resolve_launch_tasks(root: Path) -> dict[str, str]:

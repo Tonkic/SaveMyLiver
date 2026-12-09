@@ -24,4 +24,4 @@
 
 ## 货币战争专用 MCP（cwagent）
 
-「货币战争」玩法在 Yomori `Gamer2` 通道中使用独立后端 [`third_party/hsr-currency-wars-agent/`](../../third_party/README.md#在-gamer2-运行-hsr-currency-wars-agent货币战争) 与启动脚本 [`tools/cwagent-gamer.cmd`](../../tools/cwagent-gamer.cmd)（默认监听 `http://127.0.0.1:8770/mcp`）。同一 `StarRail.exe` 窗口只保留一个实际输入后端：先确认 SRA 进程已退出，再启动 `cwagent serve`。2026-12-04 已在 `Gamer2`（Session 2，`1920×1080`）完成标准博弈 1-1 至 3-7 全胜通关实测（100 生命值、`SSS` 评价）。
+「货币战争」玩法在星铁对应的 Yomori 通道中使用独立后端 [`third_party/hsr-currency-wars-agent/`](../../third_party/README.md#在-yomori-通道运行-hsr-currency-wars-agent货币战争) 与启动脚本 [`tools/cwagent-gamer.cmd`](../../tools/cwagent-gamer.cmd)（默认监听 `http://127.0.0.1:8770/mcp`）。同一 `StarRail.exe` 窗口只保留一个实际输入后端：先确认 SRA 进程已退出，再启动 `cwagent serve`。2026-12-04 已在 `Gamer2`（Session 2，`1920×1080`）完成标准博弈 1-1 至 3-7 全胜通关实测（100 生命值、`SSS` 评价）。

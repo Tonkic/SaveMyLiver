@@ -17,7 +17,7 @@
 - 新活动包先建 `draft`；模拟结果不等于实机完成。游戏版本、资源、规则或脚本变动后重新验证。
 - 不绕过反作弊，不读取账户凭据，不在此仓库内打包四个上游框架。
 - 子代理仅作探索和核验，使用 default 角色、fork_turns=none；实现与最终验证由主代理负责。
-- 验证命令：`uv run pytest`、`uv run ruff check .`。
+- 验证命令：`uv run pytest`、`uv run ruff check .`、`node --test tests/pi_visual_memory.test.mjs`。
 
 ## 文档同步
 

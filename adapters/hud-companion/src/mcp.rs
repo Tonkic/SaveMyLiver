@@ -14,7 +14,7 @@ const MAX_BODY_BYTES: usize = 256 * 1024;
 const MAX_BATCH_LEN: usize = 32;
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 32;
-const PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
+const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 struct ActiveConnGuard(Arc<AtomicUsize>);
 
@@ -1324,6 +1324,21 @@ mod tests {
         assert_eq!(code, 200);
         let pong: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(pong["id"], 8);
+
+        // 13b. MCP-Protocol-Version: 2025-11-25 is accepted and echoed by initialize
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "initialize",
+                "params": { "protocolVersion": "2025-11-25" }
+            }),
+            "MCP-Protocol-Version: 2025-11-25\r\n",
+        );
+        assert_eq!(code, 200);
+        let init25: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(init25["result"]["protocolVersion"], "2025-11-25");
 
         server.stop();
     }

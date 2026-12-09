@@ -55,7 +55,9 @@ def test_local_mcp_works_without_token_and_uses_bearer_when_configured(monkeypat
         seen_headers.append({k.casefold(): v for k, v in request.header_items()})
         return io.BytesIO(b'{"result":{"structuredContent":{"ok":true}}}')
 
-    monkeypatch.setattr("urllib.request.urlopen", open_local)
+    from savemyliver.backends.yomori import observe as client
+
+    monkeypatch.setattr(client._LOCAL_MCP_OPENER, "open", open_local)
     assert call_mcp("yomori_input", {"action": "key", "key": "Esc"}) == {"structuredContent": {"ok": True}}
     assert "authorization" not in seen_headers[-1]
 

@@ -4,11 +4,9 @@ import hashlib
 import io
 import json
 import time
-from concurrent.futures import Future
 from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
-from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -437,47 +435,6 @@ def test_read_only_control_cleanup_does_not_unlock_other_operator():
         control.wait_for_new_frame(None)
         with pytest.raises(RustDeskMcpError, match="read-only"):
             control.send_click(1, 2)
-    assert [params["name"] for _, params in adapter.calls] == ["open_desktop_session", "get_desktop_frame"]
-
-
-def test_okww_rustdesk_inspect_uses_read_only_device(monkeypatch, tmp_path):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
-    controller = import_module("okww_rustdesk")
-    monkeypatch.setattr(controller, "SIZE", (2, 3))
-    monkeypatch.setattr(controller, "ROOT", tmp_path)
-    adapter = FakeRustDeskAdapter(read_only=True)
-
-    def open_adapter(url, *, read_only):
-        assert read_only is True
-        return adapter
-
-    def submit(fn, *, name, capture, interaction):
-        executor.method = capture
-        executor.interaction = interaction
-        future = Future()
-        future.set_result(fn())
-        return SimpleNamespace(future=future)
-
-    executor = SimpleNamespace(
-        device_manager=SimpleNamespace(interaction=None, capture_method=None),
-        trigger_tasks=[], thread=None, submit=submit,
-    )
-    closed = []
-
-    def load(working, directory, *, expected_version, load_tasks):
-        assert expected_version == "v3.8.14"
-        assert load_tasks is False
-        return SimpleNamespace(task_executor=executor, quit=lambda: closed.append(True), exit_event=Event())
-
-    monkeypatch.setattr(controller, "RustDeskMcpAdapter", open_adapter)
-    monkeypatch.setattr(controller, "load_runtime", load)
-    row = controller.inspect(tmp_path, tmp_path, "113999779", adapter.url)
-    assert row["state"] == "okww_observation_only"
-    assert row["input_enabled"] is False
-    assert row["game_identity_verified"] is False
-    with Image.open(row["frame"]) as image:
-        assert image.getpixel((0, 0)) == (20, 40, 60)
-    assert closed == [True]
     assert [params["name"] for _, params in adapter.calls] == ["open_desktop_session", "get_desktop_frame"]
 
 

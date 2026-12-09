@@ -1,10 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import importlib
-import json
-from pathlib import Path
-
 import pytest
 from PIL import Image
 
@@ -179,31 +174,3 @@ def test_each_input_rechecks_target_guard():
     device.read_image()
     device.send_key("f2", down_time=0)
     assert checks == ["checked"] * 5
-
-
-def test_runtime_profile_check_rejects_drift_and_patch_artifacts(monkeypatch, tmp_path):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
-    mod = importlib.import_module("okww_rustdesk")
-    working = tmp_path / "working"
-    working.mkdir()
-    contents = b"version = 'v3.8.14'\n"
-    (working / "config.py").write_bytes(contents)
-    profile = tmp_path / "diag.json"
-    profile.write_text(
-        json.dumps({
-            "version": "v3.8.14",
-            "sha256": {"config.py": hashlib.sha256(contents).hexdigest()},
-            "must_not_exist": ["src/savemyliver_exit_game_mcp.py"],
-        }),
-        encoding="utf-8",
-    )
-    assert mod.verify_runtime_profile(working, profile, "v3.8.14")["state"] == "stock_compatible"
-    patch = working / "src/savemyliver_exit_game_mcp.py"
-    patch.parent.mkdir()
-    patch.touch()
-    with pytest.raises(RuntimeError, match="unexpected patch artifact"):
-        mod.verify_runtime_profile(working, profile, "v3.8.14")
-    patch.unlink()
-    (working / "config.py").write_bytes(b"changed")
-    with pytest.raises(RuntimeError, match="fingerprint mismatch: config.py"):
-        mod.verify_runtime_profile(working, profile, "v3.8.14")

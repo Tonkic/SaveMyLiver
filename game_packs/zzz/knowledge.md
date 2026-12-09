@@ -3,7 +3,7 @@
 通用活动使用[多游戏活动 MCP 标准](../../docs/operations/game-mcp.md)。下文的一条龙接口只用于绝区零专用任务；不要在同一窗口同时启用两个输入后端。
 
 计划来源：[ZenlessZoneZero-OneDragon](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon)。
-当前状态：源码已克隆到 third_party/OneDragon，独立环境已安装，原生 MCP 已实机连接。开发脚本支持观察、受限点击和按键；通用CLI适配器/自动重放仍未接入。
+当前状态：源码已克隆到 third_party/OneDragon，独立环境已安装，原生 MCP 已实机连接。日常队列通过 `tools/onedragon-gamer.cmd` 触发，限时活动探索与执行统一通过 SaveMyLiver MCP 接入 Yomori 通道；通用 CLI 适配器/自动重放仍未接入。
 
 旧桌面分身启动器（早期 `23002/mcp` 端点）已退役并移除。2026-12-04 已修复 `third_party/OneDragon/.venv` 运行时路径，新增 [`tools/onedragon-gamer.cmd`](../../tools/onedragon-gamer.cmd)，并在 Yomori `Gamer` 通道（Session 3，`1920×1080`）完成 `onedragon-gamer.cmd -c` 完整日常与「实战模拟室 · 赏金专项」体力战斗实机闭环（自动关游戏并释放按键，退出码 `0`）。
 
@@ -11,7 +11,7 @@ Yomori 便携主控端支持连接独立 Windows 会话并通过内置进程内 
 
 已用原生 check_game_window、analyze_screen(save_image=True)、click_game、key_tap、get_run_status 验证真实菜单/活动操作。analyze_screen 返回截图文件路径；工具实际打开PNG后才能作为视觉证据。截图1920×1080；最初主桌面窗口2560×1440，当前独立会话窗口1920×1080。
 
-单动作工具：`tools/onedragon_step.py`。网格活动工具：`tools/repair_grid.py`。两者均在输入前校验窗口与观察，并使用 `runs/locks/` 本地窗口互斥锁；该锁不能拦截独立外部 MCP 或人工输入。
+早期开发工具 `tools/onedragon_step.py` 与 `tools/repair_grid.py` 已随桌面分身退役移除；当前单步观察与输入统一由 SaveMyLiver MCP（`game_observe` / `game_act`）提供，并使用 `runs/locks/` 本地窗口互斥锁（该锁不能拦截独立外部 MCP 或人工输入）。
 
 `key_tap` 的同步上游实现按 `press_time` 后释放；本项目只发 `0.12` 秒短按。客户端取消不证明服务端取消，取消时额外等待输入完成，无法确认则停止。原生 `stop_run` 只停止原生任务，不能当作任意键盘释放接口。
 

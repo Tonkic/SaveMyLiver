@@ -143,9 +143,19 @@ class OkwwRemoteDevice:
         self._mouse(BUTTONS[key] | PTR_DOWN, self.point)
         self.buttons.add(key)
 
+    def _dispatch_release(self, send, *args, check_permit: bool = True, **kwargs):
+        """Release a previously pressed input even after fault, timeout, or stale observation."""
+        if check_permit:
+            try:
+                self.permit()
+            except (RuntimeError, ValueError, OSError):
+                pass
+        self.native_submit_ms.append(send(*args, **kwargs))
+
     def mouse_up(self, key="left"):
         if key in self.buttons:
-            self._mouse(BUTTONS[key], self.point)
+            point = self.point or (0, 0)
+            self._dispatch_release(self.input_transport.send_mouse, BUTTONS[key], *point)
             self.buttons.remove(key)
 
     @staticmethod
@@ -239,10 +249,19 @@ class OkwwRemoteDevice:
         scan, extended = KEYS[key]
         self._dispatch(self.input_transport.send_key, down=down, scancode=scan, extended=extended)
 
+    def _send_key_release(self, key, *, check_permit: bool = True):
+        if getattr(self.input_transport, "supports_desktop_input", False):
+            self._dispatch_release(self.input_transport.send_key_up, key, check_permit=check_permit)
+            return
+        scan, extended = KEYS[key]
+        self._dispatch_release(
+            self.input_transport.send_key, down=False, scancode=scan, extended=extended, check_permit=check_permit,
+        )
+
     def send_key_down(self, key):
         key = self._key(key)
         if key not in self.keys:
-            if self.keys & {"ctrl", "shift"} and key not in "wasd":
+            if self.keys & {"ctrl", "shift"} and key not in set("wasd"):
                 raise ValueError("OS shortcut combinations are not supported")
             if key in {"ctrl", "shift"} and self.keys - set("wasd"):
                 raise ValueError("OS shortcut combinations are not supported")
@@ -252,7 +271,7 @@ class OkwwRemoteDevice:
     def send_key_up(self, key):
         key = self._key(key)
         if key in self.keys:
-            self._send_key(key, False)
+            self._send_key_release(key)
             self.keys.remove(key)
 
     def send_key(self, key, down_time=0.02):
@@ -282,7 +301,7 @@ class OkwwRemoteDevice:
                 scan, extended = KEYS[key]
                 release = getattr(self.input_transport, "release_key", None)
                 if release is None:
-                    self._send_key(key, False)
+                    self._send_key_release(key, check_permit=False)
                 else:
                     release(scancode=scan, extended=extended)
             except (OSError, RuntimeError, ValueError) as exc:
@@ -293,7 +312,9 @@ class OkwwRemoteDevice:
             try:
                 release = getattr(self.input_transport, "release_mouse", None)
                 if release is None:
-                    self._mouse(BUTTONS[key], self.point)
+                    self._dispatch_release(
+                        self.input_transport.send_mouse, BUTTONS[key], *(self.point or (0, 0)), check_permit=False,
+                    )
                 else:
                     release(BUTTONS[key], *(self.point or (0, 0)))
             except (OSError, RuntimeError, ValueError) as exc:

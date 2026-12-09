@@ -38,7 +38,8 @@ def crop(frame, xywh):
         raise ValueError("ROI must be four native pixel integers: x,y,width,height")
     roi = CropRegion(*xywh)
     roi.validate(frame.size)
-    return frame.crop(roi.box).convert("RGB")
+    cropped = frame.crop(roi.box)
+    return cropped if getattr(cropped, "mode", None) == "RGB" else cropped.convert("RGB")
 
 
 def template_path(project, event, name):
@@ -76,31 +77,85 @@ def check_patch_stability(first: Image.Image, second: Image.Image, *, max_change
     return changed
 
 
-def mask_uid(frame: Image.Image) -> Image.Image:
-    """Mask bottom-left and bottom-right UID/version strips before sharing snapshots."""
-    copy = frame.convert("RGB").copy()
-    w, h = copy.size
+_PRIVATE_SOURCE_KEYS = frozenset({"peer_id", "channel_id", "channel_name", "frame_id"})
+
+
+def _uid_boxes(full_size: tuple[int, int]) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
+    w, h = full_size
+    return (
+        (int(w * 0.78), int(h * 0.93), w, h),
+        (0, int(h * 0.94), int(w * 0.24), h),
+    )
+
+
+def overlaps_uid_strip(full_size: tuple[int, int], xywh: list[int] | tuple[int, int, int, int]) -> bool:
+    """Return True if a full-frame xywh crop intersects the standard UID/version strips."""
+    x, y, w, h = xywh
+    x2, y2 = x + w, y + h
+    for bx1, by1, bx2, by2 in _uid_boxes(full_size):
+        if x < bx2 and x2 > bx1 and y < by2 and y2 > by1:
+            return True
+    return False
+
+
+def _scrub_pack_source(source: dict) -> dict:
+    return {k: v for k, v in source.items() if k not in _PRIVATE_SOURCE_KEYS}
+
+
+def mask_uid(
+    frame,
+    *,
+    origin: tuple[int, int] | None = None,
+    full_size: tuple[int, int] | None = None,
+) -> Image.Image:
+    """Mask bottom-left and bottom-right full-frame UID/version strips (also works on RegionFrame ROIs)."""
+    if hasattr(frame, "image") and hasattr(frame, "origin") and hasattr(frame, "size"):
+        if origin is None:
+            origin = tuple(frame.origin)
+        if full_size is None:
+            full_size = tuple(frame.size)
+        pil_frame = frame.image
+    else:
+        pil_frame = frame
+        if origin is None:
+            origin = (0, 0)
+        if full_size is None:
+            full_size = pil_frame.size
+
+    copy = pil_frame.convert("RGB").copy()
+    ox, oy = origin
+    pw, ph = copy.size
     draw = ImageDraw.Draw(copy)
-    draw.rectangle((int(w * 0.78), int(h * 0.93), w, h), fill=(24, 24, 28))
-    draw.rectangle((0, int(h * 0.94), int(w * 0.24), h), fill=(24, 24, 28))
+    for bx1, by1, bx2, by2 in _uid_boxes(full_size):
+        lx1 = max(0, bx1 - ox)
+        ly1 = max(0, by1 - oy)
+        lx2 = min(pw, bx2 - ox)
+        ly2 = min(ph, by2 - oy)
+        if lx1 < lx2 and ly1 < ly2:
+            draw.rectangle((lx1, ly1, lx2, ly2), fill=(24, 24, 28))
     return copy
 
 
 def save_candidate(project, event, name, frame, xywh, source, *, in_pack: bool = False, second_patch: Image.Image | None = None):
     path = pack_template_path(project, event, name) if in_pack else template_path(project, event, name)
+    if in_pack and not (path.parent.parent / "event.yaml").is_file():
+        raise FileNotFoundError(f"event package manifest not found for {event!r}; create the event pack first")
     patch = crop(frame, xywh)
     if min(patch.size) < 4 or max(patch.size) > 512:
         raise ValueError("template dimensions must be 4..512 pixels")
+    if in_pack and overlaps_uid_strip(frame.size, xywh):
+        raise ValueError("shared pack template overlaps UID/version strip; choose another region")
     if all(high - low < 8 for low, high in patch.getextrema()):
         raise ValueError("template has insufficient contrast")
     changed_ratio = check_patch_stability(patch, second_patch) if second_patch is not None else None
+    stored_source = _scrub_pack_source(source) if in_pack and isinstance(source, dict) else source
     meta = {
         "schema": 1,
         "event": event,
         "name": name,
         "size": list(frame.size),
         "xywh": list(xywh),
-        "source": source,
+        "source": stored_source,
         "status": "candidate",
         "in_pack": in_pack,
         "rgb_sha256": hashlib.sha256(patch.tobytes()).hexdigest(),
@@ -112,7 +167,9 @@ def save_candidate(project, event, name, frame, xywh, source, *, in_pack: bool =
     buf = io.BytesIO()
     patch.save(buf, format="PNG", pnginfo=tags)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with store_lock(path.parent, "templates"):
+    lock_root = safe_path(Path(project), "runs")
+    lock_root.mkdir(parents=True, exist_ok=True)
+    with store_lock(lock_root, f"templates:{event}:{int(in_pack)}"):
         if path.exists():
             raise FileExistsError("template already exists; use a new name")
         atomic_write(path, buf.getvalue())
@@ -138,20 +195,37 @@ def load_matcher(project, event, name):
     pixels = np.asarray(template)
     source_size = tuple(meta["size"])
     w, h = template.size
+    rx = max(2, w // 2)
+    ry = max(2, h // 2)
 
     def match(frame, search_xywh, threshold=0.95):
         if not 0 < threshold <= 1:
             raise ValueError("threshold must be in (0,1]")
-        if frame.size != source_size:
-            return {"status": "incompatible_resolution"}
-        area = crop(frame, search_xywh)
-        if area.width < w or area.height < h:
+        if isinstance(frame, np.ndarray):
+            if frame.ndim != 3 or frame.shape[2] != 3:
+                raise ValueError("RGB array frame must have shape (H, W, 3)")
+            frame_size = (frame.shape[1], frame.shape[0])
+            if frame_size != source_size:
+                return {"status": "incompatible_resolution"}
+            if len(search_xywh) != 4 or any(type(v) is not int for v in search_xywh):
+                raise ValueError("ROI must be four native pixel integers: x,y,width,height")
+            roi = CropRegion(*search_xywh)
+            roi.validate(frame_size)
+            area_arr = frame[roi.y : roi.y + roi.height, roi.x : roi.x + roi.width]
+            area_w, area_h = roi.width, roi.height
+        else:
+            if frame.size != source_size:
+                return {"status": "incompatible_resolution"}
+            area = crop(frame, search_xywh)
+            area_w, area_h = area.width, area.height
+            area_arr = np.asarray(area)
+        if area_w < w or area_h < h:
             raise ValueError("search area smaller than template")
-        scores = cv2.matchTemplate(np.asarray(area), pixels, cv2.TM_CCOEFF_NORMED)
+        scores = cv2.matchTemplate(area_arr, pixels, cv2.TM_CCOEFF_NORMED)
         _, best, _, (x, y) = cv2.minMaxLoc(scores)
         if best < threshold:
             return {"status": "not_found", "score": best}
-        scores[max(0, y - 2):y + 3, max(0, x - 2):x + 3] = -1
+        scores[max(0, y - ry):y + ry + 1, max(0, x - rx):x + rx + 1] = -1
         if float(scores.max()) >= threshold:
             return {"status": "ambiguous", "score": best}
         return {"status": "unique", "score": best,

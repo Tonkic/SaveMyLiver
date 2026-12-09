@@ -20,7 +20,7 @@ SaveMyLiver 采用领域驱动设计（DDD），以一个 Python 包、一个 CL
 
 ### 实现与迁移规则
 
-- 根包只保留 `__init__.py` 和 `__main__.py`。CLI 命令放在 `commands/`，供外部客户端调用的 MCP 工具放在 `interfaces/`。两者调用领域模块，不复制业务规则。暂停开发的实验放在 `experimental/`。
+- 根包只保留 `__init__.py` 和 `__main__.py`。CLI 命令放在 `commands/`，供外部客户端调用的 MCP 工具放在 `interfaces/`。两者调用领域模块，不复制业务规则。暂停开发的实验拆出到独立仓库管理，不放入 `src/savemyliver/`。
 - 替换设计时，在同一变更中迁移实现、仓库内调用方、启动配置、测试和文档。删除旧实现、转发模块和失效示例，不为过去的导入路径维护第二个入口。
 - 模块改名不等于数据迁移。SQLite 表、历史证据、活动记忆和窗口锁协议不随源码目录移动。活动包内容变化时重新索引并复核摘要，不改写历史证据。
 
@@ -208,14 +208,14 @@ SaveMyLiver 采用**快慢双系统协作**与**本地自动运行、共享 PR �
 文档同步是独立的开发维护路径，不参与游戏执行。工作流位于 `.github/workflows/docs-sync-tonkic.yml`，通过 TonKic 的 OpenAI 兼容接口审阅文档，不再依赖 GitHub Copilot 或 gh-aw 编译文件。
 
 ```text
-分支 push → 固定 before/after 提交范围 → TonKic 静态分析
+推送到 main → 固定 before/after 提交范围 → TonKic 静态分析
     ├─ 无影响：带理由的报告，不创建空 PR
     ├─ 缺少必要证据：受阻报告，不猜测
     └─ 有影响：白名单内最小修改 → 后置检查 → 独立发布 job 创建草稿 PR → 人工审阅
 ```
 
-- 同一分支按队列串行处理，不把一次 push 等同于一次本地 commit。Agent 分支不再触发生成；人工文档修改仍接受检查。
-- 新分支按整棵当前树检查；普通或强推使用明确的前后提交。缺少基准对象时停止，不用父提交替代。
+- 工作流仅在推送到 `main` 时按队列串行处理，不把一次 push 等同于一次本地 commit。Agent 分支不再触发生成；人工文档修改仍接受检查。
+- `tools/docs_sync.py` 对新分支优先相对默认分支取 `merge-base`（`new_branch_merge_base`），无共同祖先时才回退整棵当前树（`new_branch_full_tree`）；普通或强推使用明确的前后提交。缺少基准对象时停止，不用父提交替代。
 - TonKic 审阅 job 只有 `contents: read`；发布 job 才拥有创建分支和草稿 PR 所需的写权限。API Token 只从 `TONKIC_API_KEY` Secret 注入。
 - 工作流将 `TONKIC_API_MODEL` 固定为 `gpt-6.2-sol`，不读取同名仓库变量。可用 `TONKIC_API_BASE` 指定兼容服务的根路径，默认是 `https://tonkicapi.xyz/v1`。脚本使用 Bearer Token 请求 `/chat/completions`。
 - Agent 只能返回 `README.md`、`docs/design.md`、`docs/evidence-memory.md`、`docs/agent-quickstart.md` 的完整文本；后置检查继续验证提交范围、文件大小、报告字段和本地链接。

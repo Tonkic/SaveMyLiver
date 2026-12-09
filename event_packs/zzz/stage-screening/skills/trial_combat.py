@@ -91,23 +91,17 @@ def _is_assist_ready(frame: Image.Image) -> bool:
     return int(np.count_nonzero((sat > 55) & (bright > 155))) > 750
 
 
-async def _safe_action(ctx: SkillContext, coro, timeout_streak: list[int]) -> bool:
+async def _safe_action(ctx: SkillContext, coro) -> None:
+    """Dispatch one guarded action and fail closed on the first unconfirmed input timeout."""
     try:
         await coro
-        timeout_streak[0] = 0
-        return True
     except Exception as exc:
         if "超时" in str(exc) or "timeout" in str(exc).lower():
-            timeout_streak[0] += 1
-            if timeout_streak[0] >= 3:
-                ctx.handoff(f"repeated_input_timeout: {exc}")
-            await asyncio.sleep(0.5)
-            await ctx.observe()
-            return False
+            ctx.handoff(f"unconfirmed_input_timeout: {exc}")
         raise
 
 
-async def _close_popup_if_open(ctx: SkillContext, timeout_streak: list[int]) -> bool:
+async def _close_popup_if_open(ctx: SkillContext) -> bool:
     closed = False
     for _ in range(3):
         is_open, box = _has_tutorial_popup(ctx)
@@ -115,7 +109,7 @@ async def _close_popup_if_open(ctx: SkillContext, timeout_streak: list[int]) -> 
             break
         cx = box[0] + box[2] // 2
         cy = box[1] + box[3] // 2
-        await _safe_action(ctx, ctx.click(cx, cy, hold_ms=80), timeout_streak)
+        await _safe_action(ctx, ctx.click(cx, cy, hold_ms=80))
         await asyncio.sleep(0.45)
         await ctx.observe()
         closed = True
@@ -141,32 +135,31 @@ async def _check_combat_ended(ctx: SkillContext) -> bool:
 
 async def run_trial_stage(ctx: SkillContext) -> str | None:
     """Drive tutorial probing and live combat until settlement or explicit Agent handoff."""
-    timeout_streak = [0]
     stalled_tutorial_rounds = 0
 
-    await _close_popup_if_open(ctx, timeout_streak)
+    await _close_popup_if_open(ctx)
     if _has_settlement(ctx):
         return "settlement_complete"
 
     # Phase A: Tutorial probing loop (generic moves + handoff when character-specific rules stall)
     for tut_round in range(10):
-        await _close_popup_if_open(ctx, timeout_streak)
+        await _close_popup_if_open(ctx)
         if not _is_tutorial_phase(ctx.frame):
             break
 
         before_fp = _objective_fingerprint(ctx.frame)
         # Step forward on the very first tutorial round to enter melee/skill range
         if tut_round == 0 and not ctx.state.get("approached_initial_dummy"):
-            await _safe_action(ctx, ctx.key("W", hold_ms=900), timeout_streak)
+            await _safe_action(ctx, ctx.key("W", hold_ms=900))
             await asyncio.sleep(0.15)
             ctx.state["approached_initial_dummy"] = True
 
         # If a Quick Assist prompt (Space ASSIST) is already glowing, trigger it immediately
         if _is_assist_ready(ctx.frame):
-            await _safe_action(ctx, ctx.key("Space", hold_ms=120), timeout_streak)
+            await _safe_action(ctx, ctx.key("Space", hold_ms=120))
             await asyncio.sleep(0.55)
             for _ in range(3):
-                await _safe_action(ctx, ctx.click(*CENTER_XY), timeout_streak)
+                await _safe_action(ctx, ctx.click(*CENTER_XY))
                 await asyncio.sleep(0.22)
             await ctx.observe()
             if not _is_tutorial_phase(ctx.frame):
@@ -174,39 +167,39 @@ async def run_trial_stage(ctx: SkillContext) -> str | None:
 
         # Probe generic ZZZ trial toolkit: basic combo -> E (+ quick assist) -> hold basic -> hold E (+ quick assist) -> Q
         for _ in range(5):
-            await _safe_action(ctx, ctx.click(*CENTER_XY), timeout_streak)
+            await _safe_action(ctx, ctx.click(*CENTER_XY))
             await asyncio.sleep(0.22)
-        await _safe_action(ctx, ctx.key("E", hold_ms=120), timeout_streak)
+        await _safe_action(ctx, ctx.key("E", hold_ms=120))
         await asyncio.sleep(0.75)
         await ctx.observe()
         if _is_assist_ready(ctx.frame):
-            await _safe_action(ctx, ctx.key("Space", hold_ms=120), timeout_streak)
+            await _safe_action(ctx, ctx.key("Space", hold_ms=120))
             await asyncio.sleep(0.55)
             for _ in range(3):
-                await _safe_action(ctx, ctx.click(*CENTER_XY), timeout_streak)
+                await _safe_action(ctx, ctx.click(*CENTER_XY))
                 await asyncio.sleep(0.22)
 
-        await _safe_action(ctx, ctx.click(*CENTER_XY, hold_ms=1100), timeout_streak)
+        await _safe_action(ctx, ctx.click(*CENTER_XY, hold_ms=1100))
         await asyncio.sleep(0.7)
-        await _safe_action(ctx, ctx.key("E", hold_ms=950), timeout_streak)
+        await _safe_action(ctx, ctx.key("E", hold_ms=950))
         await asyncio.sleep(0.8)
         await ctx.observe()
         if _is_assist_ready(ctx.frame):
-            await _safe_action(ctx, ctx.key("Space", hold_ms=120), timeout_streak)
+            await _safe_action(ctx, ctx.key("Space", hold_ms=120))
             await asyncio.sleep(0.55)
         if _is_q_ready(ctx.frame):
-            await _safe_action(ctx, ctx.key("Q", hold_ms=140), timeout_streak)
+            await _safe_action(ctx, ctx.key("Q", hold_ms=140))
             await asyncio.sleep(3.5)
             await ctx.observe()
             if _is_assist_ready(ctx.frame):
-                await _safe_action(ctx, ctx.key("Space", hold_ms=120), timeout_streak)
+                await _safe_action(ctx, ctx.key("Space", hold_ms=120))
                 await asyncio.sleep(0.55)
             elif _is_q_ready(ctx.frame):
-                await _safe_action(ctx, ctx.key("Q", hold_ms=140), timeout_streak)
+                await _safe_action(ctx, ctx.key("Q", hold_ms=140))
                 await asyncio.sleep(3.5)
                 await ctx.observe()
                 if _is_assist_ready(ctx.frame):
-                    await _safe_action(ctx, ctx.key("Space", hold_ms=120), timeout_streak)
+                    await _safe_action(ctx, ctx.key("Space", hold_ms=120))
                     await asyncio.sleep(0.55)
 
         await asyncio.sleep(0.8)
@@ -214,7 +207,7 @@ async def run_trial_stage(ctx: SkillContext) -> str | None:
         if _has_settlement(ctx):
             return "settlement_complete"
 
-        popup_appeared = await _close_popup_if_open(ctx, timeout_streak)
+        popup_appeared = await _close_popup_if_open(ctx)
         if not _is_tutorial_phase(ctx.frame):
             break
 
@@ -235,7 +228,7 @@ async def run_trial_stage(ctx: SkillContext) -> str | None:
         await ctx.observe()
         if await _check_combat_ended(ctx):
             return "settlement_complete"
-        if await _close_popup_if_open(ctx, timeout_streak):
+        if await _close_popup_if_open(ctx):
             continue
         if _is_tutorial_phase(ctx.frame):
             # Returned to another tutorial prompt; hand control back to graph loop
@@ -243,36 +236,36 @@ async def run_trial_stage(ctx: SkillContext) -> str | None:
 
         # Periodic forward approach to avoid whiffing distant / knocked-back enemies
         if cycle > 0 and cycle % 3 == 0:
-            await _safe_action(ctx, ctx.key("W", hold_ms=550), timeout_streak)
+            await _safe_action(ctx, ctx.key("W", hold_ms=550))
             await asyncio.sleep(0.1)
 
         if _is_q_ready(ctx.frame):
-            await _safe_action(ctx, ctx.key("Q", hold_ms=140), timeout_streak)
+            await _safe_action(ctx, ctx.key("Q", hold_ms=140))
             await asyncio.sleep(0.8)
 
         if _is_e_ready(ctx.frame):
-            await _safe_action(ctx, ctx.key("E", hold_ms=120), timeout_streak)
+            await _safe_action(ctx, ctx.key("E", hold_ms=120))
             await asyncio.sleep(0.55)
 
         for _ in range(5):
-            await _safe_action(ctx, ctx.click(*CENTER_XY), timeout_streak)
+            await _safe_action(ctx, ctx.click(*CENTER_XY))
             await asyncio.sleep(0.20)
 
         # Heavy / stance-switch hold attack
-        await _safe_action(ctx, ctx.click(*CENTER_XY, hold_ms=850), timeout_streak)
+        await _safe_action(ctx, ctx.click(*CENTER_XY, hold_ms=850))
         await asyncio.sleep(0.4)
 
         # Follow-up EX / dodge / assist switch
         await ctx.observe()
         if _is_e_ready(ctx.frame):
-            await _safe_action(ctx, ctx.key("E", hold_ms=120), timeout_streak)
+            await _safe_action(ctx, ctx.key("E", hold_ms=120))
             await asyncio.sleep(0.45)
             await ctx.observe()
         if _is_assist_ready(ctx.frame) and cycle % 2 == 1:
-            await _safe_action(ctx, ctx.key("Space", hold_ms=120), timeout_streak)
+            await _safe_action(ctx, ctx.key("Space", hold_ms=120))
             await asyncio.sleep(0.35)
         else:
-            await _safe_action(ctx, ctx.click(*CENTER_XY, button="right"), timeout_streak)
+            await _safe_action(ctx, ctx.click(*CENTER_XY, button="right"))
             await asyncio.sleep(0.2)
 
     ctx.handoff("combat_cycle_budget_exceeded: 实战清怪超过 36 轮仍未进入结算，请检查敌人位置或角色状态。")

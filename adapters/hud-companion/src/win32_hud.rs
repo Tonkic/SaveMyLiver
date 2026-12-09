@@ -2,8 +2,8 @@
 
 use crate::canvas::{Canvas, RectF, Rgba};
 use crate::state::{
-    execute_prepared_launch, AgentCard, AgentStatus, Corner, HudSnapshot, SharedState, UiNotifier,
-    MIN_OPACITY,
+    execute_prepared_launch, AgentCard, AgentStatus, Corner, HudSnapshot, PreparedLaunch,
+    SharedState, UiNotifier, MIN_OPACITY,
 };
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -1346,6 +1346,8 @@ fn show_tray_menu() {
 
 fn handle_tray_command(cmd_id: usize) {
     let mut should_exit = false;
+    let mut pending_launch: Option<(String, SharedState, isize, Result<PreparedLaunch, String>)> =
+        None;
     UI_CTX.with(|slot| {
         let mut borrow = slot.borrow_mut();
         let Some(ctx) = borrow.as_mut() else {
@@ -1395,26 +1397,42 @@ fn handle_tray_command(cmd_id: usize) {
                         Ok(mut guard) => guard.prepare_launch(&name),
                         Err(_) => Err("state lock poisoned".to_string()),
                     };
-                    let res = prepared.and_then(|prep| execute_prepared_launch(prep, false));
-                    if let Ok(mut guard) = ctx.state.lock() {
-                        let (status, thought) = match res {
-                            Ok(outcome) => ("done", outcome.message),
-                            Err(err) => ("error", err),
-                        };
-                        let _ = guard.upsert_card(
-                            Some("companion"),
-                            Some(&format!("预设启动：{name}")),
-                            Some(&thought),
-                            None,
-                            Some(status),
-                            None,
-                        );
-                    }
+                    pending_launch = Some((
+                        name,
+                        Arc::clone(&ctx.state),
+                        ctx.tray_hwnd as isize,
+                        prepared,
+                    ));
                 }
             }
             _ => {}
         }
     });
+
+    if let Some((name, state, tray_hwnd_raw, prepared)) = pending_launch {
+        std::thread::spawn(move || {
+            let res = prepared.and_then(|prep| execute_prepared_launch(prep, false));
+            if let Ok(mut guard) = state.lock() {
+                let (status, thought) = match res {
+                    Ok(outcome) => ("done", outcome.message),
+                    Err(err) => ("error", err),
+                };
+                let _ = guard.upsert_card(
+                    Some("companion"),
+                    Some(&format!("预设启动：{name}")),
+                    Some(&thought),
+                    None,
+                    Some(status),
+                    None,
+                );
+            }
+            if tray_hwnd_raw != 0 {
+                unsafe {
+                    PostMessageW(tray_hwnd_raw as HWND, WM_APP_REFRESH, 0, 0);
+                }
+            }
+        });
+    }
 
     if should_exit {
         let tray_hwnd = UI_CTX.with(|slot| slot.borrow().as_ref().map(|ctx| ctx.tray_hwnd));

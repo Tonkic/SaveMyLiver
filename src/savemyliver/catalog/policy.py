@@ -93,11 +93,8 @@ def check_project(root: Path) -> dict:
     event_packs = root / "event_packs"
     if not event_packs.is_dir():
         raise PolicyViolation("event_packs directory is required")
-    history = docs / "history"
-    if history.exists():
-        raise PolicyViolation("docs/history is forbidden; move activity history into its event package")
     if docs.is_dir():
-        for forbidden in FORBIDDEN_DOC_DIRS:
+        for forbidden in sorted(FORBIDDEN_DOC_DIRS):
             candidate = docs / forbidden
             if candidate.exists():
                 raise PolicyViolation(
@@ -117,10 +114,14 @@ def check_project(root: Path) -> dict:
         package_markdown.update(markdown)
 
     for game_dir in event_packs.iterdir():
-        if not game_dir.is_dir() or is_redirect(game_dir):
+        if is_redirect(game_dir):
+            raise PolicyViolation(f"linked directory is not allowed under event_packs: {game_dir.relative_to(root)}")
+        if not game_dir.is_dir():
             continue
         for package in game_dir.iterdir():
-            if package.is_dir() and not is_redirect(package) and not (package / "event.yaml").is_file():
+            if is_redirect(package):
+                raise PolicyViolation(f"linked activity package is not allowed: {package.relative_to(root)}")
+            if package.is_dir() and not (package / "event.yaml").is_file():
                 raise PolicyViolation(
                     f"directory under event_packs is not an activity package: {package.relative_to(root)}"
                 )
@@ -135,7 +136,12 @@ def check_project(root: Path) -> dict:
             markdown_count += 1
             link_count += _check_links(path, root)
             if root_name == "docs":
-                for line in path.read_text(encoding="utf-8").splitlines():
+                stripped_doc = re.sub(
+                    r"(?ms)^\s*(`{3,}|~{3,}).*?^\s*\1\s*$",
+                    "",
+                    path.read_text(encoding="utf-8"),
+                )
+                for line in stripped_doc.splitlines():
                     heading = HEADING.match(line)
                     if heading and heading.group(1).strip() in package_names:
                         raise PolicyViolation(

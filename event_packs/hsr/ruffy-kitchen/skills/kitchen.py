@@ -361,6 +361,9 @@ async def cook_on_counter(ctx: SkillContext, dish: int) -> bool:
         if not q_slots:
             await asyncio.sleep(0.32)
             await ctx.observe()
+            _, q_slots = available_fish(ctx.frame)
+            if not q_slots:
+                return False
         await ctx.key("Q")
         await asyncio.sleep(0.34)
         await ctx.key("E")
@@ -447,7 +450,6 @@ async def run_service_round(ctx: SkillContext) -> str:
     cooldown_seat: dict[int, float] = {}
     focus_seat: int | None = None
 
-    await ctx.observe()
     while time.monotonic() < round_deadline:
         im = await ctx.observe()
         if not is_hud(ctx):
@@ -591,4 +593,3 @@ async def run_service_round(ctx: SkillContext) -> str:
         await asyncio.sleep(0.12)
 
     ctx.handoff("service_round_exceeded_300s_without_settlement")
-    return "settlement_success"

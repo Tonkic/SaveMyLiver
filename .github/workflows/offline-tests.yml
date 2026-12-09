@@ -23,7 +23,9 @@ jobs:
         with:
           node-version: '22'
       - name: Install locked offline test dependencies
-        run: uv sync --locked --python 3.12 --extra vision
+        run: uv sync --locked --python 3.12
+      - name: Run Ruff lint checks
+        run: uv run --no-sync ruff check .
       - name: Run affected checks on PR or full suite on demand
         shell: pwsh
         env:

@@ -76,6 +76,106 @@ class EventManifest(StrictModel):
         return self
 
 
+class MatchSpec(StrictModel):
+    template: str = Field(min_length=1)
+    search_xywh: list[int] = Field(min_length=4, max_length=4)
+    threshold: float = Field(default=0.92, gt=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def valid_search_box(self):
+        x, y, w, h = self.search_xywh
+        if x < 0 or y < 0 or w <= 0 or h <= 0:
+            raise ValueError("search_xywh must have x>=0, y>=0, width>0, height>0")
+        return self
+
+
+class ActionSpec(StrictModel):
+    kind: Literal["click_match", "click", "double_click", "drag", "wheel", "key", "skill", "none"] = "click_match"
+    offset_xy: list[int] = Field(default_factory=lambda: [0, 0], min_length=2, max_length=2)
+    x: int | None = None
+    y: int | None = None
+    end_x: int | None = None
+    end_y: int | None = None
+    delta: int | None = None
+    key: str = ""
+    button: Literal["left", "right", "middle"] = "left"
+    hold_ms: int = Field(default=0, ge=0, le=6000)
+    call: str = ""
+
+    @model_validator(mode="after")
+    def validate_fields(self):
+        if self.kind in {"click", "double_click", "wheel"} and (self.x is None or self.y is None):
+            raise ValueError(f"{self.kind} action requires integer x and y")
+        if self.kind == "drag" and any(v is None for v in (self.x, self.y, self.end_x, self.end_y)):
+            raise ValueError("drag action requires x, y, end_x, and end_y")
+        if self.kind == "wheel" and (self.delta is None or self.delta == 0 or abs(self.delta) > 24):
+            raise ValueError("wheel action requires nonzero delta in [-24, 24]")
+        if self.kind == "key" and not self.key.strip():
+            raise ValueError("key action requires a key name")
+        if self.kind == "skill":
+            if ":" not in self.call:
+                raise ValueError("skill action requires 'skills/<module>.py:<function>'")
+            mod_rel, func_name = self.call.split(":", 1)
+            posix = PurePosixPath(mod_rel.strip())
+            if (
+                "\\" in mod_rel
+                or posix.is_absolute()
+                or ".." in posix.parts
+                or len(posix.parts) < 2
+                or posix.parts[0] != "skills"
+                or posix.suffix != ".py"
+                or not func_name.strip()
+            ):
+                raise ValueError("skill action requires 'skills/<module>.py:<function>'")
+        return self
+
+
+class NodeSpec(StrictModel):
+    match: MatchSpec
+    action: ActionSpec = Field(default_factory=ActionSpec)
+    next: list[str] = Field(default_factory=list)
+    terminal: bool = False
+    max_triggers: int = Field(default=20, ge=1, le=500)
+
+
+class GraphSpec(StrictModel):
+    entry: str = Field(min_length=1)
+    candidates_always: list[str] = Field(default_factory=list)
+    max_steps: int = Field(default=40, ge=1, le=500)
+    stall_polls: int = Field(default=5, ge=1, le=60)
+    step_interval_ms: int = Field(default=250, ge=0, le=10_000)
+    nodes: dict[str, NodeSpec] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_references(self):
+        if self.entry not in self.nodes:
+            raise ValueError(f"entry node '{self.entry}' is not defined in nodes")
+        for ref in self.candidates_always:
+            if ref not in self.nodes:
+                raise ValueError(f"candidates_always node '{ref}' is not defined in nodes")
+        for name, node in self.nodes.items():
+            for nxt in node.next:
+                if nxt not in self.nodes:
+                    raise ValueError(f"node '{name}' references unknown next node '{nxt}'")
+        return self
+
+
+def validate_graph_file(root: Path, relative: str) -> GraphSpec:
+    graph_file = package_file(root, relative)
+    try:
+        raw = yaml.safe_load(graph_file.read_text("utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"invalid graph YAML: {graph_file}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"invalid graph YAML in {graph_file}")
+    spec = GraphSpec.model_validate(raw)
+    for node in spec.nodes.values():
+        if node.action.kind == "skill":
+            mod_rel = node.action.call.split(":", 1)[0].strip()
+            package_file(root, mod_rel)
+    return spec
+
+
 def package_file(root: Path, relative: str) -> Path:
     # Reject Windows paths on POSIX as well as on Windows.
     if "\\" in relative or ":" in relative or PurePosixPath(relative).is_absolute():
@@ -106,10 +206,12 @@ def load_package(root: Path) -> tuple[EventManifest, str]:
     package_file(root, "SKILL.md")
     for entry in manifest.entrypoints.values():
         package_file(root, entry.path)
+        if entry.type == "graph":
+            validate_graph_file(root, entry.path)
     digest = hashlib.sha256()
     # Rules, assets and tests are all part of the reviewed version.
-    for file in sorted(root.rglob("*")):
-        if "__pycache__" in file.parts or file.suffix == ".pyc":
+    for file in sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as_posix()):
+        if "__pycache__" in file.parts or ".locks" in file.parts or file.suffix == ".pyc":
             continue
         if is_redirect(file):
             raise ValueError(f"links are not allowed in event packages: {file}")

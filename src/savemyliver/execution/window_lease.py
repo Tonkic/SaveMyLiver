@@ -19,6 +19,8 @@ class WindowLease:
         self.file = None
 
     def __enter__(self):
+        if self.file is not None:
+            raise RuntimeError("window lease is already active")
         self.file = self.path.open("a+b")
         self.file.seek(0, os.SEEK_END)
         if not self.file.tell():

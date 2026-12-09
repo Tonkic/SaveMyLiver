@@ -146,7 +146,7 @@ def test_game_act_consumes_frame_acquires_window_lease_and_reobserves(monkeypatc
     seq = {"n": 0}
     dispatched: list[tuple[str, dict]] = []
 
-    def fake_observe_channel(channel="", *, xywh=None):
+    def fake_observe_channel(channel="", *, xywh=None, url=""):
         seq["n"] += 1
         img = Image.new("RGB", SIZE, (seq["n"] * 20, 40, 60))
         buf = io.BytesIO()
@@ -203,7 +203,7 @@ def test_full_frame_uses_high_quality_jpeg_while_preserving_lossless_templates(m
     src.save(raw_buf, format="PNG")
     raw_png = raw_buf.getvalue()
 
-    def fake_observe_channel(channel="", *, xywh=None):
+    def fake_observe_channel(channel="", *, xywh=None, url=""):
         return raw_png, {"channelId": "c1", "channelName": "Chan", "width": 640, "height": 360, "frameSeq": 1, "capturedAt": "2026-12-09T00:00:00Z"}
 
     monkeypatch.setattr(game_mcp, "observe_channel", fake_observe_channel)
@@ -287,7 +287,7 @@ def test_game_launch_tool_for_yomori_and_rustdesk(monkeypatch, tmp_path):
         def __init__(self, *, url="", read_only=False, timeout=3.0):
             pass
 
-        async def _request(self, method):
+        async def ping(self):
             if not state["rd_up"]:
                 raise ConnectionRefusedError("rustdesk offline")
             return {"ok": True}
