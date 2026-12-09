@@ -102,6 +102,8 @@ def test_audit_real_repo_and_complete_synthetic_pack(tmp_path: Path) -> None:
     mask_uid(scene_start).save(fx_dir / "start_masked.png")
     passed = audit_package(tmp_path, "hsr.clean-pack")
     assert passed["verdict"] == "PASS" and passed["success"] is True and passed["replay_allowed"] is False
+    adv = next(c for c in passed["checks"] if c["name"] == "adversarial_probes")
+    assert adv["details"]["probes_run"] == 6  # 2 nodes x (solid_black, solid_white, incompatible_resolution)
 
     # Unmasked fixture corner triggers WARN -> PARTIAL.
     unmasked = scene_done.copy()
@@ -113,7 +115,7 @@ def test_audit_real_repo_and_complete_synthetic_pack(tmp_path: Path) -> None:
     assert fx_warn["status"] == "WARN"
     (fx_dir / "done_unmasked.png").unlink()
 
-    # Static AST skill check catches missing symbol WITHOUT executing top-level skill code.
+    # Static AST/compile skill check catches missing symbols AND uncompilable top-level 'return' WITHOUT executing code.
     sentinel = tmp_path / "should_not_execute.txt"
     (pkg / "skills" / "worker.py").write_text(
         f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('boom')\n"
@@ -123,7 +125,26 @@ def test_audit_real_repo_and_complete_synthetic_pack(tmp_path: Path) -> None:
     bad_skill = audit_package(tmp_path, "hsr.clean-pack")
     assert bad_skill["verdict"] == "FAIL"
     assert not sentinel.exists()
+
+    (pkg / "skills" / "worker.py").write_text(
+        f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('boom')\n"
+        "return 1\nasync def step(ctx):\n    return 'done'\n",
+        encoding="utf-8",
+    )
+    bad_return = audit_package(tmp_path, "hsr.clean-pack")
+    assert bad_return["verdict"] == "FAIL"
+    assert next(c for c in bad_return["checks"] if c["name"] == "graph_structure")["status"] == "FAIL"
+    assert not sentinel.exists()
     (pkg / "skills" / "worker.py").write_text("async def step(ctx):\n    return 'done'\n", encoding="utf-8")
+
+    # Corrupted non-UTF-8 references/rules.md produces structured manifest_contract FAIL instead of crashing audit_all.
+    rules_path = pkg / "references" / "rules.md"
+    orig_rules = rules_path.read_bytes()
+    rules_path.write_bytes(b"\xff\xfe\x00invalid-utf8")
+    bad_rules = audit_all_packages(tmp_path)
+    assert bad_rules["verdict"] == "FAIL" and bad_rules["counts"]["FAIL"] == 1
+    assert next(c for c in bad_rules["packages"][0]["checks"] if c["name"] == "manifest_contract")["status"] == "FAIL"
+    rules_path.write_bytes(orig_rules)
 
     # Broken reflection JSONL triggers FAIL.
     (pkg / "references" / "reflections.jsonl").write_text("{broken\n", encoding="utf-8")

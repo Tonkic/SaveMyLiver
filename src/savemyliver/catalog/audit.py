@@ -108,7 +108,10 @@ def _static_check_skill_symbol(pkg: Path, spec: str) -> None:
         raise ValueError("skill module must reside under 'skills/<module>.py'")
     script_path = package_file(pkg, mod_rel)
     _reject_redirect_chain(pkg, pkg / mod_rel, mod_rel)
-    tree = ast.parse(script_path.read_text("utf-8"), filename=mod_rel)
+    source = script_path.read_text("utf-8")
+    tree = ast.parse(source, filename=mod_rel)
+    # Compile without executing to reject illegal bytecode syntax (e.g. top-level 'return'/'break').
+    compile(tree, mod_rel, "exec")
     defined: set[str] = set()
     for stmt in tree.body:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -179,7 +182,8 @@ def _audit_graph_structure(
     template_sizes: dict[str, tuple[int, int]] = {}
 
     tpl_dir = pkg / "templates"
-    if (tpl_dir.exists() or tpl_dir.is_symlink()) and is_redirect(tpl_dir):
+    templates_dir_invalid = (tpl_dir.exists() or tpl_dir.is_symlink()) and is_redirect(tpl_dir)
+    if templates_dir_invalid:
         errors.append({"path": "templates", "error": "linked templates directory is not allowed"})
         has_pack_templates = False
     else:
@@ -199,6 +203,9 @@ def _audit_graph_structure(
                 _static_check_skill_symbol(pkg, node.action.call)
             except Exception as exc:  # noqa: BLE001
                 errors.append({"node": node_name, "call": node.action.call, "error": str(exc)})
+
+        if templates_dir_invalid:
+            continue
 
         tpl_name = node.match.template
         if tpl_name not in loaded_matchers and tpl_name not in missing_templates:
@@ -458,7 +465,7 @@ def _audit_adversarial_probes(
 
     w, h = manifest.compatibility.resolution
     black = np.zeros((h, w, 3), dtype=np.uint8)
-    white = np.full((h, w, 3), 245, dtype=np.uint8)
+    white = np.full((h, w, 3), 255, dtype=np.uint8)
     wrong_res = np.zeros((h + 16, w + 16, 3), dtype=np.uint8)
 
     failures: list[dict[str, Any]] = []
@@ -489,22 +496,22 @@ def _audit_adversarial_probes(
                     "score": round(float(hit.get("score", 0.0)), 4),
                 })
 
-    first_node = next((n for n in graph.nodes.values() if n.match.template in matchers), None)
-    if first_node is not None:
         probes_run += 1
         try:
-            res = matchers[first_node.match.template](wrong_res, first_node.match.search_xywh, first_node.match.threshold)
+            res = matcher(wrong_res, node.match.search_xywh, node.match.threshold)
         except ValueError as exc:
             failures.append({
                 "probe": "incompatible_resolution",
-                "template": first_node.match.template,
+                "node": node_name,
+                "template": node.match.template,
                 "error": str(exc),
             })
         else:
             if res["status"] != "incompatible_resolution":
                 failures.append({
                     "probe": "incompatible_resolution",
-                    "template": first_node.match.template,
+                    "node": node_name,
+                    "template": node.match.template,
                     "status": res["status"],
                 })
 
@@ -609,8 +616,14 @@ def audit_package(
                 contract_errors.append(
                     f"manifest id/game ({manifest.id}/{manifest.game}) does not match path {game_dir}/{slug_dir}"
                 )
-    if not rules_file.is_file() or is_redirect(rules_file) or not rules_file.read_text("utf-8").strip():
+    if not rules_file.is_file() or is_redirect(rules_file):
         contract_errors.append("missing or empty references/rules.md")
+    else:
+        try:
+            if not rules_file.read_text("utf-8").strip():
+                contract_errors.append("missing or empty references/rules.md")
+        except (OSError, UnicodeError) as exc:
+            contract_errors.append(f"unreadable references/rules.md: {exc}")
     if contract_errors:
         checks.append(_check_entry("manifest_contract", "FAIL", "; ".join(contract_errors)))
     else:
