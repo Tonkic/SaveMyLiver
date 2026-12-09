@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from savemyliver.backends.sra.client import observe_sra, sra_session, tool_inventory
+from savemyliver.catalog.audit import audit_all_packages, audit_package
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.policy import check_project
 from savemyliver.catalog.profile import (
@@ -76,6 +77,11 @@ def parser():
     setup.add_argument("--show", action="store_true", help="查看当前本机配置与就绪状态")
     sub.add_parser("doctor", help="检查本地活动包和开发环境，不启动后端")
     sub.add_parser("policy", help="检查项目目录、活动包和文档归属政策")
+    audit = sub.add_parser("audit", help="对活动包执行离线交付审计与对抗回归（不授予 verified 或实机重放权限）")
+    audit.add_argument("target", nargs="?", help="活动 ID（如 hsr.ruffy-kitchen）或活动包路径")
+    audit.add_argument("--all", action="store_true", dest="audit_all", help="审计 event_packs 下全部活动包")
+    audit.add_argument("--strict", action="store_true", help="将 PARTIAL 也视为失败退出码")
+    audit.add_argument("--no-adversarial", action="store_true", help="跳过合成对抗帧探测")
 
     sra = sub.add_parser("sra", help="SRA 只读连接")
     sra.add_argument("sra_command", choices=["probe", "observe"])
@@ -95,6 +101,12 @@ def dispatch(args):
         return dispatch_offline(args, root)
     if args.command == "policy":
         return check_project(root)
+    if args.command == "audit":
+        if bool(args.target) == bool(args.audit_all):
+            raise ValueError("choose exactly one of <target> or --all")
+        if args.audit_all:
+            return audit_all_packages(root, run_adversarial=not args.no_adversarial, strict=args.strict)
+        return audit_package(root, args.target, run_adversarial=not args.no_adversarial, strict=args.strict)
     if args.command == "validate":
         path = args.path if args.path.is_absolute() else root / args.path
         manifest, digest = load_package(path)

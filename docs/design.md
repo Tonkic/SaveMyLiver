@@ -10,7 +10,7 @@ SaveMyLiver 采用领域驱动设计（DDD），以一个 Python 包、一个 CL
 
 | 业务边界 | 当前实现入口 | 由谁决定 |
 | --- | --- | --- |
-| 活动目录 | `catalog/manifest.py`、`catalog/registry.py`、`catalog/scaffold.py` | 校验活动包契约、文件摘要、兼容条件，生成 `graph.yaml + skills/` 骨架。 |
+| 活动目录 | `catalog/manifest.py`、`catalog/registry.py`、`catalog/scaffold.py`、`catalog/audit.py`、`catalog/policy.py` | 校验活动包契约、文件摘要、兼容条件与 L1 索引长度，生成 `graph.yaml + skills/` 骨架，执行离线交付审计与对抗回归。 |
 | 知识、模板与反思 | `knowledge/`（含 `ui_templates.py`、`reflections.py`、`evidence.py`、`memory.py`） | 保存抗闪烁模板、UID 遮罩切片、跨用户因果反思（`reflections.jsonl`）与原始证据。 |
 | 运行编排与快跑引擎 | `orchestration/graph_runner.py`、`orchestration/simulation.py` | 本地毫秒级执行 `graph.yaml` 状态图与 `skills/*.py` 算子，遇未知画面热移交回 Agent；`simulation.py` 提供离线 `demo`。 |
 | 执行控制 | `execution/` | 维护 `runs/locks/` 跨进程窗口互斥锁、帧时效与动作预算。 |
@@ -66,14 +66,14 @@ MCP、原生后端和 Maa 是执行接入方式，不是必须串联的处理流
 | 组件 | 当前职责 | 不负责的事项 |
 | --- | --- | --- |
 | Agent 与 Agent Skills | 阅读活动知识、理解画面、规划探索步骤、整理活动包 | 不因历史成功记录而跳过实时检查 |
-| `catalog/manifest.py` | 校验活动包契约、入口、路径和文件摘要 | 不把自定义 manifest 当作后端原生格式 |
+| `catalog/manifest.py`、`catalog/audit.py` | 校验活动包契约、入口、路径与文件摘要；`savemyliver audit` 对模板隐私、状态图可达性、脱敏切片与合成对抗空帧执行独立离线审计（输出 `PASS`/`PARTIAL`/`FAIL`） | 不把自定义 manifest 当作后端原生格式；离线审计通过不授予 `verified` 或重放权限 |
 | [活动目录](../src/savemyliver/catalog/registry.py) | 索引、搜索和标记失效；[草稿生成](../src/savemyliver/catalog/scaffold.py)和[兼容性判断](../src/savemyliver/catalog/compatibility.py)各有独立入口 | 匹配版本、分辨率和后端不等于授权输入 |
 | [模拟任务](../src/savemyliver/orchestration/simulation.py)与[运行历史](../src/savemyliver/orchestration/run_history.py) | 模拟任务核对包摘要、持锁执行内置策略；运行历史保存已结束的运行摘要，沿用 `Registry.history()` 查询 | 不调度第三方任务，不把模拟成功计为实机验证 |
 | `knowledge/evidence.py` | 原图归档、帧与步骤关联、历史检索、裁剪、像素和差异 | 不从像素变化推断目标达成 |
 | [活动记忆](../src/savemyliver/knowledge/memory.py) | 校验修订和证据引用；与证据库共用[记录格式](../src/savemyliver/knowledge/records.py)。清理预览向[记忆文件模块](../src/savemyliver/knowledge/memory_files.py)查询当前及历史引用 | 不自动跨活动合并知识，不授权重放 |
 | `knowledge/grid_route.py` | 网格求解和单步纯状态转移 | 不从任意截图自动生成棋盘 |
 | `knowledge/rule_validation.py` | 比较规则预测与带来源的观测标注 | 不进行独立视觉验真，不自动修正规则 |
-| `knowledge/ui_templates.py`、`interfaces/game_mcp.py` | 提供四游戏统一观察、绑定 `frame_id` 与窗口互斥锁的受控单步输入、只读模板匹配与保存 | 模板匹配或输入派发回执不等于活动目标达成；归档帧不能授权实时输入 |
+| `knowledge/ui_templates.py`、`interfaces/game_mcp.py` | 提供四游戏统一观察、绑定 `frame_id` 与窗口互斥锁的受控单步输入、前后帧像素差分诊断与探索防空转提示（`frame_diff` / `advisory`）、只读模板匹配与保存 | 模板匹配、像素差分或输入派发回执不等于活动目标达成；归档帧不能授权实时输入 |
 | [窗口控制权](../src/savemyliver/execution/README.md) | 在统一的 `runs/locks/` 目录内按窗口标识互斥 | 不拦截不使用此锁的输入，不确认键鼠已释放 |
 | `execution/context.py` 和[模拟后端](../src/savemyliver/execution/mock_adapter.py) | 检查帧、动作预算与模拟挑战完成场景 | 仅用于离线 `demo` 自检 |
 | `backends/yomori/`、`backends/sra/client.py` | 前者通过 Yomori 进程内无状态 MCP 取帧与派发输入；后者提供只读 SRA MCP `probe`/`observe` 截图采样 | `backends/sra/client.py` 不发送输入 |
@@ -86,7 +86,8 @@ MCP、原生后端和 Maa 是执行接入方式，不是必须串联的处理流
 
 | 路径 | 保存内容 | 权威性与用途 |
 | --- | --- | --- |
-| `game_packs/<game>/knowledge.md` | 游戏知识、上游来源、接入状态 | Agent 阅读的游戏级背景 |
+| `game_packs/<game>/index.md` | 游戏级精简 L1 触发索引（限 ≤30 个非空行，由 `savemyliver policy` 校验） | `event_context` 自动随包返回的低 token 路由指针 |
+| `game_packs/<game>/knowledge.md` | 游戏知识、上游来源、接入状态 | Agent 按需阅读的游戏级背景 |
 | `game_packs/hsr/ui-guide.md`、`ui-reference.md` | UI 速查、来源与验证记录 | 显式阅读的游戏知识；未逐项实机验证，未接入模型或导航执行器 |
 | `event_packs/<game>/<slug>/` | `event.yaml`、`SKILL.md`、规则、入口和资源 | 活动包定义；所有包内文件参与 SHA-256 |
 | `data/events.sqlite` | 活动索引、状态和运行摘要 | registry 数据，不是工作记忆正文 |
@@ -168,11 +169,11 @@ SaveMyLiver 采用**快慢双系统协作**与**本地自动运行、共享 PR �
 
 ### 状态图与微技能快跑（`event_run`）及单步探索（`game_observe` / `game_act`）
 
-- **单步探索**：`game_observe` 返回最新画面与一次性 `frame_id`；`game_act` 校验实时帧未过期并持 `WindowLease` 窗口互斥锁执行输入，默认在操作后自动重采新画面供独立验真。
+- **单步探索**：`game_observe` 返回最新画面与一次性 `frame_id`；`game_act` 校验实时帧未过期并持 `WindowLease` 窗口互斥锁执行输入，默认在操作后自动重采新画面并附带前后帧像素差分诊断（`frame_diff`：`full_diff_ratio`、`action_roi_diff_ratio`、`likely_no_effect`）与连续无变化/长手动步骤提醒（`advisory`），供独立验真并防止盲目连点。
 - **高速脚本执行（`orchestration/graph_runner.py`）**：`event_run` 在同一窗口互斥锁下直接加载 `event_packs/<game>/<slug>/graph.yaml` 状态图与 `skills/*.py` 微技能算子，在本地毫秒级循环匹配模板并派发动作；
   - 命中 `terminal: true` 节点时，返回最终验证画面并标记 `completed`；
-  - 连续未命中候选节点、超出触发上限或算子主动调用 `ctx.handoff(...)` 时，立即停机返回 `status="handoff"`、当前现场 `frame_id` 及从 `references/reflections.jsonl` 检索出的相关历史反思，由在线 Agent 当场解围并增量修补脚本。
-- **跨用户隐私与合入门禁**：`event_reflect` 导出回归切片（`fixtures/*.png`）时自动调用 `mask_uid` 遮罩画面角落的账号 UID 水印；跨用户脚本合入仓库通过 Git PR Review 与 `pytest` 回归测试把关。
+  - 连续未命中候选节点、触发可选的连续无变化动作上限（`max_unchanged_actions`）、超出触发上限或算子主动调用 `ctx.handoff(...)` 时，立即停机返回 `status="handoff"`、当前现场 `frame_id` 及按字符预算召回的相关历史反思，由在线 Agent 当场解围并增量修补脚本。
+- **跨用户隐私、记忆提纯与离线审计门禁**：`event_reflect` 导出回归切片（`fixtures/*.png`）时自动调用 `mask_uid` 遮罩画面角落的账号 UID 水印，并支持 `supersedes_id` 就地合并压缩历史反思避免流水账膨胀；`savemyliver audit` 对活动包执行离线契约、模板隐私、切片匹配与合成对抗帧零误报审计（始终返回 `replay_allowed=false`、`live_verification_required=true`）；跨用户脚本合入仓库通过 Git PR Review 与 `pytest` 回归测试把关。
 - **离线模拟（`savemyliver demo`）**：`GameContext` 与 `MockAdapter` 仍保留用于无需游戏的快速安装自检。
 
 ### SRA 只读探测与外部实验并联扩展

@@ -28,7 +28,7 @@ from savemyliver.backends.yomori.observe import (
     stop_control,
 )
 from savemyliver.backends.yomori.region import RegionFrame, observe_pixels, verify_channel_identity
-from savemyliver.catalog.manifest import load_package
+from savemyliver.catalog.manifest import is_redirect, load_package
 from savemyliver.catalog.profile import (
     configured_targets_summary,
     resolve_endpoints,
@@ -38,9 +38,14 @@ from savemyliver.catalog.profile import (
 )
 from savemyliver.execution.window_lease import WindowLease, window_lock_dir
 from savemyliver.knowledge.evidence import EvidenceStore, atomic_write, identifier
-from savemyliver.knowledge.reflections import record_reflection, retrieve_reflections
+from savemyliver.knowledge.reflections import (
+    record_reflection,
+    retrieve_reflections,
+    validate_reflection_write,
+)
 from savemyliver.knowledge.ui_templates import (
     CropRegion,
+    compute_frame_diff,
     crop,
     find_template,
     mask_uid,
@@ -51,9 +56,17 @@ from savemyliver.orchestration.graph_runner import event_package_dir, load_graph
 MAX_ROI_BASE64_BYTES = 256 * 1024
 MAX_FULL_PNG_BYTES = 8 * 1024 * 1024
 MAX_OBSERVATION_PIXELS = 16_000_000
+MAX_GAME_INDEX_BYTES = 4096
 VALID_MOUSE_BUTTONS = frozenset({"left", "right", "middle"})
 DEFAULT_FRAME_TTL_SECONDS = 15.0
 DEFAULT_PREVIEW_JPEG_QUALITY = 88
+HANDOFF_REFLECTIONS_MAX_CHARS = 2400
+CONTEXT_REFLECTIONS_MAX_CHARS = 3600
+NO_EFFECT_ADVISORY_THRESHOLD = 2
+MANUAL_ACT_ADVISORY_THRESHOLD = 8
+MANUAL_ACT_ADVISORY_INTERVAL = 4
+FULL_FRAME_ADVISORY_THRESHOLD = 4
+FULL_FRAME_ADVISORY_INTERVAL = 3
 
 
 @dataclass(frozen=True)
@@ -160,6 +173,38 @@ def create_server(
     server = FastMCP("savemyliver")
     frames: dict[str, ObservedFrame] = {}
     rustdesk_sessions: dict[str, RustDeskMcpAdapter] = {}
+    session_stats: dict[str, int] = {
+        "manual_acts": 0,
+        "no_effect_streak": 0,
+        "full_frame_observes": 0,
+    }
+
+    def _reset_exploration_stats(*, reset_no_effect: bool = True) -> None:
+        session_stats["manual_acts"] = 0
+        session_stats["full_frame_observes"] = 0
+        if reset_no_effect:
+            session_stats["no_effect_streak"] = 0
+
+    def _read_game_index(game: str) -> tuple[str | None, str | None]:
+        game_packs_dir = root / "game_packs"
+        game_dir = game_packs_dir / identifier(game)
+        idx_path = game_dir / "index.md"
+        if (
+            not idx_path.is_file()
+            or is_redirect(game_packs_dir)
+            or is_redirect(game_dir)
+            or is_redirect(idx_path)
+        ):
+            return None, None
+        resolved = idx_path.resolve()
+        if not resolved.is_relative_to(root.resolve()):
+            return None, None
+        raw = resolved.read_bytes()
+        if len(raw) > MAX_GAME_INDEX_BYTES:
+            text = raw[:MAX_GAME_INDEX_BYTES].decode("utf-8", errors="ignore").rstrip() + "\n... [truncated]"
+        else:
+            text = raw.decode("utf-8", errors="replace").strip()
+        return f"game_packs/{game}/index.md", text
 
     async def _get_rustdesk(peer_id: str) -> RustDeskMcpAdapter:
         adapter = rustdesk_sessions.get(peer_id)
@@ -540,6 +585,18 @@ def create_server(
             jpeg_quality=preview_jpeg_quality,
         )
         _, receipt = _store_frame(obs, preview_bytes, preview_mime)
+        if not evidence_ref.strip():
+            if xywh is None:
+                session_stats["full_frame_observes"] += 1
+                count = session_stats["full_frame_observes"]
+                if count >= FULL_FRAME_ADVISORY_THRESHOLD and (
+                    (count - FULL_FRAME_ADVISORY_THRESHOLD) % FULL_FRAME_ADVISORY_INTERVAL == 0
+                ):
+                    receipt["advisory"] = [
+                        "Multiple consecutive full-frame captures; pass xywh ROI when inspecting local buttons or panels to keep context compact."
+                    ]
+            else:
+                session_stats["full_frame_observes"] = 0
         return [
             TextContent(type="text", text=json.dumps(receipt, ensure_ascii=False)),
             ImageContent(type="image", mimeType=preview_mime, data=base64.b64encode(preview_bytes).decode("ascii")),
@@ -580,6 +637,18 @@ def create_server(
                 x=x, y=y, end_x=end_x, end_y=end_y, delta=delta, key=key, button=button, hold_ms=hold_ms,
             )
 
+        session_stats["manual_acts"] += 1
+        session_stats["full_frame_observes"] = 0
+        advisories: list[str] = []
+        manual_count = session_stats["manual_acts"]
+        if manual_count >= MANUAL_ACT_ADVISORY_THRESHOLD and (
+            (manual_count - MANUAL_ACT_ADVISORY_THRESHOLD) % MANUAL_ACT_ADVISORY_INTERVAL == 0
+        ):
+            advisories.append(
+                "High manual step count without crystallizing templates/graph; save static anchors with "
+                "template_save(..., in_pack=True, verify_static_ms=350) and move repeated steps into graph.yaml + event_run."
+            )
+
         summary: dict[str, Any] = {
             "window_id": obs.window_id,
             "consumed_frame_id": frame_id,
@@ -588,6 +657,8 @@ def create_server(
             "game_response_verified": False,
         }
         if observe_after_ms <= 0:
+            if advisories:
+                summary["advisory"] = advisories
             return [TextContent(type="text", text=json.dumps(summary, ensure_ascii=False))]
 
         await asyncio.sleep(min(observe_after_ms, 3000) / 1000)
@@ -603,6 +674,33 @@ def create_server(
             window_id=win_id,
             requested_xywh=obs.requested_xywh,
         )
+        focus_points: list[tuple[int, int]] | None = None
+        if act in {"click", "double_click", "wheel"} and x is not None and y is not None:
+            focus_points = [(x, y)]
+        elif act == "drag" and x is not None and y is not None and end_x is not None and end_y is not None:
+            focus_points = [(x, y), (end_x, end_y)]
+        frame_diff = await asyncio.to_thread(
+            compute_frame_diff,
+            obs.image,
+            after_obs.image,
+            before_xywh=obs.preview_xywh,
+            after_xywh=after_obs.preview_xywh,
+            focus_points=focus_points,
+        )
+        summary["frame_diff"] = frame_diff
+        if frame_diff.get("comparable") and frame_diff.get("likely_no_effect"):
+            session_stats["no_effect_streak"] += 1
+            if session_stats["no_effect_streak"] >= NO_EFFECT_ADVISORY_THRESHOLD:
+                advisories.insert(
+                    0,
+                    "Consecutive actions produced near-zero pixel change; stop blind retries, verify window focus, "
+                    "hold_ms, or coordinates, or call game_stop.",
+                )
+        else:
+            session_stats["no_effect_streak"] = 0
+        if advisories:
+            summary["advisory"] = advisories
+
         after_bytes, after_mime = encode_model_preview(
             img_obj,
             after_png,
@@ -621,6 +719,7 @@ def create_server(
     async def game_stop(target: str = "") -> dict[str, Any]:
         """Emergency-stop in-flight input and release held keys on Yomori or RustDesk."""
         frames.clear()
+        _reset_exploration_stats()
         if not target.strip():
             rd_results: dict[str, Any] = {}
             errors: dict[str, str] = {}
@@ -732,7 +831,9 @@ def create_server(
             await asyncio.sleep(min(verify_static_ms, 2000) / 1000)
             second_obj, _, _, _, _, _ = await _capture_live(obs.backend, obs.target_id, xywh)
             second_patch = _frame_to_pil(second_obj)
-        return save_candidate(root, event, name, obs.image, xywh, {**obs.source, "frame_id": frame_id}, in_pack=in_pack, second_patch=second_patch)
+        saved_meta = save_candidate(root, event, name, obs.image, xywh, {**obs.source, "frame_id": frame_id}, in_pack=in_pack, second_patch=second_patch)
+        _reset_exploration_stats(reset_no_effect=False)
+        return saved_meta
 
     @server.tool()
     async def template_check(
@@ -787,6 +888,7 @@ def create_server(
 
         backend, ident = parse_target(effective_target)
         frames.clear()
+        _reset_exploration_stats()
 
         resolved_target = ident
         lease_window_id = f"{backend}:{ident}"
@@ -918,7 +1020,12 @@ def create_server(
             checked = " ".join(str(c) for c in (result.get("candidates_checked") or []))
             query_parts = [p for p in (stuck, checked, "" if reason == "no_candidate_matched" else reason) if p]
             result["relevant_reflections"] = retrieve_reflections(
-                root, event_id, query=" ".join(query_parts), node=stuck, limit=5,
+                root,
+                event_id,
+                query=" ".join(query_parts),
+                node=stuck,
+                limit=5,
+                max_chars=HANDOFF_REFLECTIONS_MAX_CHARS,
             )
         return [
             TextContent(type="text", text=json.dumps(result, ensure_ascii=False)),
@@ -927,7 +1034,7 @@ def create_server(
 
     @server.tool()
     def event_context(event_id: str, query: str = "", node: str = "") -> dict[str, Any]:
-        """Load an event pack's manifest, state-graph summary, templates, and relevant reflections."""
+        """Load an event pack's manifest, state-graph summary, templates, L1 game index, and relevant reflections."""
         pkg = event_package_dir(root, event_id)
         manifest, digest = load_package(pkg)
         graph_summary: dict[str, Any] | None = None
@@ -936,6 +1043,7 @@ def create_server(
             graph_summary = {
                 "entry": graph.entry,
                 "candidates_always": graph.candidates_always,
+                **({"max_unchanged_actions": graph.max_unchanged_actions} if graph.max_unchanged_actions > 0 else {}),
                 "nodes": {
                     k: {"template": v.match.template, "action": v.action.kind, "next": v.next, "terminal": v.terminal}
                     for k, v in graph.nodes.items()
@@ -943,14 +1051,26 @@ def create_server(
             }
         tpl_dir = pkg / "templates"
         pack_templates = sorted(p.stem for p in tpl_dir.glob("*.png")) if tpl_dir.is_dir() else []
-        return {
+        game_index_path, game_index = _read_game_index(manifest.game)
+        response: dict[str, Any] = {
             "event_id": event_id,
             "digest": digest,
             "manifest": manifest.model_dump(),
             "graph": graph_summary,
             "pack_templates": pack_templates,
-            "reflections": retrieve_reflections(root, event_id, query=query, node=node, limit=8),
+            "reflections": retrieve_reflections(
+                root,
+                event_id,
+                query=query,
+                node=node,
+                limit=8,
+                max_chars=CONTEXT_REFLECTIONS_MAX_CHARS,
+            ),
         }
+        if game_index_path and game_index:
+            response["game_index_path"] = game_index_path
+            response["game_index"] = game_index
+        return response
 
     @server.tool()
     def event_reflect(
@@ -961,26 +1081,54 @@ def create_server(
         node: str = "",
         snapshot_frame_id: str = "",
         fixture_name: str = "",
+        supersedes_id: str = "",
     ) -> dict[str, Any]:
-        """Save a reusable reflection entry (and optional UID-masked fixture PNG) into the event pack."""
+        """Save or distill a reusable reflection entry (and optional UID-masked fixture PNG) into the event pack.
+
+        Pass ``supersedes_id`` (a reflection ``id`` or comma-separated IDs) to replace and compact
+        prior fragmented entries into one concise invariant instead of appending redundant logs.
+        """
+        validate_reflection_write(
+            root,
+            event_id,
+            title,
+            reflection,
+            kind=kind,
+            supersedes_id=supersedes_id,
+        )
         saved_fixture = ""
+        out_path: Path | None = None
+        existed_before = False
         if snapshot_frame_id.strip():
             obs = frames.get(snapshot_frame_id.strip())
             if obs is None:
                 raise ValueError("unknown or expired snapshot_frame_id")
             pkg = event_package_dir(root, event_id)
-            if not (pkg / "event.yaml").is_file():
-                raise FileNotFoundError(f"event package manifest not found for {event_id!r}; create the event pack first")
             slug_name = identifier(fixture_name.strip() or f"{node or 'scene'}_{uuid.uuid4().hex[:6]}")
             rel = f"fixtures/{slug_name}.png"
             out_path = pkg / rel
+            existed_before = out_path.exists()
             out_path.parent.mkdir(parents=True, exist_ok=True)
             masked = mask_uid(obs.image)
             buf = io.BytesIO()
             masked.save(buf, format="PNG")
             atomic_write(out_path, buf.getvalue())
             saved_fixture = rel
-        return record_reflection(root, event_id, title, reflection, kind=kind, node=node, fixture=saved_fixture)
+        try:
+            return record_reflection(
+                root,
+                event_id,
+                title,
+                reflection,
+                kind=kind,
+                node=node,
+                fixture=saved_fixture,
+                supersedes_id=supersedes_id,
+            )
+        except Exception:
+            if out_path is not None and not existed_before:
+                out_path.unlink(missing_ok=True)
+            raise
 
     return server
 

@@ -17,16 +17,19 @@ uv sync
 ```powershell
 uv run savemyliver new hsr my-event --name "我的活动"
 uv run savemyliver validate event_packs/hsr/my-event
+uv run savemyliver audit hsr.my-event
 uv run savemyliver index
 uv run savemyliver show hsr.my-event
 ```
 
 新生成的活动包位于 `event_packs/<game>/<slug>/`，包含：
 - `event.yaml`：活动元数据、适用分辨率与入口声明；
-- `graph.yaml`：声明式状态转移图（定义界面模板匹配、点击/按键动作、恢复节点与 `terminal` 终点）；
+- `graph.yaml`：声明式状态转移图（定义界面模板匹配、点击/按键动作、可选 `max_unchanged_actions` 连续无变化急停守卫、恢复节点与 `terminal` 终点）；
 - `skills/`：限时小游戏或复杂求解逻辑使用的 Python 微技能算子（通过 `SkillContext` 读帧与发键，遇未知分支调用 `ctx.handoff(...)` 移交回 Agent）；
 - `templates/`：随包共享的静态原生像素模板 PNG（通过 MCP `template_save(..., in_pack=True, verify_static_ms=350)` 提取，双帧差分自动拦截流光/倒计时动态噪点）；
-- `references/reflections.jsonl` 与 `fixtures/`：通过 `event_reflect` 沉淀的因果反思经验与已自动遮罩 UID 的脱敏测试切片。
+- `references/reflections.jsonl` 与 `fixtures/`：通过 `event_reflect` 沉淀的因果反思经验（支持传入 `supersedes_id` 合并压缩旧条目）与已自动遮罩 UID 的脱敏测试切片。
+
+运行 `uv run savemyliver audit <event_id>` 或 `uv run savemyliver audit --all` 可离线检查活动包契约、状态图可达性、技能加载、模板隐私元数据、脱敏切片匹配及黑/白/错分辨率对抗帧误报，输出 `PASS`、`PARTIAL` 或 `FAIL`（加 `--strict` 将 `PARTIAL` 也视为非零退出码）。离线审计仅验证静态与回归完整性，始终返回 `replay_allowed=false`，不授予 `verified` 状态。
 
 修改已索引的包后，查询与 `show` 会自动将其标记为 `stale`；重新运行 `uv run savemyliver index` 后会更新已存摘要并保持 `stale` 状态，待重新核验。
 
@@ -55,7 +58,8 @@ uv run savemyliver show hsr.my-event
 uv run python tools/test_impact.py            # 按当前 Git 改动选测
 uv run python tools/test_impact.py --plan     # 预览选测范围
 uv run python tools/test_impact.py --full     # 全部 Python 和 Node 离线测试
-uv run savemyliver policy                        # 检查活动包契约与内部链接
+uv run savemyliver policy                        # 检查活动包契约、L1 索引长度与内部链接
+uv run savemyliver audit --all                   # 对所有活动包运行离线交付审计与对抗回归
 uv run ruff check .
 uv run python tools/docs_sync.py links --root .
 ```
