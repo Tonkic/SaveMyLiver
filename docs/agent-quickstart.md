@@ -77,5 +77,5 @@ uv run savemyliver setup --show
    - 返回 `status="handoff"`：说明遇到未知弹窗、连续无变化或新分支，查看返回的现场截图（`frame_id`）与按字符预算召回的 `relevant_reflections`，用 `game_act` 解围后增量补全 `graph.yaml` / `skills/*.py`，调用 `event_reflect` 提纯经验（可用 `supersedes_id` 合并旧条目，自动遮罩账号 UID 且不覆写同名切片），再继续调用 `event_run`。
 3. **新限时活动边玩边沉淀脚本**：
    - 用 `game_observe` 获取实时画面与一次性 `frame_id`（检查局部按钮时优先传 `xywh` ROI），用 `game_act`（`click` / `double_click` / `wheel` / `key`，Yomori 通道另支持 `drag`，支持 `"Esc"`、`"Enter"`、`"F8"` 等键名）摸清玩法，并关注回执中的 `frame_diff` 与 `advisory` 提示；
-   - 运行 `uv run savemyliver new <game> <slug> --name "活动名"` 创建草稿包，调用 `template_save(..., in_pack=True, verify_static_ms=350)` 提取无闪烁静态模板，编写 `graph.yaml` 与 `skills/*.py` 并通过 `event_run` 完成剩余关卡。
+   - 运行 `uv run savemyliver new <game> <slug> --name "活动名"` 创建草稿包，调用 `template_save(..., in_pack=True, verify_static_ms=350)` 提取无闪烁静态模板，编写 `graph.yaml` 与 `skills/*.py`，运行 `uv run savemyliver audit <event_id>` 核对离线交付质量后再通过 `event_run` 实机复核。
 4. **安全准则**：每次输入必须基于最新观察到的画面并核对操作后返回的新图；`frame_diff` 仅作变化诊断，不替代目标验真。若窗口或分辨率变化、连续无像素变化且原因不明、遇到账号安全提示或不确定界面，立即调用 `game_stop` 并询问用户，绝不盲目连点。详细工程规范见[开发指南](developer-guide.md)与[架构说明](design.md)。
