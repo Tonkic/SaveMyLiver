@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -159,6 +159,16 @@ pub struct PresetSummary {
     pub description: String,
     pub exe_exists: bool,
     pub tcp_probe: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreparedLaunch {
+    pub name: String,
+    pub exe: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: Option<PathBuf>,
+    pub tcp_probe: Option<String>,
+    pub hide_console: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -392,7 +402,7 @@ impl HudState {
         }
     }
 
-    pub fn launch_preset(&mut self, name: &str, force: bool) -> Result<LaunchOutcome, String> {
+    pub fn prepare_launch(&mut self, name: &str) -> Result<PreparedLaunch, String> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err("preset name must not be empty".to_string());
@@ -411,61 +421,130 @@ impl HudState {
             ));
         };
 
-        if !force {
-            if let Some(probe) = preset.tcp_probe.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                if probe_loopback_tcp(probe)? {
-                    return Ok(LaunchOutcome {
-                        preset: trimmed.to_string(),
-                        launched: false,
-                        already_running: true,
-                        pid: None,
-                        message: format!(
-                            "preset '{trimmed}' already listening on {probe}; skipped duplicate launch"
-                        ),
-                    });
-                }
-            }
-        }
+        let base_dir = self
+            .loaded_config_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
 
-        let exe_path = Path::new(&preset.exe);
-        if !exe_path.is_file() {
+        let raw_exe = PathBuf::from(&preset.exe);
+        let resolved_exe = if raw_exe.is_absolute() {
+            raw_exe
+        } else if let Some(dir) = base_dir.as_ref() {
+            dir.join(raw_exe)
+        } else {
+            env::current_dir()
+                .map_err(|err| format!("failed to resolve working directory: {err}"))?
+                .join(raw_exe)
+        };
+        let canonical_exe = fs::canonicalize(&resolved_exe).map_err(|err| {
+            format!(
+                "preset '{trimmed}' executable not found or inaccessible ({}): {err}",
+                resolved_exe.display()
+            )
+        })?;
+        if !canonical_exe.is_file() {
             return Err(format!(
-                "preset '{trimmed}' executable not found: {}",
-                exe_path.display()
+                "preset '{trimmed}' executable is not a regular file: {}",
+                canonical_exe.display()
             ));
         }
 
-        let mut cmd = Command::new(exe_path);
-        cmd.args(&preset.args);
-        if let Some(cwd) = preset.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let cwd_path = Path::new(cwd);
-            if !cwd_path.is_dir() {
-                return Err(format!(
-                    "preset '{trimmed}' working directory not found: {}",
-                    cwd_path.display()
-                ));
+        let canonical_cwd = match preset.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => {
+                let raw_cwd = PathBuf::from(raw);
+                let resolved_cwd = if raw_cwd.is_absolute() {
+                    raw_cwd
+                } else if let Some(dir) = base_dir.as_ref() {
+                    dir.join(raw_cwd)
+                } else {
+                    env::current_dir()
+                        .map_err(|err| format!("failed to resolve working directory: {err}"))?
+                        .join(raw_cwd)
+                };
+                let canon = fs::canonicalize(&resolved_cwd).map_err(|err| {
+                    format!(
+                        "preset '{trimmed}' working directory not found ({}): {err}",
+                        resolved_cwd.display()
+                    )
+                })?;
+                if !canon.is_dir() {
+                    return Err(format!(
+                        "preset '{trimmed}' working directory is not a directory: {}",
+                        canon.display()
+                    ));
+                }
+                Some(canon)
             }
-            cmd.current_dir(cwd_path);
-        }
+            None => None,
+        };
 
-        #[cfg(windows)]
-        if preset.hide_console {
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-
-        let child = cmd
-            .spawn()
-            .map_err(|err| format!("failed to launch preset '{trimmed}': {err}"))?;
-        let pid = child.id();
-
-        Ok(LaunchOutcome {
-            preset: trimmed.to_string(),
-            launched: true,
-            already_running: false,
-            pid: Some(pid),
-            message: format!("launched preset '{trimmed}' (pid {pid})"),
+        Ok(PreparedLaunch {
+            name: trimmed.to_string(),
+            exe: canonical_exe,
+            args: preset.args,
+            cwd: canonical_cwd,
+            tcp_probe: preset
+                .tcp_probe
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            hide_console: preset.hide_console,
         })
     }
+
+    #[cfg(test)]
+    pub fn launch_preset(&mut self, name: &str, force: bool) -> Result<LaunchOutcome, String> {
+        let prepared = self.prepare_launch(name)?;
+        execute_prepared_launch(prepared, force)
+    }
+}
+
+pub fn execute_prepared_launch(
+    prepared: PreparedLaunch,
+    force: bool,
+) -> Result<LaunchOutcome, String> {
+    if !force {
+        if let Some(probe) = prepared.tcp_probe.as_deref() {
+            if probe_loopback_tcp(probe)? {
+                return Ok(LaunchOutcome {
+                    preset: prepared.name.clone(),
+                    launched: false,
+                    already_running: true,
+                    pid: None,
+                    message: format!(
+                        "preset '{}' already listening on {probe}; skipped duplicate launch",
+                        prepared.name
+                    ),
+                });
+            }
+        }
+    }
+
+    let mut cmd = Command::new(&prepared.exe);
+    cmd.args(&prepared.args);
+    if let Some(cwd) = prepared.cwd.as_deref() {
+        cmd.current_dir(cwd);
+    }
+
+    #[cfg(windows)]
+    if prepared.hide_console {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let child = cmd
+        .spawn()
+        .map_err(|err| format!("failed to launch preset '{}': {err}", prepared.name))?;
+    let pid = child.id();
+
+    Ok(LaunchOutcome {
+        preset: prepared.name.clone(),
+        launched: true,
+        already_running: false,
+        pid: Some(pid),
+        message: format!("launched preset '{}' (pid {pid})", prepared.name),
+    })
 }
 
 pub fn resolve_config_path(explicit: Option<&Path>) -> Option<PathBuf> {
@@ -500,19 +579,32 @@ pub fn resolve_config_path(explicit: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn probe_loopback_tcp(addr: &str) -> Result<bool, String> {
-    let resolved: Vec<SocketAddr> = addr
-        .to_socket_addrs()
-        .map_err(|err| format!("invalid tcp_probe '{addr}': {err}"))?
-        .collect();
-    if resolved.is_empty() {
-        return Err(format!("tcp_probe '{addr}' resolved to no addresses"));
-    }
-    if !resolved.iter().all(|sa| sa.ip().is_loopback()) {
+    let trimmed = addr.trim();
+    let targets: Vec<SocketAddr> = if let Ok(sa) = trimmed.parse::<SocketAddr>() {
+        if !sa.ip().is_loopback() {
+            return Err(format!(
+                "tcp_probe '{addr}' must target a loopback address (127.0.0.1 / ::1 / localhost)"
+            ));
+        }
+        vec![sa]
+    } else if let Some(port_str) = trimmed
+        .strip_prefix("localhost:")
+        .or_else(|| trimmed.strip_prefix("LOCALHOST:"))
+    {
+        let port = port_str
+            .parse::<u16>()
+            .map_err(|_| format!("invalid tcp_probe port in '{addr}'"))?;
+        vec![
+            SocketAddr::from(([127, 0, 0, 1], port)),
+            SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port)),
+        ]
+    } else {
         return Err(format!(
-            "tcp_probe '{addr}' must target a loopback address (127.0.0.1 / ::1 / localhost)"
+            "tcp_probe '{addr}' must use a loopback IP literal (127.0.0.1:PORT / [::1]:PORT) or localhost:PORT"
         ));
-    }
-    for sa in resolved {
+    };
+
+    for sa in targets {
         if TcpStream::connect_timeout(&sa, Duration::from_millis(150)).is_ok() {
             return Ok(true);
         }
@@ -641,18 +733,20 @@ mod tests {
 
         let dir = env::temp_dir().join(format!("savemyliver_hud_test_{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
+        let dummy_exe = dir.join("dummy_yomori.exe");
+        fs::write(&dummy_exe, b"placeholder").expect("write dummy exe");
         let cfg_path = dir.join("companion.json");
         let json = format!(
             r#"{{
               "presets": {{
                 "yomori": {{
                   "description": "Yomori controller",
-                  "exe": "C:\\nonexistent\\Yomori.App.exe",
+                  "exe": "dummy_yomori.exe",
                   "tcp_probe": "127.0.0.1:{port}"
                 }},
                 "bad_probe": {{
                   "description": "Non-loopback probe",
-                  "exe": "C:\\nonexistent\\foo.exe",
+                  "exe": "dummy_yomori.exe",
                   "tcp_probe": "8.8.8.8:53"
                 }}
               }}
@@ -667,11 +761,16 @@ mod tests {
         );
         assert_eq!(state.presets.len(), 2);
 
+        // Relative exe is resolved to canonical absolute path bound to config dir
+        let prepared = state.prepare_launch("yomori").expect("prepare relative exe");
+        assert!(prepared.exe.is_absolute());
+        assert_eq!(prepared.exe, fs::canonicalize(&dummy_exe).unwrap());
+
         // Unknown preset must be rejected
         let err = state.launch_preset("calc.exe", false).unwrap_err();
         assert!(err.contains("not in the local allowlist"));
 
-        // Non-loopback tcp_probe must be rejected
+        // Non-loopback tcp_probe must be rejected without DNS
         let err = state.launch_preset("bad_probe", false).unwrap_err();
         assert!(err.contains("loopback"));
 
@@ -681,6 +780,7 @@ mod tests {
         assert!(!outcome.launched);
 
         drop(listener);
+        let _ = fs::remove_file(&dummy_exe);
         let _ = fs::remove_file(&cfg_path);
         let _ = fs::remove_dir(&dir);
     }

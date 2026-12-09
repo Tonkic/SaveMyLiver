@@ -1,5 +1,5 @@
-use crate::state::{SharedState, UiNotifier};
-use serde_json::{json, Value};
+use crate::state::{execute_prepared_launch, SharedState, UiNotifier};
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -108,28 +108,6 @@ fn handle_connection(stream: TcpStream, state: SharedState, notify_ui: UiNotifie
             return;
         }
     };
-
-    if !is_loopback_host(req.headers.get("host").map(String::as_str)) {
-        let _ = write_json_response(
-            &mut writer,
-            "403 Forbidden",
-            &json!({ "error": "Host header must be loopback (127.0.0.1, localhost, or [::1])" }),
-            &[],
-        );
-        return;
-    }
-
-    if let Some(origin) = req.headers.get("origin") {
-        if !origin.trim().is_empty() {
-            let _ = write_json_response(
-                &mut writer,
-                "403 Forbidden",
-                &json!({ "error": "Origin header is not allowed on loopback MCP server" }),
-                &[],
-            );
-            return;
-        }
-    }
 
     let path = req.path.split('?').next().unwrap_or(&req.path);
 
@@ -316,6 +294,32 @@ fn dispatch_jsonrpc(
     Some(resp)
 }
 
+fn opt_str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.as_str())),
+        Some(_) => Err(format!("argument '{key}' must be a string")),
+    }
+}
+
+fn opt_bool_arg(args: &Map<String, Value>, key: &str) -> Result<Option<bool>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(format!("argument '{key}' must be a boolean")),
+    }
+}
+
+fn opt_i64_arg(args: &Map<String, Value>, key: &str) -> Result<Option<i64>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_i64()
+            .map(Some)
+            .ok_or_else(|| format!("argument '{key}' must be an integer")),
+    }
+}
+
 fn handle_tool_call(
     req_id: Value,
     params: &Value,
@@ -325,19 +329,36 @@ fn handle_tool_call(
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return jsonrpc_error(req_id, -32602, "tools/call requires string 'name'".into());
     };
-    let args = params
-        .get("arguments")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let args = match params.get("arguments") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => {
+            return jsonrpc_error(req_id, -32602, "tools/call 'arguments' must be an object".into())
+        }
+    };
 
     match name {
         "hud_update" => {
-            let agent = args.get("agent").and_then(Value::as_str);
-            let title = args.get("title").and_then(Value::as_str);
-            let thought = args.get("thought").and_then(Value::as_str);
-            let next_action = args.get("next_action").and_then(Value::as_str);
-            let status = args.get("status").and_then(Value::as_str);
+            let agent = match opt_str_arg(&args, "agent") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
+            let title = match opt_str_arg(&args, "title") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
+            let thought = match opt_str_arg(&args, "thought") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
+            let next_action = match opt_str_arg(&args, "next_action") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
+            let status = match opt_str_arg(&args, "status") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
             let progress = match args.get("progress") {
                 None => None,
                 Some(Value::Null) => Some(None),
@@ -375,7 +396,16 @@ fn handle_tool_call(
             }
         }
         "hud_clear" => {
-            let agent = args.get("agent").and_then(Value::as_str);
+            let agent = match args.get("agent") {
+                None => None,
+                Some(Value::String(s)) => Some(s.as_str()),
+                Some(_) => {
+                    return tool_err(
+                        req_id,
+                        "argument 'agent' must be a string (omit or pass empty string to clear all)".to_string(),
+                    )
+                }
+            };
             let removed = match state.lock() {
                 Ok(mut guard) => guard.clear_cards(agent),
                 Err(_) => return tool_err(req_id, "state lock poisoned".to_string()),
@@ -388,10 +418,22 @@ fn handle_tool_call(
             )
         }
         "hud_visibility" => {
-            let visible = args.get("visible").and_then(Value::as_bool);
-            let click_through = args.get("click_through").and_then(Value::as_bool);
-            let corner = args.get("corner").and_then(Value::as_str);
-            let opacity = args.get("opacity").and_then(Value::as_i64);
+            let visible = match opt_bool_arg(&args, "visible") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
+            let click_through = match opt_bool_arg(&args, "click_through") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
+            let corner = match opt_str_arg(&args, "corner") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
+            let opacity = match opt_i64_arg(&args, "opacity") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
 
             let snapshot = match state.lock() {
                 Ok(mut guard) => match guard.update_visibility(visible, click_through, corner, opacity) {
@@ -437,19 +479,28 @@ fn handle_tool_call(
             tool_ok(req_id, summary, json!(snapshot))
         }
         "companion_launch" => {
-            let Some(preset_name) = args.get("name").and_then(Value::as_str) else {
-                return tool_err(
-                    req_id,
-                    "companion_launch requires string argument 'name'".to_string(),
-                );
+            let preset_name = match args.get("name") {
+                Some(Value::String(s)) => s.as_str(),
+                _ => {
+                    return tool_err(
+                        req_id,
+                        "companion_launch requires string argument 'name'".to_string(),
+                    )
+                }
             };
-            let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+            let force = match opt_bool_arg(&args, "force") {
+                Ok(v) => v.unwrap_or(false),
+                Err(e) => return tool_err(req_id, e),
+            };
 
-            let outcome = match state.lock() {
-                Ok(mut guard) => guard.launch_preset(preset_name, force),
+            // Prepare and canonicalize preset under lock, then probe & spawn outside the lock
+            // so the HUD/tray UI thread never blocks on network probes or process creation.
+            let prepared = match state.lock() {
+                Ok(mut guard) => guard.prepare_launch(preset_name),
                 Err(_) => Err("state lock poisoned".to_string()),
             };
 
+            let outcome = prepared.and_then(|prep| execute_prepared_launch(prep, force));
             match outcome {
                 Ok(res) => tool_ok(req_id, res.message.clone(), json!(res)),
                 Err(err) => tool_err(req_id, err),
@@ -615,7 +666,6 @@ fn tool_err(id: Value, message: String) -> Value {
 struct HttpRequest {
     method: String,
     path: String,
-    headers: HashMap<String, String>,
     body: Vec<u8>,
 }
 
@@ -688,8 +738,43 @@ fn read_http_request(
             break;
         }
         if let Some((k, v)) = trimmed.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim().to_string();
+            if matches!(
+                key.as_str(),
+                "host" | "origin" | "content-length" | "transfer-encoding"
+            ) && headers.contains_key(&key)
+            {
+                return Err((
+                    "400 Bad Request",
+                    format!("duplicate '{key}' header is not allowed"),
+                ));
+            }
+            headers.insert(key, val);
         }
+    }
+
+    // Validate Host and Origin BEFORE sending 100 Continue or reading the request body.
+    if !is_loopback_host(headers.get("host").map(String::as_str)) {
+        return Err((
+            "403 Forbidden",
+            "Host header must be loopback (127.0.0.1, localhost, or [::1])".to_string(),
+        ));
+    }
+    if let Some(origin) = headers.get("origin") {
+        if !origin.trim().is_empty() {
+            return Err((
+                "403 Forbidden",
+                "Origin header is not allowed on loopback MCP server".to_string(),
+            ));
+        }
+    }
+
+    if headers.contains_key("transfer-encoding") && headers.contains_key("content-length") {
+        return Err((
+            "400 Bad Request",
+            "conflicting Transfer-Encoding and Content-Length headers".to_string(),
+        ));
     }
 
     if headers
@@ -729,12 +814,7 @@ fn read_http_request(
         buf
     };
 
-    Ok(Some(HttpRequest {
-        method,
-        path,
-        headers,
-        body,
-    }))
+    Ok(Some(HttpRequest { method, path, body }))
 }
 
 fn read_chunked_body(
@@ -1058,7 +1138,23 @@ mod tests {
         let launch: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(launch["result"]["isError"], true);
 
-        // 12. hud_clear clears card
+        // 12a. hud_clear rejects non-string agent instead of clearing all cards
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 70,
+                "method": "tools/call",
+                "params": { "name": "hud_clear", "arguments": { "agent": 123 } }
+            }),
+            "",
+        );
+        assert_eq!(code, 200);
+        let bad_clr: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(bad_clr["result"]["isError"], true);
+        assert_eq!(state.lock().unwrap().cards.len(), 1);
+
+        // 12b. hud_clear clears card when given valid string agent
         let (code, body) = post_mcp(
             &addr,
             &json!({
@@ -1072,6 +1168,13 @@ mod tests {
         assert_eq!(code, 200);
         let clr: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(clr["result"]["structuredContent"]["removed"], 1);
+
+        // 12c. Duplicate Host header is rejected with 400
+        let (code, _) = send_raw_http(
+            &addr,
+            &format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nHost: {addr}\r\n\r\n"),
+        );
+        assert_eq!(code, 400);
 
         // 13. Chunked transfer encoding works for ping
         let chunk_payload = r#"{"jsonrpc":"2.0","id":8,"method":"ping"}"#;

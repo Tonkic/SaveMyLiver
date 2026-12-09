@@ -1,6 +1,8 @@
 #![cfg(windows)]
 
-use crate::state::{AgentCard, AgentStatus, Corner, HudSnapshot, SharedState, UiNotifier};
+use crate::state::{
+    execute_prepared_launch, AgentCard, AgentStatus, Corner, HudSnapshot, SharedState, UiNotifier,
+};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
@@ -938,8 +940,12 @@ fn handle_tray_command(cmd_id: usize) {
             id if id >= ID_MENU_PRESET_BASE => {
                 let idx = id - ID_MENU_PRESET_BASE;
                 if let Some(name) = ctx.preset_menu_names.get(idx).cloned() {
+                    let prepared = match ctx.state.lock() {
+                        Ok(mut guard) => guard.prepare_launch(&name),
+                        Err(_) => Err("state lock poisoned".to_string()),
+                    };
+                    let res = prepared.and_then(|prep| execute_prepared_launch(prep, false));
                     if let Ok(mut guard) = ctx.state.lock() {
-                        let res = guard.launch_preset(&name, false);
                         let (status, thought) = match res {
                             Ok(outcome) => ("done", outcome.message),
                             Err(err) => ("error", err),
