@@ -235,6 +235,42 @@ def test_okef_runner_close_game_uses_in_process_taskkill_when_admin(monkeypatch,
     assert elevated_calls[0][:3] == [sys.executable, "-X", "utf8"]
 
 
+def test_okef_runner_close_game_runs_on_launch_error_and_preserves_original_exception(
+    monkeypatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mod = _load_okef_runner()
+    (tmp_path / "main.py").write_text("print('ok')\n", encoding="utf-8")
+    monkeypatch.setattr(mod, "inspect_okef", lambda _root: {"ok": True})
+
+    def fail_launch(cmd, *, cwd, extra_env=None, timeout=None):
+        raise OSError("spawn denied")
+
+    cleanup_roots: list[Path] = []
+
+    def record_cleanup(okef_root: Path, *, timeout: float = 30.0) -> None:
+        cleanup_roots.append(okef_root)
+
+    monkeypatch.setattr(mod, "run_command_elevated", fail_launch)
+    monkeypatch.setattr(mod, "_close_session_endfield", record_cleanup)
+
+    with pytest.raises(OSError, match="spawn denied"):
+        mod.main(["--okef-root", str(tmp_path), "--close-game"])
+    assert cleanup_roots == [tmp_path.resolve()]
+
+    # Cleanup errors must not mask the original launch exception.
+    def fail_cleanup(okef_root: Path, *, timeout: float = 30.0) -> None:
+        cleanup_roots.append(okef_root)
+        raise RuntimeError("cleanup boom")
+
+    monkeypatch.setattr(mod, "_close_session_endfield", fail_cleanup)
+    with pytest.raises(OSError, match="spawn denied"):
+        mod.main(["--okef-root", str(tmp_path), "--close-game"])
+    assert len(cleanup_roots) == 2
+    assert "cleanup boom" in capsys.readouterr().err
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows batch launcher integration test")
 def test_resolve_venv_python_cmd_bypasses_venvlauncher_and_handles_edge_paths(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[1]

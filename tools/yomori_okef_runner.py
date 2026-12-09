@@ -227,9 +227,17 @@ def main(argv: list[str] | None = None) -> int:
     ]
     log_file = okef_root / "logs" / "ok-script.log"
     log_offset = _log_size(log_file)
-    rc = int(run_command_elevated(cmd, cwd=okef_root))
-    if known.close_game:
-        _close_session_endfield(okef_root)
+    try:
+        rc = int(run_command_elevated(cmd, cwd=okef_root))
+    finally:
+        if known.close_game:
+            try:
+                _close_session_endfield(okef_root)
+            except Exception as exc:
+                print(
+                    f"[yomori_okef_runner] failed to close session Endfield processes: {exc}",
+                    file=sys.stderr,
+                )
     if rc not in (0, 130) and _completed_before_teardown_crash(log_file, log_offset):
         print(
             f"[yomori_okef_runner] OK-EF completed task and game exit cleanly before Qt/OpenVINO teardown (rc={rc}); normalizing exit code to 0.",
