@@ -876,9 +876,18 @@ def create_server(
         resolved_target = ident
         lease_window_id = f"{backend}:{ident}"
         if backend == "yomori":
-            # Fast-path: resolve canonical channelId via lightweight status query before locking,
-            # so no pre-lock screenshot is ever reused for live input.
-            resolved_target, _ = await _resolve_yomori_channel_id(ident)
+            # Fast-path: resolve canonical channelId and ensure Yomori's daily queue is idle
+            # via a single lightweight yomori_status query before locking, so no pre-lock
+            # screenshot is ever reused for live input.
+            status = await asyncio.to_thread(_fetch_yomori_status_sync)
+            queue_info = status.get("queue") if isinstance(status, dict) else None
+            if isinstance(queue_info, dict) and queue_info.get("isRunning") is True:
+                cur_task = str(queue_info.get("currentTask") or queue_info.get("statusText") or "active")
+                raise RuntimeError(
+                    f"Yomori daily task queue is currently running ({cur_task}); "
+                    "stop it via daily_tasks(action='stop') or wait for idle before calling event_run"
+                )
+            resolved_target, _ = _match_yomori_channel_id(ident, status)
             lease_window_id = f"yomori:{resolved_target}"
 
         lock_dir = window_lock_dir(root)
@@ -1052,6 +1061,9 @@ def create_server(
         - ``list``: inspect configured tasks (optional ``channel`` filter).
         - ``enable`` / ``disable``: toggle one task by name or 1-based index (pass ``task``).
         - ``start``: start all enabled tasks in Yomori's queue after checking active WindowLeases.
+          WindowLeases cover the ``start`` handshake only (not Yomori's asynchronous background
+          queue execution). ``event_run`` automatically checks ``yomori_status.queue.isRunning``
+          at entry; before calling ``game_act``, still confirm idle via ``daily_tasks(action='list')``.
         - ``stop``: stop the running Yomori task queue.
         """
         act = action.strip().lower()
@@ -1114,7 +1126,11 @@ def create_server(
                 "action": "start",
                 "async_queue_started": started,
                 "checked_window_leases": checked_leases,
-                "note": "Yomori daily queue runs asynchronously; confirm idle via daily_tasks(action='list') before calling game_act or event_run.",
+                "note": (
+                    "WindowLeases cover the start handshake only, not Yomori's asynchronous background queue execution; "
+                    "event_run checks yomori_status.queue.isRunning at entry, and callers should still confirm idle "
+                    "via daily_tasks(action='list') before calling game_act."
+                ),
                 **res,
             }
 

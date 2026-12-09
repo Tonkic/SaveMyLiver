@@ -108,6 +108,16 @@ def test_raw_tool_filter_matches_sra_onedragon_and_generic_primitives() -> None:
         assert script_mcp.is_raw_input_or_capture_tool(name) is False, f"unexpectedly blocked: {name}"
 
 
+def test_is_tool_read_only_requires_standard_readonly_hint() -> None:
+    assert script_mcp.is_tool_read_only({"annotations": {"readOnlyHint": True}}) is True
+    assert script_mcp.is_tool_read_only({"read_only": True, "annotations": {"readOnlyHint": False}}) is False
+    assert script_mcp.is_tool_read_only({"read_only": True}) is False
+    assert script_mcp.is_tool_read_only({"annotations": {"read_only_hint": True}}) is False
+    assert script_mcp.is_tool_read_only({"annotations": {"readOnlyHint": False, "read_only_hint": True}}) is False
+    assert script_mcp.is_tool_read_only({"annotations": {"readOnlyHint": 1}}) is False
+    assert script_mcp.is_tool_read_only(None) is False
+
+
 def test_profile_and_setup_cli_script_mcp_validation(tmp_path: Path) -> None:
     (tmp_path / "event_packs").mkdir()
     with pytest.raises(ValueError, match="loopback"):
@@ -499,3 +509,38 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
     monkeypatch.setattr(game_mcp, "call_mcp", lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError("down")))
     with pytest.raises(Exception, match="has no verifiable canonical Yomori channelId"):
         asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
+
+
+def test_event_run_rejects_when_yomori_daily_queue_is_running(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    repo_root = Path(__file__).resolve().parents[1]
+    shutil.copytree(repo_root / "event_packs" / "hsr" / "example-event", tmp_path / "event_packs" / "hsr" / "example-event")
+    observed = {"count": 0}
+
+    def fake_observe(*_args, **_kwargs):
+        observed["count"] += 1
+        raise AssertionError("observe_channel must not run while Yomori daily queue is active")
+
+    monkeypatch.setattr(game_mcp, "observe_channel", fake_observe)
+    monkeypatch.setattr(
+        game_mcp,
+        "call_mcp",
+        lambda name, _args, **_kw: (
+            {
+                "structuredContent": {
+                    "queue": {"isRunning": True, "currentTask": "SRA每日", "statusText": "运行中"},
+                    "channels": [{"id": "c-hsr", "name": "Gamer2"}],
+                }
+            }
+            if name == "yomori_status"
+            else {"structuredContent": {}}
+        ),
+    )
+    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+    with pytest.raises(Exception, match="Yomori daily task queue is currently running"):
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"}))
+    assert observed["count"] == 0

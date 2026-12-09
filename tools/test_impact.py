@@ -28,7 +28,7 @@ RULES = {
     "game-mcp": ("interfaces", "game_mcp", "profile ui_templates yomori_observe rustdesk_mcp window_lease graph_runner script_mcp audit_regressions"),
     "script-mcp": ("backends", "script_mcp", "script_mcp profile ui_templates audit_regressions"),
     "rustdesk": ("backends/rustdesk", "client combat", "rustdesk_mcp okww_rustdesk_combat ui_templates audit_regressions"),
-    "yomori": ("backends/yomori", "observe region", "yomori_observe yomori_task_catalog yomori_elevated_exec ui_templates audit_regressions"),
+    "yomori": ("backends/yomori", "observe region", "yomori_observe yomori_task_catalog yomori_elevated_exec ui_templates script_mcp audit_regressions"),
     "sra": ("backends/sra", "client", "sra branding"),
     "okww": ("backends/okww", "combat remote_device", "okww_remote_device okww_rustdesk_combat rustdesk_mcp audit_regressions"),
     "main-cli": ("commands", "main", "branding profile offline_cli project_policy runtime registry audit_regressions"),

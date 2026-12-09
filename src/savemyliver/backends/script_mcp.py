@@ -100,14 +100,12 @@ def is_raw_input_or_capture_tool(name: str) -> bool:
 
 
 def is_tool_read_only(tool_meta: dict[str, Any] | None) -> bool:
-    """Conservatively treat tools as mutating unless annotations explicitly set readOnlyHint=True."""
+    """Conservatively treat tools as mutating unless standard MCP annotations set readOnlyHint=True."""
     if not isinstance(tool_meta, dict):
         return False
-    if tool_meta.get("read_only") is True:
-        return True
     ann = tool_meta.get("annotations")
     if isinstance(ann, dict):
-        return ann.get("readOnlyHint") is True or ann.get("read_only_hint") is True
+        return ann.get("readOnlyHint") is True
     return False
 
 
