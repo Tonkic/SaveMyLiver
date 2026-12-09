@@ -833,24 +833,56 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
             assert observed["count"] == 0
             assert script_calls == []
 
+            # Duplicate daily_tasks(start) during pending handoff MUST be rejected without calling upstream
+            # or clearing the first start's guard (even if a second start would return started=False).
+            dup_start_called = {"n": 0}
+
+            def reject_dup_start(action: str = "list", **_kw: Any) -> dict[str, Any]:
+                if action == "start":
+                    dup_start_called["n"] += 1
+                    return {"started": False, "isRunning": False}
+                if action == "list":
+                    return {"isRunning": False, "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "c-hsr"}]}
+                return {"stopped": True}
+
+            monkeypatch.setattr(game_mcp, "manage_tasks", reject_dup_start)
+            with pytest.raises(Exception, match="start handoff is still pending"):
+                await srv.call_tool("daily_tasks", {"action": "start"})
+            assert dup_start_called["n"] == 0
+            # Guard MUST still be intact after the rejected duplicate start
+            with pytest.raises(Exception, match="start handoff is still pending"):
+                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"})
+
             # daily_tasks(stop) clears the pending handoff sentinel -> mutating script_mcp_call succeeds again
             await srv.call_tool("daily_tasks", {"action": "stop"})
             ok = _unpack(await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "mail"}}))
             assert ok["structured"] == {"started": True, "task": "mail"}
             assert script_calls == ["mail"]
 
-            # If manage_tasks("start") times out / fails mid-request, the pre-start handoff sentinel MUST
-            # remain active so event_run & mutating script_mcp_call stay blocked fail-closed.
-            def failing_start(action: str = "list", **_kw: Any) -> dict[str, Any]:
+            # Slow start RPC that exceeds the initial grace TTL and then times out MUST refresh the
+            # handoff sentinel BEFORE releasing WindowLeases so subsequent inputs stay blocked!
+            sentinel_path = window_lock_dir(tmp_path) / "yomori_queue_handoff.json"
+            seen_pre_start = {"pending_until": 0.0}
+
+            def slow_failing_start(action: str = "list", **_kw: Any) -> dict[str, Any]:
                 if action == "list":
                     return {"isRunning": False, "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "c-hsr"}]}
                 if action == "start":
+                    assert sentinel_path.is_file(), "pre-start handoff sentinel must exist before start RPC"
+                    seen_pre_start["pending_until"] = float(json.loads(sentinel_path.read_text(encoding="utf-8"))["pending_until"])
+                    # Simulate a slow start RPC (>10s) where the initial sentinel already expired before timeout
+                    sentinel_path.write_text(json.dumps({"pending_until": time.time() - 1.0}), encoding="utf-8")
+                    time.sleep(0.05)
                     raise TimeoutError("yomori start response timed out after server accepted request")
                 return {"stopped": True}
 
-            monkeypatch.setattr(game_mcp, "manage_tasks", failing_start)
+            monkeypatch.setattr(game_mcp, "manage_tasks", slow_failing_start)
             with pytest.raises(Exception, match="timed out"):
                 await srv.call_tool("daily_tasks", {"action": "start"})
+            refreshed = float(json.loads(sentinel_path.read_text(encoding="utf-8"))["pending_until"])
+            assert refreshed > seen_pre_start["pending_until"]
+            assert refreshed > time.time() + 5.0
+            # Immediately after timeout, refreshed sentinel MUST still block event_run & mutating script_mcp_call
             with pytest.raises(Exception, match="start handoff is still pending"):
                 await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"})
             with pytest.raises(Exception, match="start handoff is still pending"):

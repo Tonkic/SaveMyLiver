@@ -1152,6 +1152,9 @@ def create_server(
                 lease_ids: set[str] = set()
                 with contextlib.ExitStack() as stack:
                     stack.enter_context(WindowLease(lock_dir, "yomori:daily-queue"))
+                    # Reject duplicate start while an earlier start handoff is still unconfirmed so a
+                    # rejected second start (started=False) can never overwrite or clear the first guard.
+                    _check_yomori_start_handoff_pending("daily_tasks(start)")
                     try:
                         status_cache = extract_structured(
                             call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0)
@@ -1204,15 +1207,22 @@ def create_server(
                     # so that if Yomori accepts start but the HTTP response times out or fails,
                     # other input paths remain blocked fail-closed during the async startup window.
                     _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
-                    start_res = manage_tasks("start", url=yomori_url)
-                    started_flag = bool(start_res.get("started", False)) if isinstance(start_res, dict) else False
+                    try:
+                        start_res = manage_tasks("start", url=yomori_url)
+                    except Exception:
+                        # Start outcome is ambiguous (e.g. slow HTTP timeout after Yomori accepted start):
+                        # refresh the handoff sentinel BEFORE releasing WindowLeases so the full grace
+                        # window starts from lease release.
+                        _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
+                        raise
+                    started_val = start_res.get("started") if isinstance(start_res, dict) else None
                     handoff_ok = False
-                    if isinstance(start_res, dict) and start_res.get("started") is False:
-                        # Yomori explicitly refused to start a new run; clear the pre-start sentinel.
-                        # (If isRunning is already True, yomori_status itself continues to block.)
+                    if started_val is False:
+                        # Yomori explicitly refused to start this fresh request (no earlier handoff was pending);
+                        # clear the pre-start sentinel. (If isRunning is already True, yomori_status itself blocks.)
                         _clear_yomori_start_handoff()
-                    elif started_flag:
-                        if isinstance(start_res, dict) and start_res.get("isRunning") is True:
+                    elif started_val is True:
+                        if start_res.get("isRunning") is True:
                             handoff_ok = True
                             _clear_yomori_start_handoff()
                         else:
@@ -1241,6 +1251,9 @@ def create_server(
                                 # Still holding all WindowLeases: refresh the cross-process handoff sentinel
                                 # so the full grace window applies after leases are released.
                                 _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
+                    else:
+                        # Ambiguous response (non-dict or non-boolean 'started'): keep fail-closed sentinel refreshed.
+                        _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
                     return start_res, ordered_leases, handoff_ok
 
             async with daily_tasks_lock:
