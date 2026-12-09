@@ -305,21 +305,41 @@ def create_server(
             raise ValueError("region outside the preview; observe that region first")
         return obs
 
-    async def _probe_yomori() -> dict[str, Any]:
+    async def _probe_yomori(timeout: float = 3.0) -> dict[str, Any]:
+        budget = float(timeout)
+        if budget <= 0.0:
+            return {"online": False, "error": "yomori probe skipped (no budget remaining)"}
+        sock_timeout = max(0.01, budget)
         try:
-            yomori = await asyncio.to_thread(lambda: _structured(call_mcp("yomori_status", {}, url=yomori_url)))
+            yomori = await asyncio.wait_for(
+                asyncio.to_thread(
+                    lambda: _structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=sock_timeout))
+                ),
+                timeout=budget,
+            )
             return {"online": True, **yomori}
+        except TimeoutError:
+            return {"online": False, "error": f"yomori probe timed out after {budget:.2f}s"}
         except Exception as exc:  # noqa: BLE001
             return {"online": False, "error": str(exc)}
 
-    async def _probe_rustdesk() -> dict[str, Any]:
-        rd_probe = RustDeskMcpAdapter(url=rustdesk_url, read_only=True, timeout=3.0)
+    async def _probe_rustdesk(timeout: float = 3.0) -> dict[str, Any]:
+        budget = float(timeout)
+        if budget <= 0.0:
+            return {"online": False, "endpoint": rustdesk_url, "error": "rustdesk probe skipped (no budget remaining)"}
+        rd_probe = RustDeskMcpAdapter(url=rustdesk_url, read_only=True, timeout=max(0.01, budget))
         try:
-            await rd_probe._request("ping")
+            await asyncio.wait_for(rd_probe._request("ping"), timeout=budget)
             return {
                 "online": True,
                 "endpoint": rustdesk_url,
                 "active_peers": [peer for peer, s in rustdesk_sessions.items() if s.session and not s.stopped],
+            }
+        except TimeoutError:
+            return {
+                "online": False,
+                "endpoint": rustdesk_url,
+                "error": f"rustdesk probe timed out after {budget:.2f}s",
             }
         except Exception as exc:  # noqa: BLE001
             return {"online": False, "endpoint": rustdesk_url, "error": str(exc)}
@@ -340,7 +360,11 @@ def create_server(
 
     @server.tool()
     async def game_launch(carrier: str = "yomori", wait_seconds: float = 15.0) -> dict[str, Any]:
-        """Launch Yomori and/or RustDeskMCP on the interactive desktop via pre-registered Scheduled Tasks in local/profile.yaml."""
+        """Launch Yomori and/or RustDeskMCP on the interactive desktop via pre-registered Scheduled Tasks in local/profile.yaml.
+
+        When ``carrier="all"``, Yomori and RustDeskMCP are handled sequentially and ``wait_seconds`` applies as a
+        per-carrier readiness wait budget (pass ``0`` to trigger the task without waiting for readiness).
+        """
         kind = carrier.strip().lower()
         if kind not in {"yomori", "rustdesk", "all"}:
             raise ValueError("carrier must be 'yomori', 'rustdesk', or 'all'")
@@ -381,28 +405,39 @@ def create_server(
                     "stderr": run_res["stderr"],
                 }
 
+            budget = float(wait_seconds)
             started = time.monotonic()
-            deadline = started + float(wait_seconds)
-            last_probe = await probe_fn()
-            while not last_probe.get("online") and time.monotonic() < deadline:
-                await asyncio.sleep(min(0.5, max(0.05, deadline - time.monotonic())))
-                last_probe = await probe_fn()
+            deadline = started + budget
+            last_probe: dict[str, Any] = {"online": False, "error": "readiness wait skipped (wait_seconds=0)"}
 
-            elapsed = round(time.monotonic() - started, 2)
-            if last_probe.get("online"):
-                return {
-                    "carrier": name,
-                    "status": "started",
-                    "online": True,
-                    "task_name": task_name,
-                    "elapsed_seconds": elapsed,
-                }
+            if budget > 0.0:
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0.0:
+                        break
+                    last_probe = await probe_fn(timeout=min(3.0, remaining))
+                    if last_probe.get("online"):
+                        if time.monotonic() <= deadline:
+                            return {
+                                "carrier": name,
+                                "status": "started",
+                                "online": True,
+                                "task_name": task_name,
+                                "elapsed_seconds": round(time.monotonic() - started, 2),
+                            }
+                        last_probe = {"online": False, "error": "probe finished after wait_seconds deadline"}
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0.0:
+                        break
+                    await asyncio.sleep(min(0.5, remaining))
+
             return {
                 "carrier": name,
                 "status": "launched_not_ready",
                 "online": False,
                 "task_name": task_name,
-                "elapsed_seconds": elapsed,
+                "elapsed_seconds": round(time.monotonic() - started, 2),
                 "last_error": last_probe.get("error", ""),
             }
 

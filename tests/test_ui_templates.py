@@ -278,7 +278,7 @@ def test_game_launch_tool_for_yomori_and_rustdesk(monkeypatch, tmp_path):
     state = {"yomori_up": False, "rd_up": False}
     launched: list[str] = []
 
-    def fake_call_mcp(name, arguments, *, url=""):
+    def fake_call_mcp(name, arguments, *, url="", timeout=20.0):
         if not state["yomori_up"]:
             raise ConnectionRefusedError("yomori offline")
         return {"structuredContent": {"channels": []}}
@@ -348,3 +348,56 @@ def test_game_launch_tool_for_yomori_and_rustdesk(monkeypatch, tmp_path):
     # 6) Shell metacharacters / traversal in launch task name are rejected by profile validation.
     with pytest.raises(ValueError, match="Invalid scheduled task name"):
         build_profile(["hsr"], target_overrides={"hsr": "ChanA"}, yomori_launch_task="foo & calc.exe")
+
+
+def test_game_launch_honors_zero_and_strict_wait_seconds_budget(monkeypatch, tmp_path):
+    from savemyliver.catalog.profile import build_profile, save_profile
+    from savemyliver.interfaces import game_mcp
+
+    def _unpack(res):
+        return res[1] if isinstance(res, tuple) else json.loads(res[0].text)
+
+    probe_calls: list[float] = []
+    launched_once = {"flag": False}
+
+    def fake_call_mcp(name, arguments, *, url="", timeout=20.0):
+        probe_calls.append(timeout)
+        if not launched_once["flag"]:
+            raise ConnectionRefusedError("offline before launch")
+        # Simulate a slow probe that exceeds a tiny wait_seconds budget
+        import time as _time
+
+        _time.sleep(0.25)
+        return {"structuredContent": {"channels": []}}
+
+    def fake_run_task(task_name):
+        launched_once["flag"] = True
+        return {"task_name": task_name, "returncode": 0, "stdout": "SUCCESS", "stderr": ""}
+
+    prof = build_profile(
+        ["hsr"],
+        target_overrides={"hsr": "ChanA"},
+        yomori_launch_task="SaveMyLiver-Launch-Yomori",
+    )
+    save_profile(tmp_path, prof)
+
+    monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
+    monkeypatch.setattr(game_mcp, "_run_scheduled_task", fake_run_task)
+    srv = create_server(tmp_path)
+
+    async def run():
+        # wait_seconds=0 triggers task and returns launched_not_ready without any post-launch probe
+        probe_calls.clear()
+        launched_once["flag"] = False
+        res0 = _unpack(await srv.call_tool("game_launch", {"carrier": "yomori", "wait_seconds": 0.0}))
+        assert res0["status"] == "launched_not_ready" and res0["online"] is False
+        assert len(probe_calls) == 1  # only the pre-launch check ran
+
+        # Slow probe exceeding wait_seconds budget is cut off and never returns started after deadline
+        probe_calls.clear()
+        launched_once["flag"] = False
+        res_slow = _unpack(await srv.call_tool("game_launch", {"carrier": "yomori", "wait_seconds": 0.08}))
+        assert res_slow["status"] == "launched_not_ready" and res_slow["online"] is False
+        assert len(probe_calls) == 2 and probe_calls[1] <= 0.08
+
+    asyncio.run(run())
