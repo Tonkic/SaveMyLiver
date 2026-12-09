@@ -11,14 +11,18 @@ if not exist "%SRA_ROOT%\.venv\Scripts\python.exe" (
     exit /b 2
 )
 cd /d "%SRA_ROOT%" || exit /b 2
+call "%TOOLS_DIR%_resolve_venv_python.cmd" "%SRA_ROOT%\.venv"
 set "SKIP_ELEVATE=0"
+fltmc >nul 2>&1
+if not errorlevel 1 set "SKIP_ELEVATE=1"
 for %%A in (%*) do (
     if /i "%%~A"=="--check" set "SKIP_ELEVATE=1"
     if /i "%%~A"=="--export-tasks-from" set "SKIP_ELEVATE=1"
 )
-if "%SKIP_ELEVATE%"=="1" (
-    "%SRA_ROOT%\.venv\Scripts\python.exe" -X utf8 "%TOOLS_DIR%yomori_sra_runner.py" --sra-root "%SRA_ROOT%" %*
-    exit /b %errorlevel%
-)
-"%SRA_ROOT%\.venv\Scripts\python.exe" -X utf8 "%TOOLS_DIR%yomori_elevated_exec.py" --cwd "%SRA_ROOT%" -- "%SRA_ROOT%\.venv\Scripts\python.exe" -X utf8 "%TOOLS_DIR%yomori_sra_runner.py" --sra-root "%SRA_ROOT%" %*
+if "%SKIP_ELEVATE%"=="1" goto :run_direct
+"%PY_EXE%" -X utf8 "%TOOLS_DIR%yomori_elevated_exec.py" --cwd "%SRA_ROOT%" -- "%VENV_PY%" -X utf8 "%TOOLS_DIR%yomori_sra_runner.py" --sra-root "%SRA_ROOT%" %*
+exit /b %errorlevel%
+
+:run_direct
+"%PY_EXE%" -X utf8 "%TOOLS_DIR%yomori_sra_runner.py" --sra-root "%SRA_ROOT%" %*
 exit /b %errorlevel%

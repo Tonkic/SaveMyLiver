@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import argparse
 import ast
+import ctypes
 import importlib.metadata
+import importlib.util
 import json
 import os
 import subprocess
 import sys
+from ctypes import wintypes
 from pathlib import Path
+from typing import Any
 
 REQUIRED_PACKAGES = ("ok-script", "onnxocr-ppocrv5", "openvino", "PySide6-Essentials")
 SUCCESS_EXIT_MARKER = "TaskExecutor:Successfully Executed Task, Exiting Game and App!"
 POST_SUCCESS_ERROR_MARKERS = ("TaskExecutor:Exception", "Traceback (most recent call last):")
+_ELEVATED_EXEC_MODULE: Any = None
 
 
 def _log_size(log_file: Path) -> int:
@@ -98,37 +103,89 @@ def inspect_okef(okef_root: Path) -> dict[str, object]:
     }
 
 
-def _close_session_endfield(elevated_helper: Path, okef_root: Path, *, timeout: float = 30.0) -> None:
+def _load_elevated_exec() -> Any:
+    global _ELEVATED_EXEC_MODULE
+    if _ELEVATED_EXEC_MODULE is not None:
+        return _ELEVATED_EXEC_MODULE
+    helper_path = Path(__file__).resolve().with_name("yomori_elevated_exec.py")
+    spec = importlib.util.spec_from_file_location("_savemyliver_yomori_elevated_exec", helper_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load elevated helper: {helper_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _ELEVATED_EXEC_MODULE = module
+    return module
+
+
+def run_command_elevated(
+    argv: list[str],
+    *,
+    cwd: Path,
+    extra_env: dict[str, str] | None = None,
+    timeout: float | None = None,
+) -> int:
+    """In-process bridge to yomori_elevated_exec.run_command_elevated (avoids spawning an extra Python layer)."""
+    return int(_load_elevated_exec().run_command_elevated(argv, cwd=cwd, extra_env=extra_env, timeout=timeout))
+
+
+def _is_admin() -> bool:
+    return bool(_load_elevated_exec().is_admin())
+
+
+def _current_windows_session_id() -> int | None:
+    if os.name != "nt":
+        return None
+    kernel32 = ctypes.windll.kernel32
+    kernel32.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.ProcessIdToSessionId.restype = wintypes.BOOL
+    sid = wintypes.DWORD()
+    if not kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)):
+        return None
+    return int(sid.value)
+
+
+def _close_session_endfield(okef_root: Path, *, timeout: float = 30.0) -> None:
+    if _is_admin() and os.name == "nt":
+        sid = _current_windows_session_id()
+        if sid is None:
+            print(
+                "[yomori_okef_runner] failed to resolve current Windows session id; skipping taskkill",
+                file=sys.stderr,
+            )
+            return
+        for img in ("Endfield.exe", "PlatformProcess.exe"):
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/FI", f"SESSION eq {sid}", "/IM", img],
+                    capture_output=True,
+                    check=False,
+                    timeout=timeout,
+                )
+            except subprocess.TimeoutExpired:
+                print(
+                    f"[yomori_okef_runner] timed out after {timeout:.0f}s closing session {img}",
+                    file=sys.stderr,
+                )
+        return
+
     cleanup_code = (
         "import ctypes, os, subprocess; "
-        "sid = ctypes.c_ulong(); "
-        "ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)); "
+        "from ctypes import wintypes; "
+        "k = ctypes.windll.kernel32; "
+        "k.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]; "
+        "k.ProcessIdToSessionId.restype = wintypes.BOOL; "
+        "sid = wintypes.DWORD(); "
+        "k.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)) and "
         "[subprocess.run(['taskkill', '/F', '/FI', f'SESSION eq {sid.value}', '/IM', img], capture_output=True) "
         "for img in ('Endfield.exe', 'PlatformProcess.exe')]"
     )
     try:
-        subprocess.run(
-            [
-                sys.executable,
-                "-X",
-                "utf8",
-                str(elevated_helper),
-                "--cwd",
-                str(okef_root),
-                "--timeout",
-                str(int(timeout)),
-                "--",
-                sys.executable,
-                "-X",
-                "utf8",
-                "-c",
-                cleanup_code,
-            ],
-            capture_output=True,
-            check=False,
-            timeout=timeout + 5.0,
+        run_command_elevated(
+            [sys.executable, "-X", "utf8", "-c", cleanup_code],
+            cwd=okef_root,
+            timeout=timeout,
         )
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, TimeoutError):
         print(f"[yomori_okef_runner] timed out after {timeout:.0f}s closing session Endfield processes", file=sys.stderr)
 
 
@@ -161,15 +218,7 @@ def main(argv: list[str] | None = None) -> int:
         idx = resolve_task_index(okef_root, cls)
         target_args = ["-t", str(idx), "-e", *target_args]
 
-    elevated_helper = Path(__file__).resolve().with_name("yomori_elevated_exec.py")
     cmd = [
-        sys.executable,
-        "-X",
-        "utf8",
-        str(elevated_helper),
-        "--cwd",
-        str(okef_root),
-        "--",
         sys.executable,
         "-X",
         "utf8",
@@ -178,10 +227,9 @@ def main(argv: list[str] | None = None) -> int:
     ]
     log_file = okef_root / "logs" / "ok-script.log"
     log_offset = _log_size(log_file)
-    proc = subprocess.run(cmd, cwd=str(okef_root), check=False)
+    rc = int(run_command_elevated(cmd, cwd=okef_root))
     if known.close_game:
-        _close_session_endfield(elevated_helper, okef_root)
-    rc = int(proc.returncode)
+        _close_session_endfield(okef_root)
     if rc not in (0, 130) and _completed_before_teardown_crash(log_file, log_offset):
         print(
             f"[yomori_okef_runner] OK-EF completed task and game exit cleanly before Qt/OpenVINO teardown (rc={rc}); normalizing exit code to 0.",

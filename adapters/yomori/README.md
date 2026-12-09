@@ -16,7 +16,7 @@ uv run --no-sync python tools/yomori_task_catalog.py `
   --savemyliver-wrappers --output "$env:TEMP\yomori-dual-daily.json"
 ```
 
-请替换实际通道 ID，输出文件必须不存在。**不要直接导入正在使用的配置：设置页导入非空任务列表会替换现有任务，而非追加。** 可对照 JSON 在目标通道手工新增单项，或先加 `--preflight-only` 生成只读 `--check` 预检。三个 `.cmd` 入口在非 `--check` 模式下通过 [`yomori_elevated_exec.py`](../../tools/yomori_elevated_exec.py) 在目标管理员账户内提权执行，将子进程退出码回传给 `Yomori.Agent`，并在代理停止或退出时连带终止提权进程树。不要在已有另一个输入后端时启动自动化。
+请替换实际通道 ID，输出文件必须不存在。**不要直接导入正在使用的配置：设置页导入非空任务列表会替换现有任务，而非追加。** 可对照 JSON 在目标通道手工新增单项，或先加 `--preflight-only` 生成只读 `--check` 预检。各 `.cmd` 入口先经 [`_resolve_venv_python.cmd`](../../tools/_resolve_venv_python.cmd) 解析 `pyvenv.cfg` 直接启动基础 `python.exe`（通过 `__PYVENV_LAUNCHER__` 保留虚拟环境，跳过 Windows `venvlauncher.exe` 跳转壳）；高权限 Yomori 会话下 `sra-gamer.cmd`、`onedragon-gamer.cmd` 与 `cwagent-gamer.cmd` 直接跳过提权包装（单层 Python），`ok-ef-gamer.cmd` 则由 [`yomori_okef_runner.py`](../../tools/yomori_okef_runner.py) 在进程内调用 [`yomori_elevated_exec.py`](../../tools/yomori_elevated_exec.py)（保持 runner + `OK-EF/main.py` 2 层 Python）；非管理员会话下仍通过 `yomori_elevated_exec.py` 在目标管理员账户内提权执行、回传子进程退出码并在代理停止或退出时连带终止提权进程树。不要在已有另一个输入后端时启动自动化。
 
 Yomori 主线（已合入上游 `AITNR/Yomori` `main` PR #6 / #7）在唯一默认部署的 Rust `yomori-agent`（`>= 3.1.0`）会话代理中提供轻量 `mcp_call` 桌面观察与输入原语。控制端与目标账户的代理须同步部署；首次升级后在主控运行 `--deploy-agent` 或在「设置 → 环境预检」点击「部署会话代理」。
 

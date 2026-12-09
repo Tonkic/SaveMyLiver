@@ -68,6 +68,65 @@ def is_pid_alive(pid: int) -> bool:
         ctypes.windll.kernel32.CloseHandle(handle)
 
 
+def resolve_direct_python(python_exe: str | Path) -> tuple[str, dict[str, str]]:
+    """Resolve a Windows venv python.exe shim to its real base interpreter via pyvenv.cfg.
+
+    Returns ``(direct_executable, extra_env)`` where ``extra_env`` carries PEP 405
+    ``__PYVENV_LAUNCHER__`` so CPython activates the exact virtual environment directly
+    without spawning an intermediate ``venvlauncher.exe`` process. Falls back to the
+    original executable with an empty env dict whenever resolution is inapplicable or unsafe.
+    """
+    raw = str(python_exe)
+    if os.name != "nt" or not raw.strip():
+        return raw, {}
+    exe_path = Path(raw)
+    exe_name = exe_path.name.lower()
+    if exe_name not in {"python.exe", "pythonw.exe"} or exe_path.parent == Path("."):
+        return raw, {}
+    abs_exe = Path(os.path.abspath(raw))
+    if abs_exe.parent.name.lower() not in {"scripts", "bin"} or not abs_exe.is_file():
+        return raw, {}
+    cfg_path = abs_exe.parent.parent / "pyvenv.cfg"
+    if not cfg_path.is_file():
+        return raw, {}
+    try:
+        cfg_lines = cfg_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return raw, {}
+    home_dir = ""
+    for line in cfg_lines:
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        if key.strip().lower() == "home":
+            home_dir = val.strip().strip('"')
+            break
+    if not home_dir:
+        return raw, {}
+    home_path = Path(home_dir)
+    if not home_path.is_absolute():
+        home_path = cfg_path.parent / home_path
+    candidate = home_path / abs_exe.name
+    if not candidate.is_file():
+        return raw, {}
+    try:
+        if candidate.resolve() == abs_exe.resolve():
+            return raw, {}
+    except OSError:
+        return raw, {}
+    return str(candidate.resolve()), {"__PYVENV_LAUNCHER__": str(abs_exe)}
+
+
+def unwrap_venv_launcher_argv(argv: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Bypass a Windows venv python.exe shim in argv[0] while preserving venv activation."""
+    if not argv:
+        return [], {}
+    direct_exe, launcher_env = resolve_direct_python(argv[0])
+    if not launcher_env:
+        return list(argv), {}
+    return [direct_exe, *argv[1:]], launcher_env
+
+
 def _atomic_write_json(target: Path, payload: dict[str, object]) -> None:
     tmp = target.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -80,6 +139,8 @@ def _run_elevated_worker(work_dir: Path) -> int:
     cwd = str(req["cwd"])
     parent_pid = int(req["parent_pid"])
     env = os.environ.copy()
+    launch_argv, launcher_env = unwrap_venv_launcher_argv(argv)
+    env.update(launcher_env)
     for key, val in dict(req.get("env", {})).items():
         env[str(key)] = str(val)
 
@@ -87,7 +148,7 @@ def _run_elevated_worker(work_dir: Path) -> int:
     stdout_log = work_dir / "stdout.log"
     stderr_log = work_dir / "stderr.log"
     with stdout_log.open("wb") as out_fh, stderr_log.open("wb") as err_fh:
-        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out_fh, stderr=err_fh)
+        proc = subprocess.Popen(launch_argv, cwd=cwd, env=env, stdout=out_fh, stderr=err_fh)
         rc: int | None = None
         try:
             while True:
@@ -135,12 +196,13 @@ def run_command_elevated(
 ) -> int:
     if not argv:
         raise ValueError("argv must not be empty")
-    env = os.environ.copy()
-    if extra_env:
-        env.update(extra_env)
-
     if is_admin():
-        return subprocess.run(argv, check=False, cwd=str(cwd), env=env, timeout=timeout).returncode
+        launch_argv, launcher_env = unwrap_venv_launcher_argv(list(argv))
+        launch_env = os.environ.copy()
+        launch_env.update(launcher_env)
+        if extra_env:
+            launch_env.update(extra_env)
+        return subprocess.run(launch_argv, check=False, cwd=str(cwd), env=launch_env, timeout=timeout).returncode
 
     work_dir = Path(tempfile.gettempdir()) / f"savemyliver-elev-{uuid.uuid4().hex[:12]}"
     work_dir.mkdir(parents=True, exist_ok=True)
