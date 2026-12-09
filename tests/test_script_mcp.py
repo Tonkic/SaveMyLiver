@@ -14,7 +14,13 @@ from typing import Any
 import pytest
 import uvicorn
 from mcp.server.fastmcp import FastMCP
-from mcp.types import ImageContent, TextContent, ToolAnnotations
+from mcp.types import (
+    BlobResourceContents,
+    EmbeddedResource,
+    ImageContent,
+    TextContent,
+    ToolAnnotations,
+)
 
 from savemyliver.backends import script_mcp
 from savemyliver.catalog.profile import (
@@ -183,6 +189,10 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(
         return [
             TextContent(type="text", text="scene=lobby"),
             ImageContent(type="image", data="AAAA", mimeType="image/png"),
+            EmbeddedResource(
+                type="resource",
+                resource=BlobResourceContents(uri="file:///frame.png", mimeType="image/png", blob="BBBB"),
+            ),
         ]
 
     @mock_script.tool()
@@ -253,6 +263,8 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(
                 assert ro_res["lease_window_id"] is None
                 assert ro_res["content"][0]["text"] == "scene=lobby"
                 assert ro_res["content"][1]["omitted"] is True
+                assert ro_res["content"][2]["type"] == "resource"
+                assert ro_res["content"][2]["omitted"] is True
 
                 # 5) Mutating high-level tool is refused while window lease is busy
                 with pytest.raises(Exception, match="active input owner"):
@@ -520,27 +532,43 @@ def test_event_run_rejects_when_yomori_daily_queue_is_running(
     repo_root = Path(__file__).resolve().parents[1]
     shutil.copytree(repo_root / "event_packs" / "hsr" / "example-event", tmp_path / "event_packs" / "hsr" / "example-event")
     observed = {"count": 0}
+    status_calls = {"count": 0, "lease_held_on_second": False}
+    lock_dir = window_lock_dir(tmp_path)
 
     def fake_observe(*_args, **_kwargs):
         observed["count"] += 1
         raise AssertionError("observe_channel must not run while Yomori daily queue is active")
 
-    monkeypatch.setattr(game_mcp, "observe_channel", fake_observe)
-    monkeypatch.setattr(
-        game_mcp,
-        "call_mcp",
-        lambda name, _args, **_kw: (
-            {
+    def fake_call_mcp(name: str, _args: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        if name == "yomori_status":
+            status_calls["count"] += 1
+            if status_calls["count"] == 1:
+                # Idle before lock acquisition (simulates TOCTOU window where daily_tasks starts before lock)
+                return {
+                    "structuredContent": {
+                        "queue": {"isRunning": False, "currentTask": "-", "statusText": "空闲"},
+                        "channels": [{"id": "c-hsr", "name": "Gamer2"}],
+                    }
+                }
+            # Second status check MUST occur while holding the canonical WindowLease
+            try:
+                with WindowLease(lock_dir, "yomori:c-hsr"):
+                    pass
+            except RuntimeError:
+                status_calls["lease_held_on_second"] = True
+            return {
                 "structuredContent": {
                     "queue": {"isRunning": True, "currentTask": "SRA每日", "statusText": "运行中"},
                     "channels": [{"id": "c-hsr", "name": "Gamer2"}],
                 }
             }
-            if name == "yomori_status"
-            else {"structuredContent": {}}
-        ),
-    )
+        return {"structuredContent": {}}
+
+    monkeypatch.setattr(game_mcp, "observe_channel", fake_observe)
+    monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
     srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
     with pytest.raises(Exception, match="Yomori daily task queue is currently running"):
         asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"}))
+    assert status_calls["count"] == 2
+    assert status_calls["lease_held_on_second"] is True
     assert observed["count"] == 0

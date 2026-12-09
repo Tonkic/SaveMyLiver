@@ -265,15 +265,30 @@ def _summarize_tool_result(result: Any) -> dict[str, Any]:
         kind = getattr(item, "type", None)
         if kind == "text":
             blocks.append({"type": "text", "text": str(getattr(item, "text", ""))})
-        elif kind == "image":
+        elif kind in {"image", "audio"}:
             data = str(getattr(item, "data", ""))
             blocks.append({
-                "type": "image",
+                "type": kind,
                 "mime_type": str(getattr(item, "mimeType", "application/octet-stream")),
                 "base64_bytes": len(data),
                 "omitted": True,
-                "note": "Image payload omitted from script MCP bridge; use SaveMyLiver game_observe for 1080p frames.",
+                "note": "Binary media payload omitted from script MCP bridge; use SaveMyLiver game_observe for 1080p frames.",
             })
+        elif kind == "resource":
+            res_obj = getattr(item, "resource", None)
+            blob = getattr(res_obj, "blob", None) if res_obj is not None else None
+            if isinstance(blob, str):
+                blocks.append({
+                    "type": "resource",
+                    "uri": str(getattr(res_obj, "uri", "")),
+                    "mime_type": str(getattr(res_obj, "mimeType", "application/octet-stream")),
+                    "base64_bytes": len(blob),
+                    "omitted": True,
+                    "note": "Binary resource blob omitted from script MCP bridge; use SaveMyLiver game_observe for 1080p frames.",
+                })
+            else:
+                dumped = item.model_dump(mode="json") if hasattr(item, "model_dump") else {"type": str(kind)}
+                blocks.append(dumped)
         else:
             dumped = item.model_dump(mode="json") if hasattr(item, "model_dump") else {"type": str(kind)}
             blocks.append(dumped)
