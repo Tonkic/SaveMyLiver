@@ -11,5 +11,7 @@ description: Create, evolve, and validate SaveMyLiver event packages (graph.yaml
    - 外围导航、关卡进入、结算领奖与通用弹窗恢复写在声明式 `graph.yaml`（优先增量添加节点和 `next` / `candidates_always` 边，按需配置 `max_unchanged_actions` 防止按钮无响应死循环）；
    - 限时手速、配菜、走格子等高频实时子玩法写在 `skills/<name>.py`，由节点 `action: {kind: skill, call: skills/<name>.py:<fn>}` 调用，在算子内通过 `ctx` 高速读帧与发键，遇到未知分支调用 `ctx.handoff("原因")` 退回 Agent。
    - 对存在分数或时间门槛的挑战玩法，可设定明确试跑局数或时间预算，按“实机 `event_run` → 审阅结算/失败帧定位瓶颈 → 调整策略参数 → 复跑对比指标”交替推进，达标或耗尽预算即收口。
-4. **沉淀反思与脱敏样本**：遇到新弹窗、阵容差异或边界条件时，调用 `event_reflect` 记录因果经验（写入 `references/reflections.jsonl`），可选传入 `snapshot_frame_id` 自动抹除账号 UID 导出 `fixtures/*.png` 回归切片。
+4. **提纯反思与脱敏样本（越写越短）**：
+   - 从未来在某个 `node` 触发 `handoff` 时的现场视角反向倒推最小排障缺口，只将跨用户可复用的不变量、规则、弹窗恢复写入 `references/reflections.jsonl`，单次通关战报或调参过程放入 `references/evidence.md`；
+   - 更新同类反思时传入 `event_reflect(..., supersedes_id="<旧条目id>")`（支持逗号分隔多个 ID）就地合并压缩，避免重复堆叠稀释召回；可选传入 `snapshot_frame_id` 自动抹除账号 UID 导出 `fixtures/*.png` 回归切片（已有同名切片不会被覆盖，新截图请使用新名称）。
 5. **校验与验证**：运行 `uv run savemyliver validate event_packs/<game>/<slug>`、`uv run savemyliver index`、`uv run pytest` 与 `uv run ruff check .`，实机调 `event_run` 复核闭环。
