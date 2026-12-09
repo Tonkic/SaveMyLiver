@@ -11,5 +11,6 @@ if not exist "%OK_EF_ROOT%\.venv\Scripts\python.exe" (
     exit /b 2
 )
 cd /d "%OK_EF_ROOT%" || exit /b 2
-"%OK_EF_ROOT%\.venv\Scripts\python.exe" -X utf8 "%TOOLS_DIR%yomori_okef_runner.py" --okef-root "%OK_EF_ROOT%" %*
+call "%TOOLS_DIR%_resolve_venv_python.cmd" "%OK_EF_ROOT%\.venv"
+"%PY_EXE%" -X utf8 "%TOOLS_DIR%yomori_okef_runner.py" --okef-root "%OK_EF_ROOT%" %*
 exit /b %errorlevel%
