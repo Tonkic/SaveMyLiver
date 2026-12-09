@@ -71,7 +71,7 @@ uv run savemyliver setup --show
 
 ## 4. 执行任务的准备与闭环
 
-1. **优先查已有活动包**：先阅读对应游戏的 `game_packs/<game>/knowledge.md`，再用 `uv run savemyliver search` 或 MCP 工具 `event_context(event_id)` 查看是否已有现成活动包与历史反思经验（`reflections`）。
+1. **优先查已有活动包与 L1 索引**：先阅读对应游戏的精简索引 `game_packs/<game>/index.md`（按需深入 `knowledge.md`），再用 `uv run savemyliver search` 或 MCP 工具 `event_context(event_id)` 查看已有活动包、自动附带的 `game_index` 与历史反思经验（`reflections`）。
 2. **有现成脚本直接快跑**：调用 `event_run(event_id, target)` 在本地毫秒级运行 `graph.yaml` 状态图与 `skills/*.py` 微算子：
    - 返回 `status="completed"`：检查附带的结算截图，向用户汇报完成；
    - 返回 `status="handoff"`：说明遇到未知弹窗、连续无变化或新分支，查看返回的现场截图（`frame_id`）与按字符预算召回的 `relevant_reflections`，用 `game_act` 解围后增量补全 `graph.yaml` / `skills/*.py`，调用 `event_reflect` 提纯经验（可用 `supersedes_id` 合并旧条目，自动遮罩账号 UID 且不覆写同名切片），再继续调用 `event_run`。

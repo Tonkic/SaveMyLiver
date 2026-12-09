@@ -86,7 +86,8 @@ MCP、原生后端和 Maa 是执行接入方式，不是必须串联的处理流
 
 | 路径 | 保存内容 | 权威性与用途 |
 | --- | --- | --- |
-| `game_packs/<game>/knowledge.md` | 游戏知识、上游来源、接入状态 | Agent 阅读的游戏级背景 |
+| `game_packs/<game>/index.md` | 游戏级精简 L1 触发索引（限 ≤30 个非空行，由 `savemyliver policy` 校验） | `event_context` 自动随包返回的低 token 路由指针 |
+| `game_packs/<game>/knowledge.md` | 游戏知识、上游来源、接入状态 | Agent 按需阅读的游戏级背景 |
 | `game_packs/hsr/ui-guide.md`、`ui-reference.md` | UI 速查、来源与验证记录 | 显式阅读的游戏知识；未逐项实机验证，未接入模型或导航执行器 |
 | `event_packs/<game>/<slug>/` | `event.yaml`、`SKILL.md`、规则、入口和资源 | 活动包定义；所有包内文件参与 SHA-256 |
 | `data/events.sqlite` | 活动索引、状态和运行摘要 | registry 数据，不是工作记忆正文 |

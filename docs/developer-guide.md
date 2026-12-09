@@ -55,7 +55,7 @@ uv run savemyliver show hsr.my-event
 uv run python tools/test_impact.py            # 按当前 Git 改动选测
 uv run python tools/test_impact.py --plan     # 预览选测范围
 uv run python tools/test_impact.py --full     # 全部 Python 和 Node 离线测试
-uv run savemyliver policy                        # 检查活动包契约与内部链接
+uv run savemyliver policy                        # 检查活动包契约、L1 索引长度与内部链接
 uv run ruff check .
 uv run python tools/docs_sync.py links --root .
 ```

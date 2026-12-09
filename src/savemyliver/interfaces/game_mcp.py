@@ -36,7 +36,7 @@ from savemyliver.backends.yomori.observe import (
     stop_control,
 )
 from savemyliver.backends.yomori.region import RegionFrame, observe_pixels, verify_channel_identity
-from savemyliver.catalog.manifest import load_package
+from savemyliver.catalog.manifest import is_redirect, load_package
 from savemyliver.catalog.profile import (
     configured_targets_summary,
     resolve_endpoints,
@@ -66,6 +66,7 @@ from savemyliver.orchestration.graph_runner import event_package_dir, load_graph
 MAX_ROI_BASE64_BYTES = 256 * 1024
 MAX_FULL_PNG_BYTES = 8 * 1024 * 1024
 MAX_OBSERVATION_PIXELS = 16_000_000
+MAX_GAME_INDEX_BYTES = 4096
 VALID_MOUSE_BUTTONS = frozenset({"left", "right", "middle"})
 DEFAULT_FRAME_TTL_SECONDS = 15.0
 DEFAULT_PREVIEW_JPEG_QUALITY = 88
@@ -213,6 +214,30 @@ def create_server(
         stats["full_frame_observes"] = 0
         if reset_no_effect:
             stats["no_effect_streak"] = 0
+
+    def _read_game_index(game: str) -> tuple[str | None, str | None]:
+        game_packs_dir = root / "game_packs"
+        game_dir = game_packs_dir / identifier(game)
+        idx_path = game_dir / "index.md"
+        if (
+            not idx_path.is_file()
+            or is_redirect(game_packs_dir)
+            or is_redirect(game_dir)
+            or is_redirect(idx_path)
+        ):
+            return None, None
+        resolved = idx_path.resolve()
+        if not resolved.is_relative_to(root.resolve()):
+            return None, None
+        with resolved.open("rb") as fh:
+            raw = fh.read(MAX_GAME_INDEX_BYTES + 1)
+        if len(raw) > MAX_GAME_INDEX_BYTES:
+            text = raw[:MAX_GAME_INDEX_BYTES].decode("utf-8", errors="ignore").rstrip() + "\n... [truncated]"
+        else:
+            text = raw.decode("utf-8", errors="replace").strip()
+        if not text:
+            return None, None
+        return f"game_packs/{game}/index.md", text
 
     async def _get_rustdesk(peer_id: str) -> RustDeskMcpAdapter:
         adapter = rustdesk_sessions.get(peer_id)
@@ -1242,7 +1267,7 @@ def create_server(
 
     @server.tool()
     def event_context(event_id: str, query: str = "", node: str = "") -> dict[str, Any]:
-        """Load an event pack's manifest, state-graph summary, templates, and relevant reflections."""
+        """Load an event pack's manifest, state-graph summary, templates, L1 game index, and relevant reflections."""
         pkg = event_package_dir(root, event_id)
         manifest, digest = load_package(pkg)
         graph_summary: dict[str, Any] | None = None
@@ -1259,7 +1284,8 @@ def create_server(
             }
         tpl_dir = pkg / "templates"
         pack_templates = sorted(p.stem for p in tpl_dir.glob("*.png")) if tpl_dir.is_dir() else []
-        return {
+        game_index_path, game_index = _read_game_index(manifest.game)
+        response: dict[str, Any] = {
             "event_id": event_id,
             "digest": digest,
             "manifest": manifest.model_dump(),
@@ -1274,6 +1300,10 @@ def create_server(
                 max_chars=CONTEXT_REFLECTIONS_MAX_CHARS,
             ),
         }
+        if game_index_path and game_index:
+            response["game_index_path"] = game_index_path
+            response["game_index"] = game_index
+        return response
 
     @server.tool()
     def event_reflect(
