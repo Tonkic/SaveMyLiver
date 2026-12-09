@@ -65,7 +65,7 @@ uv run savemyliver setup --show
 - **鸣潮（`ww`）→ 本机 OKWW-DualPC + RustDeskMCP**
   - 在本机运行 OKWW-DualPC 与 [RustDeskMCP](operations/rustdesk-mcp.md)，目标标识格式为 `rustdesk:<设备ID>`（不需要安装 Yomori）。
 
-配置完成后，调用 `uv run savemyliver doctor` 与 MCP 工具 `game_targets` 核对在线通道（详见[多游戏活动 MCP 路线](operations/game-mcp.md)）。
+配置完成后，调用 `uv run savemyliver doctor` 与 MCP 工具 `game_targets` 核对在线通道（详见[多游戏活动 MCP 路线](operations/game-mcp.md)）。若希望沙盒内的 AI Agent 在载体离线时也能自动在主桌面可见地拉起 Yomori 或 RustDeskMCP，可在管理员 PowerShell 中预先登记一条按需运行的交互式 Windows 计划任务，并通过 `savemyliver setup --yomori-launch-task <任务名> --rustdesk-launch-task <任务名>` 写入 `local/profile.yaml`，之后 Agent 调用 `game_launch(carrier="yomori" | "rustdesk" | "all")` 即可一键拉起。
 
 ## 4. 执行任务的准备与闭环
 

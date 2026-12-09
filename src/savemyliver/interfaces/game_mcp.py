@@ -7,6 +7,7 @@ import asyncio
 import base64
 import io
 import json
+import subprocess
 import time
 import uuid
 from dataclasses import dataclass
@@ -32,6 +33,8 @@ from savemyliver.catalog.profile import (
     configured_targets_summary,
     resolve_endpoints,
     resolve_game_target,
+    resolve_launch_tasks,
+    validate_launch_task_name,
 )
 from savemyliver.execution.window_lease import WindowLease, window_lock_dir
 from savemyliver.knowledge.evidence import EvidenceStore, atomic_write, identifier
@@ -85,6 +88,26 @@ def _check_point(x: int | None, y: int | None, size: tuple[int, int], label: str
 
 def _frame_to_pil(image_obj: Any) -> Image.Image:
     return image_obj.image if isinstance(image_obj, RegionFrame) else image_obj
+
+
+def _run_scheduled_task(task_name: str) -> dict[str, Any]:
+    """Trigger a pre-registered interactive Windows Scheduled Task by name (no shell, no arbitrary paths)."""
+    safe_name = validate_launch_task_name(task_name)
+    if not safe_name:
+        raise ValueError("scheduled task name must be non-empty")
+    proc = subprocess.run(
+        ["schtasks.exe", "/Run", "/TN", safe_name],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    return {
+        "task_name": safe_name,
+        "returncode": proc.returncode,
+        "stdout": (proc.stdout or "").strip(),
+        "stderr": (proc.stderr or "").strip(),
+    }
 
 
 def encode_model_preview(
@@ -282,28 +305,109 @@ def create_server(
             raise ValueError("region outside the preview; observe that region first")
         return obs
 
-    @server.tool()
-    async def game_targets() -> dict[str, Any]:
-        """List available Yomori channels (HSR/ZZZ/EF) and RustDesk sessions (WW)."""
-        report: dict[str, Any] = {}
+    async def _probe_yomori() -> dict[str, Any]:
         try:
             yomori = await asyncio.to_thread(lambda: _structured(call_mcp("yomori_status", {}, url=yomori_url)))
-            report["yomori"] = {"online": True, **yomori}
+            return {"online": True, **yomori}
         except Exception as exc:  # noqa: BLE001
-            report["yomori"] = {"online": False, "error": str(exc)}
+            return {"online": False, "error": str(exc)}
 
+    async def _probe_rustdesk() -> dict[str, Any]:
         rd_probe = RustDeskMcpAdapter(url=rustdesk_url, read_only=True, timeout=3.0)
         try:
             await rd_probe._request("ping")
-            report["rustdesk"] = {
+            return {
                 "online": True,
                 "endpoint": rustdesk_url,
                 "active_peers": [peer for peer, s in rustdesk_sessions.items() if s.session and not s.stopped],
             }
         except Exception as exc:  # noqa: BLE001
-            report["rustdesk"] = {"online": False, "endpoint": rustdesk_url, "error": str(exc)}
-        report["configured_targets"] = configured_targets_summary(root)
-        return report
+            return {"online": False, "endpoint": rustdesk_url, "error": str(exc)}
+
+    @server.tool()
+    async def game_targets() -> dict[str, Any]:
+        """List available Yomori channels (HSR/ZZZ/EF) and RustDesk sessions (WW)."""
+        tasks = resolve_launch_tasks(root)
+        yomori_status = await _probe_yomori()
+        yomori_status["launch_task_configured"] = bool(tasks["yomori"])
+        rd_status = await _probe_rustdesk()
+        rd_status["launch_task_configured"] = bool(tasks["rustdesk"])
+        return {
+            "yomori": yomori_status,
+            "rustdesk": rd_status,
+            "configured_targets": configured_targets_summary(root),
+        }
+
+    @server.tool()
+    async def game_launch(carrier: str = "yomori", wait_seconds: float = 15.0) -> dict[str, Any]:
+        """Launch Yomori and/or RustDeskMCP on the interactive desktop via pre-registered Scheduled Tasks in local/profile.yaml."""
+        kind = carrier.strip().lower()
+        if kind not in {"yomori", "rustdesk", "all"}:
+            raise ValueError("carrier must be 'yomori', 'rustdesk', or 'all'")
+        if isinstance(wait_seconds, bool) or not (0.0 <= float(wait_seconds) <= 60.0):
+            raise ValueError("wait_seconds must be between 0 and 60")
+
+        tasks = resolve_launch_tasks(root)
+        selected = ["yomori", "rustdesk"] if kind == "all" else [kind]
+
+        async def _launch_one(name: str) -> dict[str, Any]:
+            probe_fn = _probe_yomori if name == "yomori" else _probe_rustdesk
+            current = await probe_fn()
+            if current.get("online"):
+                return {"carrier": name, "status": "already_online", "online": True}
+
+            task_name = tasks.get(name, "")
+            if not task_name:
+                flag = "--yomori-launch-task" if name == "yomori" else "--rustdesk-launch-task"
+                return {
+                    "carrier": name,
+                    "status": "not_configured",
+                    "online": False,
+                    "hint": f"Register an interactive Windows Scheduled Task and configure {flag} in local/profile.yaml.",
+                }
+
+            try:
+                run_res = await asyncio.to_thread(_run_scheduled_task, task_name)
+            except Exception as exc:  # noqa: BLE001
+                return {"carrier": name, "status": "launch_failed", "online": False, "task_name": task_name, "error": str(exc)}
+
+            if run_res["returncode"] != 0:
+                return {
+                    "carrier": name,
+                    "status": "launch_failed",
+                    "online": False,
+                    "task_name": task_name,
+                    "returncode": run_res["returncode"],
+                    "stderr": run_res["stderr"],
+                }
+
+            started = time.monotonic()
+            deadline = started + float(wait_seconds)
+            last_probe = await probe_fn()
+            while not last_probe.get("online") and time.monotonic() < deadline:
+                await asyncio.sleep(min(0.5, max(0.05, deadline - time.monotonic())))
+                last_probe = await probe_fn()
+
+            elapsed = round(time.monotonic() - started, 2)
+            if last_probe.get("online"):
+                return {
+                    "carrier": name,
+                    "status": "started",
+                    "online": True,
+                    "task_name": task_name,
+                    "elapsed_seconds": elapsed,
+                }
+            return {
+                "carrier": name,
+                "status": "launched_not_ready",
+                "online": False,
+                "task_name": task_name,
+                "elapsed_seconds": elapsed,
+                "last_error": last_probe.get("error", ""),
+            }
+
+        results = {name: await _launch_one(name) for name in selected}
+        return results[selected[0]] if len(selected) == 1 else {"carriers": results}
 
     @server.tool()
     async def game_observe(

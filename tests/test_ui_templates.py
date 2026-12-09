@@ -67,7 +67,7 @@ def test_stdio_unified_mcp_and_script_reuse(tmp_path):
         async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
             await client.initialize()
             assert {t.name for t in (await client.list_tools()).tools} == {
-                "game_targets", "game_observe", "game_act", "game_stop",
+                "game_targets", "game_launch", "game_observe", "game_act", "game_stop",
                 "template_save", "template_check", "event_run", "event_context", "event_reflect",
             }
 
@@ -266,3 +266,85 @@ def test_create_server_rejects_invalid_jpeg_quality(tmp_path):
         create_server(tmp_path, preview_jpeg_quality=50)
     with pytest.raises(ValueError, match="preview_jpeg_quality"):
         create_server(tmp_path, preview_jpeg_quality=True)
+
+
+def test_game_launch_tool_for_yomori_and_rustdesk(monkeypatch, tmp_path):
+    from savemyliver.catalog.profile import build_profile, save_profile
+    from savemyliver.interfaces import game_mcp
+
+    def _unpack(res):
+        return res[1] if isinstance(res, tuple) else json.loads(res[0].text)
+
+    state = {"yomori_up": False, "rd_up": False}
+    launched: list[str] = []
+
+    def fake_call_mcp(name, arguments, *, url=""):
+        if not state["yomori_up"]:
+            raise ConnectionRefusedError("yomori offline")
+        return {"structuredContent": {"channels": []}}
+
+    class FakeRdAdapter:
+        def __init__(self, *, url="", read_only=False, timeout=3.0):
+            pass
+
+        async def _request(self, method):
+            if not state["rd_up"]:
+                raise ConnectionRefusedError("rustdesk offline")
+            return {"ok": True}
+
+    def fake_run_task(task_name):
+        launched.append(task_name)
+        if task_name == "SaveMyLiver-Launch-Yomori":
+            state["yomori_up"] = True
+            return {"task_name": task_name, "returncode": 0, "stdout": "SUCCESS", "stderr": ""}
+        if task_name == "SaveMyLiver-Launch-RustDeskMCP":
+            state["rd_up"] = True
+            return {"task_name": task_name, "returncode": 0, "stdout": "SUCCESS", "stderr": ""}
+        return {"task_name": task_name, "returncode": 1, "stdout": "", "stderr": "ERROR: task not found"}
+
+    monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
+    monkeypatch.setattr(game_mcp, "RustDeskMcpAdapter", FakeRdAdapter)
+    monkeypatch.setattr(game_mcp, "_run_scheduled_task", fake_run_task)
+    srv = create_server(tmp_path)
+
+    async def run():
+        # 1) Unconfigured profile returns not_configured without executing anything.
+        unconf = _unpack(await srv.call_tool("game_launch", {"carrier": "yomori", "wait_seconds": 1.0}))
+        assert unconf["status"] == "not_configured" and unconf["online"] is False
+        assert launched == []
+
+        # 2) Configure both tasks and launch all -> both transition offline -> started.
+        prof = build_profile(
+            ["hsr", "ww"],
+            target_overrides={"hsr": "ChanA", "ww": "rustdesk:123"},
+            yomori_launch_task="SaveMyLiver-Launch-Yomori",
+            rustdesk_launch_task="SaveMyLiver-Launch-RustDeskMCP",
+        )
+        save_profile(tmp_path, prof)
+        both = _unpack(await srv.call_tool("game_launch", {"carrier": "all", "wait_seconds": 2.0}))
+        assert both["carriers"]["yomori"]["status"] == "started"
+        assert both["carriers"]["rustdesk"]["status"] == "started"
+        assert launched == ["SaveMyLiver-Launch-Yomori", "SaveMyLiver-Launch-RustDeskMCP"]
+
+        # 3) Idempotent: calling again while online returns already_online and does NOT re-trigger task.
+        again = _unpack(await srv.call_tool("game_launch", {"carrier": "yomori", "wait_seconds": 1.0}))
+        assert again["status"] == "already_online" and len(launched) == 2
+
+        # 4) Failed schtasks call surfaces returncode & stderr cleanly.
+        state["yomori_up"] = False
+        prof_bad = build_profile(["hsr"], target_overrides={"hsr": "ChanA"}, yomori_launch_task="Missing-Task")
+        save_profile(tmp_path, prof_bad)
+        failed = _unpack(await srv.call_tool("game_launch", {"carrier": "yomori", "wait_seconds": 1.0}))
+        assert failed["status"] == "launch_failed" and failed["returncode"] == 1
+
+        # 5) Invalid carrier and wait_seconds rejected.
+        with pytest.raises(Exception, match="carrier"):
+            await srv.call_tool("game_launch", {"carrier": "invalid"})
+        with pytest.raises(Exception, match="wait_seconds"):
+            await srv.call_tool("game_launch", {"carrier": "yomori", "wait_seconds": 120.0})
+
+    asyncio.run(run())
+
+    # 6) Shell metacharacters / traversal in launch task name are rejected by profile validation.
+    with pytest.raises(ValueError, match="Invalid scheduled task name"):
+        build_profile(["hsr"], target_overrides={"hsr": "ChanA"}, yomori_launch_task="foo & calc.exe")

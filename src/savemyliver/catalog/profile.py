@@ -3,17 +3,31 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 GameId = Literal["hsr", "zzz", "ef", "ww"]
 BackendKind = Literal["yomori", "rustdesk"]
 
 DEFAULT_YOMORI_URL = "http://127.0.0.1:23100/mcp/"
 DEFAULT_RUSTDESK_URL = "http://127.0.0.1:59940/mcp"
+_SAFE_TASK_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-\\]{1,128}$")
+
+
+def validate_launch_task_name(name: str) -> str:
+    """Validate an optional Windows Scheduled Task name (reject shell metacharacters & traversal)."""
+    cleaned = name.strip()
+    if not cleaned:
+        return ""
+    if ".." in cleaned or not _SAFE_TASK_NAME_RE.fullmatch(cleaned):
+        raise ValueError(
+            f"Invalid scheduled task name {name!r}: only letters, digits, '_', '-', '.', and '\\' (max 128 chars, no '..') are allowed"
+        )
+    return cleaned
 
 GAME_CATALOG: dict[GameId, dict[str, str]] = {
     "hsr": {
@@ -56,6 +70,13 @@ YOMORI_RELEASE_URL = "https://github.com/AITNR/Yomori/releases/latest"
 class EndpointsConfig(BaseModel):
     yomori_url: str = DEFAULT_YOMORI_URL
     rustdesk_url: str = DEFAULT_RUSTDESK_URL
+    yomori_launch_task: str = ""
+    rustdesk_launch_task: str = ""
+
+    @field_validator("yomori_launch_task", "rustdesk_launch_task")
+    @classmethod
+    def _check_task_name(cls, value: str) -> str:
+        return validate_launch_task_name(value)
 
 
 class GameProfileEntry(BaseModel):
@@ -132,6 +153,20 @@ def resolve_game_target(root: Path, game_id: str) -> str | None:
     return entry.target.strip()
 
 
+def resolve_launch_tasks(root: Path) -> dict[str, str]:
+    """Return validated scheduled task names configured in local/profile.yaml for each carrier."""
+    try:
+        profile = load_profile(root)
+    except (OSError, ValueError, yaml.YAMLError):
+        return {"yomori": "", "rustdesk": ""}
+    if profile is None:
+        return {"yomori": "", "rustdesk": ""}
+    return {
+        "yomori": profile.endpoints.yomori_launch_task,
+        "rustdesk": profile.endpoints.rustdesk_launch_task,
+    }
+
+
 def resolve_endpoints(
     root: Path,
     *,
@@ -187,6 +222,8 @@ def build_profile(
     script_config_overrides: dict[str, str] | None = None,
     yomori_url: str = DEFAULT_YOMORI_URL,
     rustdesk_url: str = DEFAULT_RUSTDESK_URL,
+    yomori_launch_task: str = "",
+    rustdesk_launch_task: str = "",
 ) -> UserProfile:
     selected: list[GameId] = []
     for raw in games:
@@ -244,6 +281,8 @@ def build_profile(
         endpoints=EndpointsConfig(
             yomori_url=yomori_url.strip() or DEFAULT_YOMORI_URL,
             rustdesk_url=rustdesk_url.strip() or DEFAULT_RUSTDESK_URL,
+            yomori_launch_task=validate_launch_task_name(yomori_launch_task),
+            rustdesk_launch_task=validate_launch_task_name(rustdesk_launch_task),
         ),
         games=entries,
     )

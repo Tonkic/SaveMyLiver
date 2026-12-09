@@ -14,7 +14,7 @@ SaveMyLiver 采用领域驱动设计（DDD），以一个 Python 包、一个 CL
 | 知识、模板与反思 | `knowledge/`（含 `ui_templates.py`、`reflections.py`、`evidence.py`、`memory.py`） | 保存抗闪烁模板、UID 遮罩切片、跨用户因果反思（`reflections.jsonl`）与原始证据。 |
 | 运行编排与快跑引擎 | `orchestration/graph_runner.py`、`orchestration/simulation.py` | 本地毫秒级执行 `graph.yaml` 状态图与 `skills/*.py` 算子，遇未知画面热移交回 Agent；`simulation.py` 提供离线 `demo`。 |
 | 执行控制 | `execution/` | 维护 `runs/locks/` 跨进程窗口互斥锁、帧时效与动作预算。 |
-| 统一接口与后端适配 | `interfaces/game_mcp.py`、`backends/` | 向上暴露 9 个统一 MCP 工具，向下将动作路由至 Yomori 或 RustDeskMCP。 |
+| 统一接口与后端适配 | `interfaces/game_mcp.py`、`backends/` | 向上暴露 10 个统一 MCP 工具（含 `game_launch`），向下将动作路由至 Yomori 或 RustDeskMCP。 |
 
 新增行为由负责该规则的模块维护。比如新活动要识别领奖按钮，应在活动包定义目标和领奖成功条件，复用知识模块匹配模板，不在后端适配器添加游戏分支。以上是职责边界，不要求每个边界建一个服务或目录；每项功能只有一个实现位置。
 
