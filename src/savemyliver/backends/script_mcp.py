@@ -7,12 +7,12 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-MAX_SCRIPT_MCP_RESPONSE_BYTES = 8 * 1024 * 1024  # 8 MiB hard cap per HTTP response
+from savemyliver.catalog.profile import validate_optional_loopback_url
+
+MAX_SCRIPT_MCP_RESPONSE_BYTES = 8 * 1024 * 1024  # 8 MiB hard cap per uncompressed HTTP response
 
 # Known low-level screenshot / pointer / keyboard / generic-operator tools in upstream
 # script MCP servers (e.g. SRA, OneDragon) that overlap with SaveMyLiver's guarded
@@ -60,25 +60,8 @@ _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
 def validate_script_mcp_url(url: str) -> str:
-    """Validate an optional per-game script MCP URL (empty or loopback HTTP(S) without credentials/query)."""
-    cleaned = url.strip()
-    if not cleaned:
-        return ""
-    parts = urlsplit(cleaned)
-    try:
-        _ = parts.port
-    except ValueError as exc:
-        raise ValueError("Script MCP endpoint has an invalid port") from exc
-    if (
-        parts.scheme not in {"http", "https"}
-        or parts.hostname not in _LOOPBACK_HOSTS
-        or parts.username
-        or parts.password
-        or parts.query
-        or parts.fragment
-    ):
-        raise ValueError("Script MCP endpoint must be a loopback HTTP(S) URL without credentials/query")
-    return cleaned
+    """Validate an optional per-game script MCP URL (reuses profile's loopback validator)."""
+    return validate_optional_loopback_url(url, label="Script MCP endpoint")
 
 
 def _tokenize_tool_name(name: str) -> tuple[str, ...]:
@@ -154,10 +137,17 @@ class _GuardedLoopbackTransport(httpx.AsyncHTTPTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         validate_script_mcp_url(str(request.url))
+        request.headers["accept-encoding"] = "identity"
         response = await super().handle_async_request(request)
         if 300 <= response.status_code < 400:
             await response.aclose()
             raise RuntimeError(f"Script MCP HTTP {response.status_code} redirect is disallowed for loopback endpoint")
+        encoding = response.headers.get("content-encoding", "").strip().lower()
+        if encoding and encoding != "identity":
+            await response.aclose()
+            raise RuntimeError(
+                f"Script MCP compressed Content-Encoding {encoding!r} is disallowed on loopback endpoint"
+            )
         raw_cl = response.headers.get("content-length")
         if raw_cl is not None:
             try:

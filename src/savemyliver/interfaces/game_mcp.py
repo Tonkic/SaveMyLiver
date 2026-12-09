@@ -170,6 +170,7 @@ def create_server(
     server = FastMCP("savemyliver")
     frames: dict[str, ObservedFrame] = {}
     rustdesk_sessions: dict[str, RustDeskMcpAdapter] = {}
+    daily_tasks_lock = asyncio.Lock()
 
     async def _get_rustdesk(peer_id: str) -> RustDeskMcpAdapter:
         adapter = rustdesk_sessions.get(peer_id)
@@ -1049,23 +1050,31 @@ def create_server(
                     "daily_tasks(action='start') runs all enabled tasks in Yomori's queue and does not "
                     "filter by channel/task; use action='enable'/'disable' with task first"
                 )
-            frames.clear()
             lock_dir = window_lock_dir(root)
-            lease_ids: set[str] = set()
-            listing = await asyncio.to_thread(lambda: manage_tasks("list", url=yomori_url))
-            for item in listing.get("tasks", []) if isinstance(listing, dict) else []:
-                if not isinstance(item, dict) or not item.get("enabled", False):
-                    continue
-                cid = str(item.get("channelId") or "").strip()
-                if not cid and item.get("channel"):
-                    cid = await _resolve_yomori_channel_id(str(item["channel"]))
-                if cid:
-                    lease_ids.add(f"yomori:{cid}")
-            with contextlib.ExitStack() as stack:
-                for wid in sorted(lease_ids):
-                    stack.enter_context(WindowLease(lock_dir, wid))
-                res = await asyncio.to_thread(lambda: manage_tasks("start", url=yomori_url))
-            frames.clear()
+            async with daily_tasks_lock:
+                frames.clear()
+                lease_ids: set[str] = set()
+                try:
+                    with contextlib.ExitStack() as stack:
+                        stack.enter_context(WindowLease(lock_dir, "yomori:daily-queue"))
+                        listing = await asyncio.to_thread(lambda: manage_tasks("list", url=yomori_url))
+                        for item in listing.get("tasks", []) if isinstance(listing, dict) else []:
+                            if not isinstance(item, dict) or not item.get("enabled", False):
+                                continue
+                            cid = str(item.get("channelId") or "").strip()
+                            if not cid and item.get("channel"):
+                                cid = await _resolve_yomori_channel_id(str(item["channel"]))
+                            if not cid:
+                                label = item.get("name") or item.get("index") or "<unnamed>"
+                                raise RuntimeError(
+                                    f"cannot start daily queue: enabled task {label!r} has no verifiable Yomori channel"
+                                )
+                            lease_ids.add(f"yomori:{cid}")
+                        for wid in sorted(lease_ids):
+                            stack.enter_context(WindowLease(lock_dir, wid))
+                        res = await asyncio.to_thread(lambda: manage_tasks("start", url=yomori_url))
+                finally:
+                    frames.clear()
             started = bool(res.get("started", False)) if isinstance(res, dict) else False
             return {
                 "action": "start",
@@ -1075,8 +1084,21 @@ def create_server(
                 **res,
             }
 
-        if act == "stop":
-            frames.clear()
+        if act in {"stop", "enable", "disable"}:
+            lock_dir = window_lock_dir(root)
+            async with daily_tasks_lock:
+                if act == "stop":
+                    frames.clear()
+                try:
+                    with WindowLease(lock_dir, "yomori:daily-queue"):
+                        res = await asyncio.to_thread(
+                            lambda: manage_tasks(act, channel=channel, task=task, url=yomori_url)
+                        )
+                finally:
+                    if act == "stop":
+                        frames.clear()
+            return {"action": act, **res}
+
         res = await asyncio.to_thread(
             lambda: manage_tasks(act, channel=channel, task=task, url=yomori_url)
         )
@@ -1133,6 +1155,7 @@ def create_server(
             )
 
         target = resolve_game_target(root, gid)
+        lease_window_id: str | None = None
         if target:
             backend, ident = parse_target(target)
             if backend == "yomori":
@@ -1146,14 +1169,22 @@ def create_server(
                 lease_window_id = f"rustdesk:{ident}"
         else:
             fallback_cid = resolve_game_channel_id(root, gid)
-            lease_window_id = f"yomori:{fallback_cid}" if fallback_cid else f"script-mcp:{gid}"
+            if fallback_cid:
+                lease_window_id = f"yomori:{fallback_cid}"
 
         @contextlib.contextmanager
         def _mutating_guard():
+            if not lease_window_id:
+                raise ValueError(
+                    f"mutating script MCP tool {tool!r} for {gid!r} requires a configured target or "
+                    "channel_id in local/profile.yaml so SaveMyLiver can bind a real WindowLease"
+                )
             frames.clear()
-            with WindowLease(window_lock_dir(root), lease_window_id):
-                yield
-            frames.clear()
+            try:
+                with WindowLease(window_lock_dir(root), lease_window_id):
+                    yield
+            finally:
+                frames.clear()
 
         result = await inspect_and_call_script_tool(
             url,

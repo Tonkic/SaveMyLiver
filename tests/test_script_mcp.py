@@ -281,6 +281,20 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(tmp_path:
             assert hsr_raw_tools["filtered_tools"] == []
             assert "sra_click_point" in {t["name"] for t in hsr_raw_tools["tools"]}
 
+            # 9) Game with script_mcp_url but NO concrete target/channel_id: read-only works, mutating refused
+            prof_unbound = build_profile(
+                ["hsr"],
+                script_mcp_overrides={"hsr": endpoint},
+            )
+            save_profile(tmp_path, prof_unbound)
+            ro_unbound = _unpack(await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "analyze_screen"}))
+            assert ro_unbound["read_only"] is True
+            with pytest.raises(Exception, match="requires a configured target or channel_id"):
+                await srv.call_tool(
+                    "script_mcp_call",
+                    {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "dispatch"}},
+                )
+
         asyncio.run(scenario())
     finally:
         uv_server.should_exit = True
@@ -299,6 +313,14 @@ def test_script_mcp_transport_blocks_redirects_and_oversized_responses(monkeypat
                 self.send_response(302)
                 self.send_header("Location", "http://example.invalid/steal")
                 self.end_headers()
+            elif mode["kind"] == "gzip":
+                body = b"not-even-used"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             else:
                 body = b'{"jsonrpc":"2.0","id":1,"result":{"pad":"' + (b"Z" * 4096) + b'"}}'
                 self.send_response(200)
@@ -319,6 +341,11 @@ def test_script_mcp_transport_blocks_redirects_and_oversized_responses(monkeypat
         with pytest.raises(BaseException) as redir_exc:
             asyncio.run(script_mcp.list_script_tools(endpoint, timeout=3.0))
         assert "redirect is disallowed" in script_mcp.format_script_mcp_error(redir_exc.value)
+
+        mode["kind"] = "gzip"
+        with pytest.raises(BaseException) as gzip_exc:
+            asyncio.run(script_mcp.list_script_tools(endpoint, timeout=3.0))
+        assert "Content-Encoding" in script_mcp.format_script_mcp_error(gzip_exc.value)
 
         mode["kind"] = "oversized"
         monkeypatch.setattr(script_mcp, "MAX_SCRIPT_MCP_RESPONSE_BYTES", 512)
@@ -377,6 +404,11 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
             assert started["async_queue_started"] is True
             assert started["checked_window_leases"] == ["yomori:c-hsr"]
 
+        # Queue serialization lease blocks concurrent start/enable
+        with WindowLease(lock_dir, "yomori:daily-queue"):
+            with pytest.raises(Exception, match="active input owner"):
+                await srv.call_tool("daily_tasks", {"action": "enable", "task": "SRA每日"})
+
         stopped = _unpack(await srv.call_tool("daily_tasks", {"action": "stop"}))
         assert stopped["action"] == "stop"
 
@@ -384,3 +416,14 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
     assert ("list", "Gamer2", "") in calls
     assert ("start", "", "") in calls
     assert ("stop", "", "") in calls
+
+    # Enabled task missing a verifiable channel MUST be rejected fail-closed
+    monkeypatch.setattr(
+        game_mcp,
+        "manage_tasks",
+        lambda action="list", **_kw: {
+            "tasks": [{"index": 1, "name": "孤儿任务", "enabled": True, "channelId": "", "channel": ""}]
+        },
+    )
+    with pytest.raises(Exception, match="has no verifiable Yomori channel"):
+        asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))

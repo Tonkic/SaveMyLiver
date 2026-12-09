@@ -18,7 +18,7 @@ NODE_TEST = "tests/pi_visual_memory.test.mjs"
 # Each rule explicitly owns existing modules. A new module must opt in or runs full.
 # (source directory, module stems, pytest file stems); no collection to build the plan.
 RULES = {
-    "catalog": ("catalog", "compatibility manifest profile registry scaffold policy", "profile registry project_policy runtime memory offline_cli audit_regressions"),
+    "catalog": ("catalog", "compatibility manifest profile registry scaffold policy", "profile registry project_policy runtime memory offline_cli script_mcp audit_regressions"),
     "simulation": ("orchestration", "run_history simulation graph_runner", "registry runtime offline_cli graph_runner audit_regressions"),
     "execution": ("execution", "context mock_adapter pointer_flags", "runtime registry rustdesk_mcp okww_remote_device"),
     "window-lock": ("execution", "window_lease", "window_lease runtime memory evidence okww_rustdesk_combat rustdesk_mcp graph_runner audit_regressions"),
