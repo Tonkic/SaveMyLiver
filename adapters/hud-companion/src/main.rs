@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod canvas;
 mod mcp;
 mod state;
 #[cfg(windows)]
@@ -16,6 +17,7 @@ struct CliOptions {
     port: u16,
     config: Option<PathBuf>,
     start_hidden: bool,
+    start_click_through: bool,
     headless: bool,
 }
 
@@ -26,6 +28,7 @@ fn parse_cli() -> Result<CliOptions, String> {
         .unwrap_or(DEFAULT_PORT);
     let mut config: Option<PathBuf> = None;
     let mut start_hidden = false;
+    let mut start_click_through = false;
     let mut headless = false;
 
     let mut args = env::args().skip(1);
@@ -48,13 +51,16 @@ fn parse_cli() -> Result<CliOptions, String> {
             "--hidden" => {
                 start_hidden = true;
             }
+            "--click-through" => {
+                start_click_through = true;
+            }
             "--headless" => {
                 headless = true;
             }
             "--help" | "-h" => {
                 eprintln!(
                     "savemyliver-hud {}\n\
-                     Usage: savemyliver-hud [--port 23150] [--config path/to/companion.json] [--hidden] [--headless]",
+                     Usage: savemyliver-hud [--port 23150] [--config path/to/companion.json] [--hidden] [--click-through] [--headless]",
                     env!("CARGO_PKG_VERSION")
                 );
                 std::process::exit(0);
@@ -69,6 +75,7 @@ fn parse_cli() -> Result<CliOptions, String> {
         port,
         config,
         start_hidden,
+        start_click_through,
         headless,
     })
 }
@@ -99,6 +106,7 @@ fn main() {
         format!("http://127.0.0.1:{}/mcp/", opts.port),
         opts.config,
         !opts.start_hidden,
+        opts.start_click_through,
     )));
 
     let notifier: UiNotifier = {

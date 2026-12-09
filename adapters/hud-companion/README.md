@@ -4,9 +4,14 @@
 
 ## 核心能力
 
-- **系统托盘常驻**：原生 Win32 托盘图标，左键快速显隐 HUD，右键可切换鼠标穿透、停靠角落、清空卡片、重载本地启动预设或退出。
-- **透明防截屏 HUD**：顶置无焦点透明浮窗（`WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`），默认启用鼠标穿透且不抢占焦点，并在创建窗口时尝试启用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 尽力将浮窗从常见屏幕捕获中排除（实际生效情况取决于 Windows 版本与具体截屏方式，可通过 `hud_status` 的 `capture_excluded` 字段核对）。取消勾选「鼠标穿透」后会临时切入交互拖动模式（拖动期间窗口可能获得焦点），调好位置后重新勾选即可恢复穿透与无焦点状态。
-- **事件驱动低开销**：仅在收到 MCP 更新或托盘操作时重绘，静态待机零轮询。
+- **现代毛玻璃悬浮视觉**：纯 Rust 抗锯齿圆角、极光渐变深色半透玻璃、柔和悬浮阴影、发光状态圆点与状态胶囊、渐变进度条，以及基于 GDI+ 逐像素 Alpha 合成的高对比抗锯齿中文排版（玻璃背景透明但文字始终清晰锐利）。
+- **默认无焦点直接拖动与快捷交互**：
+  - 默认以**无焦点可拖动模式**启动（`WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOACTIVATE`），直接左键拖住浮窗即可跨屏自由移动，**不会抢占游戏或编辑器键盘焦点**。
+  - **顶栏 3 个快捷按钮**（带悬停高亮）：一键切换**鼠标穿透**（开启 `WS_EX_TRANSPARENT` 后点击直穿底层游戏）、**折叠/展开精简状态胶囊**（也可双击顶栏切换）、**隐藏到托盘**。
+  - **滚轮调透明度 & 浮窗右键菜单**：鼠标悬停在 HUD 上滚动滚轮可实时调节玻璃透明度；右键点击浮窗任意位置即可直接呼出菜单（显隐、穿透、折叠、重置角落、清卡、启动预设、退出）。
+- **防截屏保护（尽力）**：创建浮窗时尝试启用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 将浮窗从常见屏幕捕获中排除（实际生效情况取决于 Windows 版本与截屏方式，可通过 `hud_status` 的 `capture_excluded` 字段核对）。
+- **系统托盘常驻**：原生 Win32 托盘图标；左键点击托盘可一键显示、**解锁鼠标穿透**或隐藏，右键菜单与浮窗右键菜单一致。
+- **事件驱动低开销**：仅在收到 MCP 更新、按钮悬停切换或手动操作时重绘，拖动期间直接移动分层窗口，静态待机零轮询。
 - **通用独立 MCP 服务**：默认监听 `http://127.0.0.1:23150/mcp/`，任何 AI 工具或任务（不限于 SaveMyLiver 游戏脚本）都可直接接入。
 - **本地白名单启动器**：`companion_launch` 只允许启动用户在本机 `companion.json` 中显式登记的预设程序，用于解决沙盒化 Agent 无法直接在桌面会话拉起可见窗口的问题。
 
@@ -27,11 +32,11 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
 启动方式：
 
 ```powershell
-# 默认启动托盘与透明 HUD（监听 http://127.0.0.1:23150/mcp/）
+# 默认启动托盘与毛玻璃 HUD（监听 http://127.0.0.1:23150/mcp/，默认无焦点可直接拖动）
 .\adapters\hud-companion\target\release\savemyliver-hud.exe
 
-# 自定义端口、预设配置或启动时先隐藏 HUD
-.\adapters\hud-companion\target\release\savemyliver-hud.exe --port 23150 --config local\companion.json --hidden
+# 自定义端口、预设配置、启动时隐藏或默认开启鼠标穿透
+.\adapters\hud-companion\target\release\savemyliver-hud.exe --port 23150 --config local\companion.json --hidden --click-through
 
 # 仅运行无界面 MCP 服务（适合脚本化冒烟测试）
 .\adapters\hud-companion\target\release\savemyliver-hud.exe --headless --port 23150
@@ -64,7 +69,7 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
 | --- | --- | --- |
 | `hud_update` | 新增或更新某个 Agent 槽位的状态卡片（省略字段保留原值，最多同时保留 16 个槽位） | `agent`、`title`、`thought`、`next_action`、`status`（`idle`/`thinking`/`running`/`waiting`/`done`/`error`）、`progress`（`0..100`） |
 | `hud_clear` | 清除单个 Agent 卡片或全部卡片 | `agent`（省略或留空时清空全部） |
-| `hud_visibility` | 调整浮窗可见性、鼠标穿透、停靠角落或透明度 | `visible`、`click_through`、`corner`（`top_right`/`bottom_right`/`top_left`/`bottom_left`）、`opacity`（`80..255`） |
+| `hud_visibility` | 调整浮窗可见性、鼠标穿透、折叠胶囊模式、停靠角落或玻璃透明度 | `visible`、`click_through`、`collapsed`、`corner`（`top_right`/`bottom_right`/`top_left`/`bottom_left`）、`opacity`（`80..255`） |
 | `hud_status` | 查看当前 HUD 状态、窗口亲和性结果（`capture_excluded` 表示 Windows 是否接受 `WDA_EXCLUDEFROMCAPTURE`）、活跃卡片与本地已加载的启动预设摘要 | 无 |
 | `companion_launch` | 按本地白名单预设名在当前桌面会话拉起程序；若配置了回环 `tcp_probe` 且端口已就绪则跳过重复拉起 | `name`（必填）、`force`（可选，默认 `false`） |
 
@@ -105,5 +110,5 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
 
 ## 当前验证状态与限制
 
-- **已验证**：`cargo test --locked` 单元与本地回环 MCP 集成测试（`initialize`、`tools/list`、全部 5 个工具、JSON-RPC 2.0 校验、`chunked` 传输、`Origin`/`Host` 403 拦截、未知预设拦截与回环 `tcp_probe` 幂等跳过）；官方 Python `mcp` SDK（`streamable_http_client` + `ClientSession`）实测握手与工具调用通过；本机 Windows 实机启动 Release 二进制验证 `capture_excluded=true`、`hud_update`/`hud_status` 正常响应与低内存占用。
-- **尚未验证**：多显示器热插拔 DPI 切换、长时挂机稳定性、跨不同第三方 MCP 宿主的实机接入差异，以及通过托盘右键菜单实际触发多款外部程序启动。
+- **已验证**：`cargo test --locked` 单元与本地回环 MCP 集成测试（4 项测试，覆盖状态管理、毛玻璃画布渲染、JSON-RPC 2.0 校验、批处理/响应体积上限、`chunked` 传输、`Origin`/`Host` 403 拦截、未知预设与 `.bat` 拦截、回环 `tcp_probe` 幂等跳过）；官方 Python `mcp` SDK（`streamable_http_client` + `ClientSession`）实测握手与工具调用通过；本机 Windows 实机启动 Release 二进制（419.5 KiB）验证 `capture_excluded=true`、多卡片与折叠胶囊模式正常响应及约 2.52 MiB 私有内存占用。
+- **尚未验证**：多显示器热插拔 DPI 切换、长时挂机稳定性、跨不同第三方 MCP 宿主的实机接入差异，以及通过托盘/浮窗右键菜单实际触发多款外部程序启动。

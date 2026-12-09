@@ -479,6 +479,10 @@ fn handle_tool_call(
                 Ok(v) => v,
                 Err(e) => return tool_err(req_id, e),
             };
+            let collapsed = match opt_bool_arg(&args, "collapsed") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
             let corner = match opt_str_arg(&args, "corner") {
                 Ok(v) => v,
                 Err(e) => return tool_err(req_id, e),
@@ -489,7 +493,7 @@ fn handle_tool_call(
             };
 
             let snapshot = match state.lock() {
-                Ok(mut guard) => match guard.update_visibility(visible, click_through, corner, opacity) {
+                Ok(mut guard) => match guard.update_visibility(visible, click_through, collapsed, corner, opacity) {
                     Ok(()) => Ok(guard.snapshot()),
                     Err(err) => Err(err),
                 },
@@ -502,9 +506,10 @@ fn handle_tool_call(
                     tool_ok(
                         req_id,
                         format!(
-                            "HUD visibility={}, click_through={}, corner={}, opacity={}",
+                            "HUD visibility={}, click_through={}, collapsed={}, corner={}, opacity={}",
                             snap.visible,
                             snap.click_through,
+                            snap.collapsed,
                             snap.corner.as_str(),
                             snap.opacity
                         ),
@@ -512,6 +517,7 @@ fn handle_tool_call(
                             "ok": true,
                             "visible": snap.visible,
                             "click_through": snap.click_through,
+                            "collapsed": snap.collapsed,
                             "corner": snap.corner,
                             "opacity": snap.opacity
                         }),
@@ -618,7 +624,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hud_visibility",
-            "description": "Adjust HUD overlay visibility, mouse click-through mode, docked corner, or opacity.",
+            "description": "Adjust HUD overlay visibility, mouse click-through mode, collapsed pill mode, docked corner, or glass opacity.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -628,7 +634,11 @@ fn tool_definitions() -> Value {
                     },
                     "click_through": {
                         "type": "boolean",
-                        "description": "When true (default), mouse clicks pass through the HUD; when false, the user can drag the HUD."
+                        "description": "When false (default), the user can drag the HUD and click its header controls without stealing focus; when true, mouse clicks pass straight through."
+                    },
+                    "collapsed": {
+                        "type": "boolean",
+                        "description": "When true, collapse the HUD into a compact single-line floating status pill."
                     },
                     "corner": {
                         "type": "string",
@@ -639,7 +649,7 @@ fn tool_definitions() -> Value {
                         "type": "integer",
                         "minimum": 80,
                         "maximum": 255,
-                        "description": "Window opacity alpha (80..255, default 228)."
+                        "description": "Glass panel opacity alpha (80..255, default 228)."
                     }
                 },
                 "additionalProperties": false
@@ -965,9 +975,19 @@ fn write_json_response(
     payload: &Value,
     extra_headers: &[(&str, &str)],
 ) -> std::io::Result<()> {
-    let body = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+    let mut final_status = status;
+    let mut body = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+    if body.len() > MAX_RESPONSE_BYTES {
+        final_status = "413 Payload Too Large";
+        let fallback = jsonrpc_error(
+            Value::Null,
+            -32603,
+            format!("Response exceeds maximum size of {MAX_RESPONSE_BYTES} bytes"),
+        );
+        body = serde_json::to_vec(&fallback).unwrap_or_else(|_| b"{}".to_vec());
+    }
     let mut header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        "HTTP/1.1 {final_status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
         body.len()
     );
     for (k, v) in extra_headers {
@@ -1035,6 +1055,7 @@ mod tests {
             "http://127.0.0.1:0/mcp/".into(),
             None,
             true,
+            false,
         )));
         let notify_count = Arc::new(AtomicUsize::new(0));
         let notify_clone = Arc::clone(&notify_count);
@@ -1152,7 +1173,7 @@ mod tests {
         assert_eq!(upd["result"]["isError"], false);
         assert_eq!(notify_count.load(Ordering::SeqCst), 1);
 
-        // 9. hud_visibility updates corner & opacity
+        // 9. hud_visibility updates corner, opacity, click_through, and collapsed
         let (code, body) = post_mcp(
             &addr,
             &json!({
@@ -1161,7 +1182,7 @@ mod tests {
                 "method": "tools/call",
                 "params": {
                     "name": "hud_visibility",
-                    "arguments": { "corner": "bottom_right", "opacity": 210, "click_through": true }
+                    "arguments": { "corner": "bottom_right", "opacity": 210, "click_through": true, "collapsed": true }
                 }
             }),
             "",
@@ -1170,6 +1191,7 @@ mod tests {
         let vis: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(vis["result"]["structuredContent"]["corner"], "bottom_right");
         assert_eq!(vis["result"]["structuredContent"]["opacity"], 210);
+        assert_eq!(vis["result"]["structuredContent"]["collapsed"], true);
 
         // 10. hud_status reflects updates
         let (code, body) = post_mcp(

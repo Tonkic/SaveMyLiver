@@ -184,6 +184,7 @@ pub struct LaunchOutcome {
 pub struct HudSnapshot {
     pub visible: bool,
     pub click_through: bool,
+    pub collapsed: bool,
     pub corner: Corner,
     pub opacity: u8,
     pub capture_excluded: bool,
@@ -198,6 +199,7 @@ pub struct HudSnapshot {
 pub struct HudState {
     pub visible: bool,
     pub click_through: bool,
+    pub collapsed: bool,
     pub corner: Corner,
     pub opacity: u8,
     pub capture_excluded: bool,
@@ -210,10 +212,16 @@ pub struct HudState {
 }
 
 impl HudState {
-    pub fn new(listen_url: String, explicit_config: Option<PathBuf>, start_visible: bool) -> Self {
+    pub fn new(
+        listen_url: String,
+        explicit_config: Option<PathBuf>,
+        start_visible: bool,
+        start_click_through: bool,
+    ) -> Self {
         let mut state = Self {
             visible: start_visible,
-            click_through: true,
+            click_through: start_click_through,
+            collapsed: false,
             corner: Corner::TopRight,
             opacity: DEFAULT_OPACITY,
             capture_excluded: false,
@@ -320,6 +328,7 @@ impl HudState {
         &mut self,
         visible: Option<bool>,
         click_through: Option<bool>,
+        collapsed: Option<bool>,
         corner: Option<&str>,
         opacity: Option<i64>,
     ) -> Result<(), String> {
@@ -333,6 +342,9 @@ impl HudState {
         }
         if let Some(ct) = click_through {
             self.click_through = ct;
+        }
+        if let Some(col) = collapsed {
+            self.collapsed = col;
         }
         if let Some(alpha) = opacity {
             self.opacity = alpha.clamp(i64::from(MIN_OPACITY), 255) as u8;
@@ -352,8 +364,8 @@ impl HudState {
             .presets
             .iter()
             .map(|(name, preset)| PresetSummary {
-                name: name.clone(),
-                description: preset.description.clone(),
+                name: sanitize_single_line(name, 64),
+                description: sanitize_single_line(&preset.description, 200),
                 exe_exists: self
                     .resolve_preset_path(&preset.exe)
                     .and_then(|p| fs::canonicalize(p).map_err(|e| e.to_string()))
@@ -366,6 +378,7 @@ impl HudState {
         HudSnapshot {
             visible: self.visible,
             click_through: self.click_through,
+            collapsed: self.collapsed,
             corner: self.corner,
             opacity: self.opacity,
             capture_excluded: self.capture_excluded,
@@ -534,10 +547,22 @@ pub fn execute_prepared_launch(
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let child = cmd
+    let mut child = cmd
         .spawn()
         .map_err(|err| format!("failed to launch preset '{}': {err}", prepared.name))?;
     let pid = child.id();
+
+    // Reap detached children on Unix so headless mode never accumulates zombies.
+    #[cfg(unix)]
+    {
+        let _ = std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = &mut child;
+    }
 
     Ok(LaunchOutcome {
         preset: prepared.name.clone(),
@@ -684,7 +709,9 @@ mod tests {
 
     #[test]
     fn upsert_clear_and_clamp_work() {
-        let mut state = HudState::new("http://127.0.0.1:23150/mcp/".into(), None, true);
+        let mut state = HudState::new("http://127.0.0.1:23150/mcp/".into(), None, true, false);
+        assert!(!state.click_through);
+        assert!(!state.collapsed);
         let c1 = state
             .upsert_card(
                 Some("codex"),
@@ -723,10 +750,11 @@ mod tests {
         assert_eq!(state.cards.len(), 2);
 
         state
-            .update_visibility(Some(false), Some(false), Some("bottom_right"), Some(10))
+            .update_visibility(Some(false), Some(true), Some(true), Some("bottom_right"), Some(10))
             .expect("visibility");
         assert!(!state.visible);
-        assert!(!state.click_through);
+        assert!(state.click_through);
+        assert!(state.collapsed);
         assert_eq!(state.corner, Corner::BottomRight);
         assert_eq!(state.opacity, MIN_OPACITY);
 
@@ -788,6 +816,7 @@ mod tests {
             "http://127.0.0.1:23150/mcp/".into(),
             Some(cfg_path.clone()),
             true,
+            false,
         );
         assert_eq!(state.presets.len(), 3);
 
