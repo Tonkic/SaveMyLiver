@@ -5,7 +5,7 @@
 ## 核心能力
 
 - **系统托盘常驻**：原生 Win32 托盘图标，左键快速显隐 HUD，右键可切换鼠标穿透、停靠角落、清空卡片、重载本地启动预设或退出。
-- **透明防截屏 HUD**：顶置无焦点透明浮窗（`WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`），默认启用鼠标穿透，并在创建窗口时尝试启用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 尽力将浮窗从常见屏幕捕获中排除（实际生效情况取决于 Windows 版本与具体截屏方式，可通过 `hud_status` 的 `capture_excluded` 字段核对）。取消勾选「鼠标穿透」后可直接拖动调整位置。
+- **透明防截屏 HUD**：顶置无焦点透明浮窗（`WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`），默认启用鼠标穿透且不抢占焦点，并在创建窗口时尝试启用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 尽力将浮窗从常见屏幕捕获中排除（实际生效情况取决于 Windows 版本与具体截屏方式，可通过 `hud_status` 的 `capture_excluded` 字段核对）。取消勾选「鼠标穿透」后会临时切入交互拖动模式（拖动期间窗口可能获得焦点），调好位置后重新勾选即可恢复穿透与无焦点状态。
 - **事件驱动低开销**：仅在收到 MCP 更新或托盘操作时重绘，静态待机零轮询。
 - **通用独立 MCP 服务**：默认监听 `http://127.0.0.1:23150/mcp/`，任何 AI 工具或任务（不限于 SaveMyLiver 游戏脚本）都可直接接入。
 - **本地白名单启动器**：`companion_launch` 只允许启动用户在本机 `companion.json` 中显式登记的预设程序，用于解决沙盒化 Agent 无法直接在桌面会话拉起可见窗口的问题。
@@ -105,5 +105,5 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
 
 ## 当前验证状态与限制
 
-- **已验证**：`cargo test` 单元与本地回环 MCP 集成测试（`initialize`、`tools/list`、全部 5 个工具、chunked 传输、`Origin`/`Host` 403 拦截、未知预设拦截与回环 `tcp_probe` 幂等跳过）；本机 Windows 实机启动 Release 二进制验证 `capture_excluded=true`、`hud_update`/`hud_status` 正常响应与低内存占用。
-- **尚未验证**：多显示器热插拔 DPI 切换、长时挂机稳定性以及通过托盘右键菜单实际触发多款外部程序启动。
+- **已验证**：`cargo test --locked` 单元与本地回环 MCP 集成测试（`initialize`、`tools/list`、全部 5 个工具、JSON-RPC 2.0 校验、`chunked` 传输、`Origin`/`Host` 403 拦截、未知预设拦截与回环 `tcp_probe` 幂等跳过）；官方 Python `mcp` SDK（`streamable_http_client` + `ClientSession`）实测握手与工具调用通过；本机 Windows 实机启动 Release 二进制验证 `capture_excluded=true`、`hud_update`/`hud_status` 正常响应与低内存占用。
+- **尚未验证**：多显示器热插拔 DPI 切换、长时挂机稳定性、跨不同第三方 MCP 宿主的实机接入差异，以及通过托盘右键菜单实际触发多款外部程序启动。

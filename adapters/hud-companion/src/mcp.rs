@@ -243,11 +243,36 @@ fn dispatch_jsonrpc(
         ));
     };
 
-    let id = obj.get("id").cloned();
+    if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        let resp_id = match obj.get("id") {
+            Some(v) if v.is_string() || v.is_number() || v.is_null() => v.clone(),
+            _ => Value::Null,
+        };
+        return Some(jsonrpc_error(
+            resp_id,
+            -32600,
+            "Invalid Request: 'jsonrpc' must be \"2.0\"".to_string(),
+        ));
+    }
+
+    let id = match obj.get("id") {
+        None => None,
+        Some(v) if v.is_string() || v.is_number() || v.is_null() => Some(v.clone()),
+        Some(_) => {
+            return Some(jsonrpc_error(
+                Value::Null,
+                -32600,
+                "Invalid Request: 'id' must be a string, number, or null".to_string(),
+            ));
+        }
+    };
+
     let Some(method) = obj.get("method").and_then(Value::as_str) else {
-        return id.map(|req_id| {
-            jsonrpc_error(req_id, -32600, "Missing JSON-RPC method".to_string())
-        });
+        return Some(jsonrpc_error(
+            id.unwrap_or(Value::Null),
+            -32600,
+            "Invalid Request: missing string 'method'".to_string(),
+        ));
     };
 
     // Notifications carry no id and expect HTTP 202 with no JSON-RPC response body.
@@ -1205,6 +1230,35 @@ mod tests {
             &format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nHost: {addr}\r\n\r\n"),
         );
         assert_eq!(code, 400);
+
+        // 12d. Invalid JSON-RPC version or non-scalar id is rejected with -32600 and no side effects
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "1.0",
+                "id": 90,
+                "method": "tools/call",
+                "params": { "name": "hud_update", "arguments": { "agent": "ghost", "title": "bad" } }
+            }),
+            "",
+        );
+        assert_eq!(code, 200);
+        let bad_ver: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(bad_ver["error"]["code"], -32600);
+        assert!(state.lock().unwrap().cards.is_empty());
+
+        let (code, body) = post_mcp(
+            &addr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": { "bad": true },
+                "method": "ping"
+            }),
+            "",
+        );
+        assert_eq!(code, 200);
+        let bad_id: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(bad_id["error"]["code"], -32600);
 
         // 13. Chunked transfer encoding works for ping
         let chunk_payload = r#"{"jsonrpc":"2.0","id":8,"method":"ping"}"#;
