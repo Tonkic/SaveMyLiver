@@ -432,18 +432,35 @@ def create_server(
         status = await asyncio.to_thread(_fetch_yomori_status_sync)
         return _match_yomori_channel_id(cleaned, status)
 
-    async def _assert_yomori_queue_idle() -> None:
-        """Verify Yomori's background daily queue is idle while holding the canonical WindowLease."""
+    def _assert_yomori_queue_idle_sync(caller: str) -> None:
+        """Fail closed unless yomori_status explicitly reports queue.isRunning == False."""
         if not yomori_url.strip():
             return
-        status = await asyncio.to_thread(_fetch_yomori_status_sync)
+        try:
+            status = extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0))
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(
+                f"cannot confirm Yomori daily task queue is idle before {caller}: yomori_status unavailable ({exc})"
+            ) from exc
         queue_info = status.get("queue") if isinstance(status, dict) else None
-        if isinstance(queue_info, dict) and queue_info.get("isRunning") is True:
+        running = queue_info.get("isRunning") if isinstance(queue_info, dict) else None
+        if running is True:
             cur_task = str(queue_info.get("currentTask") or queue_info.get("statusText") or "active")
             raise RuntimeError(
                 f"Yomori daily task queue is currently running ({cur_task}); "
-                "stop it via daily_tasks(action='stop') or wait for idle before calling event_run"
+                f"stop it via daily_tasks(action='stop') or wait for idle before {caller}"
             )
+        if running is not False:
+            raise RuntimeError(
+                f"cannot confirm Yomori daily task queue is idle before {caller}: "
+                "yomori_status did not report boolean queue.isRunning"
+            )
+
+    async def _assert_yomori_queue_idle(caller: str) -> None:
+        """Verify Yomori's background daily queue is explicitly idle while holding the canonical WindowLease."""
+        if not yomori_url.strip():
+            return
+        await asyncio.to_thread(_assert_yomori_queue_idle_sync, caller)
 
     @server.tool()
     async def game_targets() -> dict[str, Any]:
@@ -908,7 +925,7 @@ def create_server(
             if backend == "yomori":
                 # Check Yomori's daily queue AFTER acquiring the WindowLease so daily_tasks(start)
                 # cannot race between the idle check and lease acquisition.
-                await _assert_yomori_queue_idle()
+                await _assert_yomori_queue_idle("event_run")
 
             async def _capture_full():
                 img_obj, png_bytes, src, _, cur_size, cur_win_id = await _capture_live(
@@ -924,7 +941,7 @@ def create_server(
                         lease_stack.enter_context(WindowLease(lock_dir, cur_win_id))
                         run_state["lease_win_id"] = cur_win_id
                         if backend == "yomori":
-                            await _assert_yomori_queue_idle()
+                            await _assert_yomori_queue_idle("event_run")
                         if backend == "yomori" and src.get("channel_id"):
                             run_state["target"] = str(src["channel_id"])
                         img_obj, png_bytes, src, _, cur_size, cur_win_id = await _capture_live(
@@ -1236,8 +1253,8 @@ def create_server(
             if fallback_cid:
                 lease_window_id = f"yomori:{fallback_cid}"
 
-        @contextlib.contextmanager
-        def _mutating_guard():
+        @contextlib.asynccontextmanager
+        async def _mutating_guard():
             if not lease_window_id:
                 raise ValueError(
                     f"mutating script MCP tool {tool!r} for {gid!r} requires a verifiable canonical "
@@ -1247,6 +1264,8 @@ def create_server(
             frames.clear()
             try:
                 with WindowLease(window_lock_dir(root), lease_window_id):
+                    if lease_window_id.startswith("yomori:") and yomori_url.strip():
+                        await _assert_yomori_queue_idle(f"script_mcp_call({tool})")
                     yield
             finally:
                 frames.clear()

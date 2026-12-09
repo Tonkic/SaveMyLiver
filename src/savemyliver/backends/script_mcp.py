@@ -343,8 +343,13 @@ async def inspect_and_call_script_tool(
                 raise ValueError(f"unknown script MCP tool {clean_tool!r}; available: {available}")
             read_only = is_tool_read_only(matched)
             if not read_only and on_before_mutating_call is not None:
-                with on_before_mutating_call():
-                    res = await asyncio.wait_for(session.call_tool(clean_tool, args), timeout=budget)
+                guard = on_before_mutating_call()
+                if hasattr(guard, "__aenter__"):
+                    async with guard:
+                        res = await asyncio.wait_for(session.call_tool(clean_tool, args), timeout=budget)
+                else:
+                    with guard:
+                        res = await asyncio.wait_for(session.call_tool(clean_tool, args), timeout=budget)
             else:
                 res = await asyncio.wait_for(session.call_tool(clean_tool, args), timeout=budget)
     summary = _summarize_tool_result(res)

@@ -347,7 +347,12 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(
                 game_mcp,
                 "call_mcp",
                 lambda name, _args, **_kw: (
-                    {"structuredContent": {"channels": [{"id": "canon-live-id", "name": "Gamer2"}]}}
+                    {
+                        "structuredContent": {
+                            "queue": {"isRunning": False},
+                            "channels": [{"id": "canon-live-id", "name": "Gamer2"}],
+                        }
+                    }
                     if name == "yomori_status"
                     else {"structuredContent": {}}
                 ),
@@ -360,6 +365,59 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(
                 )
             )
             assert canon_res["lease_window_id"] == "yomori:canon-live-id"
+
+            # 11) When Yomori daily queue is running (or status unavailable), mutating script_mcp_call on a Yomori
+            #     target MUST fail closed inside the canonical lease before reaching the upstream script MCP server.
+            calls_before = len(calls)
+            queue_probe = {"lease_held": False, "count": 0}
+
+            def busy_status(name: str, _args: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+                if name == "yomori_status":
+                    queue_probe["count"] += 1
+                    if queue_probe["count"] >= 2:
+                        try:
+                            with WindowLease(lock_dir, "yomori:canon-live-id"):
+                                pass
+                        except RuntimeError:
+                            queue_probe["lease_held"] = True
+                    return {
+                        "structuredContent": {
+                            "queue": {"isRunning": True, "currentTask": "SRA每日"},
+                            "channels": [{"id": "canon-live-id", "name": "Gamer2"}],
+                        }
+                    }
+                return {"structuredContent": {}}
+
+            monkeypatch.setattr(game_mcp, "call_mcp", busy_status)
+            # Read-only tool still works while daily queue runs
+            ro_during_queue = _unpack(
+                await srv_with_yomori.call_tool("script_mcp_call", {"game": "hsr", "tool": "analyze_screen"})
+            )
+            assert ro_during_queue["read_only"] is True
+            # Mutating tool is blocked before hitting upstream
+            calls_before_mut = len(calls)
+            queue_probe["count"] = 0
+            with pytest.raises(Exception, match="Yomori daily task queue is currently running"):
+                await srv_with_yomori.call_tool(
+                    "script_mcp_call",
+                    {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "dispatch"}},
+                )
+            assert queue_probe["lease_held"] is True
+            assert len(calls) == calls_before_mut
+
+            # Status unavailable also fails closed for mutating script_mcp_call (using configured channel_id)
+            monkeypatch.setattr(
+                game_mcp,
+                "call_mcp",
+                lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError("yomori down")),
+            )
+            with pytest.raises(Exception, match="cannot confirm Yomori daily task queue is idle"):
+                await srv_with_yomori.call_tool(
+                    "script_mcp_call",
+                    {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "dispatch"}},
+                )
+            assert len(calls) == calls_before_mut
+            assert calls_before_mut > calls_before
 
         asyncio.run(scenario())
     finally:
@@ -571,4 +629,46 @@ def test_event_run_rejects_when_yomori_daily_queue_is_running(
         asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"}))
     assert status_calls["count"] == 2
     assert status_calls["lease_held_on_second"] is True
+    assert observed["count"] == 0
+
+
+def test_event_run_fails_closed_when_yomori_status_unavailable_or_missing_queue(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    repo_root = Path(__file__).resolve().parents[1]
+    shutil.copytree(repo_root / "event_packs" / "hsr" / "example-event", tmp_path / "event_packs" / "hsr" / "example-event")
+    observed = {"count": 0}
+
+    def fake_observe(*_args, **_kwargs):
+        observed["count"] += 1
+        raise AssertionError("observe_channel must not run when Yomori queue status cannot be verified")
+
+    monkeypatch.setattr(game_mcp, "observe_channel", fake_observe)
+    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+
+    # 1) yomori_status raises ConnectionRefusedError / timeout -> fail closed
+    monkeypatch.setattr(
+        game_mcp,
+        "call_mcp",
+        lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError("yomori timeout")),
+    )
+    with pytest.raises(Exception, match="cannot confirm Yomori daily task queue is idle"):
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"}))
+    assert observed["count"] == 0
+
+    # 2) yomori_status omits boolean queue.isRunning -> fail closed
+    monkeypatch.setattr(
+        game_mcp,
+        "call_mcp",
+        lambda name, _args, **_kw: (
+            {"structuredContent": {"channels": [{"id": "c-hsr", "name": "Gamer2"}]}}
+            if name == "yomori_status"
+            else {"structuredContent": {}}
+        ),
+    )
+    with pytest.raises(Exception, match="did not report boolean queue.isRunning"):
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"}))
     assert observed["count"] == 0
