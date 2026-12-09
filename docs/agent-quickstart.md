@@ -45,8 +45,8 @@
 先向用户确认**玩哪几款二游**、**各自对应的通道名 / 设备 ID** 以及**是否需要挂日常脚本**，再运行动态配置命令生成 `local/profile.yaml`（同时向后兼容旧路径 `runs/profile.yaml`）：
 
 ```powershell
-# 示例 1：玩星铁和绝区零，显式指定各自的 Yomori 通道名（请替换 <...> 占位符，单通道可填同一个名字）
-uv run savemyliver setup --games hsr,zzz --target "hsr=<你的星铁通道名>" --target "zzz=<你的绝区零通道名>"
+# 示例 1：玩星铁和绝区零，显式指定各自的 Yomori 通道名（可选附加单游戏脚本 MCP 地址，无 MCP 的游戏无需填）
+uv run savemyliver setup --games hsr,zzz --target "hsr=<你的星铁通道名>" --target "zzz=<你的绝区零通道名>" --script-mcp "zzz=http://127.0.0.1:23001/mcp"
 
 # 示例 2：仅做限时活动（不装日常脚本），并补充本机游戏路径
 uv run savemyliver setup --games hsr --no-daily --target "hsr=<你的通道名>" --game-exe "hsr=C:/Games/Star Rail/Game/StarRail.exe"
@@ -63,7 +63,7 @@ uv run savemyliver setup --show
 - **星穹铁道（`hsr`）/ 绝区零（`zzz`）/ 终末地（`ef`）→ 安装 Yomori**
   1. 从 [Yomori Releases](https://github.com/AITNR/Yomori/releases/latest) 下载最新版压缩包并解压（新设备无需从源码编译）。
   2. 打开 Yomori，在 **「设置 → 开发者」** 开启 **「本机 MCP 控制服务」**，并在 **「通道」** 页点击对应副会话账户 **「连接」**。
-  3. 若勾选了日常脚本，按需将对应上游克隆/安装到 `third_party/`（`SRA` / `OneDragon` / `OK-EF`，参见 [第三方后端清单](../third_party/README.md)），不玩的游戏无需安装。
+  3. **日常脚本推荐直接通过 Yomori 内置脚本目录下载/更新并在任务页编排**，SaveMyLiver 的 `daily_tasks` 工具可直接查询与启停该队列（无需强制克隆 `third_party/` 源码；仅需动态任务解析/私有补丁时才按需克隆至 `third_party/`，见 [第三方后端清单](../third_party/README.md)）。若脚本提供本地回环 MCP（如 SRA / OneDragon），可按需通过 `--script-mcp <game>=<URL>` 登记后由 `script_mcp_tools` / `script_mcp_call` 调用高层能力（默认过滤底层截屏与点击原语）。
 - **鸣潮（`ww`）→ 本机 OKWW-DualPC + RustDeskMCP**
   - 在本机运行 OKWW-DualPC 与 [RustDeskMCP](operations/rustdesk-mcp.md)，目标标识格式为 `rustdesk:<设备ID>`（不需要安装 Yomori）。
 

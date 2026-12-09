@@ -69,6 +69,7 @@ def test_stdio_unified_mcp_and_script_reuse(tmp_path):
             assert {t.name for t in (await client.list_tools()).tools} == {
                 "game_targets", "game_launch", "game_observe", "game_act", "game_stop",
                 "template_save", "template_check", "event_run", "event_context", "event_reflect",
+                "daily_tasks", "script_mcp_tools", "script_mcp_call",
             }
 
             async def observe(ref, area):

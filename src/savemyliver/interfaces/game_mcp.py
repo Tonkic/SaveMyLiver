@@ -8,6 +8,7 @@ import base64
 import contextlib
 import io
 import json
+import math
 import subprocess
 import time
 import uuid
@@ -20,10 +21,17 @@ from mcp.types import ImageContent, TextContent
 from PIL import Image
 
 from savemyliver.backends.rustdesk.client import RustDeskMcpAdapter
+from savemyliver.backends.script_mcp import (
+    format_script_mcp_error,
+    inspect_and_call_script_tool,
+    list_script_tools,
+)
 from savemyliver.backends.yomori.observe import (
     DEFAULT_YOMORI_MCP_URL,
+    VALID_YOMORI_TASK_ACTIONS,
     call_mcp,
     extract_structured,
+    manage_tasks,
     observe_channel,
     stop_control,
 )
@@ -32,8 +40,10 @@ from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.profile import (
     configured_targets_summary,
     resolve_endpoints,
+    resolve_game_channel_id,
     resolve_game_target,
     resolve_launch_tasks,
+    resolve_script_mcp,
     validate_launch_task_name,
 )
 from savemyliver.execution.window_lease import WindowLease, window_lock_dir
@@ -376,18 +386,75 @@ def create_server(
         except Exception as exc:  # noqa: BLE001
             return {"online": False, "endpoint": rustdesk_url, "error": str(exc)}
 
+    async def _resolve_yomori_channel_id(ident: str) -> str:
+        """Best-effort resolution of a Yomori alias/user/id to canonical channelId via yomori_status."""
+        if not ident.strip() or not yomori_url.strip():
+            return ident.strip()
+        try:
+            status = await asyncio.to_thread(
+                lambda: extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0))
+            )
+        except Exception:  # noqa: BLE001
+            return ident.strip()
+        channels = status.get("channels") if isinstance(status, dict) else None
+        if not isinstance(channels, list):
+            return ident.strip()
+        needle = ident.strip().casefold()
+        matched = next(
+            (
+                item for item in channels
+                if isinstance(item, dict)
+                and needle in {
+                    str(item.get("id", "")).strip().casefold(),
+                    str(item.get("channelId", "")).strip().casefold(),
+                    str(item.get("name", "")).strip().casefold(),
+                    str(item.get("channelName", "")).strip().casefold(),
+                    str(item.get("user", "")).strip().casefold(),
+                    str(item.get("channelUser", "")).strip().casefold(),
+                }
+            ),
+            None,
+        )
+        canonical = (matched.get("id") or matched.get("channelId")) if matched is not None else None
+        return str(canonical) if canonical else ident.strip()
+
     @server.tool()
     async def game_targets() -> dict[str, Any]:
-        """List available Yomori channels (HSR/ZZZ/EF) and RustDesk sessions (WW)."""
+        """List available Yomori channels (HSR/ZZZ/EF), RustDesk sessions (WW), and per-game script MCP readiness."""
         tasks = resolve_launch_tasks(root)
         yomori_status = await _probe_yomori()
         yomori_status["launch_task_configured"] = bool(tasks["yomori"])
         rd_status = await _probe_rustdesk()
         rd_status["launch_task_configured"] = bool(tasks["rustdesk"])
+        configured = configured_targets_summary(root)
+        script_mcps: dict[str, Any] = {}
+        for gid, info in configured.items():
+            url = str(info.get("script_mcp_url", "")).strip()
+            allow_raw = bool(info.get("script_mcp_allow_raw_input", False))
+            if not url:
+                script_mcps[gid] = {"configured": False, "online": False}
+                continue
+            try:
+                res = await list_script_tools(url, allow_raw_input=allow_raw, timeout=2.0)
+                script_mcps[gid] = {
+                    "configured": True,
+                    "online": True,
+                    "endpoint": url,
+                    "tool_count": len(res["tools"]),
+                    "filtered_count": len(res["filtered_tools"]),
+                }
+            except Exception as exc:  # noqa: BLE001
+                script_mcps[gid] = {
+                    "configured": True,
+                    "online": False,
+                    "endpoint": url,
+                    "error": format_script_mcp_error(exc),
+                }
         return {
             "yomori": yomori_status,
             "rustdesk": rd_status,
-            "configured_targets": configured_targets_summary(root),
+            "configured_targets": configured,
+            "script_mcps": script_mcps,
         }
 
     @server.tool()
@@ -793,34 +860,8 @@ def create_server(
         if backend == "yomori":
             # Fast-path: resolve canonical channelId via lightweight status query before locking,
             # so no pre-lock screenshot is ever reused for live input.
-            try:
-                status = await asyncio.to_thread(
-                    lambda: extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0))
-                )
-            except Exception:  # noqa: BLE001
-                status = {}
-            channels = status.get("channels") if isinstance(status, dict) else None
-            if isinstance(channels, list):
-                needle = ident.strip().casefold()
-                matched = next(
-                    (
-                        item for item in channels
-                        if isinstance(item, dict)
-                        and needle in {
-                            str(item.get("id", "")).strip().casefold(),
-                            str(item.get("channelId", "")).strip().casefold(),
-                            str(item.get("name", "")).strip().casefold(),
-                            str(item.get("channelName", "")).strip().casefold(),
-                            str(item.get("user", "")).strip().casefold(),
-                            str(item.get("channelUser", "")).strip().casefold(),
-                        }
-                    ),
-                    None,
-                )
-                canonical = (matched.get("id") or matched.get("channelId")) if matched is not None else None
-                if canonical:
-                    resolved_target = str(canonical)
-                    lease_window_id = f"yomori:{resolved_target}"
+            resolved_target = await _resolve_yomori_channel_id(ident)
+            lease_window_id = f"yomori:{resolved_target}"
 
         lock_dir = window_lock_dir(root)
         run_state: dict[str, Any] = {
@@ -981,6 +1022,164 @@ def create_server(
             atomic_write(out_path, buf.getvalue())
             saved_fixture = rel
         return record_reflection(root, event_id, title, reflection, kind=kind, node=node, fixture=saved_fixture)
+
+    @server.tool()
+    async def daily_tasks(
+        action: str = "list",
+        channel: str = "",
+        task: str = "",
+    ) -> dict[str, Any]:
+        """List, start, stop, enable, or disable Yomori's built-in daily script task queue (wraps yomori_tasks).
+
+        - ``list``: inspect configured tasks (optional ``channel`` filter).
+        - ``enable`` / ``disable``: toggle one task by name or 1-based index (pass ``task``).
+        - ``start``: start all enabled tasks in Yomori's queue after checking active WindowLeases.
+        - ``stop``: stop the running Yomori task queue.
+        """
+        act = action.strip().lower()
+        if act not in VALID_YOMORI_TASK_ACTIONS:
+            allowed = ", ".join(sorted(VALID_YOMORI_TASK_ACTIONS))
+            raise ValueError(f"unsupported daily_tasks action: {action!r} (choose from {allowed})")
+        if not yomori_url.strip():
+            return {"status": "not_enabled", "action": act, "error": "yomori endpoint not configured"}
+
+        if act == "start":
+            if channel.strip() or task.strip():
+                raise ValueError(
+                    "daily_tasks(action='start') runs all enabled tasks in Yomori's queue and does not "
+                    "filter by channel/task; use action='enable'/'disable' with task first"
+                )
+            frames.clear()
+            lock_dir = window_lock_dir(root)
+            lease_ids: set[str] = set()
+            listing = await asyncio.to_thread(lambda: manage_tasks("list", url=yomori_url))
+            for item in listing.get("tasks", []) if isinstance(listing, dict) else []:
+                if not isinstance(item, dict) or not item.get("enabled", False):
+                    continue
+                cid = str(item.get("channelId") or "").strip()
+                if not cid and item.get("channel"):
+                    cid = await _resolve_yomori_channel_id(str(item["channel"]))
+                if cid:
+                    lease_ids.add(f"yomori:{cid}")
+            with contextlib.ExitStack() as stack:
+                for wid in sorted(lease_ids):
+                    stack.enter_context(WindowLease(lock_dir, wid))
+                res = await asyncio.to_thread(lambda: manage_tasks("start", url=yomori_url))
+            frames.clear()
+            started = bool(res.get("started", False)) if isinstance(res, dict) else False
+            return {
+                "action": "start",
+                "async_queue_started": started,
+                "checked_window_leases": sorted(lease_ids),
+                "note": "Yomori daily queue runs asynchronously; confirm idle via daily_tasks(action='list') before calling game_act or event_run.",
+                **res,
+            }
+
+        if act == "stop":
+            frames.clear()
+        res = await asyncio.to_thread(
+            lambda: manage_tasks(act, channel=channel, task=task, url=yomori_url)
+        )
+        return {"action": act, **res}
+
+    @server.tool()
+    async def script_mcp_tools(game: str) -> dict[str, Any]:
+        """Discover high-level MCP tools exposed by a game's configured script (returns empty tools list if none configured).
+
+        Low-level screenshot/click/key primitives are filtered out by default to avoid conflicting with
+        SaveMyLiver's guarded game_observe / game_act / event_run controls.
+        """
+        gid = game.strip().lower()
+        url, allow_raw = resolve_script_mcp(root, gid)
+        if not url:
+            return {
+                "game": gid,
+                "configured": False,
+                "online": False,
+                "allow_raw_input": False,
+                "tools": [],
+                "filtered_tools": [],
+            }
+        try:
+            res = await list_script_tools(url, allow_raw_input=allow_raw, timeout=5.0)
+            return {"game": gid, **res}
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "game": gid,
+                "configured": True,
+                "online": False,
+                "endpoint": url,
+                "allow_raw_input": allow_raw,
+                "tools": [],
+                "filtered_tools": [],
+                "error": format_script_mcp_error(exc),
+            }
+
+    @server.tool()
+    async def script_mcp_call(
+        game: str,
+        tool: str,
+        arguments: dict[str, Any] | None = None,
+        timeout_seconds: float = 30.0,
+    ) -> dict[str, Any]:
+        """Invoke a high-level tool on a game's configured loopback script MCP server (blocks raw input/capture by default)."""
+        if isinstance(timeout_seconds, bool) or not math.isfinite(float(timeout_seconds)) or not (1.0 <= float(timeout_seconds) <= 120.0):
+            raise ValueError("timeout_seconds must be a finite number in [1, 120]")
+        gid = game.strip().lower()
+        url, allow_raw = resolve_script_mcp(root, gid)
+        if not url:
+            raise ValueError(
+                f"no script MCP configured for game {gid!r}; configure games.{gid}.script_mcp_url in local/profile.yaml"
+            )
+
+        target = resolve_game_target(root, gid)
+        if target:
+            backend, ident = parse_target(target)
+            if backend == "yomori":
+                cid = await _resolve_yomori_channel_id(ident)
+                if cid == ident:
+                    fallback_cid = resolve_game_channel_id(root, gid)
+                    if fallback_cid:
+                        cid = fallback_cid
+                lease_window_id = f"yomori:{cid}"
+            else:
+                lease_window_id = f"rustdesk:{ident}"
+        else:
+            fallback_cid = resolve_game_channel_id(root, gid)
+            lease_window_id = f"yomori:{fallback_cid}" if fallback_cid else f"script-mcp:{gid}"
+
+        @contextlib.contextmanager
+        def _mutating_guard():
+            frames.clear()
+            with WindowLease(window_lock_dir(root), lease_window_id):
+                yield
+            frames.clear()
+
+        result = await inspect_and_call_script_tool(
+            url,
+            tool,
+            arguments,
+            allow_raw_input=allow_raw,
+            timeout=float(timeout_seconds),
+            on_before_mutating_call=_mutating_guard,
+        )
+        return {
+            "game": gid,
+            "endpoint": url,
+            "lease_window_id": None if result["read_only"] else lease_window_id,
+            "frame_cache_cleared": not result["read_only"],
+            **(
+                {
+                    "async_note": (
+                        "If this tool started an asynchronous background script task, confirm it has finished "
+                        "or stopped before calling SaveMyLiver game_act or event_run."
+                    )
+                }
+                if not result["read_only"]
+                else {}
+            ),
+            **result,
+        }
 
     return server
 

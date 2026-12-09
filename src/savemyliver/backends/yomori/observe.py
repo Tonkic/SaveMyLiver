@@ -20,6 +20,7 @@ DEFAULT_YOMORI_MCP_URL = "http://127.0.0.1:23100/mcp/"
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 MAX_ERROR_BODY_BYTES = 1600
 MAX_MCP_RESPONSE_BYTES = 32 * 1024 * 1024
+VALID_YOMORI_TASK_ACTIONS = frozenset({"list", "start", "stop", "enable", "disable"})
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -164,6 +165,28 @@ def stop_control(
     if stop_queue:
         payload["stop_queue"] = True
     return extract_structured(call_mcp("yomori_stop", payload, url=url))
+
+
+def manage_tasks(
+    action: str = "list",
+    *,
+    channel: str = "",
+    task: str = "",
+    url: str = DEFAULT_YOMORI_MCP_URL,
+) -> dict[str, Any]:
+    """Query or control Yomori's built-in daily task queue via yomori_tasks."""
+    act = action.strip().lower()
+    if act not in VALID_YOMORI_TASK_ACTIONS:
+        allowed = ", ".join(sorted(VALID_YOMORI_TASK_ACTIONS))
+        raise ValueError(f"unsupported yomori_tasks action: {action!r} (choose from {allowed})")
+    if act in {"enable", "disable"} and not task.strip():
+        raise ValueError(f"task name or 1-based index is required for action={act!r}")
+    payload: dict[str, Any] = {"action": act}
+    if channel.strip():
+        payload["channel"] = channel.strip()
+    if task.strip():
+        payload["task"] = task.strip()
+    return extract_structured(call_mcp("yomori_tasks", payload, url=url))
 
 
 def _observe_image(result: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
