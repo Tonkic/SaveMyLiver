@@ -13,6 +13,7 @@ HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 REQUIRED_PACKAGE_FILES = ("event.yaml", "SKILL.md", "references/rules.md")
 DOCUMENT_ROOTS = ("docs", "game_packs", "event_packs")
 FORBIDDEN_DOC_DIRS = {"history", "events", "activities"}
+MAX_GAME_INDEX_NONEMPTY_LINES = 30
 
 
 class PolicyViolation(ValueError):
@@ -132,8 +133,19 @@ def check_project(root: Path) -> dict:
         base = root / root_name
         if not base.is_dir():
             continue
+        if root_name == "game_packs" and is_redirect(base):
+            raise PolicyViolation(f"linked directory is not allowed: {base.relative_to(root)}")
         for path in sorted(base.rglob("*.md")):
             markdown_count += 1
+            if root_name == "game_packs" and path.name == "index.md":
+                if is_redirect(path) or is_redirect(path.parent):
+                    raise PolicyViolation(f"linked L1 game index is not allowed: {path.relative_to(root)}")
+                nonempty = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+                if len(nonempty) > MAX_GAME_INDEX_NONEMPTY_LINES:
+                    raise PolicyViolation(
+                        f"L1 game index exceeds {MAX_GAME_INDEX_NONEMPTY_LINES} non-empty lines: "
+                        f"{path.relative_to(root)} ({len(nonempty)} lines)"
+                    )
             link_count += _check_links(path, root)
             if root_name == "docs":
                 stripped_doc = re.sub(
