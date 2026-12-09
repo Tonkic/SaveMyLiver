@@ -22,13 +22,16 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.ref }}
 
-      - name: Fetch PR diff
+      - name: Fetch PR diff and comments
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          gh pr diff "$PR_NUMBER" > /tmp/pr.diff
+          gh api -H "Accept: application/vnd.github.v3.diff" "repos/${GITHUB_REPOSITORY}/compare/${BASE_SHA}...${HEAD_SHA}" > /tmp/pr.diff
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" > /tmp/pr_comments.json
 
       - name: Run TonKic Agent PR review
         id: agent
@@ -36,18 +39,22 @@ jobs:
           TONKIC_API_KEY: ${{ secrets.TONKIC_API_KEY }}
           TONKIC_API_BASE: ${{ vars.TONKIC_API_BASE }}
           TONKIC_API_MODEL: gpt-6.2-sol
+          PR_MAX_REVIEWS: ${{ vars.SAVEMYLIVER_PR_MAX_REVIEWS }}
           AUTO_MERGE_ALLOWLIST: ${{ secrets.AUTO_MERGE_ALLOWLIST }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_DIFF_FILE: /tmp/pr.diff
+          PR_COMMENTS_FILE: /tmp/pr_comments.json
           PR_COMMENT_FILE: /tmp/pr_comment.md
         run: |
           set -euo pipefail
           python3 -I tools/tonkic_pr_review.py
 
       - name: Post review comment
+        if: steps.agent.outputs.post_comment != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -55,11 +62,27 @@ jobs:
           set -euo pipefail
           gh pr comment "$PR_NUMBER" --body-file /tmp/pr_comment.md
 
+      - name: Reject and close non-allowlisted PR over review limit
+        if: steps.agent.outputs.close_pr == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          CURRENT_HEAD="$(gh pr view "$PR_NUMBER" --json headRefOid -q .headRefOid)"
+          if [ "$CURRENT_HEAD" = "$HEAD_SHA" ]; then
+            gh pr close "$PR_NUMBER"
+          else
+            echo "PR head moved ($HEAD_SHA -> $CURRENT_HEAD); skipping stale close."
+          fi
+
       - name: Auto-merge for secret-allowlisted maintainer
         if: steps.agent.outputs.allow_auto_merge == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          gh pr merge "$PR_NUMBER" --squash --auto || gh pr merge "$PR_NUMBER" --squash
+          gh pr merge "$PR_NUMBER" --squash --auto --match-head-commit "$HEAD_SHA" || gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA"
