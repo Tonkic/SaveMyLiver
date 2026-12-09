@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import contextlib
 import io
 import json
 import subprocess
@@ -332,6 +333,8 @@ def create_server(
         return obs
 
     async def _probe_yomori(timeout: float = 3.0) -> dict[str, Any]:
+        if not yomori_url.strip():
+            return {"online": False, "status": "not_enabled", "error": "yomori endpoint not configured"}
         budget = float(timeout)
         if budget <= 0.0:
             return {"online": False, "error": "yomori probe skipped (no budget remaining)"}
@@ -350,6 +353,8 @@ def create_server(
             return {"online": False, "error": str(exc)}
 
     async def _probe_rustdesk(timeout: float = 3.0) -> dict[str, Any]:
+        if not rustdesk_url.strip():
+            return {"online": False, "status": "not_enabled", "endpoint": rustdesk_url, "error": "rustdesk endpoint not configured"}
         budget = float(timeout)
         if budget <= 0.0:
             return {"online": False, "endpoint": rustdesk_url, "error": "rustdesk probe skipped (no budget remaining)"}
@@ -621,34 +626,91 @@ def create_server(
                     continue
                 try:
                     await adapter.stop()
-                    rd_results[peer_id] = {"stopped": True}
+                    rd_results[peer_id] = {"status": "stopped", "stopped": True}
                 except Exception as exc:  # noqa: BLE001
-                    rd_results[peer_id] = {"stopped": False, "error": str(exc)}
+                    rd_results[peer_id] = {"status": "failed", "stopped": False, "error": str(exc)}
                     errors[f"rustdesk:{peer_id}"] = str(exc)
+
+            rd_confirmed = any(item["status"] == "stopped" for item in rd_results.values())
+            if not rd_results:
+                rd_summary: dict[str, Any] = {
+                    "status": "not_active" if rustdesk_url.strip() else "not_enabled",
+                    "stopped": False,
+                    "sessions": {},
+                }
+            elif all(item["status"] == "stopped" for item in rd_results.values()):
+                rd_summary = {"status": "stopped", "stopped": True, "sessions": rd_results}
+            elif rd_confirmed:
+                rd_summary = {"status": "partial", "stopped": False, "sessions": rd_results}
+            else:
+                rd_summary = {"status": "failed", "stopped": False, "sessions": rd_results}
+
             yomori_res: dict[str, Any]
-            try:
-                yomori_res = await asyncio.to_thread(
-                    lambda: extract_structured(call_mcp("yomori_stop", {}, url=yomori_url))
-                )
-            except Exception as exc:  # noqa: BLE001
-                yomori_res = {"stopped": False, "error": str(exc)}
-                if not rd_results:
+            if not yomori_url.strip():
+                yomori_res = {"status": "not_enabled", "stopped": False}
+            else:
+                try:
+                    raw_yomori = await asyncio.to_thread(
+                        lambda: extract_structured(call_mcp("yomori_stop", {}, url=yomori_url))
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    yomori_res = {"status": "failed", "stopped": False, "error": str(exc)}
                     errors["yomori"] = str(exc)
+                else:
+                    if raw_yomori.get("stopped") is False:
+                        err = str(raw_yomori.get("error") or "yomori_stop reported stopped=false")
+                        yomori_res = {**raw_yomori, "status": "failed", "stopped": False}
+                        errors["yomori"] = err
+                    else:
+                        yomori_res = {**raw_yomori, "status": "stopped", "stopped": True}
+
+            yomori_confirmed = yomori_res["status"] == "stopped"
+            any_attempted = bool(rd_results) or yomori_res["status"] != "not_enabled"
+            any_confirmed = rd_confirmed or yomori_confirmed
+            if not any_attempted:
+                overall_status = "not_enabled"
+                overall_stopped = False
+            elif errors:
+                overall_status = "partial" if any_confirmed else "failed"
+                overall_stopped = False
+            else:
+                overall_status = "stopped"
+                overall_stopped = True
             return {
-                "stopped": not errors,
+                "status": overall_status,
+                "stopped": overall_stopped,
                 "yomori": yomori_res,
-                "rustdesk": rd_results,
+                "rustdesk": rd_summary,
                 **({"errors": errors} if errors else {}),
             }
+
         backend, ident = parse_target(target)
         if backend == "yomori":
+            if not yomori_url.strip():
+                return {"status": "not_enabled", "stopped": False, "target": f"yomori:{ident}"}
             res = await asyncio.to_thread(lambda: stop_control(ident, url=yomori_url))
-            return {"stopped": True, "target": f"yomori:{ident}", "receipt": res}
+            ok = res.get("stopped") is not False
+            return {
+                "status": "stopped" if ok else "failed",
+                "stopped": ok,
+                "target": f"yomori:{ident}",
+                "receipt": res,
+            }
         adapter = rustdesk_sessions.pop(ident, None)
-        found = adapter is not None
-        if adapter is not None:
-            await adapter.stop()
-        return {"stopped": True, "target": f"rustdesk:{ident}", "active_session_found": found}
+        if adapter is None:
+            return {
+                "status": "not_active" if rustdesk_url.strip() else "not_enabled",
+                "stopped": False,
+                "target": f"rustdesk:{ident}",
+                "active_session_found": False,
+            }
+        await adapter.stop()
+        return {
+            "status": "stopped",
+            "stopped": True,
+            "target": f"rustdesk:{ident}",
+            "active_session_found": True,
+        }
 
     @server.tool()
     async def template_save(
@@ -725,7 +787,7 @@ def create_server(
         resolved_target = ident
         lease_window_id = f"{backend}:{ident}"
         if backend == "yomori":
-            # Resolve canonical channelId via lightweight status query before locking,
+            # Fast-path: resolve canonical channelId via lightweight status query before locking,
             # so no pre-lock screenshot is ever reused for live input.
             try:
                 status = await asyncio.to_thread(
@@ -742,48 +804,77 @@ def create_server(
                         if isinstance(item, dict)
                         and needle in {
                             str(item.get("id", "")).strip().casefold(),
+                            str(item.get("channelId", "")).strip().casefold(),
                             str(item.get("name", "")).strip().casefold(),
+                            str(item.get("channelName", "")).strip().casefold(),
                             str(item.get("user", "")).strip().casefold(),
+                            str(item.get("channelUser", "")).strip().casefold(),
                         }
                     ),
                     None,
                 )
-                if matched is not None and matched.get("id"):
-                    resolved_target = str(matched["id"])
+                canonical = (matched.get("id") or matched.get("channelId")) if matched is not None else None
+                if canonical:
+                    resolved_target = str(canonical)
                     lease_window_id = f"yomori:{resolved_target}"
 
-        run_state: dict[str, Any] = {"size": None, "win_id": None, "target": resolved_target}
+        lock_dir = window_lock_dir(root)
+        run_state: dict[str, Any] = {
+            "size": None,
+            "win_id": None,
+            "target": resolved_target,
+            "lease_win_id": lease_window_id,
+        }
         expected_res = tuple(manifest.compatibility.resolution)
 
-        async def _capture_full():
-            img_obj, png_bytes, src, _, cur_size, cur_win_id = await _capture_live(
-                backend, run_state["target"], None,
-            )
-            if run_state["size"] is None:
-                if manifest.status != "draft" and cur_size != expected_res:
-                    raise RuntimeError(
-                        f"target resolution {cur_size} does not match manifest compatibility {expected_res}"
-                    )
-                run_state["size"] = cur_size
-                run_state["win_id"] = cur_win_id
-                if backend == "yomori" and src.get("channel_id"):
-                    run_state["target"] = str(src["channel_id"])
-            else:
-                if cur_size != run_state["size"] or cur_win_id != run_state["win_id"]:
-                    raise RuntimeError(
-                        f"target window identity or resolution changed mid-run "
-                        f"({run_state['win_id']} {run_state['size']} -> {cur_win_id} {cur_size})"
-                    )
-            return _frame_to_pil(img_obj), png_bytes
+        with contextlib.ExitStack() as lease_stack:
+            lease_stack.enter_context(WindowLease(lock_dir, lease_window_id))
 
-        async def _act_fast(act: str, **kwargs):
-            if run_state["size"] is None:
-                raise RuntimeError("cannot dispatch action before capturing an in-lease frame")
-            return await _dispatch_backend_action(
-                backend, run_state["target"], run_state["size"], act, **kwargs,
-            )
+            async def _capture_full():
+                img_obj, png_bytes, src, _, cur_size, cur_win_id = await _capture_live(
+                    backend, run_state["target"], None,
+                )
+                if run_state["size"] is None:
+                    if cur_win_id != run_state["lease_win_id"]:
+                        # Status query did not resolve the canonical window/channel ID before locking
+                        # (e.g., alias fallback). Release the alias lease, acquire the canonical lease
+                        # BEFORE any input can be dispatched, and capture a fresh frame inside it.
+                        lease_stack.close()
+                        lease_stack.enter_context(WindowLease(lock_dir, cur_win_id))
+                        run_state["lease_win_id"] = cur_win_id
+                        if backend == "yomori" and src.get("channel_id"):
+                            run_state["target"] = str(src["channel_id"])
+                        img_obj, png_bytes, src, _, cur_size, cur_win_id = await _capture_live(
+                            backend, run_state["target"], None,
+                        )
+                        if cur_win_id != run_state["lease_win_id"]:
+                            raise RuntimeError(
+                                f"canonical window identity unstable during lease acquisition "
+                                f"({run_state['lease_win_id']} -> {cur_win_id})"
+                            )
+                    if manifest.status != "draft" and cur_size != expected_res:
+                        raise RuntimeError(
+                            f"target resolution {cur_size} does not match manifest compatibility {expected_res}"
+                        )
+                    run_state["size"] = cur_size
+                    run_state["win_id"] = cur_win_id
+                    if backend == "yomori" and src.get("channel_id"):
+                        run_state["target"] = str(src["channel_id"])
+                else:
+                    if cur_size != run_state["size"] or cur_win_id != run_state["win_id"]:
+                        raise RuntimeError(
+                            f"target window identity or resolution changed mid-run "
+                            f"({run_state['win_id']} {run_state['size']} -> {cur_win_id} {cur_size})"
+                        )
+                return _frame_to_pil(img_obj), png_bytes
 
-        with WindowLease(window_lock_dir(root), lease_window_id):
+            async def _act_fast(act: str, **kwargs):
+                if run_state["size"] is None or run_state["win_id"] != run_state["lease_win_id"]:
+                    raise RuntimeError("cannot dispatch action without a verified canonical window lease")
+                return await _dispatch_backend_action(
+                    backend, run_state["target"], run_state["size"], act, **kwargs,
+                )
+
             result, final_img, final_png = await run_event_graph(
                 root,
                 event_id,

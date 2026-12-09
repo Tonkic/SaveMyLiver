@@ -79,11 +79,11 @@ SaveMyLiver 对每次 MCP 返回的 PNG 解码一次，并将独立的 RGB 图�
 
 发布版 `59940` 的单击接口无法完成琳奈蓄力等长按。SaveMyLiver 默认会在发送按钮事件前停止。独立按下和松开的进度见下方[本机长按诊断候选](#本机长按诊断候选)。
 
-2026-11-25 实机验收使用目标 `113999779` 完成 1920×1080 帧获取和坐标 `(560, 420)` 的鼠标移动，回执成功，随后确认输入锁已释放。离线测试覆盖同步控制、原子输入、停止清理和远程设备回归。远程游戏进程身份、窗口句柄、连续活动、断线重连和游戏响应仍须按次独立核验。
+2026-11-25 实机验收使用目标 `<设备ID>` 完成 1920×1080 帧获取和坐标 `(560, 420)` 的鼠标移动，回执成功，随后确认输入锁已释放。离线测试覆盖同步控制、原子输入、停止清理和远程设备回归。远程游戏进程身份、窗口句柄、连续活动、断线重连和游戏响应仍须按次独立核验。
 
 ### 鸣潮每日单步实测
 
-2026-11-30，在本机以受监督方式运行 beta.56 的 OKWW 识别，通过 SaveMyLiver RustDeskMCP 复用设备 `113999779` 的既有会话。两次分别核对目标、发送一次左键并读取后续远端帧。登录奖励使「活跃行迹」从 0 升到 20，登录行移出待领列表；20 分宝箱随后显示「获得」。两次检查均未发现本机前台切换。证据保存在 `runs/services/rustdesk/dualpc/okww-daily-live-20261130-1726/`。
+2026-11-30，在本机以受监督方式运行 beta.56 的 OKWW 识别，通过 SaveMyLiver RustDeskMCP 复用设备 `<设备ID>` 的既有会话。两次分别核对目标、发送一次左键并读取后续远端帧。登录奖励使「活跃行迹」从 0 升到 20，登录行移出待领列表；20 分宝箱随后显示「获得」。两次检查均未发现本机前台切换。证据保存在 `runs/services/rustdesk/dualpc/okww-daily-live-20261130-1726/`。
 
 此测试由 beta.56 自带的 Python 无界面运行，调用了 `DailyTask` 的识别和交互方法，但未调用 `DailyTask.run()`，也未启动官方 GUI。单步目标校验与转发由诊断脚本完成。官方 GUI 没有 SaveMyLiver RustDeskMCP 设备选项，不能接管这次独立诊断。
 
@@ -115,7 +115,7 @@ Windows 源码构建按 RustDeskMCP 的 `flutter-build.yml` 固定 LLVM 15.0.6�
 
 ### 候选切换后的实机结果
 
-2026-11-30，用独立目录中的候选替换了本机 `127.0.0.1:59940` 的旧 MCP 进程。旧包保留用于回滚，普通 RustDesk 未停止。首次最小化启动可枚举工具，但进程随后退出；该时段未找到对应的 Windows 应用崩溃事件。以受跟踪的后台任务重新启动后，`tools/list` 返回 `desktop_input`，设备 `113999779` 的 1920×1080 主屏可由 OKWW 原生读取器读取。
+2026-11-30，用独立目录中的候选替换了本机 `127.0.0.1:59940` 的旧 MCP 进程。旧包保留用于回滚，普通 RustDesk 未停止。首次最小化启动可枚举工具，但进程随后退出；该时段未找到对应的 Windows 应用崩溃事件。以受跟踪的后台任务重新启动后，`tools/list` 返回 `desktop_input`，设备 `<设备ID>` 的 1920×1080 主屏可由 OKWW 原生读取器读取。
 
 无音区列表的滚轮请求返回已排队，包括 OKWW 原生滚动点位，但后续远端帧未证实列表移动。`Esc` 独立按下和松开均收到队列回执，随后 OKWW 确认游戏由菜单回到开放世界；本机前台监测未发现切换。该结果不单独证明松键在远端实际生效。走位测试在输入前被画面校验拦截，没有发送移动键；未测试断线松键或战斗。最后核实的每日进度仍为 20/100、消耗体力 0/180，未启动完整每日。证据见候选目录下的 `live-20261130/`。
 
@@ -133,7 +133,7 @@ Windows 源码构建按 RustDeskMCP 的 `flutter-build.yml` 固定 LLVM 15.0.6�
 
 单场模式 `--execute-one` 只调用一次原生 `TacetTask.combat_once()`。它要求队伍和敌人已在画面中，且没有已有奖励提示；不会从菜单导航进本、消耗波片领奖或重新挑战。采集与输入使用同一个 RustDeskMCP 会话。服务须公布 `desktop_input` 的 `button_down`、`button_up`、键盘按下和释放、滚轮及 `release_all`。不要改用 59941 或本机输入。函数返回不代表胜利，须另看战后画面。
 
-2026-11-30，原生任务的只读预检识别到的远端画面实际为「活跃行迹」，未检测到队伍或敌人，游戏输入次数为 0。更新 59940 后已验证新服务公布鼠标按下和释放能力，且能从设备 113999779 的显示器 0 读取 1920×1080 帧。但重连前后本机前台窗口不同，未执行实机长按或战斗。先排除焦点变化，再验证按下、主动释放及一场战斗的结束画面。不要据此开启无人值守日常。
+2026-11-30，原生任务的只读预检识别到的远端画面实际为「活跃行迹」，未检测到队伍或敌人，游戏输入次数为 0。更新 59940 后已验证新服务公布鼠标按下和释放能力，且能从设备 `<设备ID>` 的显示器 0 读取 1920×1080 帧。但重连前后本机前台窗口不同，未执行实机长按或战斗。先排除焦点变化，再验证按下、主动释放及一场战斗的结束画面。不要据此开启无人值守日常。
 
 ## 运行一次 OKWW 每日
 
@@ -141,11 +141,11 @@ Windows 源码构建按 RustDeskMCP 的 `flutter-build.yml` 固定 LLVM 15.0.6�
 
 启动前检查本机 MCP 的 `tools/list`。旧便携发布包可以连接和取帧，但不提供 `desktop_input`。2026-11-30 保存的逐格滚轮修订发布了滚轮和键盘按下、松开，缺少每日所需的鼠标按钮按下、松开。使用同时提供这些动作的本机客户端，再核对同一设备和显示器。
 
-2026-12-04，从本机留存源码重建的独立客户端 `desktop-input-recovered-e58e0e78b1f8` 已通过 `tools/list` 检查。客户端公布了滚轮、独立键鼠按下和松开及 `release_all`，并从设备 `113999779` 的显示器 0 读取了 1920×1080 画面。同日先在 DX12 下验证了无界面 `dualpc` 钩子、索拉指南静态页面取帧与无音清剿（沉心域无音区）进本战斗输入（`runs/services/rustdesk/dualpc/daily-e76a23f9f7214d7689dfc69359347061/`）；遇到远端 DX12 场景切换异常退出后，在远端启动器勾选「使用DX11启动」，通过 `tools/okww_rustdesk_combat.py` 完成 180 点以上结晶波片消耗（模拟领域）、达成 100/100「活跃行迹」积分，并由 `daily-verification.png` 目视确认全部 5 个活跃度宝箱及邮件奖励已领取（证据见 `runs/services/rustdesk/dualpc/daily-36cacb84d17a4c13aa6c35a54e1e4f3a/` 与 `runs/services/rustdesk/dualpc/daily-bc507889e20d459c949e2ccc82c2afeb/`）。注意：远端便携版 RustDesk 未安装系统服务时受 Windows UIPI（错误码 `5`）限制，无法向高完整性窗口发送输入。
+2026-12-04，从本机留存源码重建的独立客户端 `desktop-input-recovered-e58e0e78b1f8` 已通过 `tools/list` 检查。客户端公布了滚轮、独立键鼠按下和松开及 `release_all`，并从设备 `<设备ID>` 的显示器 0 读取了 1920×1080 画面。同日先在 DX12 下验证了无界面 `dualpc` 钩子、索拉指南静态页面取帧与无音清剿（沉心域无音区）进本战斗输入（`runs/services/rustdesk/dualpc/daily-e76a23f9f7214d7689dfc69359347061/`）；遇到远端 DX12 场景切换异常退出后，在远端启动器勾选「使用DX11启动」，通过 `tools/okww_rustdesk_combat.py` 完成 180 点以上结晶波片消耗（模拟领域）、达成 100/100「活跃行迹」积分，并由 `daily-verification.png` 目视确认全部 5 个活跃度宝箱及邮件奖励已领取（证据见 `runs/services/rustdesk/dualpc/daily-36cacb84d17a4c13aa6c35a54e1e4f3a/` 与 `runs/services/rustdesk/dualpc/daily-bc507889e20d459c949e2ccc82c2afeb/`）。注意：远端便携版 RustDesk 未安装系统服务时受 Windows UIPI（错误码 `5`）限制，无法向高完整性窗口发送输入。
 
 `CombatControl` 在每次取帧时按 `20` 毫秒轮询递增的 `capturedAtMs`；遇到 DXGI 桌面复制在静态菜单下停止出帧时，先等待 `0.05` 秒确认无新帧，再接受同一活动会话 60 秒内的静态画面，时间戳回退或会话变化时立即停止。`CombatDevice` 直接从已校验的缓存帧转换为独立 BGR 数组以省去多余整帧拷贝，在连续菜单等待超过 `3.5` 秒时自动刷新并核验最新远程帧，对长按移动和蓄力按 `3.5` 秒续期使单次持有不超过服务端 `6` 秒保护上限，对远程中键锁定维持至少 `150` 毫秒按压，并实现连续拖拽 `swipe`（兼容 `Task.swipe` 的毫秒参数与 `NativeActivity` 任务的浮点秒参数，从按下到释放保持完整）以及 `clickable()` 与 `client.release_all()` 接口。无界面入口在进入战斗前一次性预加载全量 `FeatureSet` 模板以避免战斗中途反复读取磁盘 JSON，打开索拉指南前自动切离可能拦截快捷键的 2 号位角色，在侧边栏页签仍处于未选中灰度态时补点一次，并为「周度游历」金色游历值（含单数字 `0`）提供二值化放大 OCR 兜底。
 
-2026-12-04 同日针对自动战斗顿挫问题完成快速取帧修订（`runs/services/rustdesk-mcp/desktop-input-fastpng-14dc9f4674bc/`，`librustdesk.dll` SHA-256 为 `14DC9F4674BCB1BD03EC0C908AD730BC8BE1A6EF3E7355A80CD259A4B8CA431D`，源码差异与 `desktop_input.rs` 归档于 `runs/services/rustdesk-mcp/diagnostics/fast-png-revision/`）：将 `agent_bridge.rs` 中 `encode_png` 由原先耗时约 `435` 毫秒（`2.2` FPS）的 `repng::Options::smallest` 改为无滤波快速编码 `repng::Encoder::<_, repng::filter::None>::new(&repng::Options::fastest(...))` 并增加同 `(session, display, capturedAtMs)` 已编码帧复用。通过 `explorer.exe` 重启切换后实测：设备 `113999779` 的 1920×1080 单次 `get_desktop_frame` HTTP 耗时降至 `17.2–37.4` 毫秒，端到端 `CombatDevice.get_frame()` 稳态耗时降至 `36.1–47.2` 毫秒（约 `19–28` FPS），单步按键往返与 `OKWW` 只读世界预检（`runs/services/rustdesk/dualpc/daily-b99521c6b27c4c738dbc547daf002df6/`）均核验通过。随后使用 `--execute-garden` 完成「幻梦游园 · 狂想」周常乐园实测：从 `0/6000` 起自动开局、切换 `MAX` 速度、选牌购置商品及中途闪断重连续跑，最终达成 `6000/6000` 游历值并由 `garden-verification.png` 目视确认 6 个周度里程碑宝箱全部领取完毕（证据见 `runs/services/rustdesk/dualpc/garden-9ed9352d04f041dc93cb492825a2ea8e/` 与 `runs/services/rustdesk/dualpc/garden-433fa173d9da46b78f123e6e44dddc82/`）。
+2026-12-04 同日针对自动战斗顿挫问题完成快速取帧修订（`runs/services/rustdesk-mcp/desktop-input-fastpng-14dc9f4674bc/`，`librustdesk.dll` SHA-256 为 `14DC9F4674BCB1BD03EC0C908AD730BC8BE1A6EF3E7355A80CD259A4B8CA431D`，源码差异与 `desktop_input.rs` 归档于 `runs/services/rustdesk-mcp/diagnostics/fast-png-revision/`）：将 `agent_bridge.rs` 中 `encode_png` 由原先耗时约 `435` 毫秒（`2.2` FPS）的 `repng::Options::smallest` 改为无滤波快速编码 `repng::Encoder::<_, repng::filter::None>::new(&repng::Options::fastest(...))` 并增加同 `(session, display, capturedAtMs)` 已编码帧复用。通过 `explorer.exe` 重启切换后实测：设备 `<设备ID>` 的 1920×1080 单次 `get_desktop_frame` HTTP 耗时降至 `17.2–37.4` 毫秒，端到端 `CombatDevice.get_frame()` 稳态耗时降至 `36.1–47.2` 毫秒（约 `19–28` FPS），单步按键往返与 `OKWW` 只读世界预检（`runs/services/rustdesk/dualpc/daily-b99521c6b27c4c738dbc547daf002df6/`）均核验通过。随后使用 `--execute-garden` 完成「幻梦游园 · 狂想」周常乐园实测：从 `0/6000` 起自动开局、切换 `MAX` 速度、选牌购置商品及中途闪断重连续跑，最终达成 `6000/6000` 游历值并由 `garden-verification.png` 目视确认 6 个周度里程碑宝箱全部领取完毕（证据见 `runs/services/rustdesk/dualpc/garden-9ed9352d04f041dc93cb492825a2ea8e/` 与 `runs/services/rustdesk/dualpc/garden-433fa173d9da46b78f123e6e44dddc82/`）。
 
 1. 在本机连接目标设备，把远端鸣潮停在有队伍的开放世界（远端出现 DX12 场景崩溃时，先在启动器勾选「使用DX11启动」；切换图像至流畅档位后，需在游戏「设置 → 图像」确认显示分辨率仍为 `1920×1080`，避免内部分辨率缩放造成边缘点击坐标偏移）。在本机核对端口 59940 的监听进程号，以及同一进程拥有的 RustDeskMCP 远程窗口完整标题。用户可将远程桌面窗口（`<设备ID>@<主机名> - Remote Desktop - RustDeskMCP`）置于屏幕一侧实时查看画面，但任务执行期间不要点击窗口内部、抢占焦点或手动关闭该远程子窗口，并暂停同设备的其他输入任务。
 2. 在项目根目录配置本机运行时路径。将变量替换为当前设备、进程、窗口标题和 beta.127 的实际安装目录。先用 `--daily`、周常乐园 `--garden` 或内置活动 `--event {rahai-blocks,galgame,cultivation}` 只读核对返回的状态字段和 `before.png`。
@@ -165,7 +165,7 @@ Windows 源码构建按 RustDeskMCP 的 `flutter-build.yml` 固定 LLVM 15.0.6�
    - `--daily-farm {tacet,forgery,simulation}`：指定本次清体副本类型（如 `simulation` 模拟领域），可配合 `--tacet-index <序号>` 或 `--forgery-index <序号>` 指定 1 起始列表序号；
    - `--no-daily-nightmare`：已有任务加清体即可满 100 分时，跳过梦魇聚落声骸补分；
    - `--skip-additional-tasks`：跳过每日完成后的周常肉鸽等附加任务。
-   若需单独执行 beta.127 内置活动或培养刷取任务，先将远端游戏切到对应活动起始页并完成 `--event <名称>` 只读核验，再使用 `--execute-event <名称>`（支持 `rahai-blocks`「3.8 拉海洛方块·逆转」、`galgame`「第二索拉：未名之梦」、`cultivation`「养成目标刷取」）。2026-12-05 已在设备 `113999779` 完成 `galgame`「第二索拉：未名之梦」受监督实机执行与收尾核验：从 `0/14` 限时奖励、`0/15` 常驻奖励起步（`runs/services/rustdesk/dualpc/event-galgame-86587b42e00e452ca12afb83e94e2815/`），经 `install_galgame_hooks()` 适配校园地图遮挡平移、新手聚光框引导、百年校庆礼堂检索、日间/傍晚排课时段重选、3 个特别委托上限取消、庆典地点坐标去重及 `-6` 格滚轮全表扫描后，跑完两周目毕业并达成 `限时奖励 14/14`（含里程碑名片「第二索拉毕业季」）、`常驻奖励 12/15`；由 `runs/services/rustdesk/dualpc/event-galgame-cd8c415ba0ec466fbf803ce38fe38e98/` 的 `event-verification.png` 及常驻奖励首尾截图目视确认剩余 3 条「进行中」成就均不含星声，全部星声奖励已领完。活动结束返回大厅后，开放世界纪闻后续（前往黑海岸与守岸人交谈）及无星声相伴结局仍由玩家按需手动体验；`rahai-blocks` 与 `cultivation` 目前仅完成只读预检与离线测试，尚未做实机通关验收。需要中止时，可在输出的证据目录创建 `STOP`。
+   若需单独执行 beta.127 内置活动或培养刷取任务，先将远端游戏切到对应活动起始页并完成 `--event <名称>` 只读核验，再使用 `--execute-event <名称>`（支持 `rahai-blocks`「3.8 拉海洛方块·逆转」、`galgame`「第二索拉：未名之梦」、`cultivation`「养成目标刷取」）。2026-12-05 已在设备 `<设备ID>` 完成 `galgame`「第二索拉：未名之梦」受监督实机执行与收尾核验：从 `0/14` 限时奖励、`0/15` 常驻奖励起步（`runs/services/rustdesk/dualpc/event-galgame-86587b42e00e452ca12afb83e94e2815/`），经 `install_galgame_hooks()` 适配校园地图遮挡平移、新手聚光框引导、百年校庆礼堂检索、日间/傍晚排课时段重选、3 个特别委托上限取消、庆典地点坐标去重及 `-6` 格滚轮全表扫描后，跑完两周目毕业并达成 `限时奖励 14/14`（含里程碑名片「第二索拉毕业季」）、`常驻奖励 12/15`；由 `runs/services/rustdesk/dualpc/event-galgame-cd8c415ba0ec466fbf803ce38fe38e98/` 的 `event-verification.png` 及常驻奖励首尾截图目视确认剩余 3 条「进行中」成就均不含星声，全部星声奖励已领完。活动结束返回大厅后，开放世界纪闻后续（前往黑海岸与守岸人交谈）及无星声相伴结局仍由玩家按需手动体验；`rahai-blocks` 与 `cultivation` 目前仅完成只读预检与离线测试，尚未做实机通关验收。需要中止时，可在输出的证据目录创建 `STOP`。
 4. 在证据目录检查 `result.json` 和对应的 `daily-verification.png`、`garden-verification.png` 或 `event-verification.png`。确认「活跃行迹」达到 100 分（或「周度游历」达到 6000 分、活动页面奖励状态更新），并从画面核对奖励已领取。`reward_ready` 与 `garden_completed` 只表示原生识别达到了积分阈值。运行中断时，根据 `phase`、`input_attempts` 和可用的 `last-observed.png` 核对最后状态。
 
 默认要求在交互式 `Default` 桌面运行，并持续核对本机前台窗口与后台 RustDeskMCP 窗口归属。若从隔离的自动化桌面运行，须显式传入 `--allow-isolated-desktop`；此时工具仍校验指定端口（默认 `127.0.0.1:59940`，可用 `--url` 覆盖）的监听进程号，并在 `result.json` 中记录 `foreground_monitored: false` 与 `foreground_unchanged: null`，不代表已完成本机前台不抢焦验收。默认把证据和运行配置写入 `runs/services/rustdesk/dualpc/`；可用 `--evidence-dir` 选择其他证据位置，默认 `--engine-dir` 指向 `third_party/OKWW-DualPC-beta127/workshop-engine`（可指定其他 beta.127 安装目录）。

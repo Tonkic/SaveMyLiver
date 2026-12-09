@@ -30,7 +30,7 @@ from savemyliver.catalog.profile import (
 from savemyliver.catalog.registry import Registry
 from savemyliver.catalog.scaffold import scaffold
 from savemyliver.commands.main import dispatch, parser
-from savemyliver.execution.window_lease import WindowLease
+from savemyliver.execution.window_lease import WindowLease, window_lock_dir
 from savemyliver.interfaces import game_mcp
 from savemyliver.knowledge.grid_route import Board, actions_for
 from savemyliver.knowledge.reflections import record_reflection, retrieve_reflections
@@ -96,7 +96,7 @@ def test_verify_channel_identity_fails_closed_and_matches_user() -> None:
         verify_channel_identity("Gamer", {"channelId": "other", "channelName": "Other"})
 
 
-def test_game_stop_empty_target_stops_rustdesk_even_when_yomori_offline(monkeypatch, tmp_path: Path) -> None:
+def test_game_stop_empty_target_distinguishes_partial_failed_and_not_enabled(monkeypatch, tmp_path: Path) -> None:
     stopped_peers: list[str] = []
 
     class FakeRd:
@@ -124,22 +124,121 @@ def test_game_stop_empty_target_stops_rustdesk_even_when_yomori_offline(monkeypa
     monkeypatch.setattr(game_mcp, "call_mcp", lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError("yomori down")))
 
     srv = game_mcp.create_server(tmp_path)
+    srv_rd_only = game_mcp.create_server(tmp_path, yomori_url="")
 
     def _unpack(res):
         return res[1] if isinstance(res, tuple) else json.loads(res[0].text)
 
     async def run():
+        # 1) RustDesk stops, Yomori fails -> partial stop (top-level stopped MUST be False)
         await srv.call_tool("game_observe", {"target": "rustdesk:999888"})
-        res = _unpack(await srv.call_tool("game_stop", {"target": ""}))
-        assert res["stopped"] is True
-        assert res["rustdesk"] == {"999888": {"stopped": True}}
-        assert res["yomori"]["stopped"] is False
+        partial = _unpack(await srv.call_tool("game_stop", {"target": ""}))
+        assert partial["status"] == "partial"
+        assert partial["stopped"] is False
+        assert partial["rustdesk"] == {"status": "stopped", "stopped": True, "sessions": {"999888": {"status": "stopped", "stopped": True}}}
+        assert partial["yomori"]["status"] == "failed"
+        assert partial["yomori"]["stopped"] is False
+        assert "yomori" in partial["errors"]
 
+        # 2) No active RustDesk + Yomori fails -> overall failed
+        failed = _unpack(await srv.call_tool("game_stop", {"target": ""}))
+        assert failed["status"] == "failed"
+        assert failed["stopped"] is False
+        assert failed["rustdesk"]["status"] == "not_active"
+
+        # 3) Targeted RustDesk without an active session -> not_active & stopped=False
         targeted_missing = _unpack(await srv.call_tool("game_stop", {"target": "rustdesk:999888"}))
+        assert targeted_missing["status"] == "not_active"
+        assert targeted_missing["stopped"] is False
         assert targeted_missing["active_session_found"] is False
 
+        # 4) Yomori explicitly disabled (not_enabled) + RustDesk stops -> fully stopped
+        await srv_rd_only.call_tool("game_observe", {"target": "rustdesk:777666"})
+        disabled_ok = _unpack(await srv_rd_only.call_tool("game_stop", {"target": ""}))
+        assert disabled_ok["status"] == "stopped"
+        assert disabled_ok["stopped"] is True
+        assert disabled_ok["yomori"] == {"status": "not_enabled", "stopped": False}
+        assert disabled_ok["rustdesk"]["status"] == "stopped"
+
     asyncio.run(run())
-    assert stopped_peers == ["999888"]
+    assert stopped_peers == ["999888", "777666"]
+
+
+def test_event_run_reacquires_canonical_lease_on_status_fallback(monkeypatch, tmp_path: Path) -> None:
+    pkg = Path(scaffold(tmp_path, "hsr", "lease-upgrade", "租约升级")["path"])
+    img = Image.new("RGB", (120, 80), (20, 25, 30))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((20, 20, 40, 40), outline=(220, 120, 40), width=3)
+    draw.line((20, 20, 40, 40), fill=(250, 250, 250), width=2)
+    raw = _png_bytes(img)
+    save_candidate(tmp_path, "hsr.lease-upgrade", "anchor", img, [20, 20, 20, 20], {}, in_pack=True)
+
+    graph = {
+        "entry": "step1",
+        "max_steps": 4,
+        "stall_polls": 1,
+        "step_interval_ms": 0,
+        "nodes": {
+            "step1": {
+                "match": {"template": "anchor", "search_xywh": [0, 0, 120, 80], "threshold": 0.9},
+                "action": {"kind": "click_match"},
+                "next": ["done"],
+            },
+            "done": {
+                "match": {"template": "anchor", "search_xywh": [0, 0, 120, 80], "threshold": 0.9},
+                "action": {"kind": "none"},
+                "terminal": True,
+            },
+        },
+    }
+    (pkg / "graph.yaml").write_text(yaml.safe_dump(graph, sort_keys=False), encoding="utf-8")
+
+    dispatched: list[dict] = []
+    lease_observations: list[tuple[bool, bool]] = []
+    lock_dir = window_lock_dir(tmp_path)
+
+    def fake_obs(channel="", *, xywh=None, url=""):
+        return raw, {"channelId": "canon-1", "channelName": "AliasGamer", "width": 120, "height": 80}
+
+    def fake_rpc(name, args, **kw):
+        if name == "yomori_status":
+            raise ConnectionRefusedError("status endpoint unavailable")
+        if name == "yomori_input":
+            # Verify canonical lease is held and alias lease was released BEFORE any input!
+            canon_held = False
+            try:
+                with WindowLease(lock_dir, "yomori:canon-1"):
+                    pass
+            except RuntimeError:
+                canon_held = True
+            alias_held = False
+            try:
+                with WindowLease(lock_dir, "yomori:AliasGamer"):
+                    pass
+            except RuntimeError:
+                alias_held = True
+            lease_observations.append((canon_held, alias_held))
+            dispatched.append(args)
+            return {"structuredContent": {"dispatched": True}}
+        return {"structuredContent": {}}
+
+    monkeypatch.setattr(game_mcp, "observe_channel", fake_obs)
+    monkeypatch.setattr(game_mcp, "call_mcp", fake_rpc)
+    srv = game_mcp.create_server(tmp_path)
+
+    # Sub-case A: canonical lease already held by another caller -> fail before ANY input
+    with WindowLease(lock_dir, "yomori:canon-1"):
+        with pytest.raises(Exception, match="active input owner"):
+            asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.lease-upgrade", "target": "AliasGamer"}))
+    assert dispatched == []
+
+    # Sub-case B: canonical lease free -> upgrades from alias lease to canonical lease before dispatching
+    blocks = asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.lease-upgrade", "target": "AliasGamer"}))
+    payload = json.loads(blocks[0].text)
+    assert payload["status"] == "completed"
+    assert len(dispatched) == 1
+    assert dispatched[0]["channel"] == "canon-1"
+    assert lease_observations == [(True, False)]
 
 
 def test_mask_uid_projects_region_frame_and_in_pack_scrubs_private_metadata(tmp_path: Path) -> None:
