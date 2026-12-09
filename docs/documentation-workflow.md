@@ -42,7 +42,7 @@
 3. `publish` job 重新 checkout 触发 SHA，恢复 Artifact 后运行 `tools/docs_sync.py guard`。只有守卫通过，它才使用写权限创建 `gh-aw/docs-sync/tonkic-*` 分支和草稿 PR。
 4. Agent 分支被排除，避免自身循环触发；人工文档修改仍会进入检查。
 5. 工作流不运行项目测试、不读取测试 CI 结果、不启动游戏。报告中的 `test_evidence` 固定为 `unavailable`，限制中必须明确项目测试和实机未验证。
-6. PR 自动审阅工作流（[`.github/workflows/pr-review-tonkic.yml`](../.github/workflows/pr-review-tonkic.yml)）按已成功发布的 `github-actions[bot]` 历史审阅评论计数（非 API 调用次数；若评论发布失败，重跑仍会再次审阅）。当 `SAVEMYLIVER_PR_MAX_REVIEWS` 留空或为 `auto` 时，同仓 `AUTO_MERGE_ALLOWLIST` 维护者 PR 按非空 diff 变更行数动态决定上限（`<= 200` 行 5 次、`201–600` 行 7 次、`> 600` 行 10 次），非白名单或外部 Fork PR 固定为 `5` 次以防通过灌水 diff 消耗额度；若设置 `SAVEMYLIVER_PR_MAX_REVIEWS` 为正整数则统一按固定上限生效。达到上限后直接跳过 TonKic API 调用：非白名单或外部 Fork PR 未通过（或在最后一轮通过后继续推送新提交）时自动回复并关闭；若恰好在最后一轮通过且 `head` 提交未变，则保留开放供维护者人工确认；在 `AUTO_MERGE_ALLOWLIST` 内的同仓维护者 PR 仅提示一次并保留给人工决定。
+6. PR 自动审阅工作流（[`.github/workflows/pr-review-tonkic.yml`](../.github/workflows/pr-review-tonkic.yml)）按已成功发布的 `github-actions[bot]` 历史审阅评论计数（非 API 调用次数；若评论发布失败，重跑仍会再次审阅）。当 `SAVEMYLIVER_PR_MAX_REVIEWS` 留空或为 `auto` 时，同仓 `AUTO_MERGE_ALLOWLIST` 维护者 PR 按非空 diff 变更行数动态决定上限（`<= 200` 行 5 次、`201–600` 行 7 次、`> 600` 行 10 次），非白名单或外部 Fork PR 固定为 `5` 次以防通过灌水 diff 消耗额度；若设置 `SAVEMYLIVER_PR_MAX_REVIEWS` 为正整数则统一按固定上限生效。第 1–2 轮执行全量务实审阅；第 3 轮起进入收敛模式，脚本仅从真实 `github-actions[bot]` 的上一轮审阅评论提取阻塞项作为核验上下文（忽略普通用户评论防注入），优先确认上轮阻塞项是否修复及是否存在确定性崩溃/安全越界/未加锁写路径，而将已有基础互斥保护下的低概率多进程、超时或重入边界竞态归入建议项以避免无限发散。达到上限后直接跳过 TonKic API 调用：非白名单或外部 Fork PR 未通过（或在最后一轮通过后继续推送新提交）时自动回复并关闭；若恰好在最后一轮通过且 `head` 提交未变，则保留开放供维护者人工确认；在 `AUTO_MERGE_ALLOWLIST` 内的同仓维护者 PR 仅提示一次并保留给人工决定。
 
 允许修改的文档固定为：
 
