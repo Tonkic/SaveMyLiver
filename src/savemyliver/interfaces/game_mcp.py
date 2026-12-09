@@ -80,6 +80,8 @@ class ObservedFrame:
     target_id: str
     window_id: str
     requested_xywh: list[int] | None
+    yomori_queue_epoch: int = 0
+    yomori_queue_idle_at_capture: bool = True
 
 
 def parse_target(target: str) -> tuple[str, str]:
@@ -436,6 +438,24 @@ def create_server(
         return _match_yomori_channel_id(cleaned, status)
 
     handoff_marker_path = window_lock_dir(root) / "yomori_queue_handoff.json"
+    queue_epoch_path = window_lock_dir(root) / "yomori_queue_epoch.json"
+
+    def _read_yomori_queue_epoch() -> int:
+        if not queue_epoch_path.exists():
+            return 0
+        try:
+            raw = json.loads(queue_epoch_path.read_text(encoding="utf-8"))
+            val = raw.get("epoch", 0) if isinstance(raw, dict) else 0
+            return val if type(val) is int and val >= 0 else -1
+        except (OSError, ValueError, TypeError):
+            return -1
+
+    def _bump_yomori_queue_epoch() -> int:
+        queue_epoch_path.parent.mkdir(parents=True, exist_ok=True)
+        cur = _read_yomori_queue_epoch()
+        nxt = (cur + 1) if cur >= 0 else int(time.time() * 1000)
+        atomic_write(queue_epoch_path, json.dumps({"epoch": nxt}).encode("utf-8"))
+        return nxt
 
     def _clear_yomori_start_handoff() -> None:
         handoff_marker_path.unlink(missing_ok=True)
@@ -463,6 +483,30 @@ def create_server(
             )
         _clear_yomori_start_handoff()
 
+    def _snapshot_yomori_queue_state_sync() -> tuple[int, bool]:
+        """Snapshot cross-process queue epoch and whether Yomori's queue was confirmed idle at capture."""
+        if not yomori_url.strip():
+            return 0, True
+        epoch = _read_yomori_queue_epoch()
+        if epoch < 0:
+            return epoch, False
+        try:
+            status = extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=1.0))
+        except Exception:  # noqa: BLE001
+            return epoch, False
+        q = status.get("queue") if isinstance(status, dict) else None
+        running = q.get("isRunning") if isinstance(q, dict) else None
+        if running is True:
+            _clear_yomori_start_handoff()
+            return epoch, False
+        if running is not False:
+            return epoch, False
+        try:
+            _check_yomori_start_handoff_pending("game_observe")
+        except RuntimeError:
+            return epoch, False
+        return epoch, True
+
     def _assert_yomori_queue_idle_sync(caller: str) -> None:
         """Fail closed unless yomori_status explicitly reports queue.isRunning == False and no start handoff is pending."""
         if not yomori_url.strip():
@@ -477,6 +521,7 @@ def create_server(
         running = queue_info.get("isRunning") if isinstance(queue_info, dict) else None
         if running is True:
             _clear_yomori_start_handoff()
+            _bump_yomori_queue_epoch()
             cur_task = str(queue_info.get("currentTask") or queue_info.get("statusText") or "active")
             raise RuntimeError(
                 f"Yomori daily task queue is currently running ({cur_task}); "
@@ -666,7 +711,13 @@ def create_server(
             preview_obj: Any = patch
         else:
             backend, ident = parse_target(target)
+            q_epoch_before = _read_yomori_queue_epoch() if backend == "yomori" else 0
             img_obj, preview_png, source, box, full_size, win_id = await _capture_live(backend, ident, xywh)
+            if backend == "yomori":
+                q_epoch_after, q_idle = await asyncio.to_thread(_snapshot_yomori_queue_state_sync)
+                q_idle = q_idle and (q_epoch_before >= 0) and (q_epoch_before == q_epoch_after)
+            else:
+                q_epoch_after, q_idle = 0, True
             obs = ObservedFrame(
                 image=img_obj,
                 source=source,
@@ -677,6 +728,8 @@ def create_server(
                 target_id=source.get("channel_id", ident) if backend == "yomori" else ident,
                 window_id=win_id,
                 requested_xywh=list(xywh) if xywh is not None else None,
+                yomori_queue_epoch=q_epoch_after,
+                yomori_queue_idle_at_capture=q_idle,
             )
             preview_obj = img_obj
 
@@ -725,6 +778,16 @@ def create_server(
         with WindowLease(window_lock_dir(root), obs.window_id):
             if obs.backend == "yomori" and yomori_url.strip():
                 await _assert_yomori_queue_idle("game_act")
+                if not obs.yomori_queue_idle_at_capture:
+                    raise ValueError(
+                        "observation was captured while Yomori daily task queue was active or unverified; "
+                        "call game_observe again before acting"
+                    )
+                cur_epoch = _read_yomori_queue_epoch()
+                if cur_epoch < 0 or cur_epoch != obs.yomori_queue_epoch:
+                    raise ValueError(
+                        "observation invalidated by a Yomori daily queue cycle; call game_observe again before acting"
+                    )
             dispatch = await _dispatch_backend_action(
                 obs.backend, obs.target_id, obs.full_size, act,
                 x=x, y=y, end_x=end_x, end_y=end_y, delta=delta, key=key, button=button, hold_ms=hold_ms,
@@ -741,7 +804,13 @@ def create_server(
             return [TextContent(type="text", text=json.dumps(summary, ensure_ascii=False))]
 
         await asyncio.sleep(min(observe_after_ms, 3000) / 1000)
+        q_epoch_before = _read_yomori_queue_epoch() if obs.backend == "yomori" else 0
         img_obj, after_png, source, box, full_size, win_id = await _capture_live(obs.backend, obs.target_id, obs.requested_xywh)
+        if obs.backend == "yomori":
+            q_epoch_after, q_idle = await asyncio.to_thread(_snapshot_yomori_queue_state_sync)
+            q_idle = q_idle and (q_epoch_before >= 0) and (q_epoch_before == q_epoch_after)
+        else:
+            q_epoch_after, q_idle = 0, True
         after_obs = ObservedFrame(
             image=img_obj,
             source=source,
@@ -752,6 +821,8 @@ def create_server(
             target_id=obs.target_id,
             window_id=win_id,
             requested_xywh=obs.requested_xywh,
+            yomori_queue_epoch=q_epoch_after,
+            yomori_queue_idle_at_capture=q_idle,
         )
         after_bytes, after_mime = encode_model_preview(
             img_obj,
@@ -1023,6 +1094,10 @@ def create_server(
 
         final_target = run_state["target"]
         final_win_id = run_state["win_id"] or lease_window_id
+        if backend == "yomori":
+            final_epoch, final_idle = await asyncio.to_thread(_snapshot_yomori_queue_state_sync)
+        else:
+            final_epoch, final_idle = 0, True
         final_obs = ObservedFrame(
             image=final_img,
             source={"backend": backend, "target": final_target, "event_id": event_id},
@@ -1033,6 +1108,8 @@ def create_server(
             target_id=final_target,
             window_id=final_win_id,
             requested_xywh=None,
+            yomori_queue_epoch=final_epoch,
+            yomori_queue_idle_at_capture=final_idle,
         )
         final_bytes, final_mime = encode_model_preview(
             final_img,
@@ -1203,9 +1280,10 @@ def create_server(
                     ordered_leases = sorted(lease_ids)
                     for wid in ordered_leases:
                         stack.enter_context(WindowLease(lock_dir, wid))
-                    # Persist the cross-process start-handoff sentinel BEFORE sending the start RPC
-                    # so that if Yomori accepts start but the HTTP response times out or fails,
-                    # other input paths remain blocked fail-closed during the async startup window.
+                    # Persist the cross-process start-handoff sentinel and bump queue epoch BEFORE
+                    # sending the start RPC so frames captured in other MCP processes are invalidated
+                    # and other input paths remain blocked fail-closed during async startup.
+                    _bump_yomori_queue_epoch()
                     _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
                     try:
                         start_res = manage_tasks("start", url=yomori_url)
@@ -1283,13 +1361,10 @@ def create_server(
             def _mutate_queue_under_lease() -> dict[str, Any]:
                 with WindowLease(lock_dir, "yomori:daily-queue"):
                     out = manage_tasks(act, channel=channel, task=task, url=yomori_url)
-                    if (
-                        act == "stop"
-                        and isinstance(out, dict)
-                        and out.get("stopped") is True
-                        and out.get("isRunning") is False
-                    ):
-                        _clear_yomori_start_handoff()
+                    if act == "stop":
+                        _bump_yomori_queue_epoch()
+                        if isinstance(out, dict) and out.get("stopped") is True and out.get("isRunning") is False:
+                            _clear_yomori_start_handoff()
                     return out
 
             async with daily_tasks_lock:

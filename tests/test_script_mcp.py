@@ -952,3 +952,82 @@ def test_game_act_rejects_fresh_frame_while_yomori_daily_queue_is_running(
     asyncio.run(scenario())
     assert lease_held_during_check["held"] is True
     assert dispatched == []
+
+
+def test_game_act_rejects_frames_captured_during_queue_or_across_process_queue_cycle(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import io
+
+    from PIL import Image
+
+    img = Image.new("RGB", (120, 80), (15, 25, 35))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    raw_png = buf.getvalue()
+
+    dispatched: list[tuple[str, dict[str, Any]]] = []
+    queue_state = {"running": True}
+
+    monkeypatch.setattr(
+        game_mcp,
+        "observe_channel",
+        lambda *_a, **_kw: (raw_png, {"channelId": "20a1dbbf", "channelName": "Gamer", "width": 120, "height": 80, "frameSeq": 1}),
+    )
+
+    def fake_call_mcp(name: str, args: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        if name == "yomori_status":
+            return {
+                "structuredContent": {
+                    "queue": {"isRunning": queue_state["running"]},
+                    "channels": [{"id": "20a1dbbf", "name": "Gamer"}],
+                }
+            }
+        dispatched.append((name, dict(args)))
+        return {"structuredContent": {"dispatched": True}}
+
+    def fake_manage_tasks(action: str = "list", **_kw: Any) -> dict[str, Any]:
+        if action == "list":
+            return {"isRunning": queue_state["running"], "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "20a1dbbf"}]}
+        if action == "start":
+            queue_state["running"] = True
+            return {"started": True, "isRunning": True}
+        if action == "stop":
+            queue_state["running"] = False
+            return {"stopped": True, "isRunning": False}
+        return {"ok": True}
+
+    monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
+    monkeypatch.setattr(game_mcp, "manage_tasks", fake_manage_tasks)
+
+    # Two independent MCP server instances sharing the same repository root (simulates Process A & Process B)
+    srv_a = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+    srv_b = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+
+    async def scenario() -> None:
+        # Case 1: Frame captured while queue is running; queue finishes naturally -> old frame MUST be rejected!
+        queue_state["running"] = True
+        obs_busy = await srv_a.call_tool("game_observe", {"target": "Gamer"})
+        fid_busy = json.loads((obs_busy[0] if isinstance(obs_busy, tuple) else obs_busy)[0].text)["frame_id"]
+        queue_state["running"] = False
+        with pytest.raises(Exception, match="captured while Yomori daily task queue was active"):
+            await srv_a.call_tool("game_act", {"frame_id": fid_busy, "action": "click", "x": 40, "y": 20, "observe_after_ms": 0})
+
+        # Case 2: Server A observes while idle; Server B runs start+stop; Server A tries to act with its old frame -> MUST be rejected!
+        queue_state["running"] = False
+        obs_idle = await srv_a.call_tool("game_observe", {"target": "Gamer"})
+        fid_old = json.loads((obs_idle[0] if isinstance(obs_idle, tuple) else obs_idle)[0].text)["frame_id"]
+        await srv_b.call_tool("daily_tasks", {"action": "start"})
+        await srv_b.call_tool("daily_tasks", {"action": "stop"})
+        with pytest.raises(Exception, match="invalidated by a Yomori daily queue cycle"):
+            await srv_a.call_tool("game_act", {"frame_id": fid_old, "action": "click", "x": 40, "y": 20, "observe_after_ms": 0})
+
+        # Re-observing after the queue cycle completes succeeds normally
+        obs_fresh = await srv_a.call_tool("game_observe", {"target": "Gamer"})
+        fid_fresh = json.loads((obs_fresh[0] if isinstance(obs_fresh, tuple) else obs_fresh)[0].text)["frame_id"]
+        await srv_a.call_tool("game_act", {"frame_id": fid_fresh, "action": "click", "x": 40, "y": 20, "observe_after_ms": 0})
+
+    asyncio.run(scenario())
+    assert len(dispatched) == 1
+    assert dispatched[0][0] == "yomori_input"
