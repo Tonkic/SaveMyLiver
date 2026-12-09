@@ -32,7 +32,7 @@ uv run savemyliver show hsr.my-event
 
 ## 接入统一 MCP 与实机后端
 
-在 AI 宿主（Codex / Claude Code / Antigravity / Pi）中加载 [`.agents/servers/savemyliver.json`](../.agents/servers/savemyliver.json)，即可使用全部 9 个工具（详见[多游戏活动 MCP 路线](operations/game-mcp.md)与[模板与区域取帧](operations/ui-templates.md)）：
+在 AI 宿主（Codex / Claude Code / Antigravity / Pi）中加载 [`.agents/servers/savemyliver.json`](../.agents/servers/savemyliver.json)，即可使用全部 10 个工具（详见[多游戏活动 MCP 路线](operations/game-mcp.md)与[模板与区域取帧](operations/ui-templates.md)）：
 
 - **四游戏路由**：星铁、绝区零、终末地传入用户在 Yomori 中配置的通道名（可在 `local/profile.yaml` 绑定，不预设固定名称）；鸣潮在本机运行 OKWW-DualPC 并传入 `target="rustdesk:<设备ID>"`。每个游戏窗口同一时刻只保留一个实际输入方。
 - **快慢双系统闭环**：先调 `event_context` 读取已有结构与反思经验；再用 `event_run` 启动本地毫秒级状态图执行，若返回 `status="handoff"`，用返回的 `frame_id` 调 `game_act` 解围、增量更新 `graph.yaml` / `skills/` 并调用 `event_reflect` 记录经验。

@@ -27,7 +27,13 @@ def build_focus_images(source: Image.Image, region: CropRegion, scale: int = 2) 
     return native, scaled
 
 
-def call_mcp(name: str, arguments: dict[str, Any], *, url: str = DEFAULT_YOMORI_MCP_URL) -> dict[str, Any]:
+def call_mcp(
+    name: str,
+    arguments: dict[str, Any],
+    *,
+    url: str = DEFAULT_YOMORI_MCP_URL,
+    timeout: float = 20.0,
+) -> dict[str, Any]:
     token = os.environ.get("YOMORI_MCP_TOKEN", "").strip()
     body = json.dumps({
         "jsonrpc": "2.0",
@@ -39,7 +45,7 @@ def call_mcp(name: str, arguments: dict[str, Any], *, url: str = DEFAULT_YOMORI_
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, body, headers)
-    with urllib.request.urlopen(request, timeout=20) as response:
+    with urllib.request.urlopen(request, timeout=max(0.01, float(timeout))) as response:
         payload = json.load(response)
     if "error" in payload:
         raise RuntimeError(f"MCP rejected {name}: {payload['error'].get('message', 'unknown error')}")

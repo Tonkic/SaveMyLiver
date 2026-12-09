@@ -69,6 +69,8 @@ def parser():
     setup.add_argument("--script-config", action="append", default=[], metavar="GAME=PATH", help="可选脚本私有配置路径，如 hsr=local/scripts/sra_daily_tasks.json")
     setup.add_argument("--yomori-url", default=DEFAULT_YOMORI_URL, help="Yomori 本机 MCP 地址")
     setup.add_argument("--rustdesk-url", default=DEFAULT_RUSTDESK_URL, help="RustDeskMCP 本机地址")
+    setup.add_argument("--yomori-launch-task", default="", help="可选：用于 game_launch 拉起 Yomori 的交互式 Windows 计划任务名")
+    setup.add_argument("--rustdesk-launch-task", default="", help="可选：用于 game_launch 拉起 RustDeskMCP 的交互式 Windows 计划任务名")
     setup.add_argument("--show", action="store_true", help="查看当前本机配置与就绪状态")
     sub.add_parser("doctor", help="检查本地活动包和开发环境，不启动后端")
     sub.add_parser("policy", help="检查项目目录、活动包和文档归属政策")
@@ -123,6 +125,8 @@ def dispatch(args):
             script_config_overrides=script_config_overrides,
             yomori_url=args.yomori_url,
             rustdesk_url=args.rustdesk_url,
+            yomori_launch_task=args.yomori_launch_task,
+            rustdesk_launch_task=args.rustdesk_launch_task,
         )
         saved = save_profile(root, profile)
         return {

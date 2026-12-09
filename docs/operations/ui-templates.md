@@ -4,7 +4,7 @@
 
 ## 启用统一服务
 
-在 MCP 客户端加载 [stdio 配置](../../.agents/servers/savemyliver.json)，重新连接并检查工具列表（`game_targets`、`game_observe`、`game_act`、`game_stop`、`template_save`、`template_check`、`event_run`、`event_context`、`event_reflect`）。项目已合并为单一轻量 `uv sync` 环境（默认自带 `opencv-python-headless`），无需单独维护 `.venv-vision`。
+在 MCP 客户端加载 [stdio 配置](../../.agents/servers/savemyliver.json)，重新连接并检查工具列表（`game_targets`、`game_launch`、`game_observe`、`game_act`、`game_stop`、`template_save`、`template_check`、`event_run`、`event_context`、`event_reflect`）。项目已合并为单一轻量 `uv sync` 环境（默认自带 `opencv-python-headless`），无需单独维护 `.venv-vision`。
 
 归档帧不需要运行 Yomori 或 RustDeskMCP。读取实时画面时，目标通道或远端会话必须已连接。更新 SaveMyLiver 后重新连接 MCP 服务以加载新代码。
 
