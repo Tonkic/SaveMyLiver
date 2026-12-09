@@ -295,8 +295,6 @@ extern "system" {
     fn GetClientRect(h_wnd: HWND, lp_rect: *mut RECT) -> BOOL;
     fn InvalidateRect(h_wnd: HWND, lp_rect: *const RECT, b_erase: BOOL) -> BOOL;
     fn UpdateWindow(h_wnd: HWND) -> BOOL;
-    fn GetWindowLongPtrW(h_wnd: HWND, n_index: i32) -> isize;
-    fn SetWindowLongPtrW(h_wnd: HWND, n_index: i32, dw_new_long: isize) -> isize;
     fn SetLayeredWindowAttributes(h_wnd: HWND, cr_key: u32, b_alpha: u8, dw_flags: u32) -> BOOL;
     fn SetWindowDisplayAffinity(h_wnd: HWND, dw_affinity: u32) -> BOOL;
     fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut c_void, f_win_ini: u32) -> BOOL;
@@ -325,6 +323,22 @@ extern "system" {
     fn GetCursorPos(lp_point: *mut POINT) -> BOOL;
     fn SetForegroundWindow(h_wnd: HWND) -> BOOL;
     fn MessageBoxW(h_wnd: HWND, lp_text: *const u16, lp_caption: *const u16, u_type: u32) -> i32;
+}
+
+#[cfg(target_pointer_width = "64")]
+#[link(name = "user32")]
+extern "system" {
+    fn GetWindowLongPtrW(h_wnd: HWND, n_index: i32) -> isize;
+    fn SetWindowLongPtrW(h_wnd: HWND, n_index: i32, dw_new_long: isize) -> isize;
+}
+
+#[cfg(target_pointer_width = "32")]
+#[link(name = "user32")]
+extern "system" {
+    #[link_name = "GetWindowLongW"]
+    fn GetWindowLongPtrW(h_wnd: HWND, n_index: i32) -> isize;
+    #[link_name = "SetWindowLongW"]
+    fn SetWindowLongPtrW(h_wnd: HWND, n_index: i32, dw_new_long: isize) -> isize;
 }
 
 #[link(name = "gdi32")]

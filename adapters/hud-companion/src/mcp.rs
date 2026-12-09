@@ -12,7 +12,7 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_LINE_BYTES: usize = 4 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 32;
-const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
 
 struct ActiveConnGuard(Arc<AtomicUsize>);
 
