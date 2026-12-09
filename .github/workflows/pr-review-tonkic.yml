@@ -26,9 +26,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          gh pr diff "$PR_NUMBER" > /tmp/pr.diff
+          gh api -H "Accept: application/vnd.github.v3.diff" "repos/${GITHUB_REPOSITORY}/compare/${BASE_SHA}...${HEAD_SHA}" > /tmp/pr.diff
           gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" > /tmp/pr_comments.json
 
       - name: Run TonKic Agent PR review
@@ -65,15 +67,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          gh pr close "$PR_NUMBER"
+          CURRENT_HEAD="$(gh pr view "$PR_NUMBER" --json headRefOid -q .headRefOid)"
+          if [ "$CURRENT_HEAD" = "$HEAD_SHA" ]; then
+            gh pr close "$PR_NUMBER"
+          else
+            echo "PR head moved ($HEAD_SHA -> $CURRENT_HEAD); skipping stale close."
+          fi
 
       - name: Auto-merge for secret-allowlisted maintainer
         if: steps.agent.outputs.allow_auto_merge == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          gh pr merge "$PR_NUMBER" --squash --auto || gh pr merge "$PR_NUMBER" --squash
+          gh pr merge "$PR_NUMBER" --squash --auto --match-head-commit "$HEAD_SHA" || gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA"
