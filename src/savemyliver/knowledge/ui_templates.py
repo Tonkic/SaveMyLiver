@@ -3,8 +3,10 @@
 import hashlib
 import io
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageDraw, PngImagePlugin
 
@@ -75,6 +77,105 @@ def check_patch_stability(first: Image.Image, second: Image.Image, *, max_change
             f"template region has {changed:.0%} dynamic/flickering pixels (limit {max_changed_ratio:.0%}); choose a static anchor"
         )
     return changed
+
+
+def _extract_rgb_and_origin(
+    frame: Any,
+    xywh: tuple[int, int, int, int] | list[int] | None = None,
+) -> tuple[Any, tuple[int, int]]:
+    import numpy as np
+
+    origin = (int(xywh[0]), int(xywh[1])) if xywh is not None else (0, 0)
+    if isinstance(frame, np.ndarray):
+        if frame.ndim != 3 or frame.shape[2] != 3 or frame.size == 0:
+            raise ValueError("RGB array frame must be non-empty with shape (H, W, 3)")
+        arr = frame if frame.dtype == np.uint8 else np.asarray(frame, dtype=np.uint8)
+        return arr, origin
+    if hasattr(frame, "image") and hasattr(frame, "origin"):
+        if xywh is None:
+            origin = (int(frame.origin[0]), int(frame.origin[1]))
+        pil_img = frame.image
+    else:
+        pil_img = frame
+    rgb = pil_img if getattr(pil_img, "mode", None) == "RGB" else pil_img.convert("RGB")
+    arr = np.asarray(rgb, dtype=np.uint8)
+    if arr.size == 0:
+        raise ValueError("frame must be non-empty")
+    return arr, origin
+
+
+def compute_frame_diff(
+    before: Any,
+    after: Any,
+    *,
+    before_xywh: tuple[int, int, int, int] | list[int] | None = None,
+    after_xywh: tuple[int, int, int, int] | list[int] | None = None,
+    focus_points: Sequence[tuple[int, int]] | None = None,
+    focus_radius: int = 60,
+    channel_tol: int = 12,
+    unchanged_threshold: float = 0.002,
+) -> dict[str, Any]:
+    """Measure pixel change between before/after observations to flag likely no-effect actions.
+
+    Diagnostic only: non-zero pixel change does not verify game-goal completion.
+    """
+    import numpy as np
+
+    if type(focus_radius) is not int or focus_radius <= 0:
+        raise ValueError("focus_radius must be a positive integer")
+    if type(channel_tol) is not int or not (0 <= channel_tol <= 255):
+        raise ValueError("channel_tol must be an integer in [0, 255]")
+    if (
+        isinstance(unchanged_threshold, bool)
+        or not isinstance(unchanged_threshold, (int, float))
+        or not (0.0 <= float(unchanged_threshold) <= 1.0)
+    ):
+        raise ValueError("unchanged_threshold must be in [0.0, 1.0]")
+
+    a, origin_a = _extract_rgb_and_origin(before, before_xywh)
+    b, origin_b = _extract_rgb_and_origin(after, after_xywh)
+    if a.shape != b.shape or origin_a != origin_b or (
+        before_xywh is not None and after_xywh is not None and tuple(before_xywh) != tuple(after_xywh)
+    ):
+        return {
+            "comparable": False,
+            "reason": "frame_dimensions_or_region_changed",
+            "likely_no_effect": False,
+        }
+
+    # uint8 max-min computes exact |a - b| without overflow or allocating int16 copies.
+    diff_mask = (np.maximum(a, b) - np.minimum(a, b)).max(axis=2) > channel_tol
+    full_diff_ratio = round(float(diff_mask.mean()), 6)
+
+    action_roi_diff_ratio: float | None = None
+    if focus_points:
+        height, width = diff_mask.shape
+        ox, oy = origin_a
+        roi_selector = np.zeros((height, width), dtype=bool)
+        for px, py in focus_points:
+            lx = int(px) - ox
+            ly = int(py) - oy
+            x1 = max(0, lx - focus_radius)
+            y1 = max(0, ly - focus_radius)
+            x2 = min(width, lx + focus_radius + 1)
+            y2 = min(height, ly + focus_radius + 1)
+            if x1 < x2 and y1 < y2:
+                roi_selector[y1:y2, x1:x2] = True
+        if roi_selector.any():
+            action_roi_diff_ratio = round(float(diff_mask[roi_selector].mean()), 6)
+
+    thresh = float(unchanged_threshold)
+    likely_no_effect = full_diff_ratio <= thresh and (
+        action_roi_diff_ratio is None or action_roi_diff_ratio <= thresh
+    )
+    result: dict[str, Any] = {
+        "comparable": True,
+        "full_diff_ratio": full_diff_ratio,
+        "likely_no_effect": likely_no_effect,
+    }
+    if action_roi_diff_ratio is not None:
+        result["action_roi_diff_ratio"] = action_roi_diff_ratio
+    return result
 
 
 _PRIVATE_SOURCE_KEYS = frozenset({"peer_id", "channel_id", "channel_name", "frame_id"})

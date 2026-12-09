@@ -51,6 +51,7 @@ from savemyliver.knowledge.evidence import EvidenceStore, atomic_write, identifi
 from savemyliver.knowledge.reflections import record_reflection, retrieve_reflections
 from savemyliver.knowledge.ui_templates import (
     CropRegion,
+    compute_frame_diff,
     crop,
     find_template,
     mask_uid,
@@ -67,6 +68,11 @@ DEFAULT_PREVIEW_JPEG_QUALITY = 88
 YOMORI_START_HANDOFF_TIMEOUT_SECONDS = 2.0
 YOMORI_START_HANDOFF_POLL_SECONDS = 0.05
 YOMORI_START_HANDOFF_GRACE_SECONDS = 10.0
+NO_EFFECT_ADVISORY_THRESHOLD = 2
+MANUAL_ACT_ADVISORY_THRESHOLD = 8
+MANUAL_ACT_ADVISORY_INTERVAL = 4
+FULL_FRAME_ADVISORY_THRESHOLD = 4
+FULL_FRAME_ADVISORY_INTERVAL = 3
 
 
 @dataclass(frozen=True)
@@ -176,6 +182,31 @@ def create_server(
     frames: dict[str, ObservedFrame] = {}
     rustdesk_sessions: dict[str, RustDeskMcpAdapter] = {}
     daily_tasks_lock = asyncio.Lock()
+    session_stats_by_window: dict[str, dict[str, int]] = {}
+
+    def _stats_for(window_id: str) -> dict[str, int]:
+        stats = session_stats_by_window.get(window_id)
+        if stats is None:
+            stats = {"manual_acts": 0, "no_effect_streak": 0, "full_frame_observes": 0}
+            session_stats_by_window[window_id] = stats
+        return stats
+
+    def _reset_exploration_stats(window_id: str | None = None, *, reset_no_effect: bool = True) -> None:
+        if window_id is None:
+            if reset_no_effect:
+                session_stats_by_window.clear()
+            else:
+                for stats in session_stats_by_window.values():
+                    stats["manual_acts"] = 0
+                    stats["full_frame_observes"] = 0
+            return
+        stats = session_stats_by_window.get(window_id)
+        if stats is None:
+            return
+        stats["manual_acts"] = 0
+        stats["full_frame_observes"] = 0
+        if reset_no_effect:
+            stats["no_effect_streak"] = 0
 
     async def _get_rustdesk(peer_id: str) -> RustDeskMcpAdapter:
         adapter = rustdesk_sessions.get(peer_id)
@@ -741,6 +772,19 @@ def create_server(
             jpeg_quality=preview_jpeg_quality,
         )
         _, receipt = _store_frame(obs, preview_bytes, preview_mime)
+        if not evidence_ref.strip():
+            stats = _stats_for(obs.window_id)
+            if xywh is None:
+                stats["full_frame_observes"] += 1
+                count = stats["full_frame_observes"]
+                if count >= FULL_FRAME_ADVISORY_THRESHOLD and (
+                    (count - FULL_FRAME_ADVISORY_THRESHOLD) % FULL_FRAME_ADVISORY_INTERVAL == 0
+                ):
+                    receipt["advisory"] = [
+                        "Multiple consecutive full-frame captures; pass xywh ROI when inspecting local buttons or panels to keep context compact."
+                    ]
+            else:
+                stats["full_frame_observes"] = 0
         return [
             TextContent(type="text", text=json.dumps(receipt, ensure_ascii=False)),
             ImageContent(type="image", mimeType=preview_mime, data=base64.b64encode(preview_bytes).decode("ascii")),
@@ -793,6 +837,19 @@ def create_server(
                 x=x, y=y, end_x=end_x, end_y=end_y, delta=delta, key=key, button=button, hold_ms=hold_ms,
             )
 
+        stats = _stats_for(obs.window_id)
+        stats["manual_acts"] += 1
+        stats["full_frame_observes"] = 0
+        advisories: list[str] = []
+        manual_count = stats["manual_acts"]
+        if manual_count >= MANUAL_ACT_ADVISORY_THRESHOLD and (
+            (manual_count - MANUAL_ACT_ADVISORY_THRESHOLD) % MANUAL_ACT_ADVISORY_INTERVAL == 0
+        ):
+            advisories.append(
+                "High manual step count without crystallizing templates/graph; save static anchors with "
+                "template_save(..., in_pack=True, verify_static_ms=350) and move repeated steps into graph.yaml + event_run."
+            )
+
         summary: dict[str, Any] = {
             "window_id": obs.window_id,
             "consumed_frame_id": frame_id,
@@ -801,6 +858,9 @@ def create_server(
             "game_response_verified": False,
         }
         if observe_after_ms <= 0:
+            stats["no_effect_streak"] = 0
+            if advisories:
+                summary["advisory"] = advisories
             return [TextContent(type="text", text=json.dumps(summary, ensure_ascii=False))]
 
         await asyncio.sleep(min(observe_after_ms, 3000) / 1000)
@@ -824,6 +884,34 @@ def create_server(
             yomori_queue_epoch=q_epoch_after,
             yomori_queue_idle_at_capture=q_idle,
         )
+        focus_points: list[tuple[int, int]] | None = None
+        if act in {"click", "double_click", "wheel"} and x is not None and y is not None:
+            focus_points = [(x, y)]
+        elif act == "drag" and x is not None and y is not None and end_x is not None and end_y is not None:
+            focus_points = [(x, y), (end_x, end_y)]
+        frame_diff = await asyncio.to_thread(
+            compute_frame_diff,
+            obs.image,
+            after_obs.image,
+            before_xywh=obs.preview_xywh,
+            after_xywh=after_obs.preview_xywh,
+            focus_points=focus_points,
+        )
+        summary["frame_diff"] = frame_diff
+        after_stats = _stats_for(win_id)
+        if frame_diff.get("comparable") and frame_diff.get("likely_no_effect"):
+            after_stats["no_effect_streak"] += 1
+            if after_stats["no_effect_streak"] >= NO_EFFECT_ADVISORY_THRESHOLD:
+                advisories.insert(
+                    0,
+                    "Consecutive actions produced near-zero pixel change; stop blind retries, verify window focus, "
+                    "hold_ms, or coordinates, or call game_stop.",
+                )
+        else:
+            after_stats["no_effect_streak"] = 0
+        if advisories:
+            summary["advisory"] = advisories
+
         after_bytes, after_mime = encode_model_preview(
             img_obj,
             after_png,
@@ -843,6 +931,7 @@ def create_server(
         """Emergency-stop in-flight input and release held keys on Yomori or RustDesk."""
         frames.clear()
         if not target.strip():
+            _reset_exploration_stats()
             rd_results: dict[str, Any] = {}
             errors: dict[str, str] = {}
             for peer_id in list(rustdesk_sessions):
@@ -910,10 +999,14 @@ def create_server(
             }
 
         backend, ident = parse_target(target)
+        _reset_exploration_stats(f"{backend}:{ident}")
         if backend == "yomori":
             if not yomori_url.strip():
                 return {"status": "not_enabled", "stopped": False, "target": f"yomori:{ident}"}
             res = await asyncio.to_thread(lambda: stop_control(ident, url=yomori_url))
+            canonical_id = str(res.get("channelId") or res.get("id") or "").strip() if isinstance(res, dict) else ""
+            if canonical_id:
+                _reset_exploration_stats(f"yomori:{canonical_id}")
             ok = res.get("stopped") is not False
             return {
                 "status": "stopped" if ok else "failed",
@@ -953,7 +1046,9 @@ def create_server(
             await asyncio.sleep(min(verify_static_ms, 2000) / 1000)
             second_obj, _, _, _, _, _ = await _capture_live(obs.backend, obs.target_id, xywh)
             second_patch = _frame_to_pil(second_obj)
-        return save_candidate(root, event, name, obs.image, xywh, {**obs.source, "frame_id": frame_id}, in_pack=in_pack, second_patch=second_patch)
+        saved_meta = save_candidate(root, event, name, obs.image, xywh, {**obs.source, "frame_id": frame_id}, in_pack=in_pack, second_patch=second_patch)
+        _reset_exploration_stats(obs.window_id, reset_no_effect=False)
+        return saved_meta
 
     @server.tool()
     async def template_check(
@@ -1098,6 +1193,7 @@ def create_server(
             final_epoch, final_idle = await asyncio.to_thread(_snapshot_yomori_queue_state_sync)
         else:
             final_epoch, final_idle = 0, True
+        _reset_exploration_stats(final_win_id)
         final_obs = ObservedFrame(
             image=final_img,
             source={"backend": backend, "target": final_target, "event_id": event_id},
@@ -1144,6 +1240,7 @@ def create_server(
             graph_summary = {
                 "entry": graph.entry,
                 "candidates_always": graph.candidates_always,
+                **({"max_unchanged_actions": graph.max_unchanged_actions} if graph.max_unchanged_actions > 0 else {}),
                 "nodes": {
                     k: {"template": v.match.template, "action": v.action.kind, "next": v.next, "terminal": v.terminal}
                     for k, v in graph.nodes.items()

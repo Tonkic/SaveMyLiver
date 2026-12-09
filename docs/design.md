@@ -73,7 +73,7 @@ MCP、原生后端和 Maa 是执行接入方式，不是必须串联的处理流
 | [活动记忆](../src/savemyliver/knowledge/memory.py) | 校验修订和证据引用；与证据库共用[记录格式](../src/savemyliver/knowledge/records.py)。清理预览向[记忆文件模块](../src/savemyliver/knowledge/memory_files.py)查询当前及历史引用 | 不自动跨活动合并知识，不授权重放 |
 | `knowledge/grid_route.py` | 网格求解和单步纯状态转移 | 不从任意截图自动生成棋盘 |
 | `knowledge/rule_validation.py` | 比较规则预测与带来源的观测标注 | 不进行独立视觉验真，不自动修正规则 |
-| `knowledge/ui_templates.py`、`interfaces/game_mcp.py` | 提供四游戏统一观察、绑定 `frame_id` 与窗口互斥锁的受控单步输入、只读模板匹配与保存 | 模板匹配或输入派发回执不等于活动目标达成；归档帧不能授权实时输入 |
+| `knowledge/ui_templates.py`、`interfaces/game_mcp.py` | 提供四游戏统一观察、绑定 `frame_id` 与窗口互斥锁的受控单步输入、前后帧像素差分诊断与探索防空转提示（`frame_diff` / `advisory`）、只读模板匹配与保存 | 模板匹配、像素差分或输入派发回执不等于活动目标达成；归档帧不能授权实时输入 |
 | [窗口控制权](../src/savemyliver/execution/README.md) | 在统一的 `runs/locks/` 目录内按窗口标识互斥 | 不拦截不使用此锁的输入，不确认键鼠已释放 |
 | `execution/context.py` 和[模拟后端](../src/savemyliver/execution/mock_adapter.py) | 检查帧、动作预算与模拟挑战完成场景 | 仅用于离线 `demo` 自检 |
 | `backends/yomori/`、`backends/script_mcp.py`、`backends/sra/client.py` | 前者通过 Yomori 进程内无状态 MCP 取帧、派发输入与调度 `yomori_tasks`；`script_mcp.py` 为配置了 `script_mcp_url` 的单游戏提供按需回环 MCP 发现与调用（默认过滤底层截屏/键鼠原语并持锁保护）；`sra/client.py` 提供只读 SRA MCP CLI 采样 | `script_mcp.py` 默认屏蔽底层截屏/点击原语；`sra/client.py` 不发送输入 |
@@ -168,10 +168,10 @@ SaveMyLiver 采用**快慢双系统协作**与**本地自动运行、共享 PR �
 
 ### 状态图与微技能快跑（`event_run`）及单步探索（`game_observe` / `game_act`）
 
-- **单步探索**：`game_observe` 返回最新画面与一次性 `frame_id`；`game_act` 校验实时帧未过期并持 `WindowLease` 窗口互斥锁执行输入，默认在操作后自动重采新画面供独立验真。
+- **单步探索**：`game_observe` 返回最新画面与一次性 `frame_id`；`game_act` 校验实时帧未过期并持 `WindowLease` 窗口互斥锁执行输入，默认在操作后自动重采新画面并附带前后帧像素差分诊断（`frame_diff`：`full_diff_ratio`、`action_roi_diff_ratio`、`likely_no_effect`）与连续无变化/长手动步骤提醒（`advisory`），供独立验真并防止盲目连点。
 - **高速脚本执行（`orchestration/graph_runner.py`）**：`event_run` 在同一窗口互斥锁下直接加载 `event_packs/<game>/<slug>/graph.yaml` 状态图与 `skills/*.py` 微技能算子，在本地毫秒级循环匹配模板并派发动作；
   - 命中 `terminal: true` 节点时，返回最终验证画面并标记 `completed`；
-  - 连续未命中候选节点、超出触发上限或算子主动调用 `ctx.handoff(...)` 时，立即停机返回 `status="handoff"`、当前现场 `frame_id` 及从 `references/reflections.jsonl` 检索出的相关历史反思，由在线 Agent 当场解围并增量修补脚本。
+  - 连续未命中候选节点、触发可选的连续无变化动作上限（`max_unchanged_actions`）、超出触发上限或算子主动调用 `ctx.handoff(...)` 时，立即停机返回 `status="handoff"`、当前现场 `frame_id` 及从 `references/reflections.jsonl` 检索出的相关历史反思，由在线 Agent 当场解围并增量修补脚本。
 - **跨用户隐私与合入门禁**：`event_reflect` 导出回归切片（`fixtures/*.png`）时自动调用 `mask_uid` 遮罩画面角落的账号 UID 水印；跨用户脚本合入仓库通过 Git PR Review 与 `pytest` 回归测试把关。
 - **离线模拟（`savemyliver demo`）**：`GameContext` 与 `MockAdapter` 仍保留用于无需游戏的快速安装自检。
 
