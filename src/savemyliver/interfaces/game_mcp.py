@@ -348,7 +348,7 @@ def create_server(
             )
             return {"online": True, **yomori}
         except TimeoutError:
-            return {"online": False, "error": f"yomori probe timed out after {budget:.2f}s"}
+            return {"online": False, "timed_out": True, "error": f"yomori probe timed out after {budget:.2f}s"}
         except Exception as exc:  # noqa: BLE001
             return {"online": False, "error": str(exc)}
 
@@ -369,6 +369,7 @@ def create_server(
         except TimeoutError:
             return {
                 "online": False,
+                "timed_out": True,
                 "endpoint": rustdesk_url,
                 "error": f"rustdesk probe timed out after {budget:.2f}s",
             }
@@ -444,9 +445,10 @@ def create_server(
             if budget > 0.0:
                 while True:
                     remaining = min(budget, deadline - time.monotonic())
-                    if remaining <= 0.0:
+                    if remaining < 0.01:
                         break
-                    last_probe = await probe_fn(timeout=min(3.0, remaining))
+                    probe_budget = min(3.0, remaining)
+                    last_probe = await probe_fn(timeout=probe_budget)
                     if last_probe.get("online"):
                         if time.monotonic() <= deadline:
                             return {
@@ -458,8 +460,10 @@ def create_server(
                             }
                         last_probe = {"online": False, "error": "probe finished after wait_seconds deadline"}
                         break
+                    if last_probe.get("timed_out") and probe_budget == remaining:
+                        break
                     remaining = min(budget, deadline - time.monotonic())
-                    if remaining <= 0.0:
+                    if remaining < 0.01:
                         break
                     await asyncio.sleep(min(0.5, remaining))
 

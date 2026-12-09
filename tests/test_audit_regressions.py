@@ -555,7 +555,12 @@ def test_tools_pr_review_json_test_impact_profile_and_trial_combat_fail_closed(m
         asyncio.run(tc._safe_action(DummyCtx(), fail_timeout()))
 
 
-def test_loopback_mcp_clients_block_redirects_and_bound_error_reads() -> None:
+def test_loopback_mcp_clients_block_redirects_and_bound_error_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from savemyliver.backends.rustdesk import client as rd_client
+    from savemyliver.backends.yomori import observe as yomori_observe
+
     mode = {"response": "redirect"}
 
     class Handler(BaseHTTPRequestHandler):
@@ -567,6 +572,13 @@ def test_loopback_mcp_clients_block_redirects_and_bound_error_reads() -> None:
                 self.send_response(302)
                 self.send_header("Location", "http://example.invalid/exfiltrate")
                 self.end_headers()
+            elif mode["response"] == "oversized":
+                body = b'{"result":{"pad":"' + (b"A" * 4096) + b'"}}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             else:
                 body = b"X" * 8192
                 self.send_response(500)
@@ -600,6 +612,14 @@ def test_loopback_mcp_clients_block_redirects_and_bound_error_reads() -> None:
         with pytest.raises(RustDeskMcpError, match="RustDeskMCP HTTP 500") as rd_err:
             asyncio.run(rd.ping())
         assert len(str(rd_err.value)) < 500
+
+        mode["response"] = "oversized"
+        monkeypatch.setattr(yomori_observe, "MAX_MCP_RESPONSE_BYTES", 1024)
+        monkeypatch.setattr(rd_client, "MAX_MCP_RESPONSE_BYTES", 1024)
+        with pytest.raises(RuntimeError, match="exceeded 1024 bytes"):
+            call_mcp("yomori_status", {}, url=endpoint, timeout=5.0)
+        with pytest.raises(RustDeskMcpError, match="exceeded 1024 bytes"):
+            asyncio.run(rd.ping())
     finally:
         server.shutdown()
         server.server_close()
