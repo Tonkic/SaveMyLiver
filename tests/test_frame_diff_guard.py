@@ -341,6 +341,44 @@ def test_graph_runner_terminal_wins_over_unchanged_guard_and_delayed_change_rese
     res_delayed, _, _ = asyncio.run(run_event_graph(tmp_path, "hsr.subtle-done", cap_delayed2, act_noop))
     assert res_delayed["status"] == "completed" and res_delayed["terminal_node"] == "done"
 
+    # Case 3: alternating click node and action.kind=="none" node on a static screen must NOT reset unchanged_streak!
+    graph_alt = {
+        "entry": "click_step",
+        "max_steps": 12,
+        "stall_polls": 2,
+        "step_interval_ms": 0,
+        "max_unchanged_actions": 2,
+        "nodes": {
+            "click_step": {
+                "match": {"template": "start_btn", "search_xywh": [0, 0, 120, 120], "threshold": 0.9},
+                "action": {"kind": "click_match"},
+                "next": ["noop_step"],
+                "max_triggers": 6,
+            },
+            "noop_step": {
+                "match": {"template": "start_btn", "search_xywh": [0, 0, 120, 120], "threshold": 0.9},
+                "action": {"kind": "none"},
+                "next": ["click_step"],
+                "max_triggers": 6,
+            },
+        },
+    }
+    (pkg / "graph.yaml").write_text(yaml.safe_dump(graph_alt, sort_keys=False), encoding="utf-8")
+    alt_clicks: list[dict] = []
+    s0_png = _png_bytes(s0)
+
+    async def cap_static():
+        return s0, s0_png
+
+    async def act_count(kind: str, **kw):
+        alt_clicks.append({"kind": kind, **kw})
+        return {"ok": True}
+
+    res_alt, _, _ = asyncio.run(run_event_graph(tmp_path, "hsr.subtle-done", cap_static, act_count))
+    assert res_alt["status"] == "handoff"
+    assert res_alt["unchanged_actions"] == 2
+    assert len(alt_clicks) == 2
+
 
 def test_mcp_advisories_are_isolated_per_target_and_reset_when_reobserve_skipped(monkeypatch, tmp_path: Path) -> None:
     size = (120, 90)

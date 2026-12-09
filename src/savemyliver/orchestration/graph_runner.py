@@ -474,7 +474,7 @@ async def run_event_graph(
             prev_action_rgb = frame_rgb
             prev_action_focus = action_focus
             prev_action_counted = False
-        else:
+        elif act.kind == "skill":
             prev_action_rgb = None
             prev_action_focus = None
             prev_action_counted = False
