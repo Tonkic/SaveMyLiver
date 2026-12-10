@@ -2,7 +2,12 @@
 
 本页说明独立 Windows 客户端的本机试部署，以及 SaveMyLiver 的 RustDesk DualPC 单步与受监督每日入口。入口支持远程帧、受监督的单次点击和单键输入，以及经 `desktop_input` 校验的受监督战斗与每日任务；无人值守重放与远程进程句柄验证仍未开放。
 
-## 当前本机验证
+> **新用户能力边界说明**：
+> - 上游 `YaoxinCS/RustdeskMCP` 发行版（`v1.4.6-mcp.1`）当前仅提供**只读远程取帧与受监督单步点击/热键**，不包含 `desktop_input`。
+> - 下文涉及完整每日、每周乐园与自动战斗的 `tools/okww_rustdesk_combat.py` 依赖尚未合入上游的本地自编译 `desktop_input` 客户端与 `OKWW-DualPC v0.2.0-beta.127`，目前面向具备源码构建条件的高级用户。
+> - 下方带日期的本地构建哈希与 `runs/services/...` 路径均为维护者历史实测档案；其他设备部署时请使用自己的实际路径与设备 ID。
+
+## 当前本机验证（维护者历史部署记录）
 
 2026-11-25 的工作区试部署使用第三方 `YaoxinCS/RustdeskMCP` 发布包 `v1.4.6-mcp.1`。原版 RustDesk 为 `1.5.1+68`，便携版为 `1.4.6+64`；没有覆盖、卸载或降级原版。
 
@@ -35,7 +40,7 @@
 
 ```powershell
 Get-Process RustDeskMCP -ErrorAction SilentlyContinue
-$exe = Join-Path (Get-Location) 'runs/services/rustdesk-mcp/desktop-input-fastpng-14dc9f4674bc/RustDeskMCP.exe'
+$exe = '<你的 RustDeskMCP.exe 绝对路径>'
 Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $exe + '"')
 ```
 

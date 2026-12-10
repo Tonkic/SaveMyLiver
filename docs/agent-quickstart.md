@@ -9,6 +9,10 @@
 | **路线 A：极简零 Python（推荐起步）** | 崩铁 / 绝区零 / 终末地日常队列 + AI 看图单步摸索新活动 | **仅安装 Yomori**（自包含安装包，内置日常脚本下载器与本机 HTTP MCP） | **无需安装 Python、`uv`、Git 或克隆 `third_party/`**；不支持本地毫秒级 `event_run` 状态图快跑、防闪烁模板提取与鸣潮双机 RustDesk 路由 |
 | **路线 B：完整统一 MCP** | 需要跑社区沉淀的 `event_packs/` 限时活动快跑器、沉淀模板与反思、或操作鸣潮双机 | Yomori（和/或鸣潮 RustDeskMCP）+ SaveMyLiver 轻量 5 核心包（`uv` 自动同步或 `uvx`） | 完整 13 个统一 MCP 工具、毫秒级 `event_run`（内置纯 NumPy 模板匹配，**默认不强制装 OpenCV**）、4:4:4 JPEG 省 Token 预览与跨进程窗口锁 |
 
+> **跨机器通用前提**：
+> - **操作系统**：实机连接 Yomori 或 RustDeskMCP 需在 Windows 10/11 上运行；仅做离线开发与测试不限系统。
+> - **游戏分辨率**：现有活动包模板与鸣潮脚本面向游戏内原生 **`1920×1080` 窗口化（系统 100% DPI 缩放）**；若显示器为 2K/4K 或开启了高倍缩放，请先在游戏设置中切为 `1920×1080` 窗口化后再跑活动包。
+
 ---
 
 ## 路线 A：极简零 Python 接入（直连 Yomori MCP）
@@ -47,7 +51,7 @@
 2. 检查本机是否已有 `uv`（若未安装，先向用户说明或按官方方式安装 `uv`）。将仓库内置的 `stdio` MCP 配置接入你的 Agent 宿主（参考配置位于 [`.agents/servers/savemyliver.json`](../.agents/servers/savemyliver.json) 与 [`.pi/mcp.json`](../.pi/mcp.json)；若宿主从其他工作目录启动，请把 `.` 替换为实际克隆目录绝对路径）：
    - **Command**: `uv`
    - **Args**: `["run", "--project", ".", "--locked", "savemyliver", "mcp", "--root", "."]`
-   - 若不想在本地维护仓库 `.venv`，也可用 `uvx` 按需直接启动（`--root` 指向存放 `event_packs/` 的目录）：
+   - 若不想在本地维护仓库 `.venv`，也可用 `uvx` 按需直接启动（注意：发行的 wheel 仅含框架代码、不含 `event_packs/` 与 `game_packs/`，使用社区活动包时 `--root` 仍需指向已克隆的 `SaveMyLiver` 仓库目录）：
      ```powershell
      uvx --from git+https://github.com/Tonkic/SaveMyLiver.git savemyliver mcp --root .
      ```
@@ -92,11 +96,13 @@
   uv run savemyliver setup --show
   ```
 
+  > **配置更新提示**：当前 `savemyliver setup` 会按本次传入的 `--games` 重建游戏条目；后续补充单个参数（例如新增 `--yomori-launch-task` 或添加一款游戏）时，请一并传入完整的 `--games` 与已有 `--target` 参数，或直接编辑 `local/profile.yaml`。
+
 - **各游戏载体分工**：
   - **星穹铁道（`hsr`）/ 绝区零（`zzz`）/ 终末地（`ef`）→ Yomori**：日常脚本优先在 Yomori 内置脚本目录直接下载/更新并由 `daily_tasks` 调度，**不需要**把上游仓库克隆到 `third_party/`（仅开发者需要私有补丁或动态任务解析时才按需克隆，见 [第三方后端清单](../third_party/README.md)）。若脚本提供本地回环 MCP（如 SRA / OneDragon），可按需通过 `--script-mcp <game>=<URL>` 登记后由 `script_mcp_tools` / `script_mcp_call` 调用高层能力（默认过滤底层截屏与点击原语）。
-  - **鸣潮（`ww`）→ 本机 OKWW-DualPC + RustDeskMCP（高阶可选）**：在本机运行 OKWW-DualPC 与 [RustDeskMCP](operations/rustdesk-mcp.md)，目标标识格式为 `rustdesk:<设备ID>`（不需要安装 Yomori）。
+  - **鸣潮（`ww`）→ 本机 OKWW-DualPC + RustDeskMCP（高阶可选）**：在本机运行 OKWW-DualPC 与 [RustDeskMCP](operations/rustdesk-mcp.md)，目标标识格式为 `rustdesk:<设备ID>`（不需要安装 Yomori）。注意：上游 `RustdeskMCP` 发行版当前仅支持只读观察与受监督单步操作，完整每日/周常依赖尚未合并进上游的本地 `desktop_input` 构建（详见 [RustDeskMCP 指南](operations/rustdesk-mcp.md)）。
 
-配置完成后，调用 `uv run savemyliver doctor` 与 MCP 工具 `game_targets` 核对在线通道（详见[多游戏活动 MCP 路线](operations/game-mcp.md)）。若希望沙盒内的 AI Agent 在载体离线时也能自动在主桌面可见地拉起 Yomori 或 RustDeskMCP，可在管理员 PowerShell 中预先登记按需运行的交互式 Windows 计划任务，并通过 `savemyliver setup --yomori-launch-task <任务名> --rustdesk-launch-task <任务名>` 写入 `local/profile.yaml`，之后调用 `game_launch(carrier="yomori" | "rustdesk" | "all")` 即可一键拉起。
+配置完成后，调用 `uv run savemyliver doctor` 与 MCP 工具 `game_targets` 核对在线通道（详见[多游戏活动 MCP 路线](operations/game-mcp.md)）。若希望沙盒内的 AI Agent 在载体离线时也能自动在主桌面可见地拉起 Yomori 或 RustDeskMCP，可在管理员 PowerShell 中预先登记按需运行的交互式 Windows 计划任务，并在 `savemyliver setup` 中连同你的 `--games` 与 `--target` 一并传入 `--yomori-launch-task <任务名>` / `--rustdesk-launch-task <任务名>`（或直接写入 `local/profile.yaml` 的 `endpoints` 段），之后调用 `game_launch(carrier="yomori" | "rustdesk" | "all")` 即可一键拉起。
 
 ### 3. 执行任务的准备与闭环
 
