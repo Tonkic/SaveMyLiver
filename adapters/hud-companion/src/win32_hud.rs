@@ -93,12 +93,19 @@ const MF_SEPARATOR: u32 = 0x0000_0800;
 const TPM_RIGHTBUTTON: u32 = 0x0002;
 const TPM_BOTTOMALIGN: u32 = 0x0020;
 
+const IDI_APP_ICON: *const u16 = 1 as *const u16;
 const IDI_APPLICATION: *const u16 = 32512 as *const u16;
+const IMAGE_ICON: u32 = 1;
+const LR_DEFAULTCOLOR: u32 = 0x0000;
+const LR_DEFAULTSIZE: u32 = 0x0040;
+const LR_SHARED: u32 = 0x8000;
 const IDC_ARROW: *const u16 = 32512 as *const u16;
 const IDC_SIZEALL: *const u16 = 32646 as *const u16;
 const IDC_HAND: *const u16 = 32649 as *const u16;
 const ERROR_ALREADY_EXISTS: u32 = 183;
 const LOGPIXELSY: i32 = 90;
+
+const APP_ICO_BYTES: &[u8] = include_bytes!("../assets/savemyliver.ico");
 
 const PIXEL_FORMAT_32BPP_PARGB: i32 = 0x000E_200B;
 const TEXT_RENDERING_HINT_ANTI_ALIAS_GRID_FIT: i32 = 3;
@@ -227,15 +234,6 @@ struct NOTIFYICONDATAW {
 }
 
 #[repr(C)]
-struct ICONINFO {
-    f_icon: BOOL,
-    x_hotspot: u32,
-    y_hotspot: u32,
-    hbm_mask: HBITMAP,
-    hbm_color: HBITMAP,
-}
-
-#[repr(C)]
 struct BITMAPINFOHEADER {
     bi_size: u32,
     bi_width: i32,
@@ -360,12 +358,28 @@ extern "system" {
     fn GetDC(h_wnd: HWND) -> HDC;
     fn ReleaseDC(h_wnd: HWND, h_dc: HDC) -> i32;
     fn LoadIconW(h_instance: HINSTANCE, lp_icon_name: *const u16) -> HICON;
+    fn LoadImageW(
+        h_inst: HINSTANCE,
+        name: *const u16,
+        img_type: u32,
+        cx: i32,
+        cy: i32,
+        fu_load: u32,
+    ) -> HANDLE;
     fn LoadCursorW(h_instance: HINSTANCE, lp_cursor_name: *const u16) -> HCURSOR;
     fn SetCursor(h_cursor: HCURSOR) -> HCURSOR;
     fn SetCapture(h_wnd: HWND) -> HWND;
     fn ReleaseCapture() -> BOOL;
     fn TrackMouseEvent(lp_event_track: *mut TRACKMOUSEEVENT) -> BOOL;
-    fn CreateIconIndirect(piconinfo: *const ICONINFO) -> HICON;
+    fn CreateIconFromResourceEx(
+        presbits: *const u8,
+        dw_res_size: u32,
+        f_icon: BOOL,
+        dw_ver: u32,
+        cx_desired: i32,
+        cy_desired: i32,
+        flags: u32,
+    ) -> HICON;
     fn DestroyIcon(h_icon: HICON) -> BOOL;
     fn CreatePopupMenu() -> HMENU;
     fn AppendMenuW(
@@ -421,13 +435,6 @@ extern "system" {
         ppv_bits: *mut *mut c_void,
         h_section: HANDLE,
         offset: u32,
-    ) -> HBITMAP;
-    fn CreateBitmap(
-        n_width: i32,
-        n_height: i32,
-        n_planes: u32,
-        n_bit_count: u32,
-        lp_bits: *const c_void,
     ) -> HBITMAP;
     fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
     fn DeleteObject(ho: HGDIOBJ) -> BOOL;
@@ -912,6 +919,23 @@ pub fn run_tray_and_hud(state: SharedState) -> Result<(), String> {
     let hud_class = to_wide("SaveMyLiverHudOverlayClass");
 
     unsafe {
+        let class_icon = LoadImageW(
+            h_instance,
+            IDI_APP_ICON,
+            IMAGE_ICON,
+            0,
+            0,
+            LR_DEFAULTSIZE | LR_SHARED,
+        ) as HICON;
+        let class_icon_sm = LoadImageW(
+            h_instance,
+            IDI_APP_ICON,
+            IMAGE_ICON,
+            16,
+            16,
+            LR_SHARED,
+        ) as HICON;
+
         let tray_wc = WNDCLASSEXW {
             cb_size: size_of::<WNDCLASSEXW>() as u32,
             style: 0,
@@ -919,12 +943,12 @@ pub fn run_tray_and_hud(state: SharedState) -> Result<(), String> {
             cb_cls_extra: 0,
             cb_wnd_extra: 0,
             h_instance,
-            h_icon: null_mut(),
+            h_icon: class_icon,
             h_cursor: null_mut(),
             h_br_background: null_mut(),
             lpsz_menu_name: null(),
             lpsz_class_name: tray_class.as_ptr(),
-            h_icon_sm: null_mut(),
+            h_icon_sm: class_icon_sm,
         };
         if RegisterClassExW(&tray_wc) == 0 {
             return Err("RegisterClassExW failed for tray window".into());
@@ -937,12 +961,12 @@ pub fn run_tray_and_hud(state: SharedState) -> Result<(), String> {
             cb_cls_extra: 0,
             cb_wnd_extra: 0,
             h_instance,
-            h_icon: null_mut(),
+            h_icon: class_icon,
             h_cursor: LoadCursorW(null_mut(), IDC_ARROW),
             h_br_background: null_mut(),
             lpsz_menu_name: null(),
             lpsz_class_name: hud_class.as_ptr(),
-            h_icon_sm: null_mut(),
+            h_icon_sm: class_icon_sm,
         };
         if RegisterClassExW(&hud_wc) == 0 {
             return Err("RegisterClassExW failed for HUD overlay window".into());
@@ -997,10 +1021,11 @@ pub fn run_tray_and_hud(state: SharedState) -> Result<(), String> {
             guard.capture_excluded = excluded;
         }
 
-        let (tray_icon, owns_tray_icon) =
-            create_badge_icon().unwrap_or_else(|| (LoadIconW(null_mut(), IDI_APPLICATION), false));
         let taskbar_created_msg = RegisterWindowMessageW(to_wide("TaskbarCreated").as_ptr());
         let dpi = query_system_dpi(hud_hwnd);
+        let tray_icon_px = si(32, dpi).clamp(32, 64);
+        let (tray_icon, owns_tray_icon) = load_app_icon(h_instance, tray_icon_px)
+            .unwrap_or_else(|| (LoadIconW(null_mut(), IDI_APPLICATION), false));
         let initial_corner = state.lock().map(|s| s.corner).unwrap_or(Corner::TopRight);
 
         TRAY_HWND_ATOMIC.store(tray_hwnd as isize, Ordering::SeqCst);
@@ -1100,73 +1125,75 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn create_badge_icon() -> Option<(HICON, bool)> {
-    const ICON_SIZE: i32 = 32;
-    let mut canvas = Canvas::new(ICON_SIZE, ICON_SIZE);
-    let badge = RectF::new(2.0, 2.0, 28.0, 28.0);
-    canvas.fill_round_rect_gradient(
-        badge,
-        9.0,
-        Rgba::new(15, 23, 42, 255),
-        Rgba::new(24, 37, 64, 255),
-    );
-    canvas.fill_radial_glow_clipped(badge, 9.0, 10.0, 8.0, 16.0, Rgba::new(56, 189, 248, 120));
-    canvas.stroke_round_rect(badge, 9.0, 1.5, Rgba::new(56, 189, 248, 220));
-    // Crisp "H" emblem
-    let white = Rgba::new(248, 250, 252, 255);
-    canvas.draw_line_aa(10.5, 9.0, 10.5, 23.0, 2.6, white);
-    canvas.draw_line_aa(21.5, 9.0, 21.5, 23.0, 2.6, white);
-    canvas.draw_line_aa(10.5, 16.0, 21.5, 16.0, 2.4, Rgba::new(125, 211, 252, 255));
+fn select_ico_frame(ico: &[u8], target_size: u32) -> Option<&[u8]> {
+    if ico.len() < 6 {
+        return None;
+    }
+    let reserved = u16::from_le_bytes([ico[0], ico[1]]);
+    let res_type = u16::from_le_bytes([ico[2], ico[3]]);
+    let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+    if reserved != 0 || res_type != 1 || count == 0 {
+        return None;
+    }
+    let dir_end = 6usize.checked_add(count.checked_mul(16)?)?;
+    if ico.len() < dir_end {
+        return None;
+    }
 
+    let mut best_ge: Option<(u32, &[u8])> = None;
+    let mut largest: Option<(u32, &[u8])> = None;
+    for i in 0..count {
+        let entry = ico.get(6 + i * 16..6 + (i + 1) * 16)?;
+        let raw_w = entry[0];
+        let width = if raw_w == 0 { 256 } else { u32::from(raw_w) };
+        let bytes_in_res = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
+        let image_offset =
+            u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
+        let image_end = image_offset.checked_add(bytes_in_res)?;
+        let slice = ico.get(image_offset..image_end)?;
+        if slice.is_empty() {
+            continue;
+        }
+        if width >= target_size && best_ge.is_none_or(|(best_w, _)| width < best_w) {
+            best_ge = Some((width, slice));
+        }
+        if largest.is_none_or(|(max_w, _)| width > max_w) {
+            largest = Some((width, slice));
+        }
+    }
+
+    best_ge.or(largest).map(|(_, slice)| slice)
+}
+
+fn load_app_icon(h_instance: HINSTANCE, size_px: i32) -> Option<(HICON, bool)> {
+    let target = size_px.clamp(16, 256);
     unsafe {
-        let bmi = BITMAPINFO {
-            bmi_header: BITMAPINFOHEADER {
-                bi_size: size_of::<BITMAPINFOHEADER>() as u32,
-                bi_width: ICON_SIZE,
-                bi_height: -ICON_SIZE,
-                bi_planes: 1,
-                bi_bit_count: 32,
-                bi_compression: 0,
-                bi_size_image: 0,
-                bi_x_pels_per_meter: 0,
-                bi_y_pels_per_meter: 0,
-                bi_clr_used: 0,
-                bi_clr_important: 0,
-            },
-            bmi_colors: [0],
-        };
-        let mut bits: *mut c_void = null_mut();
-        let hdc = GetDC(null_mut());
-        let color_bmp = CreateDIBSection(hdc, &bmi, 0, &mut bits, null_mut(), 0);
-        ReleaseDC(null_mut(), hdc);
-        if color_bmp.is_null() || bits.is_null() {
-            return None;
+        let from_res = LoadImageW(
+            h_instance,
+            IDI_APP_ICON,
+            IMAGE_ICON,
+            target,
+            target,
+            LR_DEFAULTCOLOR,
+        ) as HICON;
+        if !from_res.is_null() {
+            return Some((from_res, true));
         }
-        std::ptr::copy_nonoverlapping(
-            canvas.pixels.as_ptr(),
-            bits as *mut u32,
-            canvas.pixels.len(),
+
+        let frame = select_ico_frame(APP_ICO_BYTES, target as u32)?;
+        let from_mem = CreateIconFromResourceEx(
+            frame.as_ptr(),
+            u32::try_from(frame.len()).ok()?,
+            1,
+            0x0003_0000,
+            target,
+            target,
+            LR_DEFAULTCOLOR,
         );
-        let mask_bytes = [0u8; (ICON_SIZE * ICON_SIZE / 8) as usize];
-        let mask_bmp = CreateBitmap(ICON_SIZE, ICON_SIZE, 1, 1, mask_bytes.as_ptr().cast());
-        if mask_bmp.is_null() {
-            DeleteObject(color_bmp);
-            return None;
-        }
-        let icon_info = ICONINFO {
-            f_icon: 1,
-            x_hotspot: 0,
-            y_hotspot: 0,
-            hbm_mask: mask_bmp,
-            hbm_color: color_bmp,
-        };
-        let hicon = CreateIconIndirect(&icon_info);
-        DeleteObject(mask_bmp);
-        DeleteObject(color_bmp);
-        if hicon.is_null() {
+        if from_mem.is_null() {
             None
         } else {
-            Some((hicon, true))
+            Some((from_mem, true))
         }
     }
 }
@@ -2622,5 +2649,28 @@ unsafe extern "system" fn hud_wnd_proc(
             0
         }
         _ => DefWindowProcW(hwnd, msg, w_param, l_param),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_app_ico_decodes_and_creates_hicon() {
+        let frame_32 = select_ico_frame(APP_ICO_BYTES, 32).expect("32px icon frame");
+        let frame_48 = select_ico_frame(APP_ICO_BYTES, 48).expect("48px icon frame");
+        let frame_256 = select_ico_frame(APP_ICO_BYTES, 256).expect("256px icon frame");
+        assert!(frame_32.starts_with(b"\x89PNG"));
+        assert!(frame_48.starts_with(b"\x89PNG"));
+        assert!(frame_256.starts_with(b"\x89PNG"));
+        assert_ne!(frame_32.len(), frame_256.len());
+
+        let (hicon, owned) = load_app_icon(null_mut(), 32).expect("create runtime HICON");
+        assert!(!hicon.is_null());
+        assert!(owned);
+        unsafe {
+            DestroyIcon(hicon);
+        }
     }
 }

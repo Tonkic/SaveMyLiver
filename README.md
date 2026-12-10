@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/savemyliver-icon.png" width="168" alt="护肝酱 (SaveMyLiver) 图标" />
+</p>
+
 # 护肝酱 (SaveMyLiver)
 
 **护肝酱（SaveMyLiver）**是一个游戏 Agent 框架，目标是让 AI 帮你完成每日任务和限时活动。可在 AI Agent（Codex、Claude Code、Antigravity、Pi 等）中一键调用。

@@ -10,7 +10,7 @@
   - **顶栏 3 个快捷按钮**（带悬停高亮）：一键切换**鼠标穿透**（开启 `WS_EX_TRANSPARENT` 后点击直穿底层游戏）、**折叠/展开精简状态胶囊**（也可双击顶栏切换）、**隐藏到托盘**。
   - **滚轮调透明度 & 浮窗右键菜单**：鼠标悬停在 HUD 上滚动滚轮可实时调节玻璃透明度；右键点击浮窗任意位置即可直接呼出菜单（显隐、穿透、折叠、重置角落、清卡、启动预设、退出）。
 - **防截屏保护（尽力）**：创建浮窗时尝试启用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 将浮窗从常见屏幕捕获中排除（实际生效情况取决于 Windows 版本与截屏方式，可通过 `hud_status` 的 `capture_excluded` 字段核对）。
-- **系统托盘常驻**：原生 Win32 托盘图标；左键点击托盘可一键显示、**解锁鼠标穿透**或隐藏，右键菜单与浮窗右键菜单一致。
+- **系统托盘常驻与原生图标**：通过 `build.rs` 在 MSVC 构建时将多尺寸官方图标 `assets/savemyliver.ico` 嵌入可执行文件资源并作为原生 Win32 托盘与窗口图标；左键点击托盘可一键显示、**解锁鼠标穿透**或隐藏，右键菜单与浮窗右键菜单一致。
 - **事件驱动低开销**：仅在收到 MCP 更新、按钮悬停切换或手动操作时重绘，拖动期间直接移动分层窗口，静态待机零轮询。
 - **通用独立 MCP 服务**：默认监听 `http://127.0.0.1:23150/mcp/`，任何 AI 工具或任务（不限于 SaveMyLiver 游戏脚本）都可直接接入。
 - **本地白名单启动器**：`companion_launch` 只允许启动用户在本机 `companion.json` 中显式登记的预设程序，用于解决沙盒化 Agent 无法直接在桌面会话拉起可见窗口的问题。
@@ -111,5 +111,5 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml
 
 ## 当前验证状态与限制
 
-- **已验证**：`cargo test --locked` 单元与本地回环 MCP 集成测试（4 项测试，覆盖状态管理、毛玻璃画布渲染、JSON-RPC 2.0 校验、`MCP-Protocol-Version: 2025-11-25` 协商、批处理/响应体积上限、`chunked` 传输、`Origin`/`Host` 403 拦截与 16 KiB/100 ms 限额内优雅半关闭排空防 Windows TCP RST、未知预设与 `.bat` 拦截、回环 `tcp_probe` 幂等跳过）；官方 Python `mcp` SDK（`streamable_http_client` + `ClientSession`）实测握手与工具调用通过；本机 Windows 实机启动验证单实例互斥、`capture_excluded=true`、`hud_update`/`hud_visibility`/`hud_status`/`hud_clear`、未知预设拦截、已测请求体大小（≤16 KiB 排空上限内）下的 `Origin` 403 完整 JSON 错误响应（未读请求体超过 16 KiB 时关闭仍可能触发 TCP RST）、多卡片与折叠胶囊模式正常响应及约 2.52 MiB 私有内存占用（Release 419.5 KiB）。
+- **已验证**：`cargo test --locked --offline` 单元与本地回环 MCP 集成测试（5 项测试，覆盖嵌入 `assets/savemyliver.ico` 多尺寸帧解析与 Win32 `HICON` 创建、状态管理、毛玻璃画布渲染、JSON-RPC 2.0 校验、`MCP-Protocol-Version: 2025-11-25` 协商、批处理/响应体积上限、`chunked` 传输、`Origin`/`Host` 403 拦截与 16 KiB/100 ms 限额内优雅半关闭排空防 Windows TCP RST、未知预设与 `.bat` 拦截、回环 `tcp_probe` 幂等跳过）；MSVC 构建产物已通过 `ExtractIconExW` 验证 `.exe` 内嵌大小图标资源。历史 Windows 实机验证（引入图标资源前）：官方 Python `mcp` SDK（`streamable_http_client` + `ClientSession`）握手与工具调用通过，单实例互斥、`capture_excluded=true`、`hud_update`/`hud_visibility`/`hud_status`/`hud_clear`、未知预设拦截、已测请求体大小（≤16 KiB 排空上限内）下的 `Origin` 403 完整 JSON 错误响应（未读请求体超过 16 KiB 时关闭仍可能触发 TCP RST）、多卡片与折叠胶囊模式正常响应及约 2.52 MiB 私有内存占用（Release 419.5 KiB）。
 - **尚未验证**：多显示器热插拔 DPI 切换、长时挂机稳定性、跨不同第三方 MCP 宿主的实机接入差异，以及通过托盘/浮窗右键菜单实际触发多款外部程序启动。
