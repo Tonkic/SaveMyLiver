@@ -11,7 +11,7 @@ use crate::theme::{parse_hex_rgb, ThemeId};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub const DEFAULT_IDLE_LINES: [&str; 8] = [
     "星铁、绝区零、终末地、鸣潮我都帮你看着呢，安心摸鱼～",
@@ -201,6 +201,50 @@ fn default_puppet_view() -> [f32; 4] {
     [-12.0, -8.0, 268.0, 272.0]
 }
 
+/// Resolve a relative asset path strictly contained inside `dir`, rejecting absolute paths,
+/// Windows drive prefixes, UNC network shares, and `..` traversal segments.
+pub fn resolve_contained_rel_path(dir: &Path, raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains(':')
+    {
+        return None;
+    }
+    let rel = Path::new(trimmed);
+    if rel.is_absolute() {
+        return None;
+    }
+    let mut joined = dir.to_path_buf();
+    let mut has_normal = false;
+    for comp in rel.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::Normal(seg) => {
+                let s = seg.to_str()?;
+                if s.contains('/') || s.contains('\\') || s.contains('\0') {
+                    return None;
+                }
+                joined.push(seg);
+                has_normal = true;
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if !has_normal {
+        return None;
+    }
+    if joined.exists() {
+        let canon_dir = fs::canonicalize(dir).ok()?;
+        let canon_target = fs::canonicalize(&joined).ok()?;
+        if !canon_target.starts_with(&canon_dir) {
+            return None;
+        }
+    }
+    Some(joined)
+}
+
 impl PuppetModel {
     /// Convert a `[x0, y0, x1, y1]` source-art bounding box from `feat` into `[x, y, w, h]`
     /// inside the `256x256` model coordinate system used by `parts[].box` and `pivots`.
@@ -217,18 +261,23 @@ impl PuppetModel {
         self.pivots.get(name).copied().unwrap_or(fallback)
     }
 
-    pub fn part_image_path(&self, dir: &Path, part: &PuppetPart) -> PathBuf {
+    pub fn part_image_path(&self, dir: &Path, part: &PuppetPart) -> Option<PathBuf> {
         if let Some(src) = part.src.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let direct = dir.join(src);
-            if direct.is_file() {
-                return direct;
+            if let Some(direct) = resolve_contained_rel_path(dir, src) {
+                if direct.is_file() {
+                    return Some(direct);
+                }
             }
         }
-        dir.join("tex").join(format!("{}.png", part.tex))
+        resolve_contained_rel_path(dir, &format!("tex/{}.png", part.tex))
     }
 
-    pub fn feat_image_path(dir: &Path, key: &str) -> PathBuf {
-        dir.join("feat").join(format!("{key}.png"))
+    pub fn feat_image_path(dir: &Path, key: &str) -> Option<PathBuf> {
+        resolve_contained_rel_path(dir, &format!("feat/{key}.png"))
+    }
+
+    pub fn walk_frame_path(dir: &Path, rel: &str) -> Option<PathBuf> {
+        resolve_contained_rel_path(dir, rel)
     }
 }
 
@@ -697,14 +746,16 @@ fn resolve_sheet_path(
         return Some(standard_sheet);
     }
     if let Some(src) = manifest.image_src.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let direct = dir.join(src);
-        if direct.is_file() {
-            return Some(direct);
+        if let Some(direct) = resolve_contained_rel_path(dir, src) {
+            if direct.is_file() {
+                return Some(direct);
+            }
         }
-        if let Some(fname) = Path::new(src).file_name() {
-            let by_name = dir.join(fname);
-            if by_name.is_file() {
-                return Some(by_name);
+        if let Some(fname) = Path::new(src).file_name().and_then(|n| n.to_str()) {
+            if let Some(by_name) = resolve_contained_rel_path(dir, fname) {
+                if by_name.is_file() {
+                    return Some(by_name);
+                }
             }
         }
     }
@@ -1095,6 +1146,21 @@ mod tests {
             .expect("unknown dims must not panic");
         assert_eq!(f_unknown.src_rect, None);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pet_asset_paths_reject_traversal_absolute_and_unc() {
+        let dir = env::temp_dir().join(format!("savemyliver_pet_path_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(dir.join("tex"));
+        assert!(resolve_contained_rel_path(&dir, "tex/head.png").is_some());
+        assert!(resolve_contained_rel_path(&dir, "../outside.png").is_none());
+        assert!(resolve_contained_rel_path(&dir, "tex/../../outside.png").is_none());
+        assert!(resolve_contained_rel_path(&dir, r"C:\Windows\win.ini").is_none());
+        assert!(resolve_contained_rel_path(&dir, r"\\server\share\evil.png").is_none());
+        assert!(resolve_contained_rel_path(&dir, "/etc/passwd").is_none());
+        assert!(PuppetModel::feat_image_path(&dir, "../escape").is_none());
+        assert!(PuppetModel::walk_frame_path(&dir, r"..\escape.png").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 }

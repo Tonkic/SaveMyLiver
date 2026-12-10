@@ -356,6 +356,7 @@ pub struct HudState {
     pub bubble_text: String,
     pub bubble_status: AgentStatus,
     pub bubble_expires_at_ms: u64,
+    pub bubble_agent: Option<String>,
     pub greet_until_ms: u64,
     pub idle_line_cursor: usize,
     pub next_idle_chatter_ms: u64,
@@ -402,6 +403,7 @@ impl HudState {
             bubble_text: String::new(),
             bubble_status: AgentStatus::Idle,
             bubble_expires_at_ms: 0,
+            bubble_agent: None,
             greet_until_ms: now.saturating_add(1400),
             idle_line_cursor: 0,
             next_idle_chatter_ms: now.saturating_add(28_000),
@@ -496,6 +498,7 @@ impl HudState {
             Some(ms) if ms > 0 => now.saturating_add(ms),
             _ => 0,
         };
+        self.bubble_agent = None;
     }
 
     pub fn trigger_poke_reaction(&mut self, custom_line: Option<&str>) {
@@ -527,6 +530,7 @@ impl HudState {
         {
             self.bubble_text.clear();
             self.bubble_expires_at_ms = 0;
+            self.bubble_agent = None;
             changed = true;
         }
 
@@ -680,29 +684,12 @@ impl HudState {
         self.push_log(tag, &log_msg, tone);
 
         // Make the desktop mascot speak live agent reasoning right above her head
-        let pct_suffix = card
-            .progress
-            .map(|p| format!(" ({p}%)"))
-            .unwrap_or_default();
-        let bubble_body = if !card.thought.is_empty() && !card.next_action.is_empty() {
-            format!("{}{pct_suffix} · 下一步：{}", card.thought, card.next_action)
-        } else if !card.thought.is_empty() {
-            format!("{}{pct_suffix}", card.thought)
-        } else if !card.next_action.is_empty() {
-            format!("下一步：{}{pct_suffix}", card.next_action)
-        } else if !card.title.is_empty() {
-            format!("{}{pct_suffix}", card.title)
-        } else {
-            format!("状态更新：{tag}{pct_suffix}")
-        };
-        let duration = match card.status {
-            AgentStatus::Done | AgentStatus::Idle => Some(9000),
-            _ => None, // Keep live agent status visible while working/thinking/error
-        };
+        let (bubble_body, duration) = format_card_bubble(&card, tag);
         if card.status == AgentStatus::Done {
             self.greet_until_ms = now.saturating_add(2600);
         }
         self.speak(Some(&card.agent), &bubble_body, card.status, duration);
+        self.bubble_agent = Some(card.agent.clone());
 
         Ok(card)
     }
@@ -716,8 +703,11 @@ impl HudState {
                 if count > 0 {
                     self.push_log("清理", &format!("已清空 {count} 张状态卡片"), LogTone::Neutral);
                 }
-                if self.bubble_expires_at_ms == 0 {
+                if self.bubble_agent.is_some() || self.bubble_expires_at_ms == 0 {
                     self.bubble_text.clear();
+                    self.bubble_speaker.clear();
+                    self.bubble_expires_at_ms = 0;
+                    self.bubble_agent = None;
                 }
                 Ok(count)
             }
@@ -731,6 +721,31 @@ impl HudState {
                 let removed = self.cards.remove(&key).is_some();
                 if self.selected_agent.as_deref() == Some(key.as_str()) {
                     self.selected_agent = None;
+                }
+                if removed && self.bubble_agent.as_deref() == Some(key.as_str()) {
+                    if let Some(next_card) = self
+                        .cards
+                        .values()
+                        .max_by_key(|c| c.updated_at_ms)
+                        .cloned()
+                    {
+                        let tag = match next_card.status {
+                            AgentStatus::Running => "执行",
+                            AgentStatus::Thinking => "思考",
+                            AgentStatus::Waiting => "等待",
+                            AgentStatus::Done => "完成",
+                            AgentStatus::Error => "异常",
+                            AgentStatus::Idle => "待机",
+                        };
+                        let (body, duration) = format_card_bubble(&next_card, tag);
+                        self.speak(Some(&next_card.agent), &body, next_card.status, duration);
+                        self.bubble_agent = Some(next_card.agent);
+                    } else {
+                        self.bubble_text.clear();
+                        self.bubble_speaker.clear();
+                        self.bubble_expires_at_ms = 0;
+                        self.bubble_agent = None;
+                    }
                 }
                 Ok(usize::from(removed))
             }
@@ -1245,6 +1260,29 @@ impl HudState {
         let prepared = self.prepare_launch(name)?;
         execute_prepared_launch(prepared, force)
     }
+}
+
+fn format_card_bubble(card: &AgentCard, tag: &str) -> (String, Option<u64>) {
+    let pct_suffix = card
+        .progress
+        .map(|p| format!(" ({p}%)"))
+        .unwrap_or_default();
+    let bubble_body = if !card.thought.is_empty() && !card.next_action.is_empty() {
+        format!("{}{pct_suffix} · 下一步：{}", card.thought, card.next_action)
+    } else if !card.thought.is_empty() {
+        format!("{}{pct_suffix}", card.thought)
+    } else if !card.next_action.is_empty() {
+        format!("下一步：{}{pct_suffix}", card.next_action)
+    } else if !card.title.is_empty() {
+        format!("{}{pct_suffix}", card.title)
+    } else {
+        format!("状态更新：{tag}{pct_suffix}")
+    };
+    let duration = match card.status {
+        AgentStatus::Done | AgentStatus::Idle => Some(9000),
+        _ => None, // Keep live agent status visible while working/thinking/error
+    };
+    (bubble_body, duration)
 }
 
 pub fn execute_prepared_launch(
@@ -1866,5 +1904,44 @@ mod tests {
         assert_eq!(state.corner, Corner::BottomLeft);
         assert_eq!(state.theme, ThemeId::Amber);
         assert_eq!(state.pet, orig_pet);
+    }
+
+    #[test]
+    fn clear_single_card_clears_or_switches_sticky_bubble() {
+        let mut state = HudState::new("http://127.0.0.1:23150/mcp/".into(), None, true, false);
+        state
+            .upsert_card(
+                Some("yomori"),
+                Some("Yomori"),
+                Some("执行崩铁日常"),
+                None,
+                Some("running"),
+                Some(Some(40)),
+            )
+            .unwrap();
+        state
+            .upsert_card(
+                Some("ww"),
+                Some("鸣潮"),
+                Some("连接失败"),
+                None,
+                Some("error"),
+                None,
+            )
+            .unwrap();
+        assert_eq!(state.bubble_agent.as_deref(), Some("ww"));
+        assert!(state.bubble_text.contains("连接失败"));
+        assert_eq!(state.bubble_expires_at_ms, 0);
+
+        // Removing the active bubble owner switches the bubble to the remaining card.
+        assert_eq!(state.clear_cards(Some("ww")).unwrap(), 1);
+        assert_eq!(state.bubble_agent.as_deref(), Some("yomori"));
+        assert!(state.bubble_text.contains("执行崩铁日常"));
+
+        // Removing the last card clears the sticky bubble so idle chatter can resume.
+        assert_eq!(state.clear_cards(Some("yomori")).unwrap(), 1);
+        assert!(state.cards.is_empty());
+        assert!(state.bubble_text.is_empty());
+        assert_eq!(state.bubble_agent, None);
     }
 }

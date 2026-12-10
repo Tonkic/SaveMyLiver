@@ -1956,9 +1956,10 @@ impl CachedPuppet {
             if textures.contains_key(&key) {
                 continue;
             }
-            let path = model.part_image_path(dir, part);
-            if let Some(img) = load_one(&path) {
-                textures.insert(key, img);
+            if let Some(path) = model.part_image_path(dir, part) {
+                if let Some(img) = load_one(&path) {
+                    textures.insert(key, img);
+                }
             }
         }
 
@@ -1969,9 +1970,10 @@ impl CachedPuppet {
                 if textures.contains_key(&key) {
                     continue;
                 }
-                let path = PuppetModel::feat_image_path(dir, &fk);
-                if let Some(img) = load_one(&path) {
-                    textures.insert(key, img);
+                if let Some(path) = PuppetModel::feat_image_path(dir, &fk) {
+                    if let Some(img) = load_one(&path) {
+                        textures.insert(key, img);
+                    }
                 }
             }
         }
@@ -1980,9 +1982,10 @@ impl CachedPuppet {
             if textures.contains_key(&key) {
                 continue;
             }
-            let path = PuppetModel::feat_image_path(dir, sprite_key);
-            if let Some(img) = load_one(&path) {
-                textures.insert(key, img);
+            if let Some(path) = PuppetModel::feat_image_path(dir, sprite_key) {
+                if let Some(img) = load_one(&path) {
+                    textures.insert(key, img);
+                }
             }
         }
         for (idx, rel_path) in model.walk_frames.iter().enumerate() {
@@ -1990,9 +1993,10 @@ impl CachedPuppet {
             if textures.contains_key(&key) {
                 continue;
             }
-            let path = dir.join(rel_path);
-            if let Some(img) = load_one(&path) {
-                textures.insert(key, img);
+            if let Some(path) = PuppetModel::walk_frame_path(dir, rel_path) {
+                if let Some(img) = load_one(&path) {
+                    textures.insert(key, img);
+                }
             }
         }
 
