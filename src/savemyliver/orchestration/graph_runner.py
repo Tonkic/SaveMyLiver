@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import importlib.util
 import inspect
@@ -106,7 +107,7 @@ class SkillContext:
         raise HandoffRequired(reason)
 
 
-def _load_skill_callable(pkg: Path, spec: str):
+def _resolve_skill_script_path(pkg: Path, spec: str) -> tuple[str, str, Path]:
     if ":" not in spec:
         raise ValueError("skill action requires 'skills/<module>.py:<function>'")
     mod_rel, func_name = spec.split(":", 1)
@@ -123,7 +124,85 @@ def _load_skill_callable(pkg: Path, spec: str):
         or not func_name
     ):
         raise ValueError("skill module must reside under 'skills/<module>.py'")
-    script_path = package_file(pkg, mod_rel)
+    return mod_rel, func_name, package_file(pkg, mod_rel)
+
+
+def _catches_import_error(handlers: list[ast.ExceptHandler]) -> bool:
+    names = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
+
+    def _matches(expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Name) and expr.id in names:
+            return True
+        return isinstance(expr, ast.Attribute) and expr.attr in names
+
+    for handler in handlers:
+        if handler.type is None or _matches(handler.type):
+            return True
+        if isinstance(handler.type, ast.Tuple) and any(_matches(elt) for elt in handler.type.elts):
+            return True
+    return False
+
+
+def _is_type_checking_guard(test: ast.expr) -> bool:
+    if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
+        return True
+    return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+
+
+def _skill_requires_cv2(source: str) -> bool:
+    """Return True if a skill source unconditionally imports cv2 outside TYPE_CHECKING or ImportError fallbacks."""
+    tree = ast.parse(source)
+
+    def _visit(node: ast.AST, guarded: bool) -> bool:
+        if isinstance(node, ast.Import):
+            if not guarded and any(
+                alias.name == "cv2" or alias.name.startswith("cv2.") for alias in node.names
+            ):
+                return True
+            return False
+        if isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if not guarded and node.level == 0 and (mod == "cv2" or mod.startswith("cv2.")):
+                return True
+            return False
+        if isinstance(node, ast.If) and _is_type_checking_guard(node.test):
+            return any(_visit(stmt, guarded) for stmt in node.orelse)
+        if isinstance(node, ast.Try):
+            body_guarded = guarded or _catches_import_error(node.handlers)
+            if any(_visit(stmt, body_guarded) for stmt in node.body):
+                return True
+            for handler in node.handlers:
+                if any(_visit(stmt, guarded) for stmt in handler.body):
+                    return True
+            if any(_visit(stmt, guarded) for stmt in node.orelse):
+                return True
+            return any(_visit(stmt, guarded) for stmt in node.finalbody)
+        return any(_visit(child, guarded) for child in ast.iter_child_nodes(node))
+
+    return _visit(tree, False)
+
+
+def _check_skill_optional_deps(pkg: Path, graph: GraphSpec, event_id: str) -> None:
+    """Fail fast before any live input when a graph's skill requires uninstalled optional OpenCV."""
+    if importlib.util.find_spec("cv2") is not None:
+        return
+    checked: set[str] = set()
+    for node in graph.nodes.values():
+        if node.action.kind != "skill":
+            continue
+        mod_rel, _func_name, script_path = _resolve_skill_script_path(pkg, node.action.call)
+        if mod_rel in checked:
+            continue
+        checked.add(mod_rel)
+        if _skill_requires_cv2(script_path.read_text("utf-8")):
+            raise RuntimeError(
+                f"event pack '{event_id}' skill '{mod_rel}' requires optional OpenCV ('cv2'); "
+                "install it with `uv sync --locked --extra vision` before running"
+            )
+
+
+def _load_skill_callable(pkg: Path, spec: str):
+    mod_rel, func_name, script_path = _resolve_skill_script_path(pkg, spec)
     mod_name = f"savemyliver_skill_{uuid.uuid4().hex[:10]}"
     module_spec = importlib.util.spec_from_file_location(mod_name, script_path)
     if module_spec is None or module_spec.loader is None:
@@ -132,6 +211,15 @@ def _load_skill_callable(pkg: Path, spec: str):
     sys.modules[mod_name] = module
     try:
         module_spec.loader.exec_module(module)
+    except ModuleNotFoundError as exc:
+        sys.modules.pop(mod_name, None)
+        missing = exc.name or ""
+        if missing == "cv2" or missing.startswith("cv2."):
+            raise RuntimeError(
+                f"skill '{mod_rel}' requires optional OpenCV ('cv2'); "
+                "install it with `uv sync --locked --extra vision` before running"
+            ) from exc
+        raise
     except BaseException:
         sys.modules.pop(mod_name, None)
         raise
@@ -187,6 +275,7 @@ async def run_event_graph(
     pkg, graph = load_graph(project, event_id)
     if start_node and start_node not in graph.nodes:
         raise ValueError(f"unknown start_node '{start_node}'")
+    _check_skill_optional_deps(pkg, graph, event_id)
     unchanged_limit = graph.max_unchanged_actions if max_unchanged_actions is None else max_unchanged_actions
 
     template_matchers: dict[str, Any] = {}

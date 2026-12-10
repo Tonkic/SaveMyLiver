@@ -414,8 +414,8 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
             "profile_path": str(profile_path(root)),
             "local_dir": str(local_dir(root)),
             "hint": (
-                "Optional for single-channel Yomori (event_run auto-resolves the sole connected channel). "
-                "For multi-channel bindings, RustDesk (ww), launch tasks, or script MCPs, run "
+                "Optional when verifying channels via game_targets + game_observe and passing explicit targets. "
+                "To bind per-game targets, RustDesk (ww), launch tasks, or script MCPs, run "
                 "`uv run savemyliver setup --games hsr,zzz --target hsr=<channel> --target zzz=<channel>`."
             ),
         }

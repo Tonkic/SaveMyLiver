@@ -10,7 +10,7 @@
 uv sync
 ```
 
-若需要运行显式调用 `cv2` 的高频微技能（如 `event_packs/hsr/ruffy-kitchen/skills/kitchen.py`）或启用 OpenCV 模板匹配加速，按需安装可选 `vision` 扩展：
+若需要运行显式调用 `cv2` 的高频微技能（如 `event_packs/hsr/ruffy-kitchen/skills/kitchen.py`）或启用 OpenCV 模板匹配加速，按需安装可选 `vision` 扩展（未安装时运行依赖 `cv2` 的活动包会在发输入前由 `graph_runner` 提前拦截提示）：
 
 ```powershell
 uv sync --extra vision

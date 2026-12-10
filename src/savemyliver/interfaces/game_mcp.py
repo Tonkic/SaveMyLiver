@@ -38,9 +38,7 @@ from savemyliver.backends.yomori.observe import (
 from savemyliver.backends.yomori.region import RegionFrame, observe_pixels, verify_channel_identity
 from savemyliver.catalog.manifest import is_redirect, load_package
 from savemyliver.catalog.profile import (
-    GAME_CATALOG,
     configured_targets_summary,
-    load_profile,
     resolve_endpoints,
     resolve_game_channel_id,
     resolve_game_target,
@@ -500,55 +498,6 @@ def create_server(
             return cleaned, False
         status = await asyncio.to_thread(_fetch_yomori_status_sync)
         return _match_yomori_channel_id(cleaned, status)
-
-    async def _auto_discover_yomori_target(game: str) -> str | None:
-        """Auto-select the sole connected Yomori channel when no profile target is set.
-
-        Fails closed when the game is not Yomori-backed, is explicitly disabled in
-        ``local/profile.yaml``, has 0 or 2+ connected channels, or the sole connected
-        channel lacks a valid ID or explicit ``agentOnline is True``.
-        """
-        meta = GAME_CATALOG.get(game)  # type: ignore[arg-type]
-        if not meta or meta.get("backend") != "yomori" or not yomori_url.strip():
-            return None
-        profile = load_profile(root)
-        if profile is not None:
-            entry = profile.games.get(game)  # type: ignore[arg-type]
-            if entry is not None and not entry.enabled:
-                raise ValueError(
-                    f"game {game!r} is disabled in local/profile.yaml; "
-                    "pass target explicitly or enable the game first"
-                )
-        status = await asyncio.to_thread(_fetch_yomori_status_sync)
-        channels = status.get("channels") if isinstance(status, dict) else None
-        if not isinstance(channels, list):
-            return None
-        connected: list[tuple[str, str, bool]] = []
-        for item in channels:
-            if not isinstance(item, dict):
-                continue
-            if str(item.get("state", "")).strip().casefold() != "connected":
-                continue
-            cid = str(item.get("id") or item.get("channelId") or "").strip()
-            label = str(
-                item.get("name") or item.get("channelName") or item.get("user") or cid or "unnamed"
-            ).strip()
-            connected.append((cid, label, item.get("agentOnline") is True))
-        if len(connected) > 1:
-            names = ", ".join(
-                f"{label} ({cid})" if cid and label != cid else (label or cid)
-                for cid, label, _ in connected
-            )
-            raise ValueError(
-                f"multiple connected Yomori channels found ({names}); "
-                f"pass target explicitly or bind {game} in local/profile.yaml"
-            )
-        if len(connected) != 1:
-            return None
-        cid, _label, agent_online = connected[0]
-        if not cid or not agent_online:
-            return None
-        return f"yomori:{cid}"
 
     handoff_marker_path = window_lock_dir(root) / "yomori_queue_handoff.json"
     queue_epoch_path = window_lock_dir(root) / "yomori_queue_epoch.json"
@@ -1167,7 +1116,7 @@ def create_server(
         start_node: str = "",
         max_steps: int = 0,
     ):
-        """Run an event pack's fast local graph.yaml + skills/*.py; resolves target from local/profile.yaml or sole connected Yomori channel when omitted."""
+        """Run an event pack's fast local graph.yaml + skills/*.py; resolves target from local/profile.yaml when omitted."""
         if type(max_steps) is not int or max_steps < 0 or max_steps > 500:
             raise ValueError("max_steps must be an integer in [0, 500]")
         pkg = event_package_dir(root, event_id)
@@ -1176,13 +1125,11 @@ def create_server(
         if not effective_target:
             configured = resolve_game_target(root, manifest.game)
             if not configured:
-                configured = await _auto_discover_yomori_target(manifest.game)
-            if not configured:
                 raise ValueError(
-                    f"target is required for {event_id}: pass target explicitly, connect a single "
-                    f"Yomori channel, or configure local/profile.yaml via "
-                    f"`uv run savemyliver setup --games {manifest.game} "
-                    f"--target {manifest.game}=<channel_or_rustdesk_id>`"
+                    f"target is required for {event_id}: verify the active game via "
+                    f"game_targets + game_observe and pass target explicitly, or bind "
+                    f"{manifest.game} in local/profile.yaml via `uv run savemyliver setup "
+                    f"--games {manifest.game} --target {manifest.game}=<channel_or_rustdesk_id>`"
                 )
             effective_target = configured
 

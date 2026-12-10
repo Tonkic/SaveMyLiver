@@ -56,7 +56,7 @@
      uv sync --locked --no-dev
      uv run --no-sync savemyliver doctor
      ```
-     > 仅在运行显式依赖 `cv2` 的高频自定义微技能（如星铁欢闹厨房 `event_packs/hsr/ruffy-kitchen/skills/kitchen.py`）或需要 OpenCV 加速时，再按需执行 `uv sync --locked --extra vision` 补装 `opencv-python-headless`。可先运行 `uv run savemyliver demo` 自检离线闭环。
+     > 仅在运行显式依赖 `cv2` 的高频自定义微技能（如星铁欢闹厨房 `event_packs/hsr/ruffy-kitchen/skills/kitchen.py`）或需要 OpenCV 加速时，再按需执行 `uv sync --locked --extra vision` 补装 `opencv-python-headless`（若运行此类活动包时未安装 `cv2`，`event_run` 会在发任何输入前提前报错提示）。可先运行 `uv run savemyliver demo` 自检离线闭环。
 
 同时按需阅读仓库内置的两个技能说明：
 - [`savemyliver-event`](../.agents/skills/savemyliver-event/SKILL.md)：运行已有活动脚本或探索陌生活动
@@ -66,8 +66,8 @@
 
 ### 2. 按游戏选择载体与可选动态配置
 
-- **单通道 Yomori 用户可零配置起步**：完成路线 A 中的 Yomori 安装、脚本下载与 MCP 开启后，直接调用 `game_targets` 核对在线通道；`daily_tasks` 可直接操作 Yomori 日常队列，`event_run(event_id)` 在省略 `target` 且本机仅有唯一已连接并代理在线的 Yomori 通道时会自动绑定该通道（多通道或未连接时拒绝盲猜并提示显式指定），**不必先手工生成 `local/profile.yaml`**。
-- **多通道绑定 / 鸣潮双机 / 计划任务拉起 / 单游戏脚本 MCP**（按需配置）：
+- **Yomori 用户可免预配 `local/profile.yaml` 起步**：完成路线 A 中的 Yomori 安装、脚本下载与 MCP 开启后，直接调用 `game_targets` 核对在线通道并用 `game_observe(target="<通道名>")` 确认目标通道内运行的游戏画面，`daily_tasks` 可直接操作 Yomori 日常队列，`event_run(event_id, target="<通道名>")` 传入已核对的目标即可运行（未配置 `local/profile.yaml` 时 `event_run` 不会猜测通道，防止将输入误发到其他游戏会话）。
+- **固定按游戏绑定 / 鸣潮双机 / 计划任务拉起 / 单游戏脚本 MCP**（按需配置）：
   不同设备的通道映射、设备 ID 与私有覆盖配置统一存放在已被 `.gitignore` 忽略的 `local/` 目录（模板见 [`profile.example.yaml`](examples/profile.example.yaml)）：
   - `local/profile.yaml`：游戏开关、多通道 / RustDesk 设备 ID 映射、游戏 `exe` 路径、自定义 MCP 端点与计划任务名
   - `local/notes.md` 与 `local/scripts/`：本机备忘与第三方脚本私有覆盖配置（可选）
@@ -101,7 +101,7 @@
 ### 3. 执行任务的准备与闭环
 
 1. **优先查已有活动包与 L1 索引**：先阅读对应游戏的精简索引 `game_packs/<game>/index.md`（按需深入 `knowledge.md`），再用 `uv run savemyliver search` 或 MCP 工具 `event_context(event_id)` 查看已有活动包、自动附带的 `game_index` 与历史反思经验（`reflections`）。
-2. **有现成脚本直接快跑**：调用 `event_run(event_id, target)` 在本地毫秒级运行 `graph.yaml` 状态图与 `skills/*.py` 微算子（已在 `local/profile.yaml` 配置或本机仅有唯一在线 Yomori 通道时可省略 `target`）：
+2. **有现成脚本直接快跑**：调用 `event_run(event_id, target)` 在本地毫秒级运行 `graph.yaml` 状态图与 `skills/*.py` 微算子（已在 `local/profile.yaml` 为该游戏绑定目标时可省略 `target`，否则先通过 `game_targets` + `game_observe` 确认目标通道内的游戏画面后再显式传入 `target`）：
    - 返回 `status="completed"`：检查附带的结算截图，向用户汇报完成；
    - 返回 `status="handoff"`：说明遇到未知弹窗、连续无变化或新分支，查看返回的现场截图（`frame_id`）与按字符预算召回的 `relevant_reflections`，用 `game_act` 解围后增量补全 `graph.yaml` / `skills/*.py`，调用 `event_reflect` 提纯经验（可用 `supersedes_id` 合并旧条目，自动遮罩账号 UID 且不覆写同名切片），再继续调用 `event_run`。
 3. **新限时活动边玩边沉淀脚本**：

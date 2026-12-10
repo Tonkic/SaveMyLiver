@@ -10,7 +10,7 @@ description: Explore a game event in SaveMyLiver, run existing event graphs via 
    - 查询或启停 Yomori 中配置的日常脚本队列时，使用 `daily_tasks(action="list"|"start"|"stop"|"enable"|"disable")`；
    - 若某款游戏在 `local/profile.yaml` 配置了上游脚本回环 MCP（`script_mcp_url`），调用 `script_mcp_tools(game)` 获取高层工具（未配置时返回空列表；默认自动过滤底层截屏与点击原语），再用 `script_mcp_call(game, tool, arguments)` 调用高层子任务或 OCR/状态分析。
 3. 检索已有活动包：调用 `event_context(event_id)`（自动附带对应游戏的 L1 `game_index`、状态图摘要、可用模板与精简反思）或运行 `uv run savemyliver index` 与 `uv run savemyliver search`。
-4. 若活动包已具备 `graph.yaml`，直接调用 `event_run(event_id, target)`（已在 `local/profile.yaml` 配置该游戏目标，或为 Yomori 游戏且仅有唯一已连接并代理在线的通道时，可省略 `target` 自动解析）启动本地高速状态图与微技能算子：
+4. 若活动包已具备 `graph.yaml`，直接调用 `event_run(event_id, target)`（已在 `local/profile.yaml` 为该游戏绑定目标时可省略 `target`；未绑定时先用 `game_targets` + `game_observe` 核对目标画面后再显式传入 `target`）启动本地高速状态图与微技能算子：
    - 返回 `status="completed"` 时，检查附带的结算画面确认目标达成；
    - 返回 `status="handoff"` 时，查看返回的现场画面（`frame_id`）、卡住节点（`stuck_after_node`）、`last_frame_diff`（如有）与自动召回的 `relevant_reflections`，用 `game_act` 现场解围并按 `savemyliver-skill-author` 增量修补脚本后继续运行。
 5. 若是全新活动，先用 `game_observe` 获取整帧定位，检查局部按钮时优先改传 `xywh` ROI；每次 `game_act` 后同时核对新图与 `frame_diff`（若 `likely_no_effect=true` 或返回 `advisory` 告警，立即停止盲目重试并排查焦点、`hold_ms` 或坐标），边探索边提取静态模板并尽早下沉为 `graph.yaml`。

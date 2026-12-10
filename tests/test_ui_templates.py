@@ -477,11 +477,22 @@ def test_numpy_template_matcher_handles_fft_small_flat_and_cv2_fallback(monkeypa
     assert matcher(Image.new("RGB", SIZE, (255, 255, 255)), SEARCH)["status"] == "not_found"
 
 
-def test_savemyliver_mcp_cli_stdio_handshake(tmp_path):
-    params = StdioServerParameters(
-        command=sys.executable,
-        args=["-m", "savemyliver", "mcp", "--root", str(tmp_path)],
-    )
+@pytest.mark.parametrize("entry_kind", ["module", "console"])
+def test_savemyliver_mcp_cli_stdio_handshake(tmp_path, entry_kind):
+    import sysconfig
+    from pathlib import Path
+
+    if entry_kind == "module":
+        command = sys.executable
+        args = ["-m", "savemyliver", "mcp", "--root", str(tmp_path)]
+    else:
+        suffix = ".exe" if sys.platform == "win32" else ""
+        script = Path(sysconfig.get_path("scripts")) / ("savemyliver" + suffix)
+        assert script.is_file(), "Run uv sync --locked to install the savemyliver console script"
+        command = str(script)
+        args = ["mcp", "--root", str(tmp_path)]
+
+    params = StdioServerParameters(command=command, args=args)
 
     async def scenario():
         async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
