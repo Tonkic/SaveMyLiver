@@ -218,3 +218,48 @@ def test_sra_bootstrap_explicit_none_overlay_disables_default() -> None:
     base = {"receiveRewards": {"enabled": True}}
     merged, changed = runner.merge_safe_task_overlay(base, None)
     assert merged == base and changed is False
+
+
+def test_mcp_cli_subcommand_delegates_and_doctor_reports_vision_backend(monkeypatch, tmp_path) -> None:
+    from savemyliver.commands.main import main
+    from savemyliver.interfaces import game_mcp
+
+    (tmp_path / "event_packs").mkdir()
+    doctor_out = dispatch(parser().parse_args(["--root", str(tmp_path), "doctor"]))
+    assert doctor_out["vision_backend"] in {"cv2", "numpy"}
+
+    prof = build_profile(["hsr", "zzz", "ef"])
+    readiness = inspect_profile_readiness(tmp_path, prof)
+    by_game = {item["game"]: item for item in readiness["checks"] if item["type"] == "daily_script"}
+    assert by_game["hsr"]["yomori_script_id"] == "sra"
+    assert by_game["zzz"]["yomori_script_id"] == "zzz"
+    assert by_game["ef"]["yomori_script_id"] == "okef"
+
+    captured: list[list[str]] = []
+    monkeypatch.setattr(game_mcp, "main", lambda argv=None: captured.append(list(argv or [])))
+
+    assert main(["mcp", "--root", str(tmp_path)]) == 0
+    assert captured[-1] == ["--root", str(tmp_path.resolve())]
+
+    assert (
+        main(
+            [
+                "--root",
+                str(tmp_path),
+                "mcp",
+                "--yomori-url",
+                "http://127.0.0.1:23199/mcp/",
+                "--rustdesk-url",
+                "http://127.0.0.1:59999/mcp",
+            ]
+        )
+        == 0
+    )
+    assert captured[-1] == [
+        "--root",
+        str(tmp_path.resolve()),
+        "--yomori-url",
+        "http://127.0.0.1:23199/mcp/",
+        "--rustdesk-url",
+        "http://127.0.0.1:59999/mcp",
+    ]

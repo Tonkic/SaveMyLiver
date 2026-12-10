@@ -190,3 +190,90 @@ def test_graph_runner_executes_nodes_micro_skills_and_handoff(tmp_path: Path):
         game_mcp.observe_channel = orig_obs
         game_mcp.call_mcp = orig_rpc
         assert len(retrieve_reflections(tmp_path, "hsr.kitchen", query="未满编")) >= 1
+
+
+def test_event_run_auto_discovers_sole_connected_yomori_channel_and_fails_closed(
+    monkeypatch, tmp_path: Path
+):
+    from savemyliver.catalog.profile import build_profile, save_profile
+    from savemyliver.interfaces import game_mcp
+
+    pkg = Path(scaffold(tmp_path, "hsr", "solo-chan", "单通道自动发现")["path"])
+    done_icon = _textured_icon((90, 230, 100))
+    d_img, d_png = _scene_with(done_icon, (40, 40))
+    save_candidate(tmp_path, "hsr.solo-chan", "done_anchor", d_img, [40, 40, 16, 16], {}, in_pack=True)
+    graph = {
+        "entry": "victory",
+        "max_steps": 5,
+        "stall_polls": 1,
+        "step_interval_ms": 0,
+        "nodes": {
+            "victory": {
+                "match": {"template": "done_anchor", "search_xywh": [0, 0, 160, 120], "threshold": 0.9},
+                "action": {"kind": "none"},
+                "terminal": True,
+            },
+        },
+    }
+    (pkg / "graph.yaml").write_text(yaml.safe_dump(graph, sort_keys=False), encoding="utf-8")
+
+    # Also scaffold a RustDesk-backed WW event pack to verify ww never auto-guesses Yomori channels.
+    ww_pkg = Path(scaffold(tmp_path, "ww", "solo-ww", "鸣潮不自动猜")["path"])
+    save_candidate(tmp_path, "ww.solo-ww", "done_anchor", d_img, [40, 40, 16, 16], {}, in_pack=True)
+    (ww_pkg / "graph.yaml").write_text(yaml.safe_dump(graph, sort_keys=False), encoding="utf-8")
+
+    channels_state: dict[str, list[dict]] = {"channels": []}
+    observed_channels: list[str] = []
+
+    def fake_call_mcp(name, args, **kw):
+        if name == "yomori_status":
+            return {"structuredContent": {"queue": {"isRunning": False}, "channels": channels_state["channels"]}}
+        return {"structuredContent": {"dispatched": True}}
+
+    def fake_observe_channel(channel="", *, xywh=None, url=""):
+        observed_channels.append(channel)
+        return d_png, {"channelId": channel, "channelName": "OnlyChan", "width": SIZE[0], "height": SIZE[1], "frameSeq": 1}
+
+    monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
+    monkeypatch.setattr(game_mcp, "observe_channel", fake_observe_channel)
+    srv = create_server(tmp_path)
+
+    # 1) Exactly 1 connected ready Yomori channel (plus a disconnected one) -> auto-resolves without profile.yaml.
+    channels_state["channels"] = [
+        {"id": "chan-1", "name": "OnlyChan", "state": "Connected", "agentOnline": True},
+        {"id": "chan-off", "name": "OfflineChan", "state": "Disconnected", "agentOnline": False},
+    ]
+    blocks = asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))
+    payload = json.loads(blocks[0].text)
+    assert payload["status"] == "completed"
+    assert payload["terminal_node"] == "victory"
+    assert observed_channels and set(observed_channels) == {"chan-1"}
+
+    # 2) WW (RustDesk backend) NEVER auto-discovers a Yomori channel.
+    with pytest.raises(Exception, match="target is required"):
+        asyncio.run(srv.call_tool("event_run", {"event_id": "ww.solo-ww"}))
+
+    # 3) 2 connected Yomori channels -> fails closed and lists both choices.
+    channels_state["channels"] = [
+        {"id": "chan-1", "name": "ChanA", "state": "Connected", "agentOnline": True},
+        {"id": "chan-2", "name": "ChanB", "state": "Connected", "agentOnline": True},
+    ]
+    with pytest.raises(Exception, match="multiple connected Yomori channels"):
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))
+
+    # 4) Single connected channel whose agent is offline -> fails closed.
+    channels_state["channels"] = [
+        {"id": "chan-1", "name": "ChanA", "state": "Connected", "agentOnline": False},
+    ]
+    with pytest.raises(Exception, match="target is required"):
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))
+
+    # 5) Explicitly disabled game in local/profile.yaml -> fails closed even with 1 connected channel.
+    channels_state["channels"] = [
+        {"id": "chan-1", "name": "OnlyChan", "state": "Connected", "agentOnline": True},
+    ]
+    prof = build_profile(["hsr"], enable_daily=False)
+    prof.games["hsr"].enabled = False
+    save_profile(tmp_path, prof)
+    with pytest.raises(Exception, match="disabled in local/profile.yaml"):
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))

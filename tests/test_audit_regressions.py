@@ -309,7 +309,6 @@ def test_load_package_ignores_locks_sorts_posix_and_validates_graph(tmp_path: Pa
 
 
 def test_adaptive_nms_avoids_false_ambiguous_on_large_single_template(tmp_path: Path) -> None:
-    pytest.importorskip("cv2")
     canvas = Image.new("RGB", (400, 200), (120, 120, 125))
     draw = ImageDraw.Draw(canvas)
     # Build a 120x40 template with soft border + distinct inner icon so ±3px shift stays high correlation
@@ -328,7 +327,6 @@ def test_adaptive_nms_avoids_false_ambiguous_on_large_single_template(tmp_path: 
 
 
 def test_graph_runner_supports_dataclass_skill_enforces_budget_and_reports_diagnostics(tmp_path: Path) -> None:
-    pytest.importorskip("cv2")
     pkg = Path(scaffold(tmp_path, "hsr", "dc-skill", "数据类技能")["path"])
     img = Image.new("RGB", (160, 120), (20, 25, 30))
     draw = ImageDraw.Draw(img)

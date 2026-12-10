@@ -24,6 +24,7 @@ from savemyliver.catalog.profile import (
 )
 from savemyliver.catalog.registry import Registry
 from savemyliver.catalog.scaffold import scaffold
+from savemyliver.knowledge.ui_templates import template_matching_backend
 from savemyliver.orchestration.run_history import RunHistory
 from savemyliver.orchestration.simulation import run_demo
 
@@ -78,6 +79,10 @@ def parser():
     setup.add_argument("--rustdesk-launch-task", default=None, help="可选：用于 game_launch 拉起 RustDeskMCP 的交互式 Windows 计划任务名")
     setup.add_argument("--show", action="store_true", help="查看当前本机配置与就绪状态")
     sub.add_parser("doctor", help="检查本地活动包和开发环境，不启动后端")
+    mcp_cmd = sub.add_parser("mcp", help="启动统一 SaveMyLiver stdio MCP 服务（兼容 uvx / uv run）")
+    mcp_cmd.add_argument("--root", dest="mcp_root", type=Path, default=None, help="项目根目录（默认继承顶层 --root 或当前目录）")
+    mcp_cmd.add_argument("--yomori-url", default="", help="覆盖 Yomori 本机 MCP 地址")
+    mcp_cmd.add_argument("--rustdesk-url", default="", help="覆盖 RustDeskMCP 本机地址")
     sub.add_parser("policy", help="检查项目目录、活动包和文档归属政策")
     audit = sub.add_parser("audit", help="对活动包执行离线交付审计与对抗回归（静态语法与符号检查，不执行包内代码，不授予 verified）")
     audit.add_argument("target", nargs="?", help="活动 ID（如 hsr.ruffy-kitchen）或活动包路径")
@@ -228,6 +233,7 @@ def dispatch(args):
         return {
             "python": sys.version.split()[0],
             "root": str(root),
+            "vision_backend": template_matching_backend(),
             "packages": packages,
             **({"package_errors": package_errors} if package_errors else {}),
             "profile": profile_status,
@@ -266,6 +272,17 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8")
     args = parser().parse_args(argv)
     try:
+        if args.command == "mcp":
+            from savemyliver.interfaces.game_mcp import main as mcp_main
+
+            mcp_root = (args.mcp_root if args.mcp_root is not None else args.root).resolve()
+            mcp_argv = ["--root", str(mcp_root)]
+            if args.yomori_url:
+                mcp_argv.extend(["--yomori-url", args.yomori_url])
+            if args.rustdesk_url:
+                mcp_argv.extend(["--rustdesk-url", args.rustdesk_url])
+            mcp_main(mcp_argv)
+            return 0
         result = dispatch(args)
         emit(result)
         return 1 if isinstance(result, dict) and result.get("success") is False else 0
