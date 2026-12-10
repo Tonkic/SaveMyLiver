@@ -20,7 +20,7 @@
 
 - [Yomori 会话适配说明](../adapters/yomori/README.md)：Yomori 本机通道、内置 HTTP MCP 与可选双通道脚本清单。
 - [部署鸣潮专用后端](../adapters/okww-dualpc/README.md) 与 [RustDeskMCP 指南](operations/rustdesk-mcp.md)：鸣潮本机 OKWW-DualPC 与远程 RustDeskMCP 接入及当前构建边界。
-- [透明 HUD 与托盘伴侣](../adapters/hud-companion/README.md)：独立 Rust 托盘、防截屏透明浮窗与通用本地回环 MCP 服务。
+- [桌面小人与透明 HUD 伴侣](../adapters/hud-companion/README.md)：独立 Rust 分层 2D 动漫桌宠、Win11 亚克力真毛玻璃监控面板、原生硬件遥测与本地回环 MCP 服务。
 - [工具索引](../tools/README.md) 与 [第三方源码清单](../third_party/README.md)：维护者源码包装脚本、上游版本与本地补丁说明（普通用户无需克隆 `third_party/`）。
 - [星铁 UI 速查](../game_packs/hsr/ui-guide.md)：快捷键、菜单入口和返回操作；[来源与验证](../game_packs/hsr/ui-reference.md)单独维护。
 

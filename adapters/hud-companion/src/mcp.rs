@@ -141,6 +141,8 @@ fn handle_connection(stream: TcpStream, state: SharedState, notify_ui: UiNotifie
                 "listen_url": snap.listen_url,
                 "active_cards": snap.cards.len(),
                 "visible": snap.visible,
+                "dialog_open": snap.dialog_open,
+                "pet": snap.pet,
                 "capture_excluded": snap.capture_excluded,
             }),
             &[],
@@ -519,9 +521,35 @@ fn handle_tool_call(
                 Ok(v) => v,
                 Err(e) => return tool_err(req_id, e),
             };
+            let theme = match opt_str_arg(&args, "theme") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
+            let pet = match opt_str_arg(&args, "pet") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
+            let dialog_open = match opt_bool_arg(&args, "dialog_open") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
+            let speech_enabled = match opt_bool_arg(&args, "speech_enabled") {
+                Ok(v) => v,
+                Err(e) => return tool_err(req_id, e),
+            };
 
             let snapshot = match state.lock() {
-                Ok(mut guard) => match guard.update_visibility(visible, click_through, collapsed, corner, opacity) {
+                Ok(mut guard) => match guard.update_visibility(
+                    visible,
+                    click_through,
+                    collapsed,
+                    corner,
+                    opacity,
+                    theme,
+                    pet,
+                    dialog_open,
+                    speech_enabled,
+                ) {
                     Ok(()) => Ok(guard.snapshot()),
                     Err(err) => Err(err),
                 },
@@ -534,20 +562,30 @@ fn handle_tool_call(
                     tool_ok(
                         req_id,
                         format!(
-                            "HUD visibility={}, click_through={}, collapsed={}, corner={}, opacity={}",
+                            "HUD visibility={}, dialog_open={}, speech_enabled={}, click_through={}, collapsed={}, corner={}, opacity={}, theme={}, pet={}",
                             snap.visible,
+                            snap.dialog_open,
+                            snap.speech_enabled,
                             snap.click_through,
                             snap.collapsed,
                             snap.corner.as_str(),
-                            snap.opacity
+                            snap.opacity,
+                            snap.theme.as_str(),
+                            snap.pet
                         ),
                         json!({
                             "ok": true,
                             "visible": snap.visible,
+                            "dialog_open": snap.dialog_open,
+                            "speech_enabled": snap.speech_enabled,
                             "click_through": snap.click_through,
                             "collapsed": snap.collapsed,
                             "corner": snap.corner,
-                            "opacity": snap.opacity
+                            "opacity": snap.opacity,
+                            "theme": snap.theme,
+                            "auto_theme": snap.auto_theme,
+                            "active_accent_hex": snap.active_accent_hex,
+                            "pet": snap.pet
                         }),
                     )
                 }
@@ -558,6 +596,7 @@ fn handle_tool_call(
             let snapshot = match state.lock() {
                 Ok(mut guard) => {
                     guard.reload_presets();
+                    guard.refresh_service_metrics(1500);
                     guard.snapshot()
                 }
                 Err(_) => return tool_err(req_id, "state lock poisoned".to_string()),
@@ -589,7 +628,21 @@ fn handle_tool_call(
 
             let outcome = prepared.and_then(|prep| execute_prepared_launch(prep, force));
             match outcome {
-                Ok(res) => tool_ok(req_id, res.message.clone(), json!(res)),
+                Ok(res) => {
+                    if let Ok(mut guard) = state.lock() {
+                        guard.push_log(
+                            "启动",
+                            &res.message,
+                            if res.launched {
+                                crate::state::LogTone::Success
+                            } else {
+                                crate::state::LogTone::Primary
+                            },
+                        );
+                    }
+                    notify_ui();
+                    tool_ok(req_id, res.message.clone(), json!(res))
+                }
                 Err(err) => tool_err(req_id, err),
             }
         }
@@ -601,7 +654,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "hud_update",
-            "description": "Create or update a live status card on the transparent desktop HUD overlay (excluded from screenshots and click-through by default). Supports multiple concurrent agents via distinct 'agent' names.",
+            "description": "Create or update a live status card on the transparent desktop HUD overlay (draggable without stealing focus by default; optional click-through keeps a tiny floating control pill clickable; best-effort display affinity exclusion from screenshots). Supports multiple concurrent agents via distinct 'agent' names.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -652,7 +705,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hud_visibility",
-            "description": "Adjust HUD overlay visibility, mouse click-through mode, collapsed pill mode, docked corner, or glass opacity.",
+            "description": "Adjust HUD overlay visibility, click-through mode, collapsed mode, corner, opacity, theme palette, or anime pet mascot.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -662,11 +715,11 @@ fn tool_definitions() -> Value {
                     },
                     "click_through": {
                         "type": "boolean",
-                        "description": "When false (default), the user can drag the HUD and click its header controls without stealing focus; when true, mouse clicks pass straight through."
+                        "description": "When false (default), the user can drag the HUD and click its controls without stealing focus; when true, card area passes clicks through while keeping a clickable top-right control pill."
                     },
                     "collapsed": {
                         "type": "boolean",
-                        "description": "When true, collapse the HUD into a compact single-line floating status pill."
+                        "description": "When true, collapse the HUD into a compact header bar."
                     },
                     "corner": {
                         "type": "string",
@@ -675,9 +728,26 @@ fn tool_definitions() -> Value {
                     },
                     "opacity": {
                         "type": "integer",
-                        "minimum": 80,
+                        "minimum": 76,
                         "maximum": 255,
-                        "description": "Glass panel opacity alpha (80..255, default 228)."
+                        "description": "Glass panel opacity alpha (76..255, default 185 ~72% translucent)."
+                    },
+                    "theme": {
+                        "type": "string",
+                        "enum": ["auto", "amber", "jade", "frost", "crimson"],
+                        "description": "Visual theme preset ('auto' dynamically matches the active character's signature color)."
+                    },
+                    "pet": {
+                        "type": "string",
+                        "description": "Desktop anime mascot id ('custom:<folder>' under local/pets/ supporting Coopanion model.json, WindowPet sheets, or GIF/PNG; or 'none' for panel-only mode)."
+                    },
+                    "dialog_open": {
+                        "type": "boolean",
+                        "description": "Open (true) or collapse (false) the mascot's popup AegisHUD dialogue/control panel."
+                    },
+                    "speech_enabled": {
+                        "type": "boolean",
+                        "description": "Enable (true) or mute (false) the mascot's floating speech bubble."
                     }
                 },
                 "additionalProperties": false
@@ -685,7 +755,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hud_status",
-            "description": "Inspect current HUD visibility, best-effort display affinity flag (capture_excluded indicates whether Windows accepted WDA_EXCLUDEFROMCAPTURE), active agent cards, and locally allowlisted launch presets.",
+            "description": "Inspect current HUD visibility, display affinity flag (capture_excluded), active agent cards, live carrier performance metrics (Yomori / RustDeskMCP / HUD CPU% & RAM MB), and locally allowlisted launch presets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},

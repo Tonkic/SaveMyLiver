@@ -1,18 +1,34 @@
 {
+  "daily_launch": ["yomori", "rustdesk", "daily_runner"],
   "presets": {
     "yomori": {
-      "description": "Start local Yomori controller on Session 1 desktop",
+      "description": "启动本机 Yomori 主控（桌面会话）",
       "exe": "C:\\path\\to\\Yomori\\Yomori.exe",
       "args": [],
       "cwd": "C:\\path\\to\\Yomori",
-      "tcp_probe": "127.0.0.1:23100"
+      "tcp_probe": "127.0.0.1:23100",
+      "hide_console": false
     },
     "rustdesk": {
-      "description": "Start local RustDeskMCP server",
-      "exe": "C:\\path\\to\\RustDeskMCP.exe",
+      "description": "启动本机 RustDeskMCP 服务",
+      "exe": "C:\\path\\to\\RustDeskMCP\\RustDeskMCP.exe",
       "args": [],
-      "cwd": "C:\\path\\to\\rustdesk-mcp",
-      "tcp_probe": "127.0.0.1:59940"
+      "cwd": "C:\\path\\to\\RustDeskMCP",
+      "tcp_probe": "127.0.0.1:59940",
+      "hide_console": false
+    },
+    "daily_runner": {
+      "description": "按 local/profile.yaml 自动启动日常队列并同步进度到面板",
+      "exe": "C:\\path\\to\\SaveMyLiver\\.venv\\Scripts\\python.exe",
+      "args": [
+        "tools/daily_runner.py",
+        "--hud-url",
+        "http://127.0.0.1:23150/mcp/",
+        "--ww-mode",
+        "observe"
+      ],
+      "cwd": "C:\\path\\to\\SaveMyLiver",
+      "hide_console": true
     }
   }
 }
