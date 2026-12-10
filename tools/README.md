@@ -1,6 +1,8 @@
 # SaveMyLiver 工具索引
 
-本目录保存 SaveMyLiver 的日常包装入口、鸣潮双机控制脚本和维护检查工具。上游源码位于 [`third_party/`](../third_party/README.md)。
+本目录保存 SaveMyLiver 的维护检查工具、鸣潮双机控制脚本以及**可选的第三方源码日常包装入口**。
+
+> **普通用户提示**：星铁、绝区零、终末地日常任务推荐直接在 Yomori「任务编排 → 添加脚本」中下载官方成品脚本包，**无需克隆 `third_party/`，也无需使用下方 `*-gamer.cmd` 包装脚本**。下表中的 `*-gamer.cmd` 与 `yomori_task_catalog.py` 仅面向自行克隆上游源码（[`third_party/`](../third_party/README.md)）或应用本地补丁的高级开发者与维护者。
 
 | 要做什么 | 从哪里开始 |
 | --- | --- |

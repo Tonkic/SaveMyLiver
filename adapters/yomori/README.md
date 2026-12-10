@@ -1,14 +1,16 @@
 # Yomori 会话适配层
 
-本目录记录 SaveMyLiver 对 `AITNR/Yomori` 的补丁式接入。
+本目录记录 SaveMyLiver 对 `AITNR/Yomori` 的接入说明与适配边界。
 
-Yomori 是[独立上游项目](https://github.com/AITNR/Yomori)，本机克隆可放在 `third_party/Yomori/`，不随仓库分发。SaveMyLiver 的适配代码位于 [`src/savemyliver/backends/yomori/observe.py`](../../src/savemyliver/backends/yomori/observe.py) 与 [`src/savemyliver/backends/yomori/region.py`](../../src/savemyliver/backends/yomori/region.py)，通过主控内置的无状态 HTTP MCP 与副会话内的 `Yomori.Agent` 获取原生像素画面并派发受控输入。
+> **普通用户提示**：只需从 [Yomori Releases](https://github.com/AITNR/Yomori/releases/latest) 安装成品包、在界面内下载日常脚本并在「设置 → 开发者」开启「本机 MCP 控制服务」，**不需要**克隆 `third_party/Yomori/` 或使用下方维护者专用的 `tools/*-gamer.cmd` 包装脚本（上手步骤见 [Agent 快速操作手册](../../docs/agent-quickstart.md)）。
 
-## 编排第三方程序任务
+Yomori 是[独立上游项目](https://github.com/AITNR/Yomori)，源码参考可按需克隆到 `third_party/Yomori/`，不随仓库分发。SaveMyLiver 的适配代码位于 [`src/savemyliver/backends/yomori/observe.py`](../../src/savemyliver/backends/yomori/observe.py) 与 [`src/savemyliver/backends/yomori/region.py`](../../src/savemyliver/backends/yomori/region.py)，通过主控内置的无状态 HTTP MCP 与副会话内的 `Yomori.Agent` 获取原生像素画面并派发受控输入。
 
-SaveMyLiver 可用 [`yomori_task_catalog.py`](../../tools/yomori_task_catalog.py) 生成 Yomori 的 `script` 任务清单。生成器只写一份新的 JSON，所有任务默认停用，不覆盖正在使用的配置，也不自动启动程序。运行 `uv run python tools/yomori_task_catalog.py --help` 查看选项。
+## 编排第三方程序任务（维护者可选源码包装）
 
-每个本机通道绑定一个独立的 Windows 本地账户（默认按账户名派生 `C:\ProgramData\Yomori\rdp\<user>` 指令桥），同一账户不能复用于多条本机通道。本机保留 `Gamer` 与 `Gamer2` 两条通道时，可传入 `--channel-id` 与 `--secondary-channel-id` 搭配 `--savemyliver-wrappers` 生成「最多两路并行、2+1 通道内串行」的四项配置（`Gamer` 串行运行完整一键日常 `ok-ef-gamer.cmd --close-game --daily` 与 `onedragon-gamer.cmd -c`；仅领活跃度/通行证奖励时可传 `--daily-reward`，`Gamer2` 先错峰等待 8 秒避免冷启动并发登录冲突，再运行 `sra-gamer.cmd`）：
+若你自行克隆了 `third_party/` 下的上游源码并希望通过 SaveMyLiver 包装脚本编排，可用 [`yomori_task_catalog.py`](../../tools/yomori_task_catalog.py) 生成 Yomori 的 `script` 任务清单（普通用户优先使用 Yomori 内置脚本目录，不必使用此生成器）。生成器只写一份新的 JSON，所有任务默认停用，不覆盖正在使用的配置，也不自动启动程序。运行 `uv run python tools/yomori_task_catalog.py --help` 查看选项。
+
+每个本机通道绑定一个独立的 Windows 本地账户（默认按账户名派生 `C:\ProgramData\Yomori\rdp\<user>` 指令桥），同一账户不能复用于多条本机通道。使用双通道并行布局时，可传入 `--channel-id` 与 `--secondary-channel-id` 搭配 `--savemyliver-wrappers` 生成「最多两路并行、2+1 通道内串行」的四项配置（主通道串行运行完整一键日常 `ok-ef-gamer.cmd --close-game --daily` 与 `onedragon-gamer.cmd -c`，仅领活跃度/通行证奖励时可传 `--daily-reward`；副通道先错峰等待 8 秒避免冷启动并发登录冲突，再运行 `sra-gamer.cmd`）：
 
 ```powershell
 uv run --no-sync python tools/yomori_task_catalog.py `
@@ -61,7 +63,7 @@ Yomori 将通道保存在该主控程序目录对应的 `config.json` 中，Wind
 ```powershell
 uv run python -m savemyliver.backends.yomori.observe `
   --channel-id "<你的通道名>" `
-  --output-dir "$env:PI_SCRATCH_DIR\yomori-observe" `
+  --output-dir "$env:TEMP\yomori-observe" `
   --crop 990 155 860 860 `
   --scale 2
 ```
@@ -82,7 +84,7 @@ $env:YOMORI_MCP_TOKEN = '<可选 Bearer 令牌>'
 
 设置 `YOMORI_MCP_DISABLE=1` 可强制关闭服务。
 
-Yomori 面向通用客户端暴露 6 个带安全注解（`readOnlyHint` / `destructiveHint`）的无状态工具，其中 `channel` 参数支持通道显示名（如 `"Gamer"`）、用户名或 ID，仅单通道在线/配置时可省略 `channel` 自动匹配：
+Yomori 面向通用客户端暴露 6 个带安全注解（`readOnlyHint` / `destructiveHint`）的无状态工具，其中 `channel` 参数支持通道显示名（如 `"<你的通道名>"`）、用户名或 ID，仅单通道在线/配置时可省略 `channel` 自动匹配：
 
 - `yomori_status`：查看日常队列运行状态、各通道与代理在线详情（含 `agentImpl`、`agentVersion`、`agentIntegrity`）及最近日志摘要（支持 `log_lines` 指定行数）。
 - `yomori_screenshot`：截取整帧 `1920×1080` 或代理端直接裁剪 `xywh` 区域 PNG（可选 `max_width` 等比缩放预览，默认保持 1:1 物理像素），返回 `frameSeq`、`capturedAtMs`、`state` 与 `clientMode`（兼容旧名 `yomori_observe`）。
@@ -93,9 +95,9 @@ Yomori 面向通用客户端暴露 6 个带安全注解（`readOnlyHint` / `dest
 
 在 SaveMyLiver 内部，Agent 不直接裸调底层工具，而是统一接入 [`src/savemyliver/interfaces/game_mcp.py`](../../src/savemyliver/interfaces/game_mcp.py)（配置见 [`.agents/servers/savemyliver.json`](../../.agents/servers/savemyliver.json)），由 SaveMyLiver 自动完成跨游戏路由、`frame_id` 单次消费、`WindowLease` 窗口互斥锁与动作后画面重采；Python 脚本底层辅助封装见 [`src/savemyliver/backends/yomori/observe.py`](../../src/savemyliver/backends/yomori/observe.py)。
 
-2026-12-04 `mstscax` + `Yomori.Agent 2.4.0` 实机核验：
+2026-12-04 `mstscax` + `Yomori.Agent 2.4.0` 历史实机核验（维护者双通道参考记录）：
 
-- 在主桌面（Session 1）保持其他前台窗口激活的情况下，将 `Gamer`（`20a1dbbf`）与 `Gamer2`（`1acafc0f`）双通道接入 `mstscax`（`qwinsta` 均呈 `Active`），8 秒双向 TCP 心跳保持代理持续在线（`mcpReady=true`）。
+- 在主桌面（Session 1）保持其他前台窗口激活的情况下，将两条测试通道（`Gamer` 与 `Gamer2`）接入 `mstscax`（`qwinsta` 均呈 `Active`），8 秒双向 TCP 心跳保持代理持续在线（`mcpReady=true`）。
 - 连续完成双通道 `1920×1080` 整帧抓屏（约 `272–362 ms`，含本地落盘校验）与代理端 `400×300` `xywh` 局部裁剪取帧（`49.1 ms`）。
 - 在 `Gamer` 通道经 MCP 执行单次左键点击打开开始菜单、再发送 `Esc` 关闭菜单，前后两次抓屏（`frameSeq` `3 → 4`）画面核对一致，本机 Session 1 焦点与鼠标未受影响。各游戏内的复杂活动交互仍须按游戏分别做端到端验图确认。
 
@@ -104,7 +106,7 @@ Yomori 面向通用客户端暴露 6 个带安全注解（`readOnlyHint` / `dest
 Yomori 原生 `yomori_screenshot` 直接返回 MCP `image/png` 内容块；SaveMyLiver 统一入口 `game_observe` 对整帧默认返回原分辨率 4:4:4 `image/jpeg`（局部 `xywh`、`lossless=True` 或原 PNG 更小时返回 `image/png`）。支持原生 MCP 图像的客户端可以直接接收，不需要保存 HTML 或再截图。
 
 1. 通用外部客户端可直接添加 `http://127.0.0.1:23100/mcp/`（Streamable HTTP）；在 SaveMyLiver 工作区中则直接加载 [`.agents/servers/savemyliver.json`](../../.agents/servers/savemyliver.json) 统一操作四款游戏。
-2. 多通道同时在线时显式指定通道名（如 `Gamer` 或 `Gamer2`），不要混用两个账户的画面与输入目标。
+2. 多通道同时在线时显式指定你在 Yomori 中配置的通道名，不要混用两个账户的画面与输入目标。
 3. 确认会话收到可查看的图像，而不是文件路径或纯成功回执。工具未出现时先检查宿主的服务器接入和开关状态，不重复截图或盲发输入。
 
 标准 Python MCP 客户端已从运行中的 Gamer 通道连续接收三张 1920×1080 PNG，单次 69–99 ms（含调用、接收和 PNG 校验，不含模型处理）。

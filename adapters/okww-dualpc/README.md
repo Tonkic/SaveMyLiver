@@ -1,8 +1,13 @@
 # 鸣潮：OKWW-DualPC
 
+> **前置边界（新用户必读）**：
+> - 仅玩星铁 / 绝区零 / 终末地不需要本页；鸣潮走本机 `OKWW-DualPC` + `RustDeskMCP`，不使用 Yomori。
+> - 远端游戏机仅运行《鸣潮》（推荐 `1920×1080` 窗口化 / DX11）和 RustDesk；上游 `YaoxinCS/RustdeskMCP` 发行版目前仅覆盖只读取帧与单步操作，完整受监督每日/周常依赖尚未合并进上游的本地 `desktop_input` 客户端构建（见 [RustDeskMCP 指南](../../docs/operations/rustdesk-mcp.md)）。
+> - 下文带日期与 `runs/services/...` 路径的段落为维护者历史实测档案，请勿照抄历史路径或设备 ID。
+
 ## OKWW-DualPC 默认推荐路线
 
-只在用户本机运行 OKWW-DualPC。远端只运行鸣潮并保留已有 RustDesk 连接，不安装 OKWW；不要使用另一台控制机、虚拟机或 Gamer 会话运行助手。后台任务的目标链路是：本机 OKWW → SaveMyLiver 的 RustDeskMCP 适配器 → 同一设备的鸣潮。画面从远端读取，输入发给远端，不激活本机 RustDesk 窗口。
+只在用户本机运行 OKWW-DualPC。远端只运行鸣潮并保留已有 RustDesk 连接，不安装 OKWW；不要使用另一台控制机、虚拟机或 Yomori 副会话运行助手。后台任务的目标链路是：本机 OKWW → SaveMyLiver 的 RustDeskMCP 适配器 → 同一设备的鸣潮。画面从远端读取，输入发给远端，不激活本机 RustDesk 窗口。
 
 早期 beta.56 的只读 `DualPcCaptureChannel` 已随升级到 beta.127 退役移除；当前统一使用 `CombatControl` / `RustDeskMcpControl` 连接指定设备读取 1920×1080 原生帧并受监督派发输入。
 
@@ -18,7 +23,7 @@
 
 ## 用本机 DualPC 只读检查 RustDesk 画面
 
-没有采集卡时，可以在控制电脑用独立 DualPC 的「DXGI 远程」模式采集已连接的 RustDesk 桌面窗口；游戏电脑不需要安装 DualPC。这条路线不使用 Yomori，也不要求登录 `Gamer`。在 RustDesk 窗口所在的活动 Windows 控制台或已有活动 RDP 会话中执行预检。此工具不发送键鼠。
+没有采集卡时，可以在控制电脑用独立 DualPC 的「DXGI 远程」模式采集已连接的 RustDesk 桌面窗口；游戏电脑不需要安装 DualPC。这条路线不使用 Yomori，也不要求额外的 Windows 副会话账户。在 RustDesk 窗口所在的活动 Windows 控制台或已有活动 RDP 会话中执行预检。此工具不发送键鼠。
 
 1. 下载 [`v0.2.0-beta.127` 增量包](https://github.com/xueyuannnn/okww-dualpc/releases/tag/v0.2.0-beta.127)和[配套环境包](https://github.com/xueyuannnn/okww-dualpc/releases/tag/environment-win10-11-x64-67a1e8aae098)。在项目根目录用两个实际 ZIP 路径和一个全新的输出目录运行：
 

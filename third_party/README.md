@@ -1,6 +1,8 @@
 # 第三方后端与源码参考
 
-本目录记录已独立克隆的后端和源码参考，以及尚未接入的上游候选。独立克隆保留各自的 Git 历史和许可证，不并入 SaveMyLiver 的 Python 包。版本记录说明当时的来源与验收范围，不要求上游永久停在该版本。更新后重新核对接口和行为，再恢复使用。
+> **普通用户提示**：使用 SaveMyLiver 运行星铁、绝区零、终末地日常或限时活动**不需要**克隆本目录。日常脚本请直接在 Yomori「任务编排 → 添加脚本」安装官方成品包；本目录仅供需要审阅上游源码、维护本地补丁或运行 `tools/*-gamer.cmd` 源码包装入口的开发者与维护者使用。
+
+本目录记录维护者独立克隆的后端和源码参考，以及尚未接入的上游候选。独立克隆保留各自的 Git 历史和许可证，不并入 SaveMyLiver 的 Python 包。版本记录说明当时的来源与验收范围，不要求上游永久停在该版本。更新后重新核对接口和行为，再恢复使用。
 
 | 目录 | 游戏或用途 | 当前版本 / 提交 | 上游 |
 | --- | --- | --- | --- |
@@ -17,7 +19,7 @@
 
 当前各第三方仓库的同步提交与状态以上表为准；`repositories.json` 保留最初克隆记录，不当作当前运行版本锁。需要完整历史时，在对应目录运行 `git fetch --unshallow`。更新前检查工作区和本地配置，不能强制覆盖。
 
-OneDragon 已安装独立 `.venv`（Python 3.11，包含 dev 组提供的 MCP）；SRA 已安装独立 `.venv`（共享目录 Python 3.12，standard/server extras）。March7thAssistant 克隆未在本项目安装运行环境。新克隆 OneDragon 包含 MCP，与本机旧 `D:\zzz-one-dragon` 目录不同，二者不能混用。
+OneDragon 独立克隆可使用独立 `.venv`（Python 3.11，包含 dev 组提供的 MCP）；SRA 独立克隆可使用独立 `.venv`（共享目录 Python 3.12，standard/server extras）。March7thAssistant 克隆未在本项目安装运行环境。若本机曾另行安装旧版 OneDragon 目录，切勿与 `third_party/OneDragon` 混用。
 
 ## 在 Yomori 通道运行 OK-EF
 
@@ -44,13 +46,13 @@ OneDragon 已安装独立 `.venv`（Python 3.11，包含 dev 组提供的 MCP）
 
 ## 在 Yomori 通道运行 hsr-currency-wars-agent（货币战争）
 
-[`third_party/hsr-currency-wars-agent/`](https://github.com/64673a/hsr-currency-wars-agent)（GPL-3.0-only）提供《崩坏：星穹铁道》「货币战争」（S2「入画奇航」）的独立 MCP 与网页后端（`cwagent`）。独立克隆使用共享目录下的 Python 3.12（`third_party/OK-EF/.runtime/cpython-3.12.13-windows-x86_64-none/python.exe`）构建 `.venv`，以便控制台账户与 Yomori 副会话账户共用且不产生跨用户虚拟环境权限冲突。
+[`third_party/hsr-currency-wars-agent/`](https://github.com/64673a/hsr-currency-wars-agent)（GPL-3.0-only）提供《崩坏：星穹铁道》「货币战争」（S2「入画奇航」）的独立 MCP 与网页后端（`cwagent`）。独立克隆建议使用副会话账户也可访问的共享目录 Python 3.12 构建 `.venv`，以避免跨 Windows 账户虚拟环境权限冲突。
 
 1. 同步锁定依赖与官方赛季知识库（不含账号凭据）：
 
    ```powershell
    $cw = (Resolve-Path .\third_party\hsr-currency-wars-agent).Path
-   $py = (Resolve-Path .\third_party\OK-EF\.runtime\cpython-3.12.13-windows-x86_64-none\python.exe).Path
+   $py = '<所有参与账户可读的共享 Python 3.12 路径>'
    uv sync --directory $cw --locked --python $py
    & "$cw\.venv\Scripts\python.exe" -X utf8 -m cwagent knowledge sync
    .\tools\cwagent-gamer.cmd --check
