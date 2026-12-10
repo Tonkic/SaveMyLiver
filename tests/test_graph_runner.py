@@ -190,3 +190,138 @@ def test_graph_runner_executes_nodes_micro_skills_and_handoff(tmp_path: Path):
         game_mcp.observe_channel = orig_obs
         game_mcp.call_mcp = orig_rpc
         assert len(retrieve_reflections(tmp_path, "hsr.kitchen", query="未满编")) >= 1
+
+
+def test_event_run_requires_explicit_target_or_profile_binding(
+    monkeypatch, tmp_path: Path
+):
+    from savemyliver.catalog.profile import build_profile, save_profile
+    from savemyliver.interfaces import game_mcp
+
+    pkg = Path(scaffold(tmp_path, "hsr", "solo-chan", "目标显式绑定")["path"])
+    done_icon = _textured_icon((90, 230, 100))
+    d_img, d_png = _scene_with(done_icon, (40, 40))
+    save_candidate(tmp_path, "hsr.solo-chan", "done_anchor", d_img, [40, 40, 16, 16], {}, in_pack=True)
+    graph = {
+        "entry": "victory",
+        "max_steps": 5,
+        "stall_polls": 1,
+        "step_interval_ms": 0,
+        "nodes": {
+            "victory": {
+                "match": {"template": "done_anchor", "search_xywh": [0, 0, 160, 120], "threshold": 0.9},
+                "action": {"kind": "none"},
+                "terminal": True,
+            },
+        },
+    }
+    (pkg / "graph.yaml").write_text(yaml.safe_dump(graph, sort_keys=False), encoding="utf-8")
+
+    observed_channels: list[str] = []
+
+    def fake_call_mcp(name, args, **kw):
+        if name == "yomori_status":
+            return {
+                "structuredContent": {
+                    "queue": {"isRunning": False},
+                    "channels": [
+                        {"id": "chan-zzz", "name": "ZzzOnly", "state": "Connected", "agentOnline": True},
+                    ],
+                }
+            }
+        return {"structuredContent": {"dispatched": True}}
+
+    def fake_observe_channel(channel="", *, xywh=None, url=""):
+        observed_channels.append(channel)
+        return d_png, {"channelId": channel, "channelName": "ZzzOnly", "width": SIZE[0], "height": SIZE[1], "frameSeq": 1}
+
+    monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
+    monkeypatch.setattr(game_mcp, "observe_channel", fake_observe_channel)
+    srv = create_server(tmp_path)
+
+    # 1) Even with a single connected Yomori channel, omitting target without profile binding FAILS CLOSED
+    #    (prevents binding an HSR event to a channel currently running another game such as ZZZ).
+    with pytest.raises(Exception, match="target is required"):
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))
+    assert observed_channels == []
+
+    # 2) Passing explicit target works without requiring local/profile.yaml.
+    blocks = asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan", "target": "ZzzOnly"}))
+    payload = json.loads(blocks[0].text)
+    assert payload["status"] == "completed" and payload["terminal_node"] == "victory"
+    assert observed_channels and set(observed_channels) == {"chan-zzz"}
+
+    # 3) Binding hsr in local/profile.yaml allows omitting target for hsr (while disabled games fail closed).
+    observed_channels.clear()
+    prof = build_profile(["hsr"], enable_daily=False, target_overrides={"hsr": "ZzzOnly"})
+    save_profile(tmp_path, prof)
+    blocks_bound = asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))
+    assert json.loads(blocks_bound[0].text)["status"] == "completed"
+    assert observed_channels and set(observed_channels) == {"chan-zzz"}
+
+    prof.games["hsr"].enabled = False
+    save_profile(tmp_path, prof)
+    with pytest.raises(Exception, match="target is required"):
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))
+
+
+def test_graph_runner_preflight_checks_optional_cv2_dependency_before_acting(
+    monkeypatch, tmp_path: Path
+):
+    import importlib.util
+
+    pkg = Path(scaffold(tmp_path, "hsr", "cv2-skill", "可选视觉依赖检查")["path"])
+    btn = _textured_icon((220, 90, 50))
+    s_img, s_png = _scene_with(btn, (30, 40))
+    save_candidate(tmp_path, "hsr.cv2-skill", "start_btn", s_img, [30, 40, 16, 16], {}, in_pack=True)
+
+    (pkg / "skills" / "needs_cv2.py").write_text(
+        "import cv2\n\nasync def run_step(ctx):\n    return None\n",
+        encoding="utf-8",
+    )
+    graph = {
+        "entry": "enter",
+        "max_steps": 5,
+        "stall_polls": 1,
+        "step_interval_ms": 0,
+        "nodes": {
+            "enter": {
+                "match": {"template": "start_btn", "search_xywh": [0, 0, 160, 120], "threshold": 0.9},
+                "action": {"kind": "skill", "call": "skills/needs_cv2.py:run_step"},
+                "terminal": True,
+            },
+        },
+    }
+    (pkg / "graph.yaml").write_text(yaml.safe_dump(graph, sort_keys=False), encoding="utf-8")
+
+    orig_find_spec = importlib.util.find_spec
+
+    def hide_cv2(name, package=None):
+        if name == "cv2" or name.startswith("cv2."):
+            return None
+        return orig_find_spec(name, package)
+
+    monkeypatch.setattr(importlib.util, "find_spec", hide_cv2)
+
+    calls: list[str] = []
+
+    async def capture_never():
+        calls.append("capture")
+        return s_img, s_png
+
+    async def act_never(kind: str, **kw):
+        calls.append(kind)
+        return {"ok": True}
+
+    with pytest.raises(RuntimeError, match="--extra vision"):
+        asyncio.run(run_event_graph(tmp_path, "hsr.cv2-skill", capture_never, act_never))
+    assert calls == []
+
+    # Guarded optional import (try/except ImportError) is NOT blocked by preflight.
+    (pkg / "skills" / "needs_cv2.py").write_text(
+        "try:\n    import cv2\nexcept ImportError:\n    cv2 = None\n\n"
+        "async def run_step(ctx):\n    return None\n",
+        encoding="utf-8",
+    )
+    res, _, _ = asyncio.run(run_event_graph(tmp_path, "hsr.cv2-skill", capture_never, act_never))
+    assert res["status"] == "completed" and calls and set(calls) == {"capture"}

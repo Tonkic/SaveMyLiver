@@ -18,10 +18,17 @@
 
 ## Quick Start
 
-你不需要自己研究环境配置或记忆操作命令——直接把下面这段话发给你的 AI Agent（Codex、Claude Code、Antigravity、Pi 等），让 AI 自己阅读操作手册并为你配置和运行即可：
+护肝酱支持**按需分层安装**，不必一次性搭完整开发环境：
+
+- **极简版（推荐 · 零 Python 安装，适合日常任务 + AI 看画面单步打活动）**：
+  1. 安装 [Yomori](https://github.com/AITNR/Yomori/releases/latest)（自包含安装包，内置运行时与会话代理，无需装 .NET / Python / Git）。
+  2. 在 Yomori「任务编排 → 添加脚本」里直接下载或更新各游戏官方日常成品包（如绝区零一条龙、终末地 OK-EF、崩铁 SRA / 三月七等，无需手动克隆 `third_party/` 源码）。
+  3. 在 Yomori「设置 → 开发者」开启「本机 MCP 控制服务」，将 `http://127.0.0.1:23100/mcp/` 接入你的 AI Agent，并按本仓库知识与手册使用。
+- **完整版（需本地毫秒级快跑 `event_packs/` 限时活动包、提取抗闪烁模板或操作鸣潮双机）**：
+  直接把下面这段话发给你的 AI Agent（Codex、Claude Code、Antigravity、Pi 等），让 AI 自动完成轻量核心环境初始化（5 个核心包，不再强制安装 OpenCV）并接入统一 MCP：
 
 ```text
-请阅读 https://github.com/Tonkic/SaveMyLiver 仓库中的 docs/agent-quickstart.md，按手册自动部署护肝酱（SaveMyLiver）并接入 MCP，完成后告诉我当前可操作的游戏状态。
+请阅读 https://github.com/Tonkic/SaveMyLiver 仓库中的 docs/agent-quickstart.md，按手册选择适合我的路线完成部署并接入 MCP，完成后告诉我当前可操作的游戏状态。
 ```
 
 如果已经克隆到本地，也可以直接对当前目录里的 Agent 说：

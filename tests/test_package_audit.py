@@ -69,8 +69,6 @@ def _build_complete_pack(root: Path, slug: str = "clean-pack") -> tuple[Path, Im
 
 
 def test_audit_real_repo_and_complete_synthetic_pack(tmp_path: Path) -> None:
-    pytest.importorskip("cv2")
-
     kitchen = audit_package(REPO_ROOT, "hsr.ruffy-kitchen")
     assert kitchen["verdict"] == "PASS"
     assert kitchen["success"] is True
@@ -203,7 +201,6 @@ def test_audit_real_repo_and_complete_synthetic_pack(tmp_path: Path) -> None:
 
 
 def test_audit_package_path_binds_templates_and_reflections_strictly_to_audited_dir(tmp_path: Path) -> None:
-    pytest.importorskip("cv2")
     official_pkg, scene_start, _, _ = _build_complete_pack(tmp_path, slug="same-id")
     fx_dir = official_pkg / "fixtures"
     fx_dir.mkdir(exist_ok=True)

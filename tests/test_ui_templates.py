@@ -54,7 +54,6 @@ def test_reject_bad_template(tmp_path, roi, reason):
 
 
 def test_stdio_unified_mcp_and_script_reuse(tmp_path):
-    pytest.importorskip("cv2")
     a = frame(tuple(ROI[:2]))
     b = frame(tuple(TARGET[:2]))
     ref_a = archive(tmp_path, "first", a)
@@ -404,3 +403,106 @@ def test_game_launch_honors_zero_and_strict_wait_seconds_budget(monkeypatch, tmp
         assert len(probe_calls) == 2 and probe_calls[1] <= 0.08
 
     asyncio.run(run())
+
+
+def test_numpy_template_matcher_handles_fft_small_flat_and_cv2_fallback(monkeypatch, tmp_path):
+    import builtins
+
+    import numpy as np
+
+    from savemyliver.knowledge.ui_templates import (
+        _match_template_numpy,
+        load_matcher,
+        template_matching_backend,
+    )
+
+    # 1) Small grid (<=64 positions) and large FFT grid (>64 positions) both locate exact match.
+    src = frame(tuple(ROI[:2]))
+    save_candidate(tmp_path, EVENT, NAME, src, ROI, {})
+    tpl_arr = np.asarray(src.crop((ROI[0], ROI[1], ROI[0] + ROI[2], ROI[1] + ROI[3])))
+
+    target_img = frame(tuple(TARGET[:2]))
+    search_arr = np.asarray(
+        target_img.crop((SEARCH[0], SEARCH[1], SEARCH[0] + SEARCH[2], SEARCH[1] + SEARCH[3]))
+    )
+    scores_fft = _match_template_numpy(search_arr, tpl_arr)
+    assert scores_fft.dtype == np.float32
+    y_fft, x_fft = divmod(int(np.argmax(scores_fft)), scores_fft.shape[1])
+    assert (SEARCH[0] + x_fft, SEARCH[1] + y_fft) == tuple(TARGET[:2])
+    assert float(scores_fft[y_fft, x_fft]) >= 0.999
+
+    tight_arr = np.asarray(
+        target_img.crop((TARGET[0] - 2, TARGET[1] - 2, TARGET[0] + TARGET[2] + 2, TARGET[1] + TARGET[3] + 2))
+    )
+    scores_small = _match_template_numpy(tight_arr, tpl_arr)
+    y_s, x_s = divmod(int(np.argmax(scores_small)), scores_small.shape[1])
+    assert (x_s, y_s) == (2, 2) and float(scores_small[y_s, x_s]) >= 0.999
+
+    # 2) Solid black / solid white adversarial flat patches produce exact 0.0 (never NaN or false hit).
+    for fill in (0, 255):
+        flat = np.full((64, 64, 3), fill, dtype=np.uint8)
+        flat_scores = _match_template_numpy(flat, tpl_arr)
+        assert not np.isnan(flat_scores).any()
+        assert float(flat_scores.max()) == 0.0
+
+    # 3) If OpenCV happens to be installed, verify parity against cv2.matchTemplate on non-degenerate templates.
+    try:
+        import cv2
+    except ImportError:
+        cv2 = None
+    if cv2 is not None:
+        cv_scores = cv2.matchTemplate(search_arr, tpl_arr, cv2.TM_CCOEFF_NORMED)
+        assert np.allclose(scores_fft, cv_scores, atol=1e-4)
+
+    # 4) Degenerate constant template returns exact 0.0 (never NaN or false hit).
+    const_tpl = np.full((8, 8, 3), 128, dtype=np.uint8)
+    const_scores = _match_template_numpy(search_arr, const_tpl)
+    assert not np.isnan(const_scores).any()
+    assert float(const_scores.max()) == 0.0
+
+    # 5) Force ImportError on cv2 to verify load_matcher & template_matching_backend fallback end-to-end.
+    real_import = builtins.__import__
+
+    def block_cv2(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "cv2" or name.startswith("cv2."):
+            raise ImportError("cv2 intentionally hidden for fallback test")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", block_cv2)
+    assert template_matching_backend() == "numpy"
+    matcher = load_matcher(tmp_path, EVENT, NAME)
+    assert matcher(target_img, SEARCH)["status"] == "unique"
+    assert matcher(target_img, SEARCH)["xywh"] == TARGET
+    assert matcher(frame((35, 22), tuple(TARGET[:2])), SEARCH)["status"] == "ambiguous"
+    assert matcher(Image.new("RGB", SIZE, (255, 255, 255)), SEARCH)["status"] == "not_found"
+
+
+@pytest.mark.parametrize("entry_kind", ["module", "console"])
+def test_savemyliver_mcp_cli_stdio_handshake(tmp_path, entry_kind):
+    import sysconfig
+    from pathlib import Path
+
+    if entry_kind == "module":
+        command = sys.executable
+        args = ["-m", "savemyliver", "mcp", "--root", str(tmp_path)]
+    else:
+        suffix = ".exe" if sys.platform == "win32" else ""
+        script = Path(sysconfig.get_path("scripts")) / ("savemyliver" + suffix)
+        assert script.is_file(), "Run uv sync --locked to install the savemyliver console script"
+        command = str(script)
+        args = ["mcp", "--root", str(tmp_path)]
+
+    params = StdioServerParameters(command=command, args=args)
+
+    async def scenario():
+        async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
+            init = await client.initialize()
+            assert init.serverInfo.name == "savemyliver"
+            tools = {t.name for t in (await client.list_tools()).tools}
+            assert tools == {
+                "game_targets", "game_launch", "game_observe", "game_act", "game_stop",
+                "template_save", "template_check", "event_run", "event_context", "event_reflect",
+                "daily_tasks", "script_mcp_tools", "script_mcp_call",
+            }
+
+    asyncio.run(scenario())

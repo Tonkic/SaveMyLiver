@@ -277,10 +277,102 @@ def save_candidate(project, event, name, frame, xywh, source, *, in_pack: bool =
     return meta
 
 
+def template_matching_backend() -> str:
+    """Return active template matching backend ('cv2' when OpenCV is installed, else 'numpy')."""
+    try:
+        import cv2  # noqa: F401
+    except ImportError:
+        return "numpy"
+    return "cv2"
+
+
+def _next_fast_fft_len(n: int) -> int:
+    """Return a small 2/3/5-smooth integer >= n for fast NumPy 2D FFT."""
+    if n <= 1:
+        return 1
+    candidate = n
+    while True:
+        m = candidate
+        for factor in (2, 3, 5):
+            while m % factor == 0:
+                m //= factor
+        if m == 1:
+            return candidate
+        candidate += 1
+
+
+def _box_sum_rgb(arr: Any, h: int, w: int) -> Any:
+    import numpy as np
+
+    dtype = np.int64 if np.issubdtype(arr.dtype, np.integer) else np.float64
+    padded = np.zeros((arr.shape[0] + 1, arr.shape[1] + 1, arr.shape[2]), dtype=dtype)
+    padded[1:, 1:, :] = arr
+    cs = padded.cumsum(axis=0).cumsum(axis=1)
+    return cs[h:, w:, :] - cs[:-h, w:, :] - cs[h:, :-w, :] + cs[:-h, :-w, :]
+
+
+def _match_template_numpy(area_arr: Any, pixels: Any) -> Any:
+    """Pure-NumPy 3-channel TM_CCOEFF_NORMED fallback for non-degenerate templates.
+
+    Matches cv2.matchTemplate on non-constant templates; constant/zero-variance
+    templates or search patches deterministically return 0.0 (whereas OpenCV's
+    TM_CCOEFF_NORMED returns 1.0 for constant templates).
+    """
+    import numpy as np
+
+    area_h, area_w = area_arr.shape[:2]
+    tpl_h, tpl_w = pixels.shape[:2]
+    out_h = area_h - tpl_h + 1
+    out_w = area_w - tpl_w + 1
+
+    tpl = np.asarray(pixels, dtype=np.float64)
+    tpl_centered = tpl - tpl.mean(axis=(0, 1), keepdims=True)
+    tpl_norm_sq = float(np.sum(tpl_centered * tpl_centered))
+    if tpl_norm_sq <= 1e-12:
+        return np.zeros((out_h, out_w), dtype=np.float32)
+
+    img_f = np.asarray(area_arr, dtype=np.float64)
+    if out_h * out_w <= 64:
+        windows = np.lib.stride_tricks.sliding_window_view(img_f, (tpl_h, tpl_w), axis=(0, 1))
+        num = np.einsum("ijchw,hwc->ij", windows, tpl_centered, optimize=True)
+    else:
+        fft_h = _next_fast_fft_len(area_h)
+        fft_w = _next_fast_fft_len(area_w)
+        tpl_rev = tpl_centered[::-1, ::-1, :]
+        acc_fft = np.zeros((fft_h, fft_w // 2 + 1), dtype=np.complex128)
+        for ch in range(3):
+            acc_fft += np.fft.rfft2(img_f[:, :, ch], s=(fft_h, fft_w)) * np.fft.rfft2(
+                tpl_rev[:, :, ch], s=(fft_h, fft_w)
+            )
+        num = np.fft.irfft2(acc_fft, s=(fft_h, fft_w))[tpl_h - 1 : area_h, tpl_w - 1 : area_w]
+
+    pixel_count = tpl_h * tpl_w
+    if area_arr.dtype == np.uint8 and pixel_count <= 262_144:
+        arr_i64 = area_arr.astype(np.int64, copy=False)
+        sum_val_i = _box_sum_rgb(arr_i64, tpl_h, tpl_w)
+        sum_sq_i = _box_sum_rgb(arr_i64 * arr_i64, tpl_h, tpl_w)
+        # Exact int64 variance numerator avoids float64 catastrophic cancellation on large flat patches.
+        chan_var = (sum_sq_i * pixel_count - sum_val_i * sum_val_i).astype(np.float64) / float(pixel_count)
+    else:
+        sum_val = _box_sum_rgb(img_f, tpl_h, tpl_w)
+        sum_sq = _box_sum_rgb(img_f * img_f, tpl_h, tpl_w)
+        chan_var = sum_sq - (sum_val * sum_val) / float(pixel_count)
+    img_var = np.maximum(chan_var, 0.0).sum(axis=2)
+    denom = np.sqrt(tpl_norm_sq * img_var)
+    valid = (img_var > 1e-6) & (denom > 1e-6)
+    safe_denom = np.where(valid, denom, 1.0)
+    scores = np.where(valid, num / safe_denom, 0.0)
+    return np.clip(scores, -1.0, 1.0).astype(np.float32, copy=False)
+
+
 def load_matcher_from_path(path: Path, event: str, name: str):
     """Load one validated template matcher directly from an explicit template PNG path."""
-    import cv2
     import numpy as np
+
+    try:
+        import cv2
+    except ImportError:
+        cv2 = None
 
     path = Path(path)
     if path.stat().st_size > 2 * 1024 * 1024:
@@ -322,8 +414,14 @@ def load_matcher_from_path(path: Path, event: str, name: str):
             area_arr = np.asarray(area)
         if area_w < w or area_h < h:
             raise ValueError("search area smaller than template")
-        scores = cv2.matchTemplate(area_arr, pixels, cv2.TM_CCOEFF_NORMED)
-        _, best, _, (x, y) = cv2.minMaxLoc(scores)
+        if cv2 is not None:
+            scores = cv2.matchTemplate(area_arr, pixels, cv2.TM_CCOEFF_NORMED)
+            _, best, _, (x, y) = cv2.minMaxLoc(scores)
+        else:
+            scores = _match_template_numpy(area_arr, pixels)
+            flat_idx = int(np.argmax(scores))
+            y, x = divmod(flat_idx, scores.shape[1])
+            best = float(scores[y, x])
         if best < threshold:
             return {"status": "not_found", "score": best}
         scores[max(0, y - ry):y + ry + 1, max(0, x - rx):x + rx + 1] = -1

@@ -2,7 +2,7 @@
 
 SaveMyLiver 是一个基于 MCP 和 Agent Skills 的**多游戏活动探索与可进化脚本框架**。现成 AI Agent（Codex / Claude Code / Antigravity / Pi）在顶层负责理解新活动画面、因果反思与编写脚本；SaveMyLiver 在中层提供统一 MCP、声明式状态图与微算子高速执行器（`event_run`）、双帧防闪烁模板质检与记忆演进；游戏截图和键鼠派发由底层独立载体（Yomori 与 RustDeskMCP）完成，底层载体零反向依赖。
 
-发行包、命令和 Python 模块统一使用 `savemyliver`，源码位于 `src/savemyliver/`，仅依赖单一轻量 `uv sync` 环境。安装与入口检查见 [Agent 快速操作手册](agent-quickstart.md)。
+发行包、命令和 Python 模块统一使用 `savemyliver`（含 `savemyliver mcp` 统一 MCP 启动子命令），源码位于 `src/savemyliver/`，默认仅依赖 5 个纯轮子轻量核心包（模板匹配内置纯 NumPy 回退，OpenCV 为可选 `--extra vision` 扩展）；仅需日常队列与 AI 单步探索的用户也可零 Python 直连 Yomori 内置 HTTP MCP。安装与入口检查见 [Agent 快速操作手册](agent-quickstart.md)。
 
 ## 架构概览
 

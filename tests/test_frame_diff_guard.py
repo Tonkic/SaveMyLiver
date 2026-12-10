@@ -162,7 +162,6 @@ def test_game_mcp_reports_frame_diff_and_anti_spin_advisories(monkeypatch, tmp_p
 
 
 def test_graph_runner_max_unchanged_actions_handoffs_without_counting_stall_polls(tmp_path: Path) -> None:
-    pytest.importorskip("cv2")
     pkg = Path(scaffold(tmp_path, "hsr", "stuck-btn", "按钮卡顿")["path"])
     btn = _textured_patch((220, 90, 50))
     scene = Image.new("RGB", (160, 120), (30, 35, 45))
@@ -243,7 +242,6 @@ def test_graph_runner_max_unchanged_actions_handoffs_without_counting_stall_poll
 
 
 def test_graph_runner_terminal_wins_over_unchanged_guard_and_delayed_change_resets_streak(tmp_path: Path) -> None:
-    pytest.importorskip("cv2")
     pkg = Path(scaffold(tmp_path, "hsr", "subtle-done", "微弱终点")["path"])
     # Large frame where a small 16x16 terminal badge changes < 0.05% of pixels (below threshold 0.002).
     size = (640, 480)

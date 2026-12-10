@@ -61,6 +61,7 @@ GAME_CATALOG: dict[GameId, dict[str, str]] = {
         "backend": "yomori",
         "default_target": "yomori:<channel>",
         "default_daily_script": "sra",
+        "yomori_script_id": "sra",
         "third_party_dir": "third_party/SRA",
         "upstream_url": "https://github.com/Shasnow/StarRailAssistant",
     },
@@ -69,6 +70,7 @@ GAME_CATALOG: dict[GameId, dict[str, str]] = {
         "backend": "yomori",
         "default_target": "yomori:<channel>",
         "default_daily_script": "onedragon",
+        "yomori_script_id": "zzz",
         "third_party_dir": "third_party/OneDragon",
         "upstream_url": "https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon",
     },
@@ -77,6 +79,7 @@ GAME_CATALOG: dict[GameId, dict[str, str]] = {
         "backend": "yomori",
         "default_target": "yomori:<channel>",
         "default_daily_script": "ok-ef",
+        "yomori_script_id": "okef",
         "third_party_dir": "third_party/OK-EF",
         "upstream_url": "https://github.com/AliceJump/ok-end-field",
     },
@@ -85,6 +88,7 @@ GAME_CATALOG: dict[GameId, dict[str, str]] = {
         "backend": "rustdesk",
         "default_target": "rustdesk:<device_id>",
         "default_daily_script": "okww-dualpc",
+        "yomori_script_id": "",
         "third_party_dir": "third_party/OKWW-DualPC",
         "upstream_url": "https://github.com/xueyuannnn/okww-dualpc",
     },
@@ -410,8 +414,9 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
             "profile_path": str(profile_path(root)),
             "local_dir": str(local_dir(root)),
             "hint": (
-                "Run `uv run savemyliver setup --games hsr,zzz "
-                "--target hsr=<channel> --target zzz=<channel>` to configure your games and scripts."
+                "Optional when verifying channels via game_targets + game_observe and passing explicit targets. "
+                "To bind per-game targets, RustDesk (ww), launch tasks, or script MCPs, run "
+                "`uv run savemyliver setup --games hsr,zzz --target hsr=<channel> --target zzz=<channel>`."
             ),
         }
     enabled_games = [gid for gid, entry in profile.games.items() if entry.enabled]
@@ -455,6 +460,11 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
                     "present": clone_present,
                     "source_clone_present": clone_present,
                     "yomori_managed_recommended": entry.backend == "yomori",
+                    **(
+                        {"yomori_script_id": meta["yomori_script_id"]}
+                        if entry.backend == "yomori" and meta.get("yomori_script_id")
+                        else {}
+                    ),
                     "script_mcp_configured": bool(entry.script_mcp_url.strip()),
                     "script_mcp_url": entry.script_mcp_url.strip(),
                     "script_config": entry.script_config,

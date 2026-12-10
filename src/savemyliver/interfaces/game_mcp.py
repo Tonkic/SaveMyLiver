@@ -1126,9 +1126,10 @@ def create_server(
             configured = resolve_game_target(root, manifest.game)
             if not configured:
                 raise ValueError(
-                    f"target is required for {event_id}: pass target explicitly or configure "
-                    f"local/profile.yaml via `uv run savemyliver setup --games {manifest.game} "
-                    f"--target {manifest.game}=<channel_or_rustdesk_id>`"
+                    f"target is required for {event_id}: verify the active game via "
+                    f"game_targets + game_observe and pass target explicitly, or bind "
+                    f"{manifest.game} in local/profile.yaml via `uv run savemyliver setup "
+                    f"--games {manifest.game} --target {manifest.game}=<channel_or_rustdesk_id>`"
                 )
             effective_target = configured
 
@@ -1691,7 +1692,6 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--yomori-url", default="")
     parser.add_argument("--rustdesk-url", default="")
     args = parser.parse_args(argv)
-    import cv2  # noqa: F401
 
     resolved_root = args.root.resolve()
     yomori_url, rustdesk_url = resolve_endpoints(
