@@ -45,6 +45,7 @@ impl RectF {
     }
 }
 
+#[derive(Clone)]
 pub struct Canvas {
     pub width: i32,
     pub height: i32,
@@ -205,49 +206,6 @@ impl Canvas {
         }
     }
 
-    /// Soft radial glow clipped inside a rounded-rectangle region.
-    pub fn fill_radial_glow_clipped(
-        &mut self,
-        clip_rect: RectF,
-        clip_radius: f32,
-        cx: f32,
-        cy: f32,
-        glow_radius: f32,
-        color: Rgba,
-    ) {
-        if glow_radius <= 0.5 || color.a == 0 {
-            return;
-        }
-        let x0 = (cx - glow_radius).floor().max(clip_rect.x).max(0.0) as i32;
-        let y0 = (cy - glow_radius).floor().max(clip_rect.y).max(0.0) as i32;
-        let x1 = (cx + glow_radius)
-            .ceil()
-            .min(clip_rect.x + clip_rect.w)
-            .min(self.width as f32) as i32;
-        let y1 = (cy + glow_radius)
-            .ceil()
-            .min(clip_rect.y + clip_rect.h)
-            .min(self.height as f32) as i32;
-        let base_a = f32::from(color.a) / 255.0;
-
-        for y in y0..y1 {
-            let py = y as f32 + 0.5;
-            for x in x0..x1 {
-                let px = x as f32 + 0.5;
-                let clip_cov = (0.5 - sd_round_rect(px, py, clip_rect, clip_radius)).clamp(0.0, 1.0);
-                if clip_cov <= 0.0 {
-                    continue;
-                }
-                let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
-                if dist < glow_radius {
-                    let t = 1.0 - dist / glow_radius;
-                    let falloff = t * t;
-                    self.blend_pixel(x, y, color.r, color.g, color.b, base_a * falloff * clip_cov);
-                }
-            }
-        }
-    }
-
     pub fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, color: Rgba) {
         if radius <= 0.0 || color.a == 0 {
             return;
@@ -263,6 +221,33 @@ impl Canvas {
             for x in x0..x1 {
                 let px = x as f32 + 0.5;
                 let d = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt() - radius;
+                let cov = (0.5 - d).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    self.blend_pixel(x, y, color.r, color.g, color.b, base_a * cov);
+                }
+            }
+        }
+    }
+
+    pub fn fill_ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, color: Rgba) {
+        if rx <= 0.5 || ry <= 0.5 || color.a == 0 {
+            return;
+        }
+        let x0 = (cx - rx - 1.5).floor().max(0.0) as i32;
+        let y0 = (cy - ry - 1.5).floor().max(0.0) as i32;
+        let x1 = (cx + rx + 1.5).ceil().min(self.width as f32) as i32;
+        let y1 = (cy + ry + 1.5).ceil().min(self.height as f32) as i32;
+        let base_a = f32::from(color.a) / 255.0;
+        let scale = rx.min(ry);
+
+        for y in y0..y1 {
+            let py = y as f32 + 0.5;
+            let ny = (py - cy) / ry;
+            for x in x0..x1 {
+                let px = x as f32 + 0.5;
+                let nx = (px - cx) / rx;
+                let r = (nx * nx + ny * ny).sqrt();
+                let d = (r - 1.0) * scale;
                 let cov = (0.5 - d).clamp(0.0, 1.0);
                 if cov > 0.0 {
                     self.blend_pixel(x, y, color.r, color.g, color.b, base_a * cov);
@@ -337,6 +322,157 @@ impl Canvas {
             }
         }
     }
+
+    /// Top specular rim line: transparent -> center accent -> transparent.
+    pub fn draw_specular_rim(&mut self, x: f32, y: f32, width: f32, thickness: f32, color: Rgba) {
+        if width <= 2.0 || color.a == 0 {
+            return;
+        }
+        let x0 = x.floor().max(0.0) as i32;
+        let x1 = (x + width).ceil().min(self.width as f32) as i32;
+        let y0 = (y - thickness * 0.5).floor().max(0.0) as i32;
+        let y1 = (y + thickness * 0.5 + 1.0).ceil().min(self.height as f32) as i32;
+        let base_a = f32::from(color.a) / 255.0;
+
+        for py_i in y0..y1 {
+            let py = py_i as f32 + 0.5;
+            let vy = (1.0 - ((py - y).abs() / thickness.max(0.75))).clamp(0.0, 1.0);
+            if vy <= 0.0 {
+                continue;
+            }
+            for px_i in x0..x1 {
+                let px = px_i as f32 + 0.5;
+                let t = ((px - x) / width).clamp(0.0, 1.0);
+                let edge_fade = (1.0 - (t * 2.0 - 1.0).abs()).powf(1.3);
+                self.blend_pixel(px_i, py_i, color.r, color.g, color.b, base_a * vy * edge_fade);
+            }
+        }
+    }
+
+    /// Anti-aliased filled triangle (used for play button & speech bubble pointer).
+    pub fn fill_triangle(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: Rgba) {
+        if color.a == 0 {
+            return;
+        }
+        let min_x = a.0.min(b.0).min(c.0).floor().max(0.0) as i32;
+        let max_x = a.0.max(b.0).max(c.0).ceil().min(self.width as f32) as i32;
+        let min_y = a.1.min(b.1).min(c.1).floor().max(0.0) as i32;
+        let max_y = a.1.max(b.1).max(c.1).ceil().min(self.height as f32) as i32;
+        let base_a = f32::from(color.a) / 255.0;
+
+        let orient = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+        let sign = if orient >= 0.0 { 1.0 } else { -1.0 };
+
+        let edges = [(a, b), (b, c), (c, a)];
+        let edge_lens: [f32; 3] = [
+            ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt().max(1e-5),
+            ((c.0 - b.0).powi(2) + (c.1 - b.1).powi(2)).sqrt().max(1e-5),
+            ((a.0 - c.0).powi(2) + (a.1 - c.1).powi(2)).sqrt().max(1e-5),
+        ];
+
+        for y in min_y..max_y {
+            let py = y as f32 + 0.5;
+            for x in min_x..max_x {
+                let px = x as f32 + 0.5;
+                let mut min_dist = f32::INFINITY;
+                for (idx, (p0, p1)) in edges.iter().enumerate() {
+                    let cross = ((p1.0 - p0.0) * (py - p0.1) - (p1.1 - p0.1) * (px - p0.0)) * sign;
+                    let d = cross / edge_lens[idx];
+                    if d < min_dist {
+                        min_dist = d;
+                    }
+                }
+                let cov = (min_dist + 0.5).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    self.blend_pixel(x, y, color.r, color.g, color.b, base_a * cov);
+                }
+            }
+        }
+    }
+
+    /// Linearly crossfade premultiplied-BGRA pixels from `prev` toward `self` by `weight_curr`
+    /// in `[0.0, 1.0]`. Used for butter-smooth ~240ms pose transitions on desktop pets.
+    pub fn blend_from(&mut self, prev: &Canvas, weight_curr: f32) {
+        if self.width != prev.width || self.height != prev.height {
+            return;
+        }
+        let w = (weight_curr.clamp(0.0, 1.0) * 256.0).round() as u32;
+        if w >= 256 {
+            return;
+        }
+        if w == 0 {
+            self.pixels.copy_from_slice(&prev.pixels);
+            return;
+        }
+        let inv = 256 - w;
+        for (dst, &src) in self.pixels.iter_mut().zip(prev.pixels.iter()) {
+            let c = *dst;
+            if c == src {
+                continue;
+            }
+            let a = (((src >> 24) & 0xFF) * inv + ((c >> 24) & 0xFF) * w + 128) >> 8;
+            let r = (((src >> 16) & 0xFF) * inv + ((c >> 16) & 0xFF) * w + 128) >> 8;
+            let g = (((src >> 8) & 0xFF) * inv + ((c >> 8) & 0xFF) * w + 128) >> 8;
+            let b = ((src & 0xFF) * inv + (c & 0xFF) * w + 128) >> 8;
+            *dst = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    /// Composite a premultiplied-BGRA source canvas centered at `(dst_cx, dst_cy)` clipped
+    /// to an anti-aliased circle of `radius`. Used for crisp mini mascot portraits in the header.
+    pub fn blit_circle_avatar(&mut self, src: &Canvas, dst_cx: f32, dst_cy: f32, radius: f32) {
+        if src.width <= 0 || src.height <= 0 || radius <= 0.5 {
+            return;
+        }
+        let x0 = (dst_cx - (src.width as f32) * 0.5).round() as i32;
+        let y0 = (dst_cy - (src.height as f32) * 0.5).round() as i32;
+        for sy in 0..src.height {
+            let dy = y0 + sy;
+            if dy < 0 || dy >= self.height {
+                continue;
+            }
+            let py = dy as f32 + 0.5 - dst_cy;
+            for sx in 0..src.width {
+                let dx = x0 + sx;
+                if dx < 0 || dx >= self.width {
+                    continue;
+                }
+                let px = dx as f32 + 0.5 - dst_cx;
+                let dist = (px * px + py * py).sqrt();
+                let mask = (radius - dist + 0.5).clamp(0.0, 1.0);
+                if mask <= 0.0 {
+                    continue;
+                }
+                let spx = src.pixels[(sy * src.width + sx) as usize];
+                let sa = ((spx >> 24) & 0xFF) as f32;
+                if sa <= 0.0 {
+                    continue;
+                }
+                // Premultiplied source scaled by circular AA mask, composited over premultiplied dst
+                let sr = (((spx >> 16) & 0xFF) as f32) * mask / 255.0;
+                let sg = (((spx >> 8) & 0xFF) as f32) * mask / 255.0;
+                let sb = ((spx & 0xFF) as f32) * mask / 255.0;
+                let sa_m = (sa * mask / 255.0).clamp(0.0, 1.0);
+                let inv = 1.0 - sa_m;
+
+                let idx = (dy * self.width + dx) as usize;
+                let dpx = self.pixels[idx];
+                let da = ((dpx >> 24) & 0xFF) as f32 / 255.0;
+                let dr = ((dpx >> 16) & 0xFF) as f32 / 255.0;
+                let dg = ((dpx >> 8) & 0xFF) as f32 / 255.0;
+                let db = (dpx & 0xFF) as f32 / 255.0;
+
+                let oa = (sa_m + da * inv).clamp(0.0, 1.0);
+                let or = (sr + dr * inv).clamp(0.0, 1.0);
+                let og = (sg + dg * inv).clamp(0.0, 1.0);
+                let ob = (sb + db * inv).clamp(0.0, 1.0);
+                self.pixels[idx] = ((oa * 255.0).round() as u32) << 24
+                    | ((or * 255.0).round() as u32) << 16
+                    | ((og * 255.0).round() as u32) << 8
+                    | ((ob * 255.0).round() as u32);
+            }
+        }
+    }
 }
 
 #[inline]
@@ -387,5 +523,23 @@ mod tests {
         let shadow_px = canvas.pixels[57 * 64 + 32];
         let shadow_a = (shadow_px >> 24) & 0xFF;
         assert!(shadow_a > 0 && shadow_a < 130);
+
+        // Crossfade blend interpolates premultiplied channels cleanly
+        let mut a = Canvas::new(4, 4);
+        let mut b = Canvas::new(4, 4);
+        a.pixels.fill(0xFF00_0000);
+        b.pixels.fill(0xFFFF_FFFF);
+        b.blend_from(&a, 0.5);
+        assert_eq!((b.pixels[0] >> 24) & 0xFF, 255);
+        let r = (b.pixels[0] >> 16) & 0xFF;
+        assert!((126..=130).contains(&r));
+
+        // Circular avatar blit clips corners outside radius while keeping center opaque
+        let mut av_src = Canvas::new(16, 16);
+        av_src.fill_round_rect(RectF::new(0.0, 0.0, 16.0, 16.0), 0.0, Rgba::new(77, 107, 254, 255));
+        let mut av_dst = Canvas::new(24, 24);
+        av_dst.blit_circle_avatar(&av_src, 12.0, 12.0, 7.0);
+        assert_eq!((av_dst.pixels[12 * 24 + 12] >> 24) & 0xFF, 255);
+        assert_eq!((av_dst.pixels[4 * 24 + 4] >> 24) & 0xFF, 0);
     }
 }
