@@ -22,9 +22,9 @@ def test_savemyliver_dual_channel_catalog_assigns_two_channels_and_cleanup(tmp_p
     rc = mod.main(
         [
             "--channel-id",
-            "20a1dbbf",
+            "aa000001",
             "--secondary-channel-id",
-            "1acafc0f",
+            "bb000002",
             "--savemyliver-wrappers",
             "--output",
             str(output),
@@ -35,7 +35,7 @@ def test_savemyliver_dual_channel_catalog_assigns_two_channels_and_cleanup(tmp_p
     tasks = payload["tasks"]
     assert len(tasks) == 4
     assert all(task["enabled"] is False for task in tasks)
-    assert [task["channel_id"] for task in tasks] == ["20a1dbbf", "20a1dbbf", "1acafc0f", "1acafc0f"]
+    assert [task["channel_id"] for task in tasks] == ["aa000001", "aa000001", "bb000002", "bb000002"]
     assert tasks[0]["script_path"].endswith("ok-ef-gamer.cmd")
     assert tasks[0]["args"] == "--close-game --daily"
     assert "Endfield.exe" in tasks[0]["game_process"]
@@ -55,7 +55,7 @@ def test_savemyliver_dual_channel_explicit_okef_index_and_rejects_okww(tmp_path:
     rc = mod.main(
         [
             "--channel-id",
-            "20a1dbbf",
+            "aa000001",
             "--savemyliver-wrappers",
             "--okef-task-index",
             "16",
@@ -68,7 +68,7 @@ def test_savemyliver_dual_channel_explicit_okef_index_and_rejects_okww(tmp_path:
     assert tasks[0]["args"] == "--close-game -t 16 -e"
 
     with pytest.raises(SystemExit):
-        mod.main(["--channel-id", "20a1dbbf", "--okww", str(output), "--output", str(tmp_path / "bad.json")])
+        mod.main(["--channel-id", "aa000001", "--okww", str(output), "--output", str(tmp_path / "bad.json")])
 
 
 def test_savemyliver_dual_channel_preflight_only_emits_readonly_checks(tmp_path: Path) -> None:
@@ -77,9 +77,9 @@ def test_savemyliver_dual_channel_preflight_only_emits_readonly_checks(tmp_path:
     rc = mod.main(
         [
             "--channel-id",
-            "20a1dbbf",
+            "aa000001",
             "--secondary-channel-id",
-            "1acafc0f",
+            "bb000002",
             "--savemyliver-wrappers",
             "--preflight-only",
             "--output",
@@ -94,7 +94,7 @@ def test_savemyliver_dual_channel_preflight_only_emits_readonly_checks(tmp_path:
         "--check",
         "--check --bootstrap-safe-defaults",
     ]
-    assert [task["channel_id"] for task in tasks] == ["20a1dbbf", "20a1dbbf", "1acafc0f"]
+    assert [task["channel_id"] for task in tasks] == ["aa000001", "aa000001", "bb000002"]
 
 
 def test_okef_runner_resolves_task_index_from_ast(tmp_path: Path) -> None:
@@ -176,7 +176,7 @@ def test_okef_direct_cli_path_uses_full_daily_instead_of_daily_reward(tmp_path: 
     fake_okef = tmp_path / "ok-ef.cmd"
     fake_okef.write_text("@echo off\n", encoding="utf-8")
     output = tmp_path / "okef-direct.json"
-    rc = mod.main(["--channel-id", "20a1dbbf", "--okef", str(fake_okef), "--output", str(output)])
+    rc = mod.main(["--channel-id", "aa000001", "--okef", str(fake_okef), "--output", str(output)])
     assert rc == 0
     tasks = json.loads(output.read_text(encoding="utf-8"))["tasks"]
     assert len(tasks) == 1

@@ -77,18 +77,18 @@ def test_stateless_mcp_helpers_forward_clean_arguments(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(client, "call_mcp", fake_rpc)
 
-    assert connect_channel("Gamer") == {"ok": True, "name": "yomori_connect"}
-    assert disconnect_channel("Gamer") == {"ok": True, "name": "yomori_connect"}
-    assert send_input("Gamer", "click", x=960, y=540, button="left") == {"ok": True, "name": "yomori_input"}
-    assert send_input("Gamer", "key", key="Esc", end_x=None) == {"ok": True, "name": "yomori_input"}
-    assert stop_control("Gamer", stop_queue=True) == {"ok": True, "name": "yomori_stop"}
+    assert connect_channel("ChannelA") == {"ok": True, "name": "yomori_connect"}
+    assert disconnect_channel("ChannelA") == {"ok": True, "name": "yomori_connect"}
+    assert send_input("ChannelA", "click", x=960, y=540, button="left") == {"ok": True, "name": "yomori_input"}
+    assert send_input("ChannelA", "key", key="Esc", end_x=None) == {"ok": True, "name": "yomori_input"}
+    assert stop_control("ChannelA", stop_queue=True) == {"ok": True, "name": "yomori_stop"}
 
     assert calls == [
-        ("yomori_connect", {"channel": "Gamer"}),
-        ("yomori_connect", {"channel": "Gamer", "disconnect": True}),
-        ("yomori_input", {"channel": "Gamer", "action": "click", "x": 960, "y": 540, "button": "left"}),
-        ("yomori_input", {"channel": "Gamer", "action": "key", "key": "Esc"}),
-        ("yomori_stop", {"channel": "Gamer", "stop_queue": True}),
+        ("yomori_connect", {"channel": "ChannelA"}),
+        ("yomori_connect", {"channel": "ChannelA", "disconnect": True}),
+        ("yomori_input", {"channel": "ChannelA", "action": "click", "x": 960, "y": 540, "button": "left"}),
+        ("yomori_input", {"channel": "ChannelA", "action": "key", "key": "Esc"}),
+        ("yomori_stop", {"channel": "ChannelA", "stop_queue": True}),
     ]
 
 
@@ -98,16 +98,16 @@ def test_capture_and_save_matches_channel_name_or_id(monkeypatch: pytest.MonkeyP
     buf = io.BytesIO()
     Image.new("RGB", (64, 48), (12, 34, 56)).save(buf, format="PNG")
     encoded = base64.b64encode(buf.getvalue()).decode("ascii")
-    meta = {"channelId": "20a1dbbf", "channelName": "Gamer", "width": 64, "height": 48, "frameSeq": 7, "capturedAtMs": 1000, "state": "Connected", "clientMode": "mstscax"}
+    meta = {"channelId": "aa000001", "channelName": "ChannelA", "width": 64, "height": 48, "frameSeq": 7, "capturedAtMs": 1000, "state": "Connected", "clientMode": "mstscax"}
 
     def fake_rpc(name: str, args: dict[str, object], **_kwargs) -> dict[str, object]:
         if name == "yomori_status":
-            return {"structuredContent": {"channels": [{"id": "20a1dbbf", "name": "Gamer", "user": "Gamer", "state": "Connected", "width": 64, "height": 48}]}}
-        assert name == "yomori_screenshot" and args == {"channel": "20a1dbbf"}
+            return {"structuredContent": {"channels": [{"id": "aa000001", "name": "ChannelA", "user": "ChannelA", "state": "Connected", "width": 64, "height": 48}]}}
+        assert name == "yomori_screenshot" and args == {"channel": "aa000001"}
         return {"content": [{"type": "image", "data": encoded, "mimeType": "image/png"}, {"type": "text", "text": json.dumps(meta)}], "structuredContent": meta}
 
     monkeypatch.setattr(client, "call_mcp", fake_rpc)
-    saved = capture_and_save("Gamer", tmp_path, CropRegion(8, 8, 16, 16), scale=2)
-    assert saved["channelId"] == "20a1dbbf"
+    saved = capture_and_save("ChannelA", tmp_path, CropRegion(8, 8, 16, 16), scale=2)
+    assert saved["channelId"] == "aa000001"
     assert saved["source"]["frameSeq"] == 7
     assert (tmp_path / "focus-2x.png").is_file()

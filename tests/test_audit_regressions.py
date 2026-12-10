@@ -90,12 +90,12 @@ def test_yomori_url_validation_and_propagation_in_game_mcp(monkeypatch, tmp_path
 
 
 def test_verify_channel_identity_fails_closed_and_matches_user() -> None:
-    verify_channel_identity("Gamer", {"user": "Gamer"})
+    verify_channel_identity("ChannelA", {"user": "ChannelA"})
     verify_channel_identity("", {})
     with pytest.raises(ValueError, match="unexpected observation channel"):
-        verify_channel_identity("Gamer", {})
+        verify_channel_identity("ChannelA", {})
     with pytest.raises(ValueError, match="unexpected observation channel"):
-        verify_channel_identity("Gamer", {"channelId": "other", "channelName": "Other"})
+        verify_channel_identity("ChannelA", {"channelId": "other", "channelName": "Other"})
 
 
 def test_game_stop_empty_target_distinguishes_partial_failed_and_not_enabled(monkeypatch, tmp_path: Path) -> None:
@@ -200,7 +200,7 @@ def test_event_run_reacquires_canonical_lease_on_status_fallback(monkeypatch, tm
     lock_dir = window_lock_dir(tmp_path)
 
     def fake_obs(channel="", *, xywh=None, url=""):
-        return raw, {"channelId": "canon-1", "channelName": "AliasGamer", "width": 120, "height": 80}
+        return raw, {"channelId": "canon-1", "channelName": "AliasChannel", "width": 120, "height": 80}
 
     def fake_rpc(name, args, **kw):
         if name == "yomori_status":
@@ -216,7 +216,7 @@ def test_event_run_reacquires_canonical_lease_on_status_fallback(monkeypatch, tm
                 canon_held = True
             alias_held = False
             try:
-                with WindowLease(lock_dir, "yomori:AliasGamer"):
+                with WindowLease(lock_dir, "yomori:AliasChannel"):
                     pass
             except RuntimeError:
                 alias_held = True
@@ -232,11 +232,11 @@ def test_event_run_reacquires_canonical_lease_on_status_fallback(monkeypatch, tm
     # Sub-case A: canonical lease already held by another caller -> fail before ANY input
     with WindowLease(lock_dir, "yomori:canon-1"):
         with pytest.raises(Exception, match="active input owner"):
-            asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.lease-upgrade", "target": "AliasGamer"}))
+            asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.lease-upgrade", "target": "AliasChannel"}))
     assert dispatched == []
 
     # Sub-case B: canonical lease free -> upgrades from alias lease to canonical lease before dispatching
-    blocks = asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.lease-upgrade", "target": "AliasGamer"}))
+    blocks = asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.lease-upgrade", "target": "AliasChannel"}))
     payload = json.loads(blocks[0].text)
     assert payload["status"] == "completed"
     assert len(dispatched) == 1
@@ -280,7 +280,7 @@ def test_mask_uid_projects_region_frame_and_in_pack_scrubs_private_metadata(tmp_
         "safe_btn",
         img,
         [40, 40, 20, 20],
-        {"backend": "rustdesk", "peer_id": "123456789", "channel_id": "ch1", "channel_name": "Gamer", "frame_id": "abc"},
+        {"backend": "rustdesk", "peer_id": "123456789", "channel_id": "ch1", "channel_name": "ChannelA", "frame_id": "abc"},
         in_pack=True,
     )
     assert meta["source"] == {"backend": "rustdesk"}
@@ -431,9 +431,9 @@ def test_profile_cli_guards_and_safe_path_reentry(tmp_path: Path) -> None:
     with pytest.raises(ValidationError):
         UserProfile.model_validate({"version": 1, "unknown_key": True})
 
-    prof = build_profile(["hsr"], channel_id_overrides={"hsr": "20a1dbbf"})
+    prof = build_profile(["hsr"], channel_id_overrides={"hsr": "aa000001"})
     save_profile(tmp_path, prof)
-    assert resolve_game_target(tmp_path, "hsr") == "yomori:20a1dbbf"
+    assert resolve_game_target(tmp_path, "hsr") == "yomori:aa000001"
 
     with pytest.raises(ValueError, match="timeout"):
         dispatch(parser().parse_args(["--root", str(tmp_path), "sra", "probe", "--timeout", "nan"]))

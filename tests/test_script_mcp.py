@@ -350,7 +350,7 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(
                     {
                         "structuredContent": {
                             "queue": {"isRunning": False},
-                            "channels": [{"id": "canon-live-id", "name": "Gamer2"}],
+                            "channels": [{"id": "canon-live-id", "name": "ChannelB"}],
                         }
                     }
                     if name == "yomori_status"
@@ -383,7 +383,7 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(
                     return {
                         "structuredContent": {
                             "queue": {"isRunning": True, "currentTask": "SRA每日"},
-                            "channels": [{"id": "canon-live-id", "name": "Gamer2"}],
+                            "channels": [{"id": "canon-live-id", "name": "ChannelB"}],
                         }
                     }
                 return {"structuredContent": {}}
@@ -495,7 +495,7 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
             return {
                 "isRunning": False,
                 "tasks": [
-                    {"index": 1, "name": "SRA每日", "enabled": True, "channelId": "c-hsr", "channel": "Gamer2"},
+                    {"index": 1, "name": "SRA每日", "enabled": True, "channelId": "c-hsr", "channel": "ChannelB"},
                     {"index": 2, "name": "禁用任务", "enabled": False, "channelId": "c-disabled", "channel": "Other"},
                 ],
             }
@@ -519,7 +519,7 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
                 "structuredContent": {
                     "queue": {"isRunning": False},
                     "channels": [
-                        {"id": "c-hsr", "name": "Gamer2"},
+                        {"id": "c-hsr", "name": "ChannelB"},
                         {"id": "c-other", "name": "Other"},
                     ],
                 }
@@ -535,7 +535,7 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
         disabled = _unpack(await srv_disabled.call_tool("daily_tasks", {"action": "list"}))
         assert disabled["status"] == "not_enabled"
 
-        listed = _unpack(await srv.call_tool("daily_tasks", {"action": "list", "channel": "Gamer2"}))
+        listed = _unpack(await srv.call_tool("daily_tasks", {"action": "list", "channel": "ChannelB"}))
         assert len(listed["tasks"]) == 2
 
         with pytest.raises(Exception, match="does not filter by channel/task"):
@@ -567,7 +567,7 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
         assert stopped["action"] == "stop"
 
     asyncio.run(scenario())
-    assert ("list", "Gamer2", "") in calls
+    assert ("list", "ChannelB", "") in calls
     assert ("start", "", "") in calls
     assert ("stop", "", "") in calls
 
@@ -633,7 +633,7 @@ def test_event_run_rejects_when_yomori_daily_queue_is_running(
                 return {
                     "structuredContent": {
                         "queue": {"isRunning": False, "currentTask": "-", "statusText": "空闲"},
-                        "channels": [{"id": "c-hsr", "name": "Gamer2"}],
+                        "channels": [{"id": "c-hsr", "name": "ChannelB"}],
                     }
                 }
             # Second status check MUST occur while holding the canonical WindowLease
@@ -645,7 +645,7 @@ def test_event_run_rejects_when_yomori_daily_queue_is_running(
             return {
                 "structuredContent": {
                     "queue": {"isRunning": True, "currentTask": "SRA每日", "statusText": "运行中"},
-                    "channels": [{"id": "c-hsr", "name": "Gamer2"}],
+                    "channels": [{"id": "c-hsr", "name": "ChannelB"}],
                 }
             }
         return {"structuredContent": {}}
@@ -654,7 +654,7 @@ def test_event_run_rejects_when_yomori_daily_queue_is_running(
     monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
     srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
     with pytest.raises(Exception, match="Yomori daily task queue is currently running"):
-        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"}))
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"}))
     assert status_calls["count"] == 2
     assert status_calls["lease_held_on_second"] is True
     assert observed["count"] == 0
@@ -684,7 +684,7 @@ def test_event_run_fails_closed_when_yomori_status_unavailable_or_missing_queue(
         lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError("yomori timeout")),
     )
     with pytest.raises(Exception, match="cannot confirm Yomori daily task queue is idle"):
-        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"}))
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"}))
     assert observed["count"] == 0
 
     # 2) yomori_status omits boolean queue.isRunning -> fail closed
@@ -692,13 +692,13 @@ def test_event_run_fails_closed_when_yomori_status_unavailable_or_missing_queue(
         game_mcp,
         "call_mcp",
         lambda name, _args, **_kw: (
-            {"structuredContent": {"channels": [{"id": "c-hsr", "name": "Gamer2"}]}}
+            {"structuredContent": {"channels": [{"id": "c-hsr", "name": "ChannelB"}]}}
             if name == "yomori_status"
             else {"structuredContent": {}}
         ),
     )
     with pytest.raises(Exception, match="did not report boolean queue.isRunning"):
-        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"}))
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"}))
     assert observed["count"] == 0
 
 
@@ -735,7 +735,7 @@ def test_daily_tasks_start_holds_leases_across_async_isrunning_handoff(
             return {
                 "structuredContent": {
                     "queue": {"isRunning": poll_state["calls"] >= 4},
-                    "channels": [{"id": "c-hsr", "name": "Gamer2"}],
+                    "channels": [{"id": "c-hsr", "name": "ChannelB"}],
                 }
             }
         return {"structuredContent": {}}
@@ -786,7 +786,7 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
         endpoint = f"http://127.0.0.1:{port}/mcp"
         prof = build_profile(
             ["hsr"],
-            target_overrides={"hsr": "Gamer2"},
+            target_overrides={"hsr": "ChannelB"},
             channel_id_overrides={"hsr": "c-hsr"},
             script_mcp_overrides={"hsr": endpoint},
         )
@@ -812,7 +812,7 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
             game_mcp,
             "call_mcp",
             lambda name, _args, **_kw: (
-                {"structuredContent": {"queue": {"isRunning": False}, "channels": [{"id": "c-hsr", "name": "Gamer2"}]}}
+                {"structuredContent": {"queue": {"isRunning": False}, "channels": [{"id": "c-hsr", "name": "ChannelB"}]}}
                 if name == "yomori_status"
                 else {"structuredContent": {}}
             ),
@@ -827,7 +827,7 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
             # Even while yomori_status still reports isRunning=False, BOTH event_run and mutating script_mcp_call
             # MUST fail closed because the cross-process start-handoff guard is active.
             with pytest.raises(Exception, match="start handoff is still pending"):
-                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"})
+                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"})
             with pytest.raises(Exception, match="start handoff is still pending"):
                 await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "mail"}})
             assert observed["count"] == 0
@@ -851,7 +851,7 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
             assert dup_start_called["n"] == 0
             # Guard MUST still be intact after the rejected duplicate start
             with pytest.raises(Exception, match="start handoff is still pending"):
-                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"})
+                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"})
 
             # daily_tasks(stop) clears the pending handoff sentinel -> mutating script_mcp_call succeeds again
             await srv.call_tool("daily_tasks", {"action": "stop"})
@@ -889,7 +889,7 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
             assert sentinel_path.is_file()
             # Even after unconfirmed stop, refreshed sentinel MUST still block event_run & mutating script_mcp_call
             with pytest.raises(Exception, match="start handoff is still pending"):
-                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "Gamer2"})
+                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"})
             with pytest.raises(Exception, match="start handoff is still pending"):
                 await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "dispatch"}})
             assert script_calls == ["mail"]
@@ -920,20 +920,20 @@ def test_game_act_rejects_fresh_frame_while_yomori_daily_queue_is_running(
     monkeypatch.setattr(
         game_mcp,
         "observe_channel",
-        lambda *_a, **_kw: (raw_png, {"channelId": "20a1dbbf", "channelName": "Gamer", "width": 120, "height": 80, "frameSeq": 1}),
+        lambda *_a, **_kw: (raw_png, {"channelId": "aa000001", "channelName": "ChannelA", "width": 120, "height": 80, "frameSeq": 1}),
     )
 
     def fake_call_mcp(name: str, args: dict[str, Any], **_kw: Any) -> dict[str, Any]:
         if name == "yomori_status":
             try:
-                with WindowLease(lock_dir, "yomori:20a1dbbf"):
+                with WindowLease(lock_dir, "yomori:aa000001"):
                     pass
             except RuntimeError:
                 lease_held_during_check["held"] = True
             return {
                 "structuredContent": {
                     "queue": {"isRunning": True, "currentTask": "SRA每日"},
-                    "channels": [{"id": "20a1dbbf", "name": "Gamer"}],
+                    "channels": [{"id": "aa000001", "name": "ChannelA"}],
                 }
             }
         dispatched.append((name, dict(args)))
@@ -943,7 +943,7 @@ def test_game_act_rejects_fresh_frame_while_yomori_daily_queue_is_running(
     srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
 
     async def scenario() -> None:
-        obs = await srv.call_tool("game_observe", {"target": "Gamer"})
+        obs = await srv.call_tool("game_observe", {"target": "ChannelA"})
         blocks = obs[0] if isinstance(obs, tuple) else obs
         fid = json.loads(blocks[0].text)["frame_id"]
         with pytest.raises(Exception, match="Yomori daily task queue is currently running"):
@@ -973,7 +973,7 @@ def test_game_act_rejects_frames_captured_during_queue_or_across_process_queue_c
     monkeypatch.setattr(
         game_mcp,
         "observe_channel",
-        lambda *_a, **_kw: (raw_png, {"channelId": "20a1dbbf", "channelName": "Gamer", "width": 120, "height": 80, "frameSeq": 1}),
+        lambda *_a, **_kw: (raw_png, {"channelId": "aa000001", "channelName": "ChannelA", "width": 120, "height": 80, "frameSeq": 1}),
     )
 
     def fake_call_mcp(name: str, args: dict[str, Any], **_kw: Any) -> dict[str, Any]:
@@ -981,7 +981,7 @@ def test_game_act_rejects_frames_captured_during_queue_or_across_process_queue_c
             return {
                 "structuredContent": {
                     "queue": {"isRunning": queue_state["running"]},
-                    "channels": [{"id": "20a1dbbf", "name": "Gamer"}],
+                    "channels": [{"id": "aa000001", "name": "ChannelA"}],
                 }
             }
         dispatched.append((name, dict(args)))
@@ -989,7 +989,7 @@ def test_game_act_rejects_frames_captured_during_queue_or_across_process_queue_c
 
     def fake_manage_tasks(action: str = "list", **_kw: Any) -> dict[str, Any]:
         if action == "list":
-            return {"isRunning": queue_state["running"], "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "20a1dbbf"}]}
+            return {"isRunning": queue_state["running"], "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "aa000001"}]}
         if action == "start":
             queue_state["running"] = True
             return {"started": True, "isRunning": True}
@@ -1008,7 +1008,7 @@ def test_game_act_rejects_frames_captured_during_queue_or_across_process_queue_c
     async def scenario() -> None:
         # Case 1: Frame captured while queue is running; queue finishes naturally -> old frame MUST be rejected!
         queue_state["running"] = True
-        obs_busy = await srv_a.call_tool("game_observe", {"target": "Gamer"})
+        obs_busy = await srv_a.call_tool("game_observe", {"target": "ChannelA"})
         fid_busy = json.loads((obs_busy[0] if isinstance(obs_busy, tuple) else obs_busy)[0].text)["frame_id"]
         queue_state["running"] = False
         with pytest.raises(Exception, match="captured while Yomori daily task queue was active"):
@@ -1016,7 +1016,7 @@ def test_game_act_rejects_frames_captured_during_queue_or_across_process_queue_c
 
         # Case 2: Server A observes while idle; Server B runs start+stop; Server A tries to act with its old frame -> MUST be rejected!
         queue_state["running"] = False
-        obs_idle = await srv_a.call_tool("game_observe", {"target": "Gamer"})
+        obs_idle = await srv_a.call_tool("game_observe", {"target": "ChannelA"})
         fid_old = json.loads((obs_idle[0] if isinstance(obs_idle, tuple) else obs_idle)[0].text)["frame_id"]
         await srv_b.call_tool("daily_tasks", {"action": "start"})
         await srv_b.call_tool("daily_tasks", {"action": "stop"})
@@ -1024,7 +1024,7 @@ def test_game_act_rejects_frames_captured_during_queue_or_across_process_queue_c
             await srv_a.call_tool("game_act", {"frame_id": fid_old, "action": "click", "x": 40, "y": 20, "observe_after_ms": 0})
 
         # Re-observing after the queue cycle completes succeeds normally
-        obs_fresh = await srv_a.call_tool("game_observe", {"target": "Gamer"})
+        obs_fresh = await srv_a.call_tool("game_observe", {"target": "ChannelA"})
         fid_fresh = json.loads((obs_fresh[0] if isinstance(obs_fresh, tuple) else obs_fresh)[0].text)["frame_id"]
         await srv_a.call_tool("game_act", {"frame_id": fid_fresh, "action": "click", "x": 40, "y": 20, "observe_after_ms": 0})
 

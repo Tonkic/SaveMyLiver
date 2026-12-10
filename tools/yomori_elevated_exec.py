@@ -1,4 +1,4 @@
-"""Run a SaveMyLiver game assistant command elevated inside a Gamer session, preserving exit code and stop propagation."""
+"""Run a SaveMyLiver game assistant command elevated inside a Yomori secondary session, preserving exit code and stop propagation."""
 
 from __future__ import annotations
 

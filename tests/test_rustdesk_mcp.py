@@ -41,7 +41,7 @@ class FakeRustDeskAdapter(RustDeskMcpAdapter):
                 "structuredContent": {
                     "success": True,
                     "connected": True,
-                    "peerId": "113999779",
+                    "peerId": "100000001",
                     "session": "session-1",
                     "actualSession": "actual-1",
                     "displays": [{"index": 0, "width": 2, "height": 3}],
@@ -72,7 +72,7 @@ def test_endpoint_is_loopback_only():
 def test_connect_observe_act_and_stop():
     async def scenario():
         adapter = FakeRustDeskAdapter()
-        state = await adapter.connect("113999779")
+        state = await adapter.connect("100000001")
         frame = await adapter.observe()
         moved = await adapter.act({"type": "mouse_move", "x": 560, "y": 420})
         await adapter.stop()
@@ -101,7 +101,7 @@ def test_capture_reuses_one_png_decode_per_response(monkeypatch):
 
     monkeypatch.setattr(Image, "open", track_open)
     with RustDeskMcpControl(FakeRustDeskAdapter(read_only=True), size=(2, 3)) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         control.wait_for_new_frame(None)
         first, _ = control.capture_image()
         assert first.mode == "RGB"
@@ -130,7 +130,7 @@ def test_truncated_png_is_rejected_before_frame_publication():
 
     adapter = TruncatedAdapter(read_only=True)
     with RustDeskMcpControl(adapter, size=(2, 3)) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         with pytest.raises(RustDeskMcpError, match="invalid PNG"):
             control.wait_for_new_frame(None)
         assert adapter.last_frame is None
@@ -141,7 +141,7 @@ def test_sync_control_reuses_okww_observation_and_atomic_input():
     adapter = FakeRustDeskAdapter()
     control = RustDeskMcpControl(adapter, size=(2, 3))
     try:
-        control.connect("113999779")
+        control.connect("100000001")
         device = OkwwRemoteDevice(control, lambda: None, (2, 3))
         device.read_image()
         device.click(1, 2, down_time=0)
@@ -177,7 +177,7 @@ def test_key_click_chord_uses_pinned_session_without_click_fallback(mode):
 
     adapter = ChordAdapter()
     with RustDeskMcpControl(adapter, size=(2, 3)) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         if mode != "no_frame":
             control.wait_for_new_frame(None)
         if mode == "ok":
@@ -195,7 +195,7 @@ def test_diagnostic_mouse_hold_pins_session_and_validates_release(monkeypatch):
     adapter = RustDeskMcpAdapter(hold_token=token)
     adapter.session, adapter.actual_session, adapter.size = "session-1", "actual-1", (2, 3)
     fake = FakeRustDeskAdapter()
-    asyncio.run(fake.connect("113999779"))
+    asyncio.run(fake.connect("100000001"))
     asyncio.run(fake.observe())
     adapter.last_frame = fake.last_frame
     received = []
@@ -224,7 +224,7 @@ def test_diagnostic_mouse_hold_pins_session_and_validates_release(monkeypatch):
 def test_diagnostic_mouse_hold_rejects_invalid_request_before_input(invalid):
     adapter = FakeRustDeskAdapter(read_only=invalid == "read-only", hold_token=None if invalid == "no-token" else "a" * 64)
     async def attempt():
-        await adapter.connect("113999779")
+        await adapter.connect("100000001")
         await adapter.observe()
         if invalid == "stale":
             adapter.last_frame = replace(adapter.last_frame, captured_at=adapter.last_frame.captured_at - 6)
@@ -239,7 +239,7 @@ def test_diagnostic_mouse_hold_rejects_invalid_request_before_input(invalid):
 def test_okww_rustdesk_rejects_held_mouse_before_dispatch(point):
     adapter = FakeRustDeskAdapter()
     with RustDeskMcpControl(adapter, size=(2, 3)) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         device = OkwwRemoteDevice(control, lambda: None, (2, 3))
         device.read_image()
         device.click(1, 2, down_time=0)
@@ -296,7 +296,7 @@ class FakeTimedMiddleAdapter(FakeButtonAdapter):
 def test_okww_timed_middle_click_preserves_duration_and_left_click(down_time, hold_ms):
     adapter = FakeTimedMiddleAdapter()
     with RustDeskMcpControl(adapter, size=(2, 3), enable_held_mouse=True) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         device = OkwwRemoteDevice(control, lambda: None, (2, 3))
         device.read_image()
         device.click(1, 2, key="middle", down_time=down_time)
@@ -314,7 +314,7 @@ def test_okww_timed_middle_click_preserves_duration_and_left_click(down_time, ho
 def test_timed_middle_click_requires_capability_before_input():
     adapter = FakeButtonAdapter()
     with RustDeskMcpControl(adapter, size=(2, 3), enable_held_mouse=True) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         with pytest.raises(RustDeskMcpError, match="does not advertise timed middle"):
             control.send_timed_middle_click(1, 2, 50)
     assert [entry["name"] for _, entry in adapter.calls] == ["open_desktop_session", "unlock_remote_user_input"]
@@ -323,7 +323,7 @@ def test_timed_middle_click_requires_capability_before_input():
 def test_timed_middle_click_unconfirmed_release_blocks_input_and_unlocks():
     adapter = FakeTimedMiddleAdapter("mouse_hold")
     with RustDeskMcpControl(adapter, size=(2, 3), enable_held_mouse=True) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         control.wait_for_new_frame(None)
         with pytest.raises(RustDeskMcpError, match="hold receipt is unconfirmed"):
             control.send_timed_middle_click(1, 2, 50)
@@ -338,7 +338,7 @@ def test_timed_middle_click_unconfirmed_release_blocks_input_and_unlocks():
 def test_okww_mouse_button_events_allow_observation_before_release():
     adapter = FakeButtonAdapter()
     with RustDeskMcpControl(adapter, size=(2, 3), enable_held_mouse=True) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         device = OkwwRemoteDevice(control, lambda: None, (2, 3))
         device.read_image()
         device.click(1, 2, down_time=0)
@@ -359,7 +359,7 @@ def test_okww_mouse_button_events_allow_observation_before_release():
 def test_uncertain_button_event_blocks_retry_and_releases_lock(failed_event):
     adapter = FakeButtonAdapter(failed_event)
     with RustDeskMcpControl(adapter, size=(2, 3), enable_held_mouse=True) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         control.wait_for_new_frame(None)
         with pytest.raises(RustDeskMcpError, match="disconnected"):
             control.send_mouse(PTR_BUTTON1 | PTR_DOWN, 1, 2)
@@ -375,7 +375,7 @@ def test_uncertain_button_event_blocks_retry_and_releases_lock(failed_event):
 def test_disconnect_releases_confirmed_button_before_unlock():
     adapter = FakeButtonAdapter()
     with RustDeskMcpControl(adapter, size=(2, 3), enable_held_mouse=True) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         control.wait_for_new_frame(None)
         control.send_mouse(PTR_BUTTON1 | PTR_DOWN, 1, 2)
     assert [entry["name"] for _, entry in adapter.calls[-2:]] == ["mouse_up", "unlock_remote_user_input"]
@@ -395,7 +395,7 @@ def test_disconnect_unlocks_when_mouse_up_response_times_out():
         pytest.raises(RustDeskMcpError, match="mouse-up timed out"),
         RustDeskMcpControl(adapter, size=(2, 3), enable_held_mouse=True) as control,
     ):
-        control.connect("113999779")
+        control.connect("100000001")
         control.wait_for_new_frame(None)
         control.send_mouse(PTR_BUTTON1 | PTR_DOWN, 1, 2)
     assert [entry["name"] for _, entry in adapter.calls[-2:]] == ["mouse_up", "unlock_remote_user_input"]
@@ -407,14 +407,14 @@ def test_button_mode_rejects_old_service_before_opening_session():
         RustDeskMcpControl(adapter, size=(2, 3), enable_held_mouse=True) as control,
         pytest.raises(RustDeskMcpError, match="does not expose independent mouse buttons"),
     ):
-        control.connect("113999779")
+        control.connect("100000001")
     assert adapter.calls == [("tools/list", None)]
 
 
 def test_frame_from_different_session_is_rejected():
     adapter = FakeRustDeskAdapter()
     with RustDeskMcpControl(adapter, size=(2, 3)) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         adapter.frame_session = "unexpected-session"
         with pytest.raises(RustDeskMcpError, match="frame session or display changed"):
             control.wait_for_new_frame(None)
@@ -431,7 +431,7 @@ def test_read_only_adapter_blocks_input_before_http():
 def test_read_only_control_cleanup_does_not_unlock_other_operator():
     adapter = FakeRustDeskAdapter(read_only=True)
     with RustDeskMcpControl(adapter, size=(2, 3)) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         control.wait_for_new_frame(None)
         with pytest.raises(RustDeskMcpError, match="read-only"):
             control.send_click(1, 2)
@@ -455,7 +455,7 @@ def test_reviewed_step_sends_once_only_for_matching_frame(monkeypatch, tmp_path,
     path = reference / "before.png"
     image.save(path)
     (reference / "summary.json").write_text(json.dumps({
-        "state": "observation_only", "transport": "rustdesk-mcp", "peer_id": "113999779",
+        "state": "observation_only", "transport": "rustdesk-mcp", "peer_id": "100000001",
         "display": [64, 64], "before": str(path),
     }), encoding="utf-8")
 
@@ -487,7 +487,7 @@ def test_reviewed_step_sends_once_only_for_matching_frame(monkeypatch, tmp_path,
     digest = "wrong" if change == "hash" else hashlib.sha256(path.read_bytes()).hexdigest()
     intent = ["--x", "14", "--y", "14"] if action == "click" else ["--key", "f2"]
     monkeypatch.setattr(step.sys, "argv", [
-        "rustdesk_dualpc.py", action, "--peer-id", "113999779", *intent,
+        "rustdesk_dualpc.py", action, "--peer-id", "100000001", *intent,
         "--run-dir", str(output), f"--execute-reviewed-{action}", "--reference-run", str(reference),
         "--reference-sha256", digest, "--target-roi", "0", "0", "24", "24",
         "--anchor-roi", "32", "32", "56", "56",
@@ -532,7 +532,7 @@ class FakeDesktopInputAdapter(FakeRustDeskAdapter):
             args = params["arguments"]
             if name == "lock_remote_user_input":
                 return {"structuredContent": {**args, "success": True, "locked": True,
-                                              "peerId": "113999779", "actualSession": "actual-1"}}
+                                              "peerId": "100000001", "actualSession": "actual-1"}}
             row = {**args, "success": True, "queued": True}
             if self.bad_down_receipt and args["action"] == "key_down":
                 row["actualSession"] = "other-session"
@@ -548,7 +548,7 @@ class FakeDesktopInputAdapter(FakeRustDeskAdapter):
 def test_okww_desktop_input_wheel_and_matching_key_edges():
     adapter = FakeDesktopInputAdapter()
     with RustDeskMcpControl(adapter, size=(2, 3), enable_desktop_input=True) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         with pytest.raises(RustDeskMcpError, match="recent frame"):
             control.send_key_down("w")
         dev = OkwwRemoteDevice(control, lambda: None, (2, 3))
@@ -578,7 +578,7 @@ def test_desktop_input_missing_tool_rejects_before_connect():
         RustDeskMcpControl(adapter, size=(2, 3), enable_desktop_input=True) as control,
         pytest.raises(RustDeskMcpError, match="does not expose desktop_input"),
     ):
-        control.connect("113999779")
+        control.connect("100000001")
     assert adapter.calls == [("tools/list", None)]
 
 
@@ -587,7 +587,7 @@ def test_desktop_key_cleanup_precedes_unlock_even_if_press_unconfirmed(bad_recei
     adapter = FakeDesktopInputAdapter()
     adapter.bad_down_receipt = bad_receipt
     with RustDeskMcpControl(adapter, size=(2, 3), enable_desktop_input=True) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         control.wait_for_new_frame(None)
         if bad_receipt:
             with pytest.raises(RustDeskMcpError, match="unconfirmed"):
@@ -607,7 +607,7 @@ def test_desktop_key_cleanup_does_not_claim_release_when_connection_is_gone():
         pytest.raises(RustDeskMcpError, match="cleanup unconfirmed"),
         RustDeskMcpControl(adapter, size=(2, 3), enable_desktop_input=True) as control,
     ):
-        control.connect("113999779")
+        control.connect("100000001")
         control.wait_for_new_frame(None)
         control.send_key_down("w")
     assert adapter.calls[-1][1]["name"] == "unlock_remote_user_input"
@@ -627,7 +627,7 @@ def test_unverified_remote_frame_invalidates_input(bad_stamp):
     adapter = BadFrame()
     adapter.last_stamp = None
     with RustDeskMcpControl(adapter, size=(2, 3)) as control:
-        control.connect('113999779')
+        control.connect('100000001')
         control.wait_for_new_frame(None)
         adapter.last_stamp = adapter.stamp
         with pytest.raises(RustDeskMcpError, match='capture time'):
@@ -646,7 +646,7 @@ def test_read_only_legacy_snapshot_has_no_verified_generation():
             return result
 
     with RustDeskMcpControl(LegacyAdapter(read_only=True), size=(2, 3)) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         assert control.wait_for_new_frame(None)
         assert control.capture_image()[0].size == (2, 3)
         assert control.frame_generation == 0
@@ -657,7 +657,7 @@ def test_read_only_legacy_snapshot_has_no_verified_generation():
 def test_future_generation_denies_new_input_and_preserves_key_release():
     adapter = FakeDesktopInputAdapter()
     with RustDeskMcpControl(adapter, size=(2, 3), enable_desktop_input=True) as control:
-        control.connect("113999779")
+        control.connect("100000001")
         control.wait_for_new_frame(None)
         control.send_key_down("w")
         assert not control.wait_for_new_frame(control.frame_generation + 1)

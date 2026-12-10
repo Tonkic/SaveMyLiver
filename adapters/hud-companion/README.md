@@ -118,11 +118,11 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml --locked
 }
 ```
 
-- `daily_launch` 为可选项：指定点击 **「▶ 一键启动」** 时按顺序拉起的预设列表；若留空则自动拉起 `presets` 中的全部预设，并自动跳过 `tcp_probe` 已在线的服务。建议在末尾追加 `daily_runner`（调用仓库内置的 [`tools/daily_runner.py`](../../tools/daily_runner.py)），按 `local/profile.yaml` 自动连接通道、触发 Yomori 日常队列并向毛玻璃面板实时回传任务进度与异常；若需在人工监督下同步运行远端鸣潮每日，可将 `--ww-mode observe` 改为 `--ww-mode execute`。
+- `daily_launch` 为可选项：指定点击 **「▶ 一键启动」** 时按顺序拉起的预设列表；若留空则自动拉起 `presets` 中的全部预设，并自动跳过 `tcp_probe` 已在线的服务。若希望不开 AI 宿主也能 0 Token 一键跑多游戏日常，首次可让你的 AI Agent 按本机 `local/profile.yaml` 在 `local/scripts/` 下生成专属离线日常脚本，再登记到 `local/companion.json` 的 `daily_launch` 末尾即可。
 - 当白名单 `.exe` 声明需要管理员权限（如 `Yomori.exe`，`CreateProcessW` 返回 Win32 `740`）时，启动器自动回退到标准 Windows `ShellExecuteW("runas")` 弹出系统 UAC 确认框，不绕过权限也不要求预先注册计划任务。
 - `monitor_processes` 为可选项：用于 `hud_status` MCP 返回中的 `service_metrics` 进程采样（界面主面板仅展示直观的 `CPU / 内存 / 显存` 与任务状态，不堆砌底层技术进程名）。
 - `tcp_probe` 为可选项，且仅允许回环地址（`127.0.0.1` / `localhost` / `[::1]`）。
-- `hide_console` 为可选项（默认 `false`），启动纯命令行后台服务（如 `daily_runner`）时可设为 `true`。
+- `hide_console` 为可选项（默认 `false`），启动纯命令行后台脚本（如 `local/scripts/` 下的自定义日常脚本）时可设为 `true`。
 
 ## 导入二次元桌宠角色包（兼容 Coopanion 分层模型 / WindowPet / GIF / PNG）
 
@@ -174,8 +174,8 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml --locked
 
 ## 当前验证状态与限制
 
-- **已验证**：`cargo test --locked --offline` 共 13 项测试全部通过（0 警告，覆盖嵌入 `assets/savemyliver.ico` 多尺寸帧解析与 Win32 `HICON` 创建、系统 CPU%/GB 换算、多进程 CPU%/内存聚合、任务完成/失败状态转换去重计数与 `started_at_ms` 计时、毛玻璃画布渲染/`blend_from` 平滑淡入淡出/`blit_circle_avatar` 圆形头像裁切、角色专属 RGB 动态主题色合成与亮度自适应对比度字色、Coopanion `model.json` 分层模型解析与 `feat` 坐标投影、护肝酱眼罩/散步帧/`figure.json` 语料解析、多行高清精灵图帧数查询与单次末帧钳制切片、编号帧序列与 GIF 回退、气泡自主对话与超时清理、主题/桌宠发现、JSON-RPC 2.0 校验、批处理/响应体积上限、`chunked` 传输、`Origin`/`Host` 403 拦截、未知预设与 `.bat` 拦截、回环 `tcp_probe` 幂等跳过）；MSVC Debug 构建已验证 `.exe` 内嵌图标资源（`ExtractIconExW` 返回 `count=1`、大/小 `HICON` 均可提取）。本机 Windows 11（Build 26300）历史实测 Release 二进制：
+- **已验证**：`cargo test --locked --offline` 共 17 项测试全部通过（0 警告，覆盖嵌入 `assets/savemyliver.ico` 多尺寸帧解析与 Win32 `HICON` 创建、系统 CPU%/GB 换算、多进程 CPU%/内存聚合、任务完成/失败状态转换去重计数与 `started_at_ms` 计时、毛玻璃画布渲染/`blend_from` 平滑淡入淡出/`blit_circle_avatar` 圆形头像裁切、角色专属 RGB 动态主题色合成与亮度自适应对比度字色、Coopanion `model.json` 分层模型解析与 `feat` 坐标投影、护肝酱眼罩/散步帧/`figure.json` 语料解析、多行高清精灵图帧数查询与单次末帧钳制切片、编号帧序列与 GIF 回退、气泡自主对话与超时清理、主题/桌宠发现、JSON-RPC 2.0 校验、批处理/响应体积上限、`chunked` 传输、`Origin`/`Host` 403 拦截、未知预设与 `.bat` 拦截、回环 `tcp_probe` 幂等跳过）；MSVC Debug 构建已验证 `.exe` 内嵌图标资源（`ExtractIconExW` 返回 `count=1`、大/小 `HICON` 均可提取）。历史 Windows 11（Build 26300）实测 Release 二进制：
   - 交互态下确认 `SaveMyLiver HUD` 启用原生 DWM 圆角（`DWMWA_WINDOW_CORNER_PREFERENCE = 2`）、无 `WS_EX_LAYERED` 阻断亚克力模糊（`ex=0x8000088`）、零外框阴影填充（`388×244`）；开启鼠标穿透后自动切换为 `WS_EX_LAYERED | WS_EX_TRANSPARENT`（`ex=0x80800A8`）并显示右上解锁胶囊，关闭穿透后无缝恢复原生亚克力毛玻璃窗口。
-  - 从 `%TEMP%` 启动，自动发现 `local/pets/DaFeiYu` 并抓取真实硬件指标（CPU `8.6%`、内存 `13.5/15.1G`、DXGI+PDH 独显显存 `AMD Radeon RX 9070 XT` `8.6/15.8G`），并发推送运行中任务与失败任务后准确计入 `cards=2 / failed=1`，展开面板私有内存约 `12.86 MB`，退出后无残留进程。
+  - 从 `%TEMP%` 启动，自动发现本地分层角色包并抓取系统 CPU、内存及 DXGI+PDH 独显显存指标，并发推送运行中任务与失败任务后准确计入 `cards=2 / failed=1`，展开面板私有内存约 `12.86 MB`，退出后无残留进程。
   - 历史多角色包实测：曾于同机验证 6 套高清二次元角色热切换与主题色联动，私有内存区间 `7.6 MB–17.83 MB`（切回 `大肥鱼` 后回落至 `7.6 MB` 无泄漏）。
 - **尚未验证**：Windows 10 / 远程桌面（软件渲染）环境下的亚克力模糊降级观感、纯核显机型与 NVIDIA/Intel 独显机型的 PDH 显存回退表现、Coopanion 皮肤配色切换（`schemes`）/ 换装（`outfits`）选择器、窗口边缘爬墙物理引擎、Live2D/Spine 骨骼模型渲染、多显示器热插拔 DPI 切换、长时挂机稳定性，以及用真实本机多款外部 `.exe` 走完一键启动全流程。

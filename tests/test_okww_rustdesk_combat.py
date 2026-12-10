@@ -161,7 +161,7 @@ def test_combat_control_waits_for_advancing_frame_and_rejects_regression():
             if name == 'open_desktop_session':
                 return {'structuredContent': {
                     'success': True, 'connected': True, 'needsPassword': False,
-                    'peerId': '113999779', 'session': 's1', 'actualSession': 'a1',
+                    'peerId': '100000001', 'session': 's1', 'actualSession': 'a1',
                     'display': 0, 'displays': [{'index': 0, 'width': 4, 'height': 4}],
                 }}
             if name == 'get_desktop_frame':
@@ -175,7 +175,7 @@ def test_combat_control_waits_for_advancing_frame_and_rejects_regression():
             return {'structuredContent': {'success': True, 'locked': False}}
 
     with CombatControl(StreamingAdapter(), size=(4, 4)) as control:
-        control.connect('113999779')
+        control.connect('100000001')
         assert control.wait_for_new_frame(None, timeout=1.0)
         assert control.frame_generation == 1
         # Two cached duplicate timestamps arrive before the next 30 FPS frame.

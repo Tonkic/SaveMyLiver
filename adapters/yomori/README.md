@@ -133,11 +133,11 @@ Yomori 原生 `yomori_screenshot` 直接返回 MCP `image/png` 内容块；SaveM
 
 ### 排查主控退出与断线后的停帧
 
-先用 `qwinsta` 检查目标会话，再检查主控进程和 `23100` 监听端口。若游戏进程仍在、Gamer 显示 `Disc` 且端口无监听，查阅便携版 `logs/` 与 Windows 的 Application、RdpCoreTS 事件。保留日志和对应的 Windows Error Reporting 转储，便于定位崩溃。
+先用 `qwinsta` 检查目标会话，再检查主控进程和 `23100` 监听端口。若游戏进程仍在、目标通道显示 `Disc` 且端口无监听，查阅便携版 `logs/` 与 Windows 的 Application、RdpCoreTS 事件。保留日志和对应的 Windows Error Reporting 转储，便于定位崩溃。
 
 2026 年 11 月 27 日本地时间（UTC+08:00）的历史故障中，RDP 环回连接在 04:06:58 首次中断。随后重连继续使用自动解码策略，并进入 `software-recovering`。04:07:05、04:07:13 两次因等待关键帧超时而断开。第三次重连到同一阶段时，Windows 在 04:07:23 记录主控 `Yomori.exe` 在 `CoreMessagingXP.dll` 中以 `0xc000027b` 崩溃。Gamer 会话断开，原游戏进程仍在。首次连接中断的触发点及主控异常的具体调用栈尚待确认。
 
-主控仍在线且其他通道正常时，先只重连出现停帧的 Gamer 通道，不重启主控或游戏。若反复等待关键帧超时，可在主控配置切换软件解码（`decode_backend=software`、`render_backend=software`）；2026-12-04 终末地实测软件解码下全程保持内嵌帧稳定不断连。恢复输入前仍须取得新帧并核对前台游戏。
+主控仍在线且其他通道正常时，先只重连出现停帧的目标通道，不重启主控或游戏。若反复等待关键帧超时，可在主控配置切换软件解码（`decode_backend=software`、`render_backend=software`）；2026-12-04 终末地实测软件解码下全程保持内嵌帧稳定不断连。恢复输入前仍须取得新帧并核对前台游戏。
 
 2026 年 11 月 28 日，终末地 `Endfield.exe` 在 Gamer 会话启动后，主控日志记录 `software-recovering` 和连续 5 秒无帧；随后 Gamer 因等待关键帧超时断开，Gamer2 仍连接。游戏进程在断开后继续运行。不要用停住的启动器截图判断启动失败。
 

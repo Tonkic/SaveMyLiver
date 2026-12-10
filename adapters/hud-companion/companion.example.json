@@ -1,5 +1,5 @@
 {
-  "daily_launch": ["yomori", "rustdesk", "daily_runner"],
+  "daily_launch": ["yomori", "rustdesk"],
   "presets": {
     "yomori": {
       "description": "启动本机 Yomori 主控（桌面会话）",
@@ -16,19 +16,6 @@
       "cwd": "C:\\path\\to\\RustDeskMCP",
       "tcp_probe": "127.0.0.1:59940",
       "hide_console": false
-    },
-    "daily_runner": {
-      "description": "按 local/profile.yaml 自动启动日常队列并同步进度到面板",
-      "exe": "C:\\path\\to\\SaveMyLiver\\.venv\\Scripts\\python.exe",
-      "args": [
-        "tools/daily_runner.py",
-        "--hud-url",
-        "http://127.0.0.1:23150/mcp/",
-        "--ww-mode",
-        "observe"
-      ],
-      "cwd": "C:\\path\\to\\SaveMyLiver",
-      "hide_console": true
     }
   }
 }

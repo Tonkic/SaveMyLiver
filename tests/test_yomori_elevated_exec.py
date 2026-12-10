@@ -44,7 +44,7 @@ def test_main_splits_double_dash_and_preserves_child_flags(monkeypatch, tmp_path
             "--cwd",
             str(tmp_path),
             "--env",
-            "PYTHONPATH=D:\\SaveMyLiver\\third_party\\OneDragon\\src",
+            "PYTHONPATH=C:\\path\\to\\SaveMyLiver\\third_party\\OneDragon\\src",
             "--",
             sys.executable,
             "-X",
@@ -58,7 +58,7 @@ def test_main_splits_double_dash_and_preserves_child_flags(monkeypatch, tmp_path
     )
     assert rc == 0
     assert captured["cwd"] == tmp_path.resolve()
-    assert captured["env"] == {"PYTHONPATH": "D:\\SaveMyLiver\\third_party\\OneDragon\\src"}
+    assert captured["env"] == {"PYTHONPATH": "C:\\path\\to\\SaveMyLiver\\third_party\\OneDragon\\src"}
     assert captured["argv"] == [sys.executable, "-X", "utf8", "main.py", "-t", "17", "-e", "-c"]
 
 

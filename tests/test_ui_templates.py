@@ -151,27 +151,27 @@ def test_game_act_consumes_frame_acquires_window_lease_and_reobserves(monkeypatc
         img = Image.new("RGB", SIZE, (seq["n"] * 20, 40, 60))
         buf = io.BytesIO()
         img.save(buf, format="PNG")
-        meta = {"channelId": "20a1dbbf", "channelName": "Gamer", "width": SIZE[0], "height": SIZE[1], "frameSeq": seq["n"], "capturedAt": "2026-12-05T00:00:00Z"}
+        meta = {"channelId": "aa000001", "channelName": "ChannelA", "width": SIZE[0], "height": SIZE[1], "frameSeq": seq["n"], "capturedAt": "2026-12-05T00:00:00Z"}
         return buf.getvalue(), meta
 
     def fake_call_mcp(name, arguments, *, url="", **_kw):
         if name == "yomori_status":
-            return {"structuredContent": {"queue": {"isRunning": False}, "channels": [{"id": "20a1dbbf", "name": "Gamer"}]}}
+            return {"structuredContent": {"queue": {"isRunning": False}, "channels": [{"id": "aa000001", "name": "ChannelA"}]}}
         dispatched.append((name, dict(arguments)))
-        return {"structuredContent": {"channelId": "20a1dbbf", "dispatched": True}}
+        return {"structuredContent": {"channelId": "aa000001", "dispatched": True}}
 
     monkeypatch.setattr(game_mcp, "observe_channel", fake_observe_channel)
     monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
     srv = create_server(tmp_path)
 
     async def run():
-        obs_blocks = await srv.call_tool("game_observe", {"target": "Gamer"})
+        obs_blocks = await srv.call_tool("game_observe", {"target": "ChannelA"})
         receipt = json.loads(obs_blocks[0].text)
         fid = receipt["frame_id"]
-        assert receipt["action_authorized"] is True and receipt["window_id"] == "yomori:20a1dbbf"
+        assert receipt["action_authorized"] is True and receipt["window_id"] == "yomori:aa000001"
 
         # Active WindowLease from another owner blocks input and consumes the frame_id.
-        with WindowLease(window_lock_dir(tmp_path), "yomori:20a1dbbf"), pytest.raises(Exception, match="active input owner"):
+        with WindowLease(window_lock_dir(tmp_path), "yomori:aa000001"), pytest.raises(Exception, match="active input owner"):
             await srv.call_tool("game_act", {"frame_id": fid, "action": "key", "key": "Esc", "observe_after_ms": 10})
 
         # Consumed frame_id cannot be replayed.
@@ -179,7 +179,7 @@ def test_game_act_consumes_frame_acquires_window_lease_and_reobserves(monkeypatc
             await srv.call_tool("game_act", {"frame_id": fid, "action": "key", "key": "Esc", "observe_after_ms": 0})
 
         # Fresh observation -> guarded click -> automatic post-action observation returns after_frame_id.
-        obs_blocks2 = await srv.call_tool("game_observe", {"target": "Gamer"})
+        obs_blocks2 = await srv.call_tool("game_observe", {"target": "ChannelA"})
         assert len(obs_blocks2) == 2 and obs_blocks2[1].mimeType in {"image/png", "image/jpeg"}
         fid2 = json.loads(obs_blocks2[0].text)["frame_id"]
         act_blocks = await srv.call_tool("game_act", {"frame_id": fid2, "action": "click", "x": 40, "y": 20, "observe_after_ms": 10})
@@ -187,7 +187,7 @@ def test_game_act_consumes_frame_acquires_window_lease_and_reobserves(monkeypatc
         summary = json.loads(act_blocks[0].text)
         assert summary["consumed_frame_id"] == fid2 and summary["after_frame_id"] != fid2
         assert summary["after_frame"]["preview_mime"] == act_blocks[1].mimeType
-        assert dispatched == [("yomori_input", {"channel": "20a1dbbf", "action": "click", "button": "left", "x": 40, "y": 20})]
+        assert dispatched == [("yomori_input", {"channel": "aa000001", "action": "click", "button": "left", "x": 40, "y": 20})]
 
     asyncio.run(run())
 

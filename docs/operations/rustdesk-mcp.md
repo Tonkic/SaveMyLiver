@@ -11,7 +11,7 @@
 
 2026-11-25 的工作区试部署使用第三方 `YaoxinCS/RustdeskMCP` 发布包 `v1.4.6-mcp.1`。原版 RustDesk 为 `1.5.1+68`，便携版为 `1.4.6+64`；没有覆盖、卸载或降级原版。
 
-- 当前本机程序位于 `runs/services/rustdesk-mcp/desktop-input-fastpng-14dc9f4674bc/RustDeskMCP.exe`（上一版 `desktop-input-recovered-e58e0e78b1f8` 原样保留用于回滚）。
+- 历史试部署按构建版本分目录存放于 `runs/services/rustdesk-mcp/<构建目录>/RustDeskMCP.exe`（保留上一版本目录用于回滚）；不同设备请使用各自实际安装路径。
 - 独立配置：`%APPDATA%/RustDeskMCP/config/`。原版仍使用 `%APPDATA%/RustDesk/config/`。
 - 程序以 `RustDeskMCP` 应用身份启动，已核对独立进程、窗口和监听端口；首次部署时原版四个进程均保持运行，没有替换原版服务。
 - 已迁移两条设备 ID 收藏、上次连接记录和键盘布局，启动后再次核对一致。仅生成无密码的设备配置占位；原有设备别名没有自动复制。
