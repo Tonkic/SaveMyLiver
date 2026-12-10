@@ -312,7 +312,12 @@ def _box_sum_rgb(arr: Any, h: int, w: int) -> Any:
 
 
 def _match_template_numpy(area_arr: Any, pixels: Any) -> Any:
-    """Pure-NumPy 3-channel TM_CCOEFF_NORMED fallback matching cv2.matchTemplate semantics."""
+    """Pure-NumPy 3-channel TM_CCOEFF_NORMED fallback for non-degenerate templates.
+
+    Matches cv2.matchTemplate on non-constant templates; constant/zero-variance
+    templates or search patches deterministically return 0.0 (whereas OpenCV's
+    TM_CCOEFF_NORMED returns 1.0 for constant templates).
+    """
     import numpy as np
 
     area_h, area_w = area_arr.shape[:2]

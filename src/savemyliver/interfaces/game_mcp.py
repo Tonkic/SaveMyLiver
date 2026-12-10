@@ -505,7 +505,8 @@ def create_server(
         """Auto-select the sole connected Yomori channel when no profile target is set.
 
         Fails closed when the game is not Yomori-backed, is explicitly disabled in
-        ``local/profile.yaml``, has 0 ready channels, or has 2+ connected channels.
+        ``local/profile.yaml``, has 0 or 2+ connected channels, or the sole connected
+        channel lacks a valid ID or explicit ``agentOnline is True``.
         """
         meta = GAME_CATALOG.get(game)  # type: ignore[arg-type]
         if not meta or meta.get("backend") != "yomori" or not yomori_url.strip():
@@ -522,34 +523,32 @@ def create_server(
         channels = status.get("channels") if isinstance(status, dict) else None
         if not isinstance(channels, list):
             return None
-        ready: list[tuple[str, str]] = []
-        seen: set[str] = set()
+        connected: list[tuple[str, str, bool]] = []
         for item in channels:
             if not isinstance(item, dict):
                 continue
             if str(item.get("state", "")).strip().casefold() != "connected":
                 continue
-            if item.get("agentOnline") is False:
-                continue
             cid = str(item.get("id") or item.get("channelId") or "").strip()
-            if not cid or cid.casefold() in seen:
-                continue
-            seen.add(cid.casefold())
             label = str(
-                item.get("name") or item.get("channelName") or item.get("user") or cid
+                item.get("name") or item.get("channelName") or item.get("user") or cid or "unnamed"
             ).strip()
-            ready.append((cid, label))
-        if len(ready) == 1:
-            return f"yomori:{ready[0][0]}"
-        if len(ready) > 1:
+            connected.append((cid, label, item.get("agentOnline") is True))
+        if len(connected) > 1:
             names = ", ".join(
-                f"{label} ({cid})" if label != cid else cid for cid, label in ready
+                f"{label} ({cid})" if cid and label != cid else (label or cid)
+                for cid, label, _ in connected
             )
             raise ValueError(
                 f"multiple connected Yomori channels found ({names}); "
                 f"pass target explicitly or bind {game} in local/profile.yaml"
             )
-        return None
+        if len(connected) != 1:
+            return None
+        cid, _label, agent_online = connected[0]
+        if not cid or not agent_online:
+            return None
+        return f"yomori:{cid}"
 
     handoff_marker_path = window_lock_dir(root) / "yomori_queue_handoff.json"
     queue_epoch_path = window_lock_dir(root) / "yomori_queue_epoch.json"

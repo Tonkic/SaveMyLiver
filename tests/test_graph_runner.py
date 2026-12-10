@@ -253,7 +253,7 @@ def test_event_run_auto_discovers_sole_connected_yomori_channel_and_fails_closed
     with pytest.raises(Exception, match="target is required"):
         asyncio.run(srv.call_tool("event_run", {"event_id": "ww.solo-ww"}))
 
-    # 3) 2 connected Yomori channels -> fails closed and lists both choices.
+    # 3) 2 connected Yomori channels -> fails closed and lists both choices, even if only one agent is online or one lacks an ID.
     channels_state["channels"] = [
         {"id": "chan-1", "name": "ChanA", "state": "Connected", "agentOnline": True},
         {"id": "chan-2", "name": "ChanB", "state": "Connected", "agentOnline": True},
@@ -261,12 +261,31 @@ def test_event_run_auto_discovers_sole_connected_yomori_channel_and_fails_closed
     with pytest.raises(Exception, match="multiple connected Yomori channels"):
         asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))
 
-    # 4) Single connected channel whose agent is offline -> fails closed.
     channels_state["channels"] = [
-        {"id": "chan-1", "name": "ChanA", "state": "Connected", "agentOnline": False},
+        {"id": "chan-1", "name": "ChanA", "state": "Connected", "agentOnline": True},
+        {"id": "chan-2", "name": "ChanB", "state": "Connected", "agentOnline": False},
     ]
-    with pytest.raises(Exception, match="target is required"):
+    with pytest.raises(Exception, match="multiple connected Yomori channels"):
         asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))
+
+    channels_state["channels"] = [
+        {"id": "chan-1", "name": "ChanA", "state": "Connected", "agentOnline": True},
+        {"id": "", "name": "UnnamedConnected", "state": "Connected", "agentOnline": True},
+    ]
+    with pytest.raises(Exception, match="multiple connected Yomori channels"):
+        asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))
+
+    # 4) Single connected channel must explicitly report agentOnline is True and a non-empty ID.
+    for bad_channel in (
+        {"id": "chan-1", "name": "ChanA", "state": "Connected", "agentOnline": False},
+        {"id": "chan-1", "name": "ChanA", "state": "Connected"},
+        {"id": "chan-1", "name": "ChanA", "state": "Connected", "agentOnline": None},
+        {"id": "chan-1", "name": "ChanA", "state": "Connected", "agentOnline": "true"},
+        {"id": "", "name": "ChanA", "state": "Connected", "agentOnline": True},
+    ):
+        channels_state["channels"] = [bad_channel]
+        with pytest.raises(Exception, match="target is required"):
+            asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.solo-chan"}))
 
     # 5) Explicitly disabled game in local/profile.yaml -> fails closed even with 1 connected channel.
     channels_state["channels"] = [

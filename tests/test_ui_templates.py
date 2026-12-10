@@ -445,7 +445,7 @@ def test_numpy_template_matcher_handles_fft_small_flat_and_cv2_fallback(monkeypa
         assert not np.isnan(flat_scores).any()
         assert float(flat_scores.max()) == 0.0
 
-    # 3) If OpenCV happens to be installed, verify parity against cv2.matchTemplate.
+    # 3) If OpenCV happens to be installed, verify parity against cv2.matchTemplate on non-degenerate templates.
     try:
         import cv2
     except ImportError:
@@ -454,7 +454,13 @@ def test_numpy_template_matcher_handles_fft_small_flat_and_cv2_fallback(monkeypa
         cv_scores = cv2.matchTemplate(search_arr, tpl_arr, cv2.TM_CCOEFF_NORMED)
         assert np.allclose(scores_fft, cv_scores, atol=1e-4)
 
-    # 4) Force ImportError on cv2 to verify load_matcher & template_matching_backend fallback end-to-end.
+    # 4) Degenerate constant template returns exact 0.0 (never NaN or false hit).
+    const_tpl = np.full((8, 8, 3), 128, dtype=np.uint8)
+    const_scores = _match_template_numpy(search_arr, const_tpl)
+    assert not np.isnan(const_scores).any()
+    assert float(const_scores.max()) == 0.0
+
+    # 5) Force ImportError on cv2 to verify load_matcher & template_matching_backend fallback end-to-end.
     real_import = builtins.__import__
 
     def block_cv2(name, globals=None, locals=None, fromlist=(), level=0):
@@ -469,3 +475,23 @@ def test_numpy_template_matcher_handles_fft_small_flat_and_cv2_fallback(monkeypa
     assert matcher(target_img, SEARCH)["xywh"] == TARGET
     assert matcher(frame((35, 22), tuple(TARGET[:2])), SEARCH)["status"] == "ambiguous"
     assert matcher(Image.new("RGB", SIZE, (255, 255, 255)), SEARCH)["status"] == "not_found"
+
+
+def test_savemyliver_mcp_cli_stdio_handshake(tmp_path):
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "savemyliver", "mcp", "--root", str(tmp_path)],
+    )
+
+    async def scenario():
+        async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
+            init = await client.initialize()
+            assert init.serverInfo.name == "savemyliver"
+            tools = {t.name for t in (await client.list_tools()).tools}
+            assert tools == {
+                "game_targets", "game_launch", "game_observe", "game_act", "game_stop",
+                "template_save", "template_check", "event_run", "event_context", "event_reflect",
+                "daily_tasks", "script_mcp_tools", "script_mcp_call",
+            }
+
+    asyncio.run(scenario())
