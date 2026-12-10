@@ -525,7 +525,7 @@ impl PetPack {
                     if let (Some(start), Some(end)) = (sp.start, sp.end) {
                         let s0 = start.saturating_sub(1);
                         let e0 = end.saturating_sub(1).max(s0);
-                        return (e0 - s0 + 1).max(1);
+                        return e0.saturating_sub(s0).saturating_add(1).max(1);
                     }
                     return sp.frame_max.unwrap_or(1).max(1);
                 }
@@ -575,7 +575,12 @@ impl PetPack {
                                 .unwrap_or_else(|| sp.sprite_line.unwrap_or(1).saturating_sub(1));
                             let count = sp.frame_max.unwrap_or(1).max(1);
                             let col = frame_index(tick, count, clamp_last);
-                            (Some((col * fw, row * fh, fw, fh)), count)
+                            if let (Some(sx), Some(sy)) = (col.checked_mul(fw), row.checked_mul(fh))
+                            {
+                                (Some((sx, sy, fw, fh)), count)
+                            } else {
+                                (None, 1)
+                            }
                         } else {
                             (None, 1)
                         }
@@ -780,7 +785,7 @@ fn compute_sheet_rect(
                 manifest
                     .states
                     .values()
-                    .filter_map(|s| s.sprite_line.or_else(|| s.row.map(|r| r + 1)))
+                    .filter_map(|s| s.sprite_line.or_else(|| s.row.map(|r| r.saturating_add(1))))
                     .max()
             })
             .unwrap_or(1)
@@ -794,11 +799,11 @@ fn compute_sheet_rect(
     if let (Some(start), Some(end)) = (spec.start, spec.end) {
         let s0 = start.saturating_sub(1);
         let e0 = end.saturating_sub(1).max(s0);
-        let count = (e0 - s0 + 1).max(1);
-        let flat = s0 + frame_index(tick, count, clamp_last);
+        let count = e0.saturating_sub(s0).saturating_add(1).max(1);
+        let flat = s0.saturating_add(frame_index(tick, count, clamp_last));
         let col = flat % cols_in_sheet;
         let row = (flat / cols_in_sheet).min(rows_in_sheet - 1);
-        return ((col * fw, row * fh, fw, fh), count);
+        return ((col.saturating_mul(fw), row.saturating_mul(fh), fw, fh), count);
     }
 
     let row = spec
@@ -807,7 +812,7 @@ fn compute_sheet_rect(
         .min(rows_in_sheet - 1);
     let count = spec.frame_max.unwrap_or(1).max(1).min(cols_in_sheet);
     let col = frame_index(tick, count, clamp_last);
-    ((col * fw, row * fh, fw, fh), count)
+    ((col.saturating_mul(fw), row.saturating_mul(fh), fw, fh), count)
 }
 
 fn find_numbered_sequence(dir: &Path, prefix: &str) -> Vec<PathBuf> {
@@ -1034,6 +1039,61 @@ mod tests {
         assert_eq!(puppet.walk_rect, Some([58.0, 14.0, 140.0, 242.0]));
         assert_eq!(puppet.parts[0].id, "head");
         assert_eq!(puppet.parts[1].id, "eyemask");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extreme_sprite_sheet_rows_and_ranges_never_overflow() {
+        let dir = env::temp_dir().join(format!(
+            "savemyliver_pet_overflow_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        fs::write(dir.join("sheet.png"), b"\x89PNG").unwrap();
+        fs::write(
+            dir.join("pet.json"),
+            r#"{
+                "name": "OverflowTest",
+                "imageSrc": "sheet.png",
+                "states": {
+                    "stand": { "row": 4294967295, "frameMax": 4 },
+                    "run": { "start": 1, "end": 4294967295 }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let pack = load_pet_pack(&dir, "OverflowTest").expect("load overflow pack");
+        let f_known = pack
+            .resolve_frame(PetActivity::Idle, 2, Some((512, 512)))
+            .expect("known dims must not panic");
+        assert!(f_known.src_rect.is_some());
+        let f_range = pack
+            .resolve_frame(PetActivity::Running, 10, Some((512, 512)))
+            .expect("extreme start/end range must not panic");
+        assert!(f_range.src_rect.is_some());
+        assert_eq!(pack.frame_count_for(PetActivity::Running), u32::MAX);
+
+        // When image dimensions are unknown and explicit frameSize * row overflows u32,
+        // return src_rect = None cleanly instead of panicking or wrapping.
+        fs::write(
+            dir.join("pet.json"),
+            r#"{
+                "name": "OverflowTest",
+                "imageSrc": "sheet.png",
+                "frameSize": 128,
+                "states": {
+                    "stand": { "row": 4294967295, "frameMax": 4 }
+                }
+            }"#,
+        )
+        .unwrap();
+        let pack_explicit = load_pet_pack(&dir, "OverflowTest").expect("reload pack");
+        let f_unknown = pack_explicit
+            .resolve_frame(PetActivity::Idle, 0, None)
+            .expect("unknown dims must not panic");
+        assert_eq!(f_unknown.src_rect, None);
 
         let _ = fs::remove_dir_all(&dir);
     }

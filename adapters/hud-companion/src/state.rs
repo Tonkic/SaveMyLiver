@@ -749,42 +749,56 @@ impl HudState {
         dialog_open: Option<bool>,
         speech_enabled: Option<bool>,
     ) -> Result<(), String> {
-        if let Some(raw_corner) = corner {
-            if !raw_corner.trim().is_empty() {
-                self.corner = Corner::parse(raw_corner)?;
-            }
-        }
-        if let Some(raw_theme) = theme {
-            let trimmed = raw_theme.trim();
-            if !trimmed.is_empty() {
-                if trimmed.eq_ignore_ascii_case("auto") {
-                    self.auto_theme = true;
-                    self.sync_theme_to_active_pet();
+        // Validate every input before mutating any state so rejected requests remain atomic.
+        let parsed_corner = match corner.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw_corner) => Some(Corner::parse(raw_corner)?),
+            None => None,
+        };
+        let parsed_theme = match theme.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(trimmed) if trimmed.eq_ignore_ascii_case("auto") => Some(None),
+            Some(trimmed) => Some(Some(ThemeId::parse(trimmed)?)),
+            None => None,
+        };
+        let parsed_pet = match pet.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(trimmed) => {
+                let discovered = self.discover_available_pets();
+                if discovered.iter().any(|p| p.id == trimmed) {
+                    Some((discovered, trimmed.to_string()))
                 } else {
-                    self.theme = ThemeId::parse(trimmed)?;
-                    self.auto_theme = false;
-                }
-            }
-        }
-        if let Some(raw_pet) = pet {
-            let trimmed = raw_pet.trim();
-            if !trimmed.is_empty() {
-                self.reload_pets();
-                if self.available_pets.iter().any(|p| p.id == trimmed) {
-                    self.pet = trimmed.to_string();
-                    if self.pet == "none" {
-                        self.dialog_open = true;
-                    } else if self.auto_theme {
-                        self.sync_theme_to_active_pet();
-                    }
-                } else {
-                    let ids: Vec<&str> = self.available_pets.iter().map(|p| p.id.as_str()).collect();
+                    let ids: Vec<&str> = discovered.iter().map(|p| p.id.as_str()).collect();
                     return Err(format!(
                         "unknown pet '{trimmed}'; available pets: {}",
                         ids.join(", ")
                     ));
                 }
             }
+            None => None,
+        };
+
+        // Commit validated changes atomically.
+        if let Some(c) = parsed_corner {
+            self.corner = c;
+        }
+        if let Some(theme_choice) = parsed_theme {
+            match theme_choice {
+                None => {
+                    self.auto_theme = true;
+                }
+                Some(t) => {
+                    self.theme = t;
+                    self.auto_theme = false;
+                }
+            }
+        }
+        if let Some((discovered, next_pet)) = parsed_pet {
+            self.available_pets = discovered;
+            self.pet = next_pet;
+            if self.pet == "none" {
+                self.dialog_open = true;
+            }
+        }
+        if self.auto_theme && self.pet != "none" {
+            self.sync_theme_to_active_pet();
         }
         if let Some(v) = visible {
             self.visible = v;
@@ -905,7 +919,7 @@ impl HudState {
         PathBuf::from("hud_prefs.json")
     }
 
-    pub fn reload_pets(&mut self) {
+    fn discover_available_pets(&self) -> Vec<PetOption> {
         let mut roots: Vec<PathBuf> = Vec::new();
         if let Some(cfg) = self.loaded_config_path.as_deref().or(self.explicit_config.as_deref()) {
             if let Some(dir) = cfg.parent() {
@@ -992,6 +1006,11 @@ impl HudState {
             accent_hex: None,
             pack: None,
         });
+        pets
+    }
+
+    pub fn reload_pets(&mut self) {
+        let pets = self.discover_available_pets();
 
         // Auto-select first real anime model if current pet is unset or removed (e.g. old builtin/chibi)
         if !pets.iter().any(|p| p.id == self.pet) {
@@ -1789,8 +1808,8 @@ mod tests {
     #[test]
     fn windows_shell_launch_helpers_sanitize_paths_and_args() {
         assert_eq!(
-            strip_win32_verbatim_prefix(Path::new(r"\\?\D:\SaveMyLiver\Yomori.exe")),
-            PathBuf::from(r"D:\SaveMyLiver\Yomori.exe")
+            strip_win32_verbatim_prefix(Path::new(r"\\?\C:\Games\Yomori.exe")),
+            PathBuf::from(r"C:\Games\Yomori.exe")
         );
         assert_eq!(
             strip_win32_verbatim_prefix(Path::new(r"\\?\UNC\server\share\app.exe")),
@@ -1799,5 +1818,53 @@ mod tests {
         assert_eq!(quote_windows_arg("simple"), "simple");
         assert_eq!(quote_windows_arg("with space"), "\"with space\"");
         assert_eq!(quote_windows_arg(r#"a"b"#), r#""a\"b""#);
+    }
+
+    #[test]
+    fn update_visibility_is_atomic_on_invalid_theme_or_pet() {
+        let mut state = HudState::new("http://127.0.0.1:23150/mcp/".into(), None, true, false);
+        state.corner = Corner::BottomLeft;
+        state.theme = ThemeId::Amber;
+        state.auto_theme = false;
+        let orig_pet = state.pet.clone();
+
+        // Valid corner + invalid theme must fail without modifying corner
+        let err = state
+            .update_visibility(
+                Some(false),
+                Some(true),
+                None,
+                Some("top_right"),
+                Some(120),
+                Some("invalid_theme"),
+                None,
+                None,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.contains("theme") || err.contains("invalid_theme"));
+        assert_eq!(state.corner, Corner::BottomLeft);
+        assert_eq!(state.theme, ThemeId::Amber);
+        assert!(state.visible);
+        assert!(!state.click_through);
+
+        // Valid corner + valid theme + unknown pet must fail without mutating any field
+        let err = state
+            .update_visibility(
+                None,
+                None,
+                None,
+                Some("top_left"),
+                None,
+                Some("jade"),
+                Some("custom:nonexistent_pet_xyz"),
+                None,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.contains("unknown pet"));
+        assert_eq!(state.corner, Corner::BottomLeft);
+        assert_eq!(state.theme, ThemeId::Amber);
+        assert_eq!(state.pet, orig_pet);
     }
 }
