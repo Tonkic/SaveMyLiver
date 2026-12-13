@@ -9,7 +9,7 @@
 | 角色与目标 | 推荐入口 | 是否需要 `third_party/` 源码 |
 | --- | --- | --- |
 | 普通玩家 / AI 零配置上手（日常 + 看图单步） | [Agent 快速操作手册（路线 A）](agent-quickstart.md#路线-a极简零-python-接入直连-yomori-mcp) | 不需要（仅装 Yomori，在界面内下载官方脚本） |
-| 跑限时活动包 / 鸣潮双机 / 统一 MCP | [Agent 快速操作手册（路线 B）](agent-quickstart.md#路线-b完整统一-mcp-与活动包快跑器) | 不需要（主仓 5 核心包即可） |
+| 跑限时活动包 / 鸣潮本机脚本 / 统一 MCP | [Agent 快速操作手册（路线 B）](agent-quickstart.md#路线-b完整统一-mcp-与活动包快跑器) | 不需要（主仓 5 核心包即可） |
 | 开发活动包、MCP 工具或框架源码 | 本页 + [架构与执行边界](design.md) | 不需要 |
 | 维护第三方源码补丁或 `*-gamer.cmd` 包装入口 | [工具索引](../tools/README.md) + [第三方源码清单](../third_party/README.md) | 按需克隆对应上游 |
 
@@ -34,7 +34,7 @@ uv sync --extra vision
 
 SaveMyLiver 面向不同电脑、不同游戏组合与不同 AI Agent 宿主设计。所有合入主仓的代码、活动包与文档都应遵守以下约定：
 
-- **不写死本机环境**：禁止在共享代码、测试、活动包或通用操作命令中硬编码个人盘符或用户目录、固定 Yomori 通道名（如 `Gamer`）、RustDesk 设备 ID、非通用宿主环境变量（如 `$env:PI_SCRATCH_DIR`）或账户凭据；设备相关参数统一来自 `local/profile.yaml`（已被 `.gitignore` 忽略）、CLI 参数或标准环境变量（如 `$env:TEMP`）。
+- **不写死本机环境**：禁止在共享代码、测试、活动包或通用操作命令中硬编码个人盘符或用户目录、固定 Yomori 通道名（如 `Gamer`）、个人设备 ID、非通用宿主环境变量（如 `$env:PI_SCRATCH_DIR`）或账户凭据；设备相关参数统一来自 `local/profile.yaml`（已被 `.gitignore` 忽略）、CLI 参数或标准环境变量（如 `$env:TEMP`）。
 - **保持低门槛默认路径**：不要把克隆 `third_party/`、搭建多套上游 `.venv` 或手动编译补丁变成普通用户的必经步骤。星铁/绝区零/终末地日常默认推荐在 Yomori 界面内直接下载官方成品脚本；`tools/*-gamer.cmd` 等源码包装脚本仅作为维护者可选入口。
 - **最小依赖与跨宿主兼容**：核心功能与新活动包优先使用内置纯 NumPy 模板匹配与 5 核心包，不无故引入强制 `cv2` 或重型模型依赖；MCP 接口与 CLI 保持对 Codex、Claude Code、Antigravity、Pi 及通用 MCP 客户端一致。
 - **隐私脱敏与兼容声明**：随包共享的模板须通过双帧静态检查（`verify_static_ms=350`）且自动剥离通道/设备等私有元数据；共享回归切片（`fixtures/*.png`）须经 `mask_uid` 遮罩账号 UID 水印；活动包在 `event.yaml` 中明确声明适用分辨率与游戏版本，版本或界面变动后重新验证。
@@ -64,7 +64,7 @@ uv run savemyliver show hsr.my-event
 
 在 AI 宿主（Codex / Claude Code / Antigravity / Pi）中加载 [`.agents/servers/savemyliver.json`](../.agents/servers/savemyliver.json)（内部调用 `savemyliver mcp --root .`），即可使用全部 13 个工具（详见[多游戏活动 MCP 路线](operations/game-mcp.md)与[模板与区域取帧](operations/ui-templates.md)）：
 
-- **四游戏路由**：星铁、绝区零、终末地传入用户在 Yomori 中配置的通道名（可在 `local/profile.yaml` 绑定，不预设固定名称）；鸣潮在本机运行 OKWW-DualPC 并传入 `target="rustdesk:<设备ID>"`。每个游戏窗口同一时刻只保留一个实际输入方。
+- **四游戏路由**：统一使用用户配置的 Yomori 通道。鸣潮另需本机 OKWW-DualPC 工坊引擎。每个窗口只允许一个输入方。
 - **配置注意**：运行 `uv run savemyliver setup --games ...` 会按本次传入的 `--games` 重建 `local/profile.yaml` 的游戏条目；修改单项参数时请一并传入完整的在玩游戏与目标映射，或直接编辑 `local/profile.yaml`。
 - **快慢双系统闭环**：先调 `event_context` 读取已有结构与反思经验；再用 `event_run` 启动本地毫秒级状态图执行，若返回 `status="handoff"`，用返回的 `frame_id` 调 `game_act` 解围、增量更新 `graph.yaml` / `skills/` 并调用 `event_reflect` 记录经验。
 - **辅助诊断命令**：

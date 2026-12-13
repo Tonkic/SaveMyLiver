@@ -24,7 +24,7 @@ def test_shared_change_runs_consumers_and_combines_features():
     paths = ["src/savemyliver/execution/window_lease.py", "src/savemyliver/knowledge/grid_route.py"]
     plan = impact.select(paths * 2)
     assert not plan.full
-    assert {"tests/test_window_lease.py", "tests/test_runtime.py", "tests/test_rustdesk_mcp.py",
+    assert {"tests/test_window_lease.py", "tests/test_runtime.py", "tests/test_okww_yomori_adapter.py",
             "tests/test_grid_route.py"} <= plan.targets
     assert len(plan.reasons) == 2
 

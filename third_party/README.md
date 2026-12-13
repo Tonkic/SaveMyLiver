@@ -12,7 +12,7 @@
 | hsr-currency-wars-agent | 崩坏：星穹铁道（货币战争 MCP 专用后端） | `v0.3.1` 后 `67b28baa93ac`（含本地实机修复 PR #1 / PR #2） | https://github.com/64673a/hsr-currency-wars-agent |
 | March7thAssistant | 星铁（仅源码参考） | `v2026.12.2`（`8aaa9c1324ee`） | https://github.com/moesnow/March7thAssistant |
 | StarRailCopilot | 星铁 UI 导航源码快照 | `562d94138ab9`（固定快照） | https://github.com/LmeSzinc/StarRailCopilot |
-| OKWW-DualPC | 鸣潮双机版（含本地补丁，运行包用 `beta.127`） | `31736005aa5c`（运行包 `v0.2.0-beta.127`） | https://github.com/xueyuannnn/okww-dualpc |
+| OKWW-DualPC | 鸣潮双机版（含本地补丁，历史运行包 `beta.127`） | `31736005aa5c`（运行包 `v0.2.0-beta.127`） | https://github.com/xueyuannnn/okww-dualpc |
 | OK-WW | 鸣潮（仅保留上游来源） | `v3.8.19`（`e061da6976ea`） | https://github.com/ok-oldking/ok-wuthering-waves |
 | Yomori | Windows RDP 会话与远程画面适配 | `exp/codex-zero-copy-fixes` (`c2870e48017f`，含上游 PR #6/#7/#11/#15 与零拷贝修复) | https://github.com/AITNR/Yomori |
 | BetterGI | 历史分身来源与许可证快照 | `43eecc21bf70`（固定快照） | https://github.com/babalae/better-genshin-impact |
@@ -80,9 +80,9 @@ Yomori 用于连接目标账户的 RDP 会话、复制画面和转发受限输�
 
 ## 鸣潮：OKWW-DualPC
 
-[OKWW-DualPC](https://github.com/xueyuannnn/okww-dualpc) 运行在用户本机，通过 RustDeskMCP 获取远端鸣潮画面并向同一设备发送输入。安装和验收步骤见[双机版部署指南](../adapters/okww-dualpc/README.md)。
+[OKWW-DualPC](https://github.com/xueyuannnn/okww-dualpc) 仅运行在本机主会话，见[部署指南](../adapters/okww-dualpc/README.md)。
 
-本地源码位于 `third_party/OKWW-DualPC/`，保留上游许可与本地补丁。上游当前最新发布包为预发布版 `v0.2.0-beta.127`，默认运行引擎目录位于 `third_party/OKWW-DualPC-beta127/workshop-engine`（可通过 `--engine-dir` 覆盖）。更新源码前先检查本地修改。
+保留 `third_party/OKWW-DualPC/` 上游许可和本地补丁。表中 beta.127 为历史快照；当前脚本默认使用 beta.175 工坊目录，可用 `--engine` 指定。
 
 ### OneDragon 历史接入边界
 

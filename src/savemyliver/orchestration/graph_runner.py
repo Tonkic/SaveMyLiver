@@ -10,7 +10,8 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -21,9 +22,9 @@ from savemyliver.catalog.manifest import (
     GraphSpec,
     MatchSpec,
     NodeSpec,
-    package_file,
     validate_graph_file,
 )
+from savemyliver.catalog.preflight import check_skill_symbol, resolve_skill_script_path
 from savemyliver.knowledge.evidence import identifier
 from savemyliver.knowledge.storage import safe_path
 from savemyliver.knowledge.ui_templates import compute_frame_diff, load_matcher
@@ -107,26 +108,6 @@ class SkillContext:
         raise HandoffRequired(reason)
 
 
-def _resolve_skill_script_path(pkg: Path, spec: str) -> tuple[str, str, Path]:
-    if ":" not in spec:
-        raise ValueError("skill action requires 'skills/<module>.py:<function>'")
-    mod_rel, func_name = spec.split(":", 1)
-    mod_rel = mod_rel.strip()
-    func_name = func_name.strip()
-    posix = PurePosixPath(mod_rel)
-    if (
-        "\\" in mod_rel
-        or posix.is_absolute()
-        or ".." in posix.parts
-        or len(posix.parts) < 2
-        or posix.parts[0] != "skills"
-        or posix.suffix != ".py"
-        or not func_name
-    ):
-        raise ValueError("skill module must reside under 'skills/<module>.py'")
-    return mod_rel, func_name, package_file(pkg, mod_rel)
-
-
 def _catches_import_error(handlers: list[ast.ExceptHandler]) -> bool:
     names = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
 
@@ -149,6 +130,7 @@ def _is_type_checking_guard(test: ast.expr) -> bool:
     return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
 
 
+@lru_cache(maxsize=32)
 def _skill_requires_cv2(source: str) -> bool:
     """Return True if a skill source unconditionally imports cv2 outside TYPE_CHECKING or ImportError fallbacks."""
     tree = ast.parse(source)
@@ -190,7 +172,7 @@ def _check_skill_optional_deps(pkg: Path, graph: GraphSpec, event_id: str) -> No
     for node in graph.nodes.values():
         if node.action.kind != "skill":
             continue
-        mod_rel, _func_name, script_path = _resolve_skill_script_path(pkg, node.action.call)
+        mod_rel, _func_name, script_path = resolve_skill_script_path(pkg, node.action.call)
         if mod_rel in checked:
             continue
         checked.add(mod_rel)
@@ -202,7 +184,7 @@ def _check_skill_optional_deps(pkg: Path, graph: GraphSpec, event_id: str) -> No
 
 
 def _load_skill_callable(pkg: Path, spec: str):
-    mod_rel, func_name, script_path = _resolve_skill_script_path(pkg, spec)
+    mod_rel, func_name, script_path = resolve_skill_script_path(pkg, spec)
     mod_name = f"savemyliver_skill_{uuid.uuid4().hex[:10]}"
     module_spec = importlib.util.spec_from_file_location(mod_name, script_path)
     if module_spec is None or module_spec.loader is None:
@@ -249,6 +231,22 @@ def _match_candidates(
     return None, [0, 0, 0, 0], diagnostics
 
 
+@dataclass(frozen=True)
+class GraphPlan:
+    package: Path
+    graph: GraphSpec
+    matchers: dict[str, Any]
+
+
+def prepare_graph(project: Path, event_id: str, relative: str = "graph.yaml") -> GraphPlan:
+    pkg, graph = load_graph(project, event_id, relative)
+    _check_skill_optional_deps(pkg, graph, event_id)
+    for call in dict.fromkeys(n.action.call for n in graph.nodes.values() if n.action.kind == "skill"):
+        check_skill_symbol(pkg, call)
+    names = dict.fromkeys(n.match.template for n in graph.nodes.values())
+    return GraphPlan(pkg, graph, {name: load_matcher(project, event_id, name) for name in names})
+
+
 async def run_event_graph(
     project: Path,
     event_id: str,
@@ -260,6 +258,7 @@ async def run_event_graph(
     max_actions: int | None = None,
     timeout_seconds: float | None = None,
     max_unchanged_actions: int | None = None,
+    plan: GraphPlan | None = None,
 ) -> tuple[dict[str, Any], Image.Image, bytes]:
     if type(max_steps) is not int or max_steps < 0 or max_steps > 500:
         raise ValueError("max_steps must be an integer in [0, 500]")
@@ -272,17 +271,13 @@ async def run_event_graph(
     ):
         raise ValueError("max_unchanged_actions must be an integer in [0, 50]")
 
-    pkg, graph = load_graph(project, event_id)
+    if plan is None:
+        plan = await asyncio.to_thread(prepare_graph, project, event_id)
+    pkg, graph = plan.package, plan.graph
     if start_node and start_node not in graph.nodes:
         raise ValueError(f"unknown start_node '{start_node}'")
-    _check_skill_optional_deps(pkg, graph, event_id)
     unchanged_limit = graph.max_unchanged_actions if max_unchanged_actions is None else max_unchanged_actions
-
-    template_matchers: dict[str, Any] = {}
-    for node in graph.nodes.values():
-        tpl = node.match.template
-        if tpl not in template_matchers:
-            template_matchers[tpl] = load_matcher(project, event_id, tpl)
+    template_matchers = plan.matchers.copy()
 
     skill_cache: dict[str, Any] = {}
     shared_state: dict[str, Any] = {}

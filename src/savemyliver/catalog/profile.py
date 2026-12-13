@@ -14,10 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from savemyliver.knowledge.evidence import atomic_write
 
 GameId = Literal["hsr", "zzz", "ef", "ww"]
-BackendKind = Literal["yomori", "rustdesk"]
+BackendKind = Literal["yomori"]
 
 DEFAULT_YOMORI_URL = "http://127.0.0.1:23100/mcp/"
-DEFAULT_RUSTDESK_URL = "http://127.0.0.1:59940/mcp"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _SAFE_TASK_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-\\]{1,128}$")
 
@@ -85,8 +84,8 @@ GAME_CATALOG: dict[GameId, dict[str, str]] = {
     },
     "ww": {
         "name": "鸣潮",
-        "backend": "rustdesk",
-        "default_target": "rustdesk:<device_id>",
+        "backend": "yomori",
+        "default_target": "yomori:<channel>",
         "default_daily_script": "okww-dualpc",
         "yomori_script_id": "",
         "third_party_dir": "third_party/OKWW-DualPC",
@@ -101,11 +100,9 @@ class EndpointsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     yomori_url: str = DEFAULT_YOMORI_URL
-    rustdesk_url: str = DEFAULT_RUSTDESK_URL
     yomori_launch_task: str = ""
-    rustdesk_launch_task: str = ""
 
-    @field_validator("yomori_launch_task", "rustdesk_launch_task")
+    @field_validator("yomori_launch_task")
     @classmethod
     def _check_task_name(cls, value: str) -> str:
         return validate_launch_task_name(value)
@@ -123,6 +120,13 @@ class GameProfileEntry(BaseModel):
     script_config: str = ""
     script_mcp_url: str = ""
     script_mcp_allow_raw_input: bool = False
+
+    @field_validator("target", "channel_id")
+    @classmethod
+    def _validate_binding(cls, value: str) -> str:
+        if not is_placeholder_target(value):
+            channel_name(value)
+        return value
 
     @field_validator("script_mcp_url")
     @classmethod
@@ -160,6 +164,16 @@ def active_profile_path(root: Path) -> Path:
     return primary
 
 
+def channel_name(target: str) -> str:
+    prefix, sep, name = target.strip().partition(":")
+    if sep and prefix.strip().lower() != "yomori":
+        raise ValueError("Expected a Yomori channel or yomori:<channel>")
+    channel = name.strip() if sep else prefix
+    if is_placeholder_target(channel):
+        raise ValueError("yomori:<channel> requires a channel")
+    return channel
+
+
 def is_placeholder_target(target: str) -> bool:
     stripped = target.strip()
     return not stripped or ("<" in stripped and ">" in stripped)
@@ -170,6 +184,17 @@ def load_profile(root: Path) -> UserProfile | None:
     if not path.is_file():
         return None
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if isinstance(raw, dict):
+        endpoints = raw.get("endpoints")
+        if isinstance(endpoints, dict):
+            endpoints.pop("rustdesk_url", None)
+            endpoints.pop("rustdesk_launch_task", None)
+        games = raw.get("games")
+        if isinstance(games, dict):
+            for entry in games.values():
+                if isinstance(entry, dict) and (entry.get("backend") == "rustdesk" or
+                        str(entry.get("target", "")).strip().lower().startswith("rustdesk:")):
+                    entry.update(backend="yomori", target="yomori:<channel>", channel_id="")
     return UserProfile.model_validate(raw)
 
 
@@ -235,21 +260,19 @@ def resolve_launch_tasks(root: Path) -> dict[str, str]:
     try:
         profile = load_profile(root)
     except (OSError, ValueError, yaml.YAMLError):
-        return {"yomori": "", "rustdesk": ""}
+        return {"yomori": ""}
     if profile is None:
-        return {"yomori": "", "rustdesk": ""}
+        return {"yomori": ""}
     return {
         "yomori": profile.endpoints.yomori_launch_task,
-        "rustdesk": profile.endpoints.rustdesk_launch_task,
     }
 
 
-def resolve_endpoints(
+def resolve_yomori_url(
     root: Path,
     *,
     yomori_url: str | None = None,
-    rustdesk_url: str | None = None,
-) -> tuple[str, str]:
+) -> str:
     """Resolve MCP endpoints with precedence: explicit arg > env var > local profile > default."""
     profile: UserProfile | None = None
     try:
@@ -262,13 +285,7 @@ def resolve_endpoints(
         or (profile.endpoints.yomori_url.strip() if profile else "")
         or DEFAULT_YOMORI_URL
     )
-    eff_rustdesk = (
-        (rustdesk_url or "").strip()
-        or os.environ.get("SAVEMYLIVER_RUSTDESK_URL", "").strip()
-        or (profile.endpoints.rustdesk_url.strip() if profile else "")
-        or DEFAULT_RUSTDESK_URL
-    )
-    return eff_yomori, eff_rustdesk
+    return eff_yomori
 
 
 def parse_game_overrides(items: list[str], *, flag: str, allow_empty: bool = False) -> dict[str, str]:
@@ -300,9 +317,7 @@ def build_profile(
     script_mcp_overrides: dict[str, str] | None = None,
     script_mcp_allow_raw_games: list[str] | None = None,
     yomori_url: str = DEFAULT_YOMORI_URL,
-    rustdesk_url: str = DEFAULT_RUSTDESK_URL,
     yomori_launch_task: str = "",
-    rustdesk_launch_task: str = "",
 ) -> UserProfile:
     selected: list[GameId] = []
     for raw in games:
@@ -374,9 +389,7 @@ def build_profile(
     return UserProfile(
         endpoints=EndpointsConfig(
             yomori_url=yomori_url.strip() or DEFAULT_YOMORI_URL,
-            rustdesk_url=rustdesk_url.strip() or DEFAULT_RUSTDESK_URL,
             yomori_launch_task=validate_launch_task_name(yomori_launch_task),
-            rustdesk_launch_task=validate_launch_task_name(rustdesk_launch_task),
         ),
         games=entries,
     )
@@ -415,7 +428,7 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
             "local_dir": str(local_dir(root)),
             "hint": (
                 "Optional when verifying channels via game_targets + game_observe and passing explicit targets. "
-                "To bind per-game targets, RustDesk (ww), launch tasks, or script MCPs, run "
+                "To bind per-game targets, launch tasks, or script MCPs, run "
                 "`uv run savemyliver setup --games hsr,zzz --target hsr=<channel> --target zzz=<channel>`."
             ),
         }
@@ -436,15 +449,6 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
                 ),
             }
         )
-    if "rustdesk" in carriers:
-        checks.append(
-            {
-                "component": "rustdesk-mcp",
-                "type": "carrier",
-                "endpoint": profile.endpoints.rustdesk_url,
-                "install_hint": "Run local OKWW-DualPC + RustDeskMCP targeting your remote Wuthering Waves device.",
-            }
-        )
     for gid in enabled_games:
         entry = profile.games[gid]
         if entry.daily_script and entry.daily_script != "none":
@@ -459,7 +463,7 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
                     "path": rel_dir,
                     "present": clone_present,
                     "source_clone_present": clone_present,
-                    "yomori_managed_recommended": entry.backend == "yomori",
+                    "yomori_managed_recommended": gid != "ww",
                     **(
                         {"yomori_script_id": meta["yomori_script_id"]}
                         if entry.backend == "yomori" and meta.get("yomori_script_id")
@@ -479,8 +483,8 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
                     "install_hint": (
                         "Recommended: install and orchestrate via Yomori's built-in script catalog "
                         "(accessible through SaveMyLiver daily_tasks); cloning third_party/ is optional."
-                        if entry.backend == "yomori"
-                        else "Run local OKWW-DualPC + RustDeskMCP targeting your remote Wuthering Waves device."
+                        if gid != "ww"
+                        else "Run OKWW-DualPC locally against the configured Yomori channel."
                     ),
                 }
             )

@@ -6,11 +6,11 @@
 
 | 路线 | 适用场景 | 需要安装什么 | 能力边界 |
 | --- | --- | --- | --- |
-| **路线 A：极简零 Python（推荐起步）** | 崩铁 / 绝区零 / 终末地日常队列 + AI 看图单步摸索新活动 | **仅安装 Yomori**（自包含安装包，内置日常脚本下载器与本机 HTTP MCP） | **无需安装 Python、`uv`、Git 或克隆 `third_party/`**；不支持本地毫秒级 `event_run` 状态图快跑、防闪烁模板提取与鸣潮双机 RustDesk 路由 |
-| **路线 B：完整统一 MCP** | 需要跑社区沉淀的 `event_packs/` 限时活动快跑器、沉淀模板与反思、或操作鸣潮双机 | Yomori（和/或鸣潮 RustDeskMCP）+ SaveMyLiver 轻量 5 核心包（`uv` 自动同步或 `uvx`） | 完整 13 个统一 MCP 工具、毫秒级 `event_run`（内置纯 NumPy 模板匹配，**默认不强制装 OpenCV**）、4:4:4 JPEG 省 Token 预览与跨进程窗口锁 |
+| **路线 A：极简零 Python（推荐起步）** | 崩铁 / 绝区零 / 终末地日常队列 + AI 看图单步摸索新活动 | **仅安装 Yomori**（自包含安装包，内置日常脚本下载器与本机 HTTP MCP） | **无需安装 Python、`uv`、Git 或克隆 `third_party/`**；不支持本地毫秒级 `event_run` 状态图快跑、防闪烁模板提取与鸣潮本机任务引擎 |
+| **路线 B：完整统一 MCP** | 需要跑社区沉淀的 `event_packs/` 限时活动快跑器、沉淀模板与反思、或操作鸣潮本机脚本 | Yomori+ SaveMyLiver 轻量 5 核心包（`uv` 自动同步或 `uvx`） | 完整 13 个统一 MCP 工具、毫秒级 `event_run`（内置纯 NumPy 模板匹配，**默认不强制装 OpenCV**）、4:4:4 JPEG 省 Token 预览与跨进程窗口锁 |
 
 > **跨机器通用前提**：
-> - **操作系统**：实机连接 Yomori 或 RustDeskMCP 需在 Windows 10/11 上运行；仅做离线开发与测试不限系统。
+> - **操作系统**：实机连接 Yomori 需在 Windows 10/11 上运行；仅做离线开发与测试不限系统。
 > - **游戏分辨率**：现有活动包模板与鸣潮脚本面向游戏内原生 **`1920×1080` 窗口化（系统 100% DPI 缩放）**；若显示器为 2K/4K 或开启了高倍缩放，请先在游戏设置中切为 `1920×1080` 窗口化后再跑活动包。
 
 ---
@@ -35,7 +35,7 @@
    ```
    接入后即可直接调用 `yomori_status`、`yomori_tasks`、`yomori_connect`、`yomori_screenshot`、`yomori_input` 与 `yomori_stop`，并按需参考本仓库 `game_packs/<game>/index.md` 中的快捷键与界面知识。
 
-> 需要运行沉淀好的限时活动包（`event_run`）、制作抗闪烁模板或操作鸣潮双机时，再按下方 **路线 B** 启用统一 SaveMyLiver MCP。
+> 需要运行沉淀好的限时活动包（`event_run`）、制作抗闪烁模板或操作鸣潮本机脚本时，再按下方 **路线 B** 启用统一 SaveMyLiver MCP。
 
 ---
 
@@ -71,16 +71,16 @@
 ### 2. 按游戏选择载体与可选动态配置
 
 - **Yomori 用户可免预配 `local/profile.yaml` 起步**：完成路线 A 中的 Yomori 安装、脚本下载与 MCP 开启后，直接调用 `game_targets` 核对在线通道并用 `game_observe(target="<通道名>")` 确认目标通道内运行的游戏画面，`daily_tasks` 可直接操作 Yomori 日常队列，`event_run(event_id, target="<通道名>")` 传入已核对的目标即可运行（未配置 `local/profile.yaml` 时 `event_run` 不会猜测通道，防止将输入误发到其他游戏会话）。
-- **固定按游戏绑定 / 鸣潮双机 / 计划任务拉起 / 单游戏脚本 MCP**（按需配置）：
-  不同设备的通道映射、设备 ID 与私有覆盖配置统一存放在已被 `.gitignore` 忽略的 `local/` 目录（模板见 [`profile.example.yaml`](examples/profile.example.yaml)）：
-  - `local/profile.yaml`：游戏开关、多通道 / RustDesk 设备 ID 映射、游戏 `exe` 路径、自定义 MCP 端点与计划任务名
+- **固定按游戏绑定 / 鸣潮本机脚本 / 计划任务拉起 / 单游戏脚本 MCP**（按需配置）：
+  不同设备的通道映射 与私有覆盖配置统一存放在已被 `.gitignore` 忽略的 `local/` 目录（模板见 [`profile.example.yaml`](examples/profile.example.yaml)）：
+  - `local/profile.yaml`：游戏开关、多通道 映射、游戏 `exe` 路径、自定义 MCP 端点与计划任务名
   - `local/notes.md` 与 `local/scripts/`：本机备忘与第三方脚本私有覆盖配置（可选）
 
   > **`local/` 与 `runs/` 的分工**（两者均已 `.gitignore`，不提交到 GitHub）：
   > - `local/` 只放**长期保留的轻量本机配置与笔记**（几 KB，方便备份）；
   > - `runs/` 只放**程序生成的运行期产物与服务部署包**（如 `evidence/`、`observations/`、`locks/`、`reports/`、`services/`）。
 
-  先向用户确认**玩哪几款二游**与**对应通道名 / 设备 ID**，再运行动态配置命令生成 `local/profile.yaml`（向后兼容旧路径 `runs/profile.yaml`）：
+  先向用户确认**玩哪几款二游**与**对应通道名 / 通道 ID**，再运行动态配置命令生成 `local/profile.yaml`（向后兼容旧路径 `runs/profile.yaml`）：
 
   ```powershell
   # 示例 1：多通道 Yomori 用户显式绑定星铁和绝区零（可选附加单游戏脚本 MCP 地址）
@@ -89,8 +89,8 @@
   # 示例 2：仅做限时活动（不绑定日常脚本），并补充本机游戏路径
   uv run savemyliver setup --games hsr --no-daily --target "hsr=<你的通道名>" --game-exe "hsr=C:/Games/Star Rail/Game/StarRail.exe"
 
-  # 示例 3：鸣潮双机用户（走本机 OKWW-DualPC + RustDeskMCP，不装 Yomori）
-  uv run savemyliver setup --games ww --target "ww=rustdesk:<你的远端设备ID>"
+  # 示例 3：仅配置鸣潮；用同一条已核验通道的实际 ID 替换占位符
+  uv run savemyliver setup --games ww --target "ww=yomori:<channel>" --channel-id "ww=<channel-id>"
 
   # 查看当前配置与就绪清单
   uv run savemyliver setup --show
@@ -100,9 +100,9 @@
 
 - **各游戏载体分工**：
   - **星穹铁道（`hsr`）/ 绝区零（`zzz`）/ 终末地（`ef`）→ Yomori**：日常脚本优先在 Yomori 内置脚本目录直接下载/更新并由 `daily_tasks` 调度，**不需要**把上游仓库克隆到 `third_party/`（仅开发者需要私有补丁或动态任务解析时才按需克隆，见 [第三方后端清单](../third_party/README.md)）。若脚本提供本地回环 MCP（如 SRA / OneDragon），可按需通过 `--script-mcp <game>=<URL>` 登记后由 `script_mcp_tools` / `script_mcp_call` 调用高层能力（默认过滤底层截屏与点击原语）。
-  - **鸣潮（`ww`）→ 本机 OKWW-DualPC + RustDeskMCP（高阶可选）**：在本机运行 OKWW-DualPC 与 [RustDeskMCP](operations/rustdesk-mcp.md)，目标标识格式为 `rustdesk:<设备ID>`（不需要安装 Yomori）。注意：上游 `RustdeskMCP` 发行版当前仅支持只读观察与受监督单步操作，完整每日/周常依赖尚未合并进上游的本地 `desktop_input` 构建（详见 [RustDeskMCP 指南](operations/rustdesk-mcp.md)）。
+  - **鸣潮（`ww`）**：使用同一 Yomori 通道和[本机 OKWW-DualPC 引擎](../adapters/okww-dualpc/README.md)，不加入其他三款的内置队列。
 
-配置完成后，调用 `uv run savemyliver doctor` 与 MCP 工具 `game_targets` 核对在线通道（详见[多游戏活动 MCP 路线](operations/game-mcp.md)）。若希望沙盒内的 AI Agent 在载体离线时也能自动在主桌面可见地拉起 Yomori 或 RustDeskMCP，可在管理员 PowerShell 中预先登记按需运行的交互式 Windows 计划任务，并在 `savemyliver setup` 中连同你的 `--games` 与 `--target` 一并传入 `--yomori-launch-task <任务名>` / `--rustdesk-launch-task <任务名>`（或直接写入 `local/profile.yaml` 的 `endpoints` 段），之后调用 `game_launch(carrier="yomori" | "rustdesk" | "all")` 即可一键拉起。
+配置完成后，调用 `uv run savemyliver doctor` 与 MCP 工具 `game_targets` 核对在线通道（详见[多游戏活动 MCP 路线](operations/game-mcp.md)）。若希望沙盒内的 AI Agent 在载体离线时也能自动在主桌面可见地拉起 Yomori，可在管理员 PowerShell 中预先登记按需运行的交互式 Windows 计划任务，并在 `savemyliver setup` 中连同你的 `--games` 与 `--target` 一并传入 `--yomori-launch-task <任务名>`（或直接写入 `local/profile.yaml` 的 `endpoints` 段），之后调用 `game_launch(carrier="yomori" | "all")` 即可一键拉起。
 
 ### 3. 执行任务的准备与闭环
 

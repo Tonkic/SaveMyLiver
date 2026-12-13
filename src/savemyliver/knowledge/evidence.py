@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import stat
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
 
+from savemyliver.knowledge.history_index import history_page
 from savemyliver.knowledge.memory_files import referenced_evidence_runs
 from savemyliver.knowledge.records import EvidenceContext
 from savemyliver.knowledge.storage import MAX_JSON, FileLock, read_json, safe_path
@@ -104,47 +106,73 @@ class EvidenceStore:
     def path(self, run, *parts):
         return safe_path(self.root, identifier(run), *parts)
 
-    def _files(self):
-        files = []
-        for path in self.root.rglob("*"):
-            safe_path(self.root, str(path.relative_to(self.root)))
-            if path.is_file():
-                files.append(path)
-        return files
+    def _inventory(self):
+        # Validate the root once, then check every child before descending. DirEntry
+        # supplies size and reparse flags together on Windows. Never trust cached quota.
+        root = safe_path(self.project, 'runs', 'evidence')
+        pending = [root] if root.exists() else []
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    info = entry.stat(follow_symlinks=False)
+                    if (stat.S_ISLNK(info.st_mode) or
+                            getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        raise ValueError('linked paths are not allowed')
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(entry.path)
+                    elif stat.S_ISREG(info.st_mode):
+                        yield entry.path, info.st_size
+
+    def _stats(self, inventory):
+        used = count = 0
+        for _, size in inventory:
+            used += size
+            count += 1
+        return {'bytes': used, 'files': count, 'capacity_bytes': self.capacity,
+                'over_capacity': used > self.capacity, 'automatic_deletion': False}
 
     def stats(self):
-        files = self._files()
-        used = sum(path.stat().st_size for path in files)
-        return {"bytes": used, "files": len(files), "capacity_bytes": self.capacity,
-                "over_capacity": used > self.capacity, "automatic_deletion": False}
+        return self._stats(self._inventory())
 
     def _reserve(self, size):
         if self.stats()["bytes"] + size > self.capacity:
             raise ValueError("evidence capacity limit exceeded; nothing is automatically deleted")
 
-    def _records(self, run=None):
+    def _record_paths(self, run=None):
+        safe_path(self.project, 'runs', 'evidence')
         roots = [self.path(run)] if run else sorted(self.root.glob("*"))
         for directory in roots:
             if directory.name.startswith("."):
                 continue
             identifier(directory.name)
-            for kind in ("frames", "steps"):
-                for file in sorted(directory.glob(f"{kind}/*.json")):
-                    safe_path(self.root, str(file.relative_to(self.root)))
-                    value = read_json(file)
-                    if value.get("schema_version") != 1:
-                        raise ValueError("unsupported evidence schema")
-                    yield value
+            if not _real_directory(directory):
+                continue
+            for kind in ('frames', 'steps'):
+                folder = directory / kind
+                if not _real_directory(folder):
+                    continue
+                with os.scandir(folder) as entries:
+                    for entry in sorted(entries, key=lambda item: Path(item.name)):
+                        if not Path(entry.name).match('*.json'):
+                            continue
+                        info = entry.stat(follow_symlinks=False)
+                        if (not stat.S_ISREG(info.st_mode) or
+                                getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                            raise ValueError('linked paths are not allowed')
+                        yield Path(entry.path)
+
+    def _records(self, run=None):
+        for file in self._record_paths(run):
+            value = read_json(file)
+            if value.get('schema_version') != 1:
+                raise ValueError('unsupported evidence schema')
+            yield value
 
     def history(self, run=None, event_id=None, limit=100, offset=0):
         EvidenceContext(event_id=event_id)
         if not 1 <= limit <= 1000 or offset < 0:
             raise ValueError("history bounds invalid")
-        records = [r for r in self._records(run)
-                   if event_id is None or r["context"]["event_id"] == event_id]
-        records.sort(key=lambda r: (r["recorded_at"], r["run_id"], r["sequence"]))
-        return {"total": len(records), "records": records[offset:offset + limit],
-                "historical_only": True}
+        return history_page(self._record_paths(run), event_id, offset, limit)
 
     def _base(self, run, kind, context):
         context = EvidenceContext.model_validate(context or {}).model_dump()
@@ -365,10 +393,23 @@ class EvidenceStore:
                 text = page.read_text(encoding="utf-8-sig").replace("\\", "/")
                 mentioned = re.findall(r"runs/evidence/([a-z0-9][a-z0-9_-]{0,95})\b", text)
                 protected_runs.update(runs.intersection(mentioned))
-        incomplete = [str(p) for p in self._files()
+        inventory = list(self._inventory())
+        incomplete = [str(p) for p in (Path(name) for name, _ in inventory)
                       if p.parent.name == "frames" and p.suffix in {".png", ".jpg"}
                       and not p.with_suffix(".json").exists()]
-        return {"stats": self.stats(), "delete_enabled": False,
+        return {"stats": self._stats(inventory), "delete_enabled": False,
                 "protected_runs": sorted(protected_runs), "incomplete_files": incomplete,
                 "unreferenced_runs": sorted(runs - protected_runs),
                 "note": "Preview only; unreferenced does not imply safe to delete."}
+
+
+def _real_directory(path):
+    # Only used for direct children of a checked parent; do not follow a junction.
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if (stat.S_ISLNK(info.st_mode) or
+            getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError('linked paths are not allowed')
+    return stat.S_ISDIR(info.st_mode)

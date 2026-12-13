@@ -13,7 +13,6 @@ from savemyliver.catalog.audit import audit_all_packages, audit_package
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.policy import check_project
 from savemyliver.catalog.profile import (
-    DEFAULT_RUSTDESK_URL,
     DEFAULT_YOMORI_URL,
     active_profile_path,
     build_profile,
@@ -66,7 +65,7 @@ def parser():
     setup = sub.add_parser("setup", help="动态配置本机游玩的二游、通道与对应日常脚本（写入 local/profile.yaml）")
     setup.add_argument("--games", nargs="+", help="游玩的二游列表，如 hsr zzz ef ww（支持逗号分隔）")
     setup.add_argument("--no-daily", action="store_true", help="仅使用限时活动 MCP，不绑定日常脚本")
-    setup.add_argument("--target", action="append", default=[], metavar="GAME=TARGET", help="覆盖游戏目标，如 hsr=<通道名> 或 ww=rustdesk:<设备ID>")
+    setup.add_argument("--target", action="append", default=[], metavar="GAME=TARGET", help="覆盖游戏目标，如 hsr=<通道名> 或 ww=yomori:<channel>")
     setup.add_argument("--channel-id", action="append", default=[], metavar="GAME=ID", help="可选 Yomori 通道 ID，如 hsr=<通道ID>")
     setup.add_argument("--daily", action="append", default=[], metavar="GAME=SCRIPT", help="覆盖日常脚本，如 hsr=sra 或 hsr=none")
     setup.add_argument("--game-exe", action="append", default=[], metavar="GAME=PATH", help="可选本机游戏可执行文件路径，如 hsr=C:/Games/StarRail/Game/StarRail.exe")
@@ -74,15 +73,12 @@ def parser():
     setup.add_argument("--script-mcp", action="append", default=[], metavar="GAME=URL", help="可选：单游戏对应的上游脚本回环 MCP 地址（留空或传 none 表示无脚本 MCP），如 zzz=http://127.0.0.1:23001/mcp")
     setup.add_argument("--allow-script-raw-input", action="append", default=[], choices=["hsr", "zzz", "ef", "ww"], help="可选：允许指定游戏的脚本 MCP 透传底层截屏/键鼠工具（默认关闭以防与 SaveMyLiver 冲突）")
     setup.add_argument("--yomori-url", default=None, help="Yomori 本机 MCP 地址")
-    setup.add_argument("--rustdesk-url", default=None, help="RustDeskMCP 本机地址")
     setup.add_argument("--yomori-launch-task", default=None, help="可选：用于 game_launch 拉起 Yomori 的交互式 Windows 计划任务名")
-    setup.add_argument("--rustdesk-launch-task", default=None, help="可选：用于 game_launch 拉起 RustDeskMCP 的交互式 Windows 计划任务名")
     setup.add_argument("--show", action="store_true", help="查看当前本机配置与就绪状态")
     sub.add_parser("doctor", help="检查本地活动包和开发环境，不启动后端")
     mcp_cmd = sub.add_parser("mcp", help="启动统一 SaveMyLiver stdio MCP 服务（兼容 uvx / uv run）")
     mcp_cmd.add_argument("--root", dest="mcp_root", type=Path, default=None, help="项目根目录（默认继承顶层 --root 或当前目录）")
     mcp_cmd.add_argument("--yomori-url", default="", help="覆盖 Yomori 本机 MCP 地址")
-    mcp_cmd.add_argument("--rustdesk-url", default="", help="覆盖 RustDeskMCP 本机地址")
     sub.add_parser("policy", help="检查项目目录、活动包和文档归属政策")
     audit = sub.add_parser("audit", help="对活动包执行离线交付审计与对抗回归（静态语法与符号检查，不执行包内代码，不授予 verified）")
     audit.add_argument("target", nargs="?", help="活动 ID（如 hsr.ruffy-kitchen）或活动包路径")
@@ -136,9 +132,7 @@ def dispatch(args):
             or args.script_mcp
             or args.allow_script_raw_input
             or args.yomori_url is not None
-            or args.rustdesk_url is not None
             or args.yomori_launch_task is not None
-            or args.rustdesk_launch_task is not None
         )
         if args.show:
             if has_mutations:
@@ -172,20 +166,10 @@ def dispatch(args):
             if args.yomori_url is not None
             else (existing.endpoints.yomori_url if existing else DEFAULT_YOMORI_URL)
         )
-        eff_rustdesk = (
-            args.rustdesk_url
-            if args.rustdesk_url is not None
-            else (existing.endpoints.rustdesk_url if existing else DEFAULT_RUSTDESK_URL)
-        )
         eff_yomori_task = (
             args.yomori_launch_task
             if args.yomori_launch_task is not None
             else (existing.endpoints.yomori_launch_task if existing else "")
-        )
-        eff_rustdesk_task = (
-            args.rustdesk_launch_task
-            if args.rustdesk_launch_task is not None
-            else (existing.endpoints.rustdesk_launch_task if existing else "")
         )
         profile = build_profile(
             args.games,
@@ -198,9 +182,7 @@ def dispatch(args):
             script_mcp_overrides=script_mcp_overrides,
             script_mcp_allow_raw_games=args.allow_script_raw_input,
             yomori_url=eff_yomori,
-            rustdesk_url=eff_rustdesk,
             yomori_launch_task=eff_yomori_task,
-            rustdesk_launch_task=eff_rustdesk_task,
         )
         saved = save_profile(root, profile)
         return {
@@ -238,7 +220,7 @@ def dispatch(args):
             **({"package_errors": package_errors} if package_errors else {}),
             "profile": profile_status,
             "live_input_enabled": False,
-            "next_check": "savemyliver policy (live backends: Yomori channels, RustDeskMCP, or savemyliver sra probe)",
+            "next_check": "savemyliver policy (live backends: Yomori channels, or savemyliver sra probe)",
         }
     with Registry(root / "data" / "events.sqlite") as registry:
         if args.command == "index":
@@ -279,8 +261,6 @@ def main(argv=None):
             mcp_argv = ["--root", str(mcp_root)]
             if args.yomori_url:
                 mcp_argv.extend(["--yomori-url", args.yomori_url])
-            if args.rustdesk_url:
-                mcp_argv.extend(["--rustdesk-url", args.rustdesk_url])
             mcp_main(mcp_argv)
             return 0
         result = dispatch(args)

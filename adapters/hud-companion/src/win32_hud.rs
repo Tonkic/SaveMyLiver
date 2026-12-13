@@ -2721,134 +2721,23 @@ fn remove_tray_icon(tray_hwnd: HWND) {
     }
 }
 
-fn show_tray_menu() {
-    let (tray_hwnd, snap) = UI_CTX.with(|slot| {
-        let mut borrow = slot.borrow_mut();
-        let Some(ctx) = borrow.as_mut() else {
-            return (null_mut(), None);
-        };
-        let snap = match ctx.state.lock() {
-            Ok(mut guard) => {
-                guard.reload_presets();
-                guard.reload_pets();
-                guard.snapshot()
-            }
-            Err(_) => return (null_mut(), None),
-        };
-        ctx.preset_menu_names = snap.presets.iter().map(|p| p.name.clone()).collect();
-        (ctx.tray_hwnd, Some(snap))
-    });
-    let Some(snap) = snap else {
-        return;
+mod menu;
+use menu::show_tray_menu;
+
+unsafe fn cursor_position() -> POINT {
+    let mut point = POINT::default();
+    unsafe { GetCursorPos(&mut point) };
+    point
+}
+
+unsafe fn track_mouse_leave(hwnd: HWND) {
+    let mut event = TRACKMOUSEEVENT {
+        cb_size: size_of::<TRACKMOUSEEVENT>() as u32,
+        dw_flags: TME_LEAVE,
+        hwnd_track: hwnd,
+        dw_hover_time: 0,
     };
-
-    unsafe {
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return;
-        }
-
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            ID_MENU_DAILY_LAUNCH,
-            to_wide("▶ 一键启动今日护肝（全部预设）").as_ptr(),
-        );
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-
-        AppendMenuW(
-            menu,
-            MF_STRING | if snap.dialog_open { MF_CHECKED } else { 0 },
-            ID_MENU_TOGGLE_DIALOG,
-            to_wide("展开对话与监控面板").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            ID_MENU_OPEN_SETTINGS,
-            to_wide("个性化、换装与透明度设置…").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING | if snap.speech_enabled { MF_CHECKED } else { 0 },
-            ID_MENU_TOGGLE_SPEECH,
-            to_wide("小人自动冒泡说话").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING | if snap.click_through { MF_CHECKED } else { 0 },
-            ID_MENU_TOGGLE_CLICK_THROUGH,
-            to_wide("对话框鼠标穿透（小人仍可点击）").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING | if snap.visible { MF_CHECKED } else { 0 },
-            ID_MENU_TOGGLE_VISIBLE,
-            to_wide("显示桌面小人与浮窗").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            ID_MENU_CYCLE_CORNER,
-            to_wide(&format!("切换默认角落（当前：{}）", snap.corner.label_zh())).as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            ID_MENU_CLEAR_CARDS,
-            to_wide("清空所有状态卡片").as_ptr(),
-        );
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-
-        if snap.presets.is_empty() {
-            AppendMenuW(
-                menu,
-                MF_STRING | MF_GRAYED,
-                0,
-                to_wide("未检测到 companion.json 启动预设").as_ptr(),
-            );
-        } else {
-            for (idx, preset) in snap.presets.iter().enumerate() {
-                let label = if preset.description.is_empty() {
-                    format!("单独启动：{}", preset.name)
-                } else {
-                    format!("单独启动：{}（{}）", preset.name, preset.description)
-                };
-                AppendMenuW(menu, MF_STRING, ID_MENU_PRESET_BASE + idx, to_wide(&label).as_ptr());
-            }
-        }
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            ID_MENU_RELOAD_CONFIG,
-            to_wide("重新加载 companion.json / 桌宠目录").as_ptr(),
-        );
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-
-        let pct = ((f32::from(snap.opacity) / 255.0) * 100.0).round() as u32;
-        AppendMenuW(
-            menu,
-            MF_STRING | MF_GRAYED,
-            0,
-            to_wide(&format!("{} · {} · {pct}%", snap.active_theme_label, snap.listen_url)).as_ptr(),
-        );
-        AppendMenuW(menu, MF_STRING, ID_MENU_EXIT, to_wide("退出护肝酱 HUD").as_ptr());
-
-        let mut pt = POINT::default();
-        GetCursorPos(&mut pt);
-        SetForegroundWindow(tray_hwnd);
-        TrackPopupMenu(
-            menu,
-            TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
-            pt.x,
-            pt.y,
-            0,
-            tray_hwnd,
-            null(),
-        );
-        PostMessageW(tray_hwnd, WM_NULL, 0, 0);
-        DestroyMenu(menu);
-    }
+    unsafe { TrackMouseEvent(&mut event) };
 }
 
 fn trigger_daily_launch_async() {
@@ -6379,9 +6268,8 @@ unsafe extern "system" fn pet_wnd_proc(
             DefWindowProcW(hwnd, msg, w_param, l_param)
         }
         WM_LBUTTONDOWN => {
-            let mut cur = POINT::default();
             let mut rc = RECT::default();
-            GetCursorPos(&mut cur);
+            let cur = cursor_position();
             GetWindowRect(hwnd, &mut rc);
             UI_CTX.with(|slot| {
                 if let Some(ctx) = slot.borrow_mut().as_mut() {
@@ -6434,8 +6322,7 @@ unsafe extern "system" fn pet_wnd_proc(
                 dpi,
             )) = drag_state
             {
-                let mut cur = POINT::default();
-                GetCursorPos(&mut cur);
+                let cur = cursor_position();
                 let dx = cur.x - orig_cur.x;
                 let dy = cur.y - orig_cur.y;
                 if was_dragging || dx.abs() > 4 || dy.abs() > 4 {
@@ -6519,13 +6406,7 @@ unsafe extern "system" fn pet_wnd_proc(
             });
 
             if need_track {
-                let mut tme = TRACKMOUSEEVENT {
-                    cb_size: size_of::<TRACKMOUSEEVENT>() as u32,
-                    dw_flags: TME_LEAVE,
-                    hwnd_track: hwnd,
-                    dw_hover_time: 0,
-                };
-                TrackMouseEvent(&mut tme);
+                track_mouse_leave(hwnd);
             }
             if hover_changed {
                 let info = UI_CTX.with(|slot| {
@@ -6688,9 +6569,8 @@ unsafe extern "system" fn hud_wnd_proc(
         }
         WM_LBUTTONDOWN => {
             let (lx, ly) = lparam_xy(l_param);
-            let mut cur = POINT::default();
             let mut rc = RECT::default();
-            GetCursorPos(&mut cur);
+            let cur = cursor_position();
             GetWindowRect(hwnd, &mut rc);
 
             let (capture_needed, hit_slider) = UI_CTX.with(|slot| {
@@ -6756,8 +6636,7 @@ unsafe extern "system" fn hud_wnd_proc(
                 return 0;
             }
             if let Some((false, Some((orig_cur, orig_win)))) = mode {
-                let mut cur = POINT::default();
-                GetCursorPos(&mut cur);
+                let cur = cursor_position();
                 let new_x = orig_win.x + (cur.x - orig_cur.x);
                 let new_y = orig_win.y + (cur.y - orig_cur.y);
                 UI_CTX.with(|slot| {
@@ -6793,13 +6672,7 @@ unsafe extern "system" fn hud_wnd_proc(
             });
 
             if need_track {
-                let mut tme = TRACKMOUSEEVENT {
-                    cb_size: size_of::<TRACKMOUSEEVENT>() as u32,
-                    dw_flags: TME_LEAVE,
-                    hwnd_track: hwnd,
-                    dw_hover_time: 0,
-                };
-                TrackMouseEvent(&mut tme);
+                track_mouse_leave(hwnd);
             }
             if hover_changed {
                 sync_hud_window();
@@ -7080,8 +6953,7 @@ unsafe extern "system" fn dock_wnd_proc(
         }
         WM_LBUTTONDOWN => {
             let (lx, ly) = lparam_xy(l_param);
-            let mut cur = POINT::default();
-            GetCursorPos(&mut cur);
+            let cur = cursor_position();
             let hud_hwnd = UI_CTX.with(|slot| slot.borrow().as_ref().map(|c| c.hud_hwnd));
             let mut hud_rc = RECT::default();
             if let Some(hh) = hud_hwnd {
@@ -7135,8 +7007,7 @@ unsafe extern "system" fn dock_wnd_proc(
             });
 
             if let Some((hud_hwnd, (off_x, off_y), orig_cur, orig_hud)) = drag_info {
-                let mut cur = POINT::default();
-                GetCursorPos(&mut cur);
+                let cur = cursor_position();
                 let new_hud_x = orig_hud.x + (cur.x - orig_cur.x);
                 let new_hud_y = orig_hud.y + (cur.y - orig_cur.y);
                 UI_CTX.with(|slot| {
@@ -7181,13 +7052,7 @@ unsafe extern "system" fn dock_wnd_proc(
             });
 
             if need_track {
-                let mut tme = TRACKMOUSEEVENT {
-                    cb_size: size_of::<TRACKMOUSEEVENT>() as u32,
-                    dw_flags: TME_LEAVE,
-                    hwnd_track: hwnd,
-                    dw_hover_time: 0,
-                };
-                TrackMouseEvent(&mut tme);
+                track_mouse_leave(hwnd);
             }
             if hover_changed {
                 render_dock_only();

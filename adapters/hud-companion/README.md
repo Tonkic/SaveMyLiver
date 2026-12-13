@@ -104,7 +104,7 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml --locked
 
 ```json
 {
-  "daily_launch": ["yomori", "rustdesk"],
+  "daily_launch": ["yomori"],
   "presets": {
     "yomori": {
       "description": "启动本机 Yomori 主控（桌面会话）",

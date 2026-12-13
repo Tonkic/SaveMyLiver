@@ -1,7 +1,7 @@
 {
   "id": "savemyliver",
   "label": "护肝酱 (SaveMyLiver) 游戏与活动控制",
-  "description": "四款游戏统一观察、受控输入、状态图快跑与记忆演进服务（内部路由 Yomori 与 RustDeskMCP）。",
+  "description": "四款游戏统一观察、受控输入、状态图快跑与记忆演进服务（内部路由 Yomori）。",
   "transport": "stdio",
   "command": "uv",
   "args": ["run", "--project", ".", "--locked", "savemyliver", "mcp", "--root", "."],

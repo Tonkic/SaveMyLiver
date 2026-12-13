@@ -5,6 +5,7 @@ import io
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -367,17 +368,24 @@ def _match_template_numpy(area_arr: Any, pixels: Any) -> Any:
 
 def load_matcher_from_path(path: Path, event: str, name: str):
     """Load one validated template matcher directly from an explicit template PNG path."""
-    import numpy as np
-
     try:
         import cv2
     except ImportError:
         cv2 = None
 
-    path = Path(path)
-    if path.stat().st_size > 2 * 1024 * 1024:
-        raise ValueError("template file too large")
-    with Image.open(path) as image:
+    limit = 2 * 1024 * 1024
+    with Path(path).open('rb') as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError('template file too large')
+    return _compile_matcher(event, name, raw, cv2)
+
+
+@lru_cache(maxsize=32)
+def _compile_matcher(event, name, raw, cv2):
+    import numpy as np
+
+    with Image.open(io.BytesIO(raw)) as image:
         if image.format != "PNG" or min(image.size) < 4 or max(image.size) > 512:
             raise ValueError("invalid template image")
         meta = json.loads(image.info["savemyliver"])
