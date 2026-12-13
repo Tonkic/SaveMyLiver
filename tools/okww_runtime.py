@@ -949,7 +949,8 @@ def preload_feature_set(task):
 
 
 def run_daily(task, device, checkpoint, report, *, execute, skip_additional_tasks=False,
-              daily_farm=None, tacet_index=None, forgery_index=None, no_daily_nightmare=False):
+              daily_farm=None, tacet_index=None, forgery_index=None, no_daily_nightmare=False,
+              connect=None):
     from okww.daily import observe_daily
     from src.task.DailyTask import ADDITIONAL_TASKS
 
@@ -961,6 +962,14 @@ def run_daily(task, device, checkpoint, report, *, execute, skip_additional_task
     if not execute:
         report['outcome'] = 'observation_only'
         return
+    if not report['active_team_world'] and connect is not None:
+        report['phase'] = 'daily_connect'
+        connect(task, device, report)
+        device.permit()
+        task.next_frame()
+        report['active_team_world'] = bool(task.in_team_and_world())
+        if report['active_team_world']:
+            checkpoint('connected-world')
     if not report['active_team_world']:
         raise RuntimeError('Daily requires the Wuthering Waves world with an active team')
     original_config = task.config

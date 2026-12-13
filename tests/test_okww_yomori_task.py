@@ -295,3 +295,31 @@ assert os.environ['OPENBLAS_NUM_THREADS'] == (requested or '1')
 '''
     subprocess.run([sys.executable, '-I', '-B', '-c', check, str(script), configured or ''],
                    capture_output=True, timeout=20, check=True)
+
+
+@pytest.mark.parametrize('second', ['点击连接', '同意', '登录', '验证码', '移动'])
+def test_daily_connect_requires_stable_prompt_and_world(runner, second):
+    presses = []
+    frames = iter(['点击连接', second])
+    device = SimpleNamespace(armed=False, permit=lambda: None, width=1920, height=1080)
+
+    def ocr(*args, **kw):
+        text = next(frames)
+        return [SimpleNamespace(name='点击连接' if text == '移动' else text,
+                                x=800 if text == '移动' else 900, y=930, width=110, height=32)]
+
+    def click(box):
+        assert device.armed
+        presses.append(box.name)
+
+    task = SimpleNamespace(next_frame=lambda: None, in_team_and_world=lambda: bool(presses),
+                           ocr=ocr, click=click, sleep=lambda _: None)
+    report = {}
+    if second == '点击连接':
+        runner.connect_daily(task, device, report)
+        assert presses == ['点击连接'] and report['connect_clicked']
+    else:
+        with pytest.raises(RuntimeError, match='connect'):
+            runner.connect_daily(task, device, report)
+        assert not presses
+    assert not device.armed

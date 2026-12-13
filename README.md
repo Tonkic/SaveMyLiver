@@ -54,3 +54,5 @@
 ## 许可证
 
 护肝酱（SaveMyLiver）的原创代码和文档采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，允许按其条款用于非商业目的，包括使用、修改和分发。第三方代码、工具和素材仍按[各自的许可证](third_party/README.md)使用。
+
+[Yomori 窗口 v2 验收](docs/operations/yomori-windows.md)：同名窗口选择、只读共享帧与可选 OpenCL 对照。视觉基准使用 `uv run --extra vision python benchmarks/yomori/vision.py --cpu-only`。

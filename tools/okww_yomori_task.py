@@ -207,6 +207,42 @@ def run_garden_without_purchases(task, device, checkpoint, report, *, execute, r
         del task.run_garden_shop
 
 
+def connect_daily(task, device, report):
+    """Only the already authenticated game title screen, never an account or consent dialog."""
+    previous = None
+    for _ in range(2):
+        device.permit()
+        task.next_frame()
+        if task.in_team_and_world():
+            return
+        boxes = task.ocr(.32, .65, .68, .99, threshold=.8)
+        matches = [b for b in boxes if ''.join(b.name.split()) in ('点击连接', '點擊連接')]
+        if len(matches) != 1:
+            raise RuntimeError('Daily connect prompt not confirmed; no input sent')
+        box = matches[0]
+        point = box.x + box.width / 2, box.y + box.height / 2
+        if not (.42 <= point[0] / device.width <= .58 and .66 <= point[1] / device.height <= .98) or (
+                previous and any(abs(a - b) > 6 for a, b in zip(previous, point, strict=True))):
+            raise RuntimeError('Daily connect target moved or outside title area')
+        previous = point
+    device.permit()
+    device.armed = True
+    try:
+        task.click(box)
+        report['connect_clicked'] = True
+        report['phase'] = 'wait_daily_world'
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            device.permit()
+            task.next_frame()
+            if task.in_team_and_world():
+                return
+            task.sleep(.5)
+        raise RuntimeError('Daily connect timed out before team appeared; no repeat click')
+    finally:
+        device.armed = False
+
+
 def sample_frames(device, count):
     """Measure the actual OKWW device, including the independent writable BGR copy."""
     if device.armed or device.attempts or not 2 <= count <= 100:
@@ -325,7 +361,8 @@ def run(task_name, channel_id, *, url, engine, evidence_dir, execute=False, stop
                         from src.task.TacetTask import TacetTask
 
                         guard_tacet(ex.get_task_by_class(TacetTask), checkpoint, report)
-                    run_daily(task, device, checkpoint, report, execute=execute, skip_additional_tasks=True)
+                    run_daily(task, device, checkpoint, report, execute=execute, skip_additional_tasks=True,
+                              connect=connect_daily)
                 if frame_samples:
                     report['phase'] = 'sample_frames'
                     report['frame_sample'] = sample_frames(device, frame_samples)

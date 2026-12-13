@@ -84,9 +84,14 @@ def _device(stack, luid):
 
 
 class TextureReader:
-    """One device, read-only shared resource and at most one lazy ROI staging texture."""
+    """One device/context and lazy staging texture for one or two serial read slots."""
 
     def __init__(self, luid, name, width, height):
+        names = name if isinstance(name, tuple) else (name,)
+        if not 1 <= len(names) <= 2 or not all(isinstance(n, str) and n for n in names) or len(set(names)) != len(names):
+            raise ValueError('expected one or two distinct shared textures')
+        self._slots = []
+        self._texture = None
         self.size = width, height
         self._resources = ExitStack()
         self._staging = ExitStack()
@@ -96,35 +101,41 @@ class TextureReader:
             dev, ctx = _device(self._resources, luid)
             self._dev, self._ctx = dev, ctx
             dev1 = _query(self._resources, dev, 'a04bfb29-08ef-43d6-a49c-a9bdbdcbe686')
-            texture = _P()
             open_shared = _method(dev1, 49, _I, ct.c_wchar_p, _U, _P, _P)
             iid = _guid('6f15aaf2-d208-4e89-9ab4-489535d34f9c')
-            _check(open_shared(dev1, name, _DXGI_SHARED_RESOURCE_READ, iid, ct.byref(texture)),
-                   'OpenSharedResourceByName')
-            self._texture = _own(self._resources, texture)
-            desc = (_U * 11)()  # D3D11_TEXTURE2D_DESC
-            _method(texture, 10, None, _P)(texture, desc)
-            if desc[:8] != [width, height, 1, 1, _B8G8R8A8_UNORM, 1, 0, 0] or desc[9]:
-                raise RuntimeError('unexpected shared texture description')
-            self._mutex = _query(self._resources, texture, '9d8e1289-d7b3-465f-8126-250e349af85d')
+            for resource in names:
+                texture = _P()
+                _check(open_shared(dev1, resource, _DXGI_SHARED_RESOURCE_READ, iid, ct.byref(texture)),
+                       'OpenSharedResourceByName')
+                _own(self._resources, texture)
+                desc = (_U * 11)()  # D3D11_TEXTURE2D_DESC
+                _method(texture, 10, None, _P)(texture, desc)
+                if desc[:8] != [width, height, 1, 1, _B8G8R8A8_UNORM, 1, 0, 0] or desc[9]:
+                    raise RuntimeError('unexpected shared texture description')
+                mutex = _query(self._resources, texture, '9d8e1289-d7b3-465f-8126-250e349af85d')
+                self._slots.append((texture, mutex))
             self._resources.callback(self._staging.close)
         except BaseException:
             self.close()
             raise
 
-    def consume(self, callback, timeout_ms):
-        if self._owner is not None or self._texture is None:
+    def consume(self, callback, timeout_ms, *, index=0):
+        if self._owner is not None or not self._slots:
             raise RuntimeError('texture busy or closed')
-        mutex = self._mutex
+        if type(index) is not int or not 0 <= index < len(self._slots):
+            raise ValueError('invalid texture slot')
+        texture, mutex = self._slots[index]
         acquire = _method(mutex, 8, _I, ct.c_uint64, _U)
         release = _method(mutex, 9, _I, ct.c_uint64)
         _check(acquire(mutex, 1, timeout_ms), 'AcquireSync')
+        self._texture = texture
         self._owner = get_ident()
         frame = BorrowedTexture(self)
         try:
             result = callback(frame)
         finally:
             frame._reader = None
+            self._texture = None
             self._owner = None
             _method(self._ctx, 111, None)(self._ctx)  # Flush before returning the key
             _check(release(mutex, 0), 'ReleaseSync')
@@ -162,7 +173,7 @@ class TextureReader:
     def close(self):
         if self._owner is not None:
             raise RuntimeError('cannot close a borrowed texture')
-        self._texture = None
+        self._slots.clear()
         self._resources.close()
 
 

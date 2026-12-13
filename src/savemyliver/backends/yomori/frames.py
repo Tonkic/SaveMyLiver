@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import re
 import struct
+import sys
 import time
 import urllib.request
 from contextlib import contextmanager
@@ -13,6 +14,23 @@ from urllib.parse import urlsplit
 
 from savemyliver.backends.yomori.d3d11 import TextureReader
 from savemyliver.backends.yomori.observe import DEFAULT_YOMORI_MCP_URL, call_mcp, extract_structured
+
+
+@cache
+def _filetime_clock():
+    clock = ctypes.WinDLL('kernel32').GetSystemTimePreciseAsFileTime
+    clock.argtypes = [ctypes.POINTER(ctypes.c_uint64)]
+    clock.restype = None
+    return clock
+
+
+def frame_utc_ms():
+    """Use precise UTC even on Windows Python versions with a coarse time_ns."""
+    if sys.platform != 'win32':
+        return time.time_ns() // 1_000_000
+    ticks = ctypes.c_uint64()
+    _filetime_clock()(ctypes.byref(ticks))
+    return ticks.value // 10_000 - 11_644_473_600_000
 
 
 def supports_frame_format(status, pixel_format):
@@ -80,7 +98,7 @@ def _copy_bgr(view, width, height, seq):
 class _FrameStream:
     format: str
 
-    def __init__(self, rpc, url, channel, exe, size, *, control):
+    def __init__(self, rpc, url, channel, exe, size, *, control, access=None, adapter_luid=None, window_ref=None):
         endpoint = urlsplit(url)
         if (endpoint.scheme != 'http' or endpoint.hostname not in {'127.0.0.1', 'localhost', '::1'}
                 or endpoint.username is not None or endpoint.query or endpoint.fragment):
@@ -92,14 +110,28 @@ class _FrameStream:
         self.binding = None
         self.stream = self.resource = None
         self.last = 0
+        self.selector = None
+        if any(v is not None for v in (access, adapter_luid, window_ref)):
+            if (not exe or access != ('control' if control else 'observe') or type(adapter_luid) is not int
+                    or not adapter_luid or not -(2**63) <= adapter_luid < 2**63):
+                raise ValueError('invalid window access or adapter')
+            self.selector = {'channel_id': channel, 'process_exe': exe, 'adapter_luid': str(adapter_luid),
+                             'access': access, 'format': self.format}
+            if window_ref is not None:
+                if not isinstance(window_ref, str) or not re.fullmatch('[A-Za-z0-9+/]{32}', window_ref):
+                    raise ValueError('invalid window reference')
+                self.selector['window_ref'] = window_ref
 
     def _call(self, action, **args):
         return extract_structured(self.rpc('yomori_frames', {'action': action, **args}, url=self.url))
 
     def _open(self):
         target = {} if self.exe is None else {'process_exe': self.exe}
-        meta = self._call('open', channel_id=self.channel, scope=self.scope,
-                          format=self.format, for_input=self.control, **target)
+        if self.selector is not None:
+            meta = extract_structured(self.rpc('yomori_window_frames_open', self.selector, url=self.url))
+        else:
+            meta = self._call('open', channel_id=self.channel, scope=self.scope,
+                              format=self.format, for_input=self.control, **target)
         stream = meta.get('stream')
         if not isinstance(stream, str) or not re.fullmatch('[0-9a-f]{32}', stream):
             raise RuntimeError('invalid Yomori stream ID')
@@ -110,6 +142,7 @@ class _FrameStream:
         if (not isinstance(self.generation, str) or not re.fullmatch('[0-9a-f]{32}', self.generation)
                 or not isinstance(self.luid, str) or not re.fullmatch('-?[1-9][0-9]{0,18}', self.luid)
                 or not -(2**63) <= int(self.luid) < 2**63 or meta.get('channelId') != self.channel
+                or (self.selector is not None and self.luid != self.selector['adapter_luid'])
                 or meta.get('scope') != self.scope or meta.get('format') != self.format
                 or meta.get('forInput') is not self.control
                 or not all(type(n) is int and 0 < n <= 8192 for n in (self.width, self.height))
@@ -146,7 +179,7 @@ class _FrameStream:
                     'slotGeneration': self.stream, 'adapterLuid': self.luid, **layout}
         if (any(type(frame.get(k)) is not type(v) or frame[k] != v for k, v in expected.items())
                 or type(seq) is not int or not self.last < seq < 2**63
-                or type(stamp) is not int or not 0 <= time.time_ns() // 1_000_000 - stamp < 5000
+                or type(stamp) is not int or not 0 <= frame_utc_ms() - stamp < 5000
                 or not isinstance(name, str) or not re.fullmatch(r'Local\\YomoriRead_[0-9a-f]{32}', name)
                 or self.resource not in (None, name)):
             raise RuntimeError('invalid or stale Yomori shared frame')
@@ -161,7 +194,7 @@ class _FrameStream:
                 or self.binding not in (None, binding)
                 or type(released.get('frameSeq')) is not int or released['frameSeq'] <= 0
                 or (not self.control and released['frameSeq'] != seq)
-                or not 0 <= time.time_ns() // 1_000_000 - stamp < 5000):
+                or not 0 <= frame_utc_ms() - stamp < 5000):
             raise RuntimeError('Yomori returned a different or stale frame on release')
         self.last, self.binding = seq, binding
         return result, {**released, 'width': self.width, 'height': self.height}
@@ -210,13 +243,14 @@ class GpuStream(_FrameStream):
     format = 'd3d11'
 
     def __init__(self, channel_id: str, *, process_exe: str | None = None,
-                 url: str = DEFAULT_YOMORI_MCP_URL, rpc=None):
+                 url: str = DEFAULT_YOMORI_MCP_URL, rpc=None, access=None, adapter_luid=None, window_ref=None):
         if not channel_id.strip() or (process_exe is not None and
                 not re.fullmatch(r'[^<>:"/\\|?*\x00-\x1f]{1,251}\.exe', process_exe, re.IGNORECASE)):
             raise ValueError('expected an exact channel ID and optional executable basename')
         if rpc is None:
             rpc = local_frame_rpc()
-        super().__init__(rpc, url, channel_id, process_exe, None, control=False)
+        super().__init__(rpc, url, channel_id, process_exe, None, control=False, access=access,
+                         adapter_luid=adapter_luid, window_ref=window_ref)
         self._gate = Lock()
         self._reader = None
         self._closed = False

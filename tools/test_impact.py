@@ -27,9 +27,9 @@ RULES = {
     "templates": ("knowledge", "ui_templates preview", "ui_templates yomori_observe graph_runner audit_regressions frame_diff_guard package_audit"),
     "game-mcp": ("interfaces", "game_mcp", "profile ui_templates yomori_observe okww_yomori_adapter window_lease graph_runner script_mcp audit_regressions frame_diff_guard reflection_distillation game_l1_index"),
     "script-mcp": ("backends", "script_mcp", "script_mcp profile ui_templates audit_regressions"),
-    "yomori": ("backends/yomori", "observe region frames d3d11", "yomori_observe yomori_task_catalog yomori_elevated_exec ui_templates script_mcp audit_regressions"),
+    "yomori": ("backends/yomori", "observe region frames d3d11 stream opencl windows", "yomori_windows yomori_frames yomori_frame_pipe yomori_gpu yomori_opencl frame_benchmarks yomori_benchmark okww_yomori_adapter yomori_observe yomori_task_catalog yomori_elevated_exec ui_templates script_mcp audit_regressions"),
     "sra": ("backends/sra", "client", "sra branding"),
-    "okww": ("backends/okww", "combat remote_device yomori", "okww_yomori_task yomori_frames okww_remote_device okww_runtime okww_yomori_adapter audit_regressions"),
+    "okww": ("backends/okww", "combat remote_device yomori", "okww_yomori_task okww_yomori_probe yomori_frames okww_remote_device okww_runtime okww_yomori_adapter audit_regressions"),
     "main-cli": ("commands", "main", "branding profile offline_cli project_policy runtime registry audit_regressions package_audit"),
     "offline-cli": ("commands", "offline", "offline_cli branding"),
 }
@@ -65,7 +65,9 @@ class Plan:
 def select(paths, root=ROOT):
     plan = Plan()
     for path in sorted(set(paths)):
-        if path in SOURCES:
+        if path.startswith("benchmarks/yomori/"):
+            plan.feature("yomori", path)
+        elif path in SOURCES:
             plan.feature(SOURCES[path], path)
         elif path.startswith("adapters/pi-visual-memory/") or path == NODE_TEST:
             plan.node = True

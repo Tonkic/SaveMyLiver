@@ -116,3 +116,26 @@ def test_release_scope(tmp_path, old, new, dependency, full):
     assert impact.release_plan(tmp_path).full is full
     git('commit', '-am', 'after')
     assert impact.release_plan(tmp_path, 'HEAD~1').full is full
+
+
+@pytest.mark.parametrize("path", ["benchmarks/yomori/vision.py", "benchmarks/yomori/transport.py",
+                                  "benchmarks/yomori/interop.py",
+                                  "benchmarks/yomori/windows.py",
+                                  "src/savemyliver/backends/yomori/opencl.py",
+                                  "src/savemyliver/backends/yomori/stream.py",
+                                  "src/savemyliver/backends/yomori/frames.py"])
+def test_frame_benchmarks_cover_both_readers(path):
+    plan = impact.select([path])
+    assert not plan.full
+    assert "tests/test_yomori_frame_pipe.py" in plan.targets
+    assert "tests/test_yomori_opencl.py" in plan.targets
+    assert "tests/test_yomori_windows.py" in plan.targets
+    assert {"tests/test_frame_benchmarks.py", "tests/test_yomori_gpu.py", "tests/test_yomori_frames.py"} <= plan.targets
+
+
+def test_okww_covers_yomori_and_runtime():
+    plan = impact.select(["src/savemyliver/backends/okww/yomori.py"])
+    assert not plan.full
+    assert {"tests/test_okww_yomori_adapter.py", "tests/test_okww_yomori_task.py",
+            "tests/test_okww_yomori_probe.py", "tests/test_okww_runtime.py"} <= plan.targets
+    assert impact.select(["tools/okww_runtime.py"]).full

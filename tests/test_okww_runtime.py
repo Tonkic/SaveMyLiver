@@ -136,7 +136,8 @@ def test_return_from_combat_alone_is_not_victory():
     assert not device.armed and result['outcome'] == 'unconfirmed'
 
 
-def test_run_daily_applies_in_memory_overrides_and_restores_original_config(monkeypatch):
+@pytest.mark.parametrize('needs_connect', [False, True])
+def test_run_daily_applies_in_memory_overrides_and_restores_original_config(monkeypatch, needs_connect):
     import sys
     import types as pytypes
     from pathlib import Path
@@ -172,12 +173,23 @@ def test_run_daily_applies_in_memory_overrides_and_restores_original_config(monk
     task = SimpleNamespace(
         config=original_config,
         next_frame=lambda: None,
-        in_team_and_world=lambda: True,
+        in_team_and_world=lambda: not needs_connect or bool(connected),
         run=run_task,
     )
     device = SimpleNamespace(armed=False, permit=lambda: None)
     checkpoints = []
     report = {}
+    connected = []
+
+    def connect(*_):
+        connected.append(True)
+
+    if needs_connect:
+        runner.run_daily(task, device, lambda _: None, {}, execute=False, connect=connect)
+        assert not connected and not device.armed
+        with pytest.raises(RuntimeError, match='active team'):
+            runner.run_daily(task, device, lambda _: None, {}, execute=True, connect=lambda *_: None)
+        assert not observed_during_run and not device.armed
 
     runner.run_daily(
         task,
@@ -185,6 +197,7 @@ def test_run_daily_applies_in_memory_overrides_and_restores_original_config(monk
         checkpoints.append,
         report,
         execute=True,
+        connect=connect,
         skip_additional_tasks=True,
         daily_farm='simulation',
         no_daily_nightmare=True,
@@ -196,7 +209,8 @@ def test_run_daily_applies_in_memory_overrides_and_restores_original_config(monk
     assert task.config is original_config
     assert original_config['Which to Farm'] == 'Tacet Suppression'
     assert not device.armed
-    assert checkpoints == ['before', 'daily-verification']
+    assert len(connected) == int(needs_connect)
+    assert checkpoints == ['before', *(['connected-world'] if needs_connect else []), 'daily-verification']
     assert report['outcome'] == 'reward_review_required'
     assert report['daily_points'] == 100
 
