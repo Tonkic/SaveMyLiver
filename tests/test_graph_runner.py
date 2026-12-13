@@ -251,6 +251,12 @@ def test_event_run_requires_explicit_target_or_profile_binding(
     assert payload["status"] == "completed" and payload["terminal_node"] == "victory"
     assert observed_channels and set(observed_channels) == {"chan-zzz"}
 
+    compact = asyncio.run(srv.call_tool("event_run", {
+        "event_id": "hsr.solo-chan", "target": "ZzzOnly", "include_final_frame": False,
+    }))
+    assert len(compact) == 1 and "frame_id" not in json.loads(compact[0].text)
+    assert json.loads(compact[0].text)["status"] == "completed"
+
     # 3) Binding hsr in local/profile.yaml allows omitting target for hsr (while disabled games fail closed).
     observed_channels.clear()
     prof = build_profile(["hsr"], enable_daily=False, target_overrides={"hsr": "ZzzOnly"})
@@ -325,3 +331,41 @@ def test_graph_runner_preflight_checks_optional_cv2_dependency_before_acting(
     )
     res, _, _ = asyncio.run(run_event_graph(tmp_path, "hsr.cv2-skill", capture_never, act_never))
     assert res["status"] == "completed" and calls and set(calls) == {"capture"}
+
+
+def test_offline_preflight_and_content_invalidation(tmp_path, monkeypatch):
+    from savemyliver.interfaces import game_mcp
+    from savemyliver.knowledge.ui_templates import load_matcher, template_path
+    from savemyliver.orchestration.event_context import event_details
+
+    event = "hsr.inspect"
+    pkg = Path(scaffold(tmp_path, "hsr", "inspect", "Inspect")["path"])
+    monkeypatch.setattr(game_mcp, "call_mcp", lambda *a, **kw: pytest.fail("unexpected RPC"))
+    srv = create_server(tmp_path)
+    args = {"event_id": event, "target": "offline"}
+    assert json.loads(asyncio.run(srv.call_tool("event_run", args))[0].text)["status"] == "not_ready"
+    script = pkg / "skills" / "test.py"
+    source = "raise AssertionError('must not import')\ndef go(ctx): pass\n"
+    script.write_text(source, encoding="utf-8")
+    (pkg / "graph.yaml").write_text(
+        "entry: test\nnodes:\n  test:\n    match: {template: icon, search_xywh: [0, 0, 160, 120]}\n"
+        "    action: {kind: skill, call: 'skills/test.py:go'}\n    next: [test]\n", encoding="utf-8",
+    )
+    def details(mode="summary"):
+        return event_details(tmp_path, event, "", "", mode)
+
+    assert not details()["readiness"]["ready"]
+    img, _ = _scene_with(_textured_icon((20, 100, 210)))
+    save_candidate(tmp_path, event, "icon", img, [40, 50, 16, 16], {})
+    assert details()["readiness"] == {"ready": True, "local_templates": ["icon"]}
+    assert "manifest" not in details() and "graph" in details("normal")
+    assert details("full")["pack_templates"] == []
+    assert load_matcher(tmp_path, event, "icon") is load_matcher(tmp_path, event, "icon")
+    script.write_text(source + "del go\n", encoding="utf-8")
+    assert not details()["readiness"]["ready"]
+    script.write_text(source, encoding="utf-8")
+    path = template_path(tmp_path, event, "icon")
+    path.write_bytes(b"broken")
+    assert not details()["readiness"]["ready"]
+    path.unlink()
+    assert json.loads(asyncio.run(srv.call_tool("event_run", args))[0].text)["status"] == "not_ready"

@@ -270,14 +270,14 @@ def test_create_server_rejects_invalid_jpeg_quality(tmp_path):
         create_server(tmp_path, preview_jpeg_quality=True)
 
 
-def test_game_launch_tool_for_yomori_and_rustdesk(monkeypatch, tmp_path):
+def test_game_launch_tool_for_yomori(monkeypatch, tmp_path):
     from savemyliver.catalog.profile import build_profile, save_profile
     from savemyliver.interfaces import game_mcp
 
     def _unpack(res):
         return res[1] if isinstance(res, tuple) else json.loads(res[0].text)
 
-    state = {"yomori_up": False, "rd_up": False}
+    state = {"yomori_up": False}
     launched: list[str] = []
 
     def fake_call_mcp(name, arguments, *, url="", timeout=20.0):
@@ -285,27 +285,14 @@ def test_game_launch_tool_for_yomori_and_rustdesk(monkeypatch, tmp_path):
             raise ConnectionRefusedError("yomori offline")
         return {"structuredContent": {"channels": []}}
 
-    class FakeRdAdapter:
-        def __init__(self, *, url="", read_only=False, timeout=3.0):
-            pass
-
-        async def ping(self):
-            if not state["rd_up"]:
-                raise ConnectionRefusedError("rustdesk offline")
-            return {"ok": True}
-
     def fake_run_task(task_name):
         launched.append(task_name)
         if task_name == "SaveMyLiver-Launch-Yomori":
             state["yomori_up"] = True
             return {"task_name": task_name, "returncode": 0, "stdout": "SUCCESS", "stderr": ""}
-        if task_name == "SaveMyLiver-Launch-RustDeskMCP":
-            state["rd_up"] = True
-            return {"task_name": task_name, "returncode": 0, "stdout": "SUCCESS", "stderr": ""}
         return {"task_name": task_name, "returncode": 1, "stdout": "", "stderr": "ERROR: task not found"}
 
     monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
-    monkeypatch.setattr(game_mcp, "RustDeskMcpAdapter", FakeRdAdapter)
     monkeypatch.setattr(game_mcp, "_run_scheduled_task", fake_run_task)
     srv = create_server(tmp_path)
 
@@ -315,22 +302,19 @@ def test_game_launch_tool_for_yomori_and_rustdesk(monkeypatch, tmp_path):
         assert unconf["status"] == "not_configured" and unconf["online"] is False
         assert launched == []
 
-        # 2) Configure both tasks and launch all -> both transition offline -> started.
         prof = build_profile(
             ["hsr", "ww"],
-            target_overrides={"hsr": "ChanA", "ww": "rustdesk:123"},
+            target_overrides={"hsr": "ChanA", "ww": "yomori:ChanW"},
             yomori_launch_task="SaveMyLiver-Launch-Yomori",
-            rustdesk_launch_task="SaveMyLiver-Launch-RustDeskMCP",
         )
         save_profile(tmp_path, prof)
         both = _unpack(await srv.call_tool("game_launch", {"carrier": "all", "wait_seconds": 2.0}))
         assert both["carriers"]["yomori"]["status"] == "started"
-        assert both["carriers"]["rustdesk"]["status"] == "started"
-        assert launched == ["SaveMyLiver-Launch-Yomori", "SaveMyLiver-Launch-RustDeskMCP"]
+        assert launched == ["SaveMyLiver-Launch-Yomori"]
 
         # 3) Idempotent: calling again while online returns already_online and does NOT re-trigger task.
         again = _unpack(await srv.call_tool("game_launch", {"carrier": "yomori", "wait_seconds": 1.0}))
-        assert again["status"] == "already_online" and len(launched) == 2
+        assert again["status"] == "already_online" and len(launched) == 1
 
         # 4) Failed schtasks call surfaces returncode & stderr cleanly.
         state["yomori_up"] = False
@@ -506,3 +490,68 @@ def test_savemyliver_mcp_cli_stdio_handshake(tmp_path, entry_kind):
             }
 
     asyncio.run(scenario())
+
+
+def test_thumbnail_revocation_stop_and_cancellation(tmp_path, monkeypatch):
+    import threading
+
+    from savemyliver.execution.window_lease import WindowLease, window_lock_dir
+    from savemyliver.interfaces import game_mcp
+
+    raw = io.BytesIO()
+    Image.new("RGB", (160, 120)).save(raw, format="PNG")
+    started, release = threading.Event(), threading.Event()
+    encode = game_mcp.encode_model_preview
+
+    def slow(*a, **kw):
+        started.set()
+        assert release.wait(5)
+        return encode(*a, **kw)
+
+    def rpc(name, args, **kw):
+        if name == "yomori_input":
+            started.set()
+            assert release.wait(5)
+        return {"structuredContent": {"queue": {"isRunning": False}, "stopped": True}}
+
+    monkeypatch.setattr(game_mcp, "call_mcp", rpc)
+    monkeypatch.setattr(game_mcp, "observe_channel", lambda *a, **kw: (raw.getvalue(), {"channelId": "Demo"}))
+    srv = create_server(tmp_path)
+
+    async def observe(**kw):
+        blocks = await srv.call_tool("game_observe", {"target": "Demo", **kw})
+        return json.loads(blocks[0].text)
+
+    async def run():
+        first = await observe()
+        small = await observe(max_side=80)
+        assert small["preview_size"] == [80, 60] and not small["action_authorized"] and "frame_id" not in small
+        args = {"frame_id": first["frame_id"], "action": "key", "key": "Esc"}
+        with pytest.raises(Exception, match="consumed"):
+            await srv.call_tool("game_act", args)
+        with pytest.raises(Exception, match="max_side"):
+            await observe(max_side=80, lossless=True)
+        monkeypatch.setattr(game_mcp, "encode_model_preview", slow)
+        preview = asyncio.create_task(observe())
+        assert await asyncio.to_thread(started.wait, 3)
+        await srv.call_tool("game_stop", {})
+        release.set()
+        with pytest.raises(Exception, match="stopped"):
+            await preview
+        monkeypatch.setattr(game_mcp, "encode_model_preview", encode)
+        args["frame_id"] = (await observe())["frame_id"]
+        started.clear()
+        release.clear()
+        dispatch = asyncio.create_task(srv.call_tool("game_act", args))
+        assert await asyncio.to_thread(started.wait, 3)
+        dispatch.cancel()
+        await asyncio.sleep(0)
+        try:
+            with pytest.raises(RuntimeError), WindowLease(window_lock_dir(tmp_path), "yomori:demo"):
+                pytest.fail("lease released during dispatch")
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await dispatch
+
+    asyncio.run(run())

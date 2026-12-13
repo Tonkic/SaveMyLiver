@@ -1,58 +1,127 @@
-"""Observe or run one beta.127 task on an identified RustDeskMCP desktop."""
+"""Local OKWW-DualPC task runtime. Transport ownership belongs to the calling entrypoint."""
 
-import argparse
-import contextlib
-import ctypes
-import json
-import os
-import sys
-import threading
+import shutil
 import time
-import types
-import uuid
-from ctypes import wintypes
 from pathlib import Path
-from urllib.parse import urlsplit
-
-from okww_safety import require_no_safety_stop
-
-from savemyliver.backends.okww.combat import CombatDevice, single_battle
-from savemyliver.backends.rustdesk.client import RustDeskMcpAdapter, RustDeskMcpControl
-from savemyliver.backends.rustdesk.combat import CombatControl
-from savemyliver.execution.window_lease import WindowLease, window_lock_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-ENGINE = ROOT / 'third_party/OKWW-DualPC-beta127/workshop-engine'
-UOI_NAME = 2
+ENGINE = ROOT / 'third_party/OKWW-DualPC-beta175/workshop-engine'
+REMOTE_RETARGET_INTERVAL = 0.8
+REMOTE_COMBAT_GRACE_SECONDS = 1.0
+REMOTE_CON_HUE_TOLERANCE = 12
+REMOTE_CON_MIN_SATURATION = 60
+TERMINAL_CHECKPOINT_NAMES = (
+    'daily-verification.png',
+    'garden-verification.png',
+    'event-verification.png',
+    'after.png',
+)
+CLEAN_COMPACT_OUTCOMES = frozenset({'reward_review_required', 'reward_visible', 'observation_only'})
+EPHEMERAL_SUBDIRS = ('configs', 'cache', '_ok_screenshots', 'log', 'notification', 'logs')
 
 
-def current_desktop_name():
-    user, kernel = ctypes.windll.user32, ctypes.windll.kernel32
-    user.GetThreadDesktop.argtypes = [wintypes.DWORD]
-    user.GetThreadDesktop.restype = wintypes.HANDLE
-    desktop = user.GetThreadDesktop(kernel.GetCurrentThreadId())
-    if not desktop:
-        return ''
-    buf = ctypes.create_unicode_buffer(256)
-    if not user.GetUserObjectInformationW(desktop, UOI_NAME, buf, ctypes.sizeof(buf), None):
-        return ''
-    return buf.value
+class _CacheCwdAnchor:
+    def __init__(self, cache_root: Path):
+        self._cache_root = cache_root
+
+    def __truediv__(self, key):
+        if str(key) == 'cache':
+            return self._cache_root
+        return Path.cwd() / key
 
 
-def verify_mcp_listener(pid, port=59940):
-    import psutil
+class _SharedCachePathFactory:
+    """Redirect `Path.cwd() / 'cache'` inside onnxocr without altering real Path calls."""
 
+    def __init__(self, cache_root: Path):
+        self._cache_root = cache_root
+
+    def __call__(self, *args, **kwargs):
+        return Path(*args, **kwargs)
+
+    def cwd(self):
+        return _CacheCwdAnchor(self._cache_root)
+
+    def __getattr__(self, name):
+        return getattr(Path, name)
+
+
+def install_shared_cache_hook(cache_root: Path) -> Path:
+    """Pin onnxocr OpenVINO/ONNX caches to one shared directory across runs."""
+    resolved_root = cache_root.resolve()
+    openvino_dir = resolved_root / 'openvino'
+    openvino_dir.mkdir(parents=True, exist_ok=True)
     try:
-        proc = psutil.Process(pid)
-        if not proc.is_running() or proc.name().lower() != 'rustdeskmcp.exe':
-            return False
-        listeners = [
-            conn for conn in proc.net_connections(kind='tcp')
-            if conn.status == psutil.CONN_LISTEN and conn.laddr and conn.laddr.port == port
-        ]
-    except psutil.Error:
-        return False
-    return bool(listeners) and all(conn.laddr.ip in {'127.0.0.1', '::1'} for conn in listeners)
+        import onnxocr.predict_base as pb
+    except ImportError:
+        return openvino_dir
+    pb.Path = _SharedCachePathFactory(resolved_root)
+    pb._savemyliver_cache_root = resolved_root
+    return openvino_dir
+
+
+def configure_runtime_screenshots(runtime, *, keep_artifacts: bool) -> None:
+    """Disable ok-script background process screenshots unless full artifacts are requested."""
+    if keep_artifacts:
+        return
+    screenshot = getattr(runtime, 'screenshot', None)
+    if screenshot is None:
+        return
+    screenshot.screenshot_folder = None
+    screenshot.click_screenshot_folder = None
+
+
+def shutdown_runtime(runtime) -> None:
+    """Stop ok-script screenshot worker cleanly before exiting or compacting artifacts."""
+    screenshot = getattr(runtime, 'screenshot', None)
+    if screenshot is not None and hasattr(screenshot, 'stop'):
+        screenshot.stop()
+    runtime.quit()
+    worker = getattr(screenshot, 'thread', None)
+    if worker is not None and worker.is_alive():
+        worker.join(timeout=1.0)
+
+
+def _remove_tree_safe(path: Path, removed: list[str], warnings: list[str]) -> None:
+    if path.is_symlink() or not path.exists():
+        return
+    try:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+        removed.append(path.name)
+    except OSError as exc:
+        warnings.append(f'{path.name}: {exc}')
+
+
+def compact_run_artifacts(directory: Path, *, outcome: str, keep_artifacts: bool) -> dict[str, list[str]]:
+    """Trim redundant per-run clutter on clean completion while keeping failure scenes intact."""
+    removed: list[str] = []
+    warnings: list[str] = []
+    if keep_artifacts or not directory.is_dir():
+        return {'removed': removed, 'warnings': warnings}
+
+    # Always drop an empty placeholder screenshot dir even if the run ended early.
+    placeholder = directory / '_ok_screenshots'
+    if placeholder.is_dir() and not placeholder.is_symlink():
+        try:
+            if not any(placeholder.iterdir()):
+                placeholder.rmdir()
+                removed.append(placeholder.name)
+        except OSError as exc:
+            warnings.append(f'{placeholder.name}: {exc}')
+
+    if outcome not in CLEAN_COMPACT_OUTCOMES:
+        return {'removed': removed, 'warnings': warnings}
+
+    for sub in EPHEMERAL_SUBDIRS:
+        _remove_tree_safe(directory / sub, removed, warnings)
+
+    if any((directory / name).is_file() for name in TERMINAL_CHECKPOINT_NAMES):
+        _remove_tree_safe(directory / 'before.png', removed, warnings)
+
+    return {'removed': removed, 'warnings': warnings}
 
 
 def install_safe_guidebook_hook():
@@ -312,7 +381,7 @@ def install_galgame_hooks():
             if result is not None:
                 return result
 
-        # Scroll with -6 wheel steps so 15-card lists reach the bottom within 24 steps over RustDeskMCP,
+        # Scroll with -6 wheel steps so 15-card lists reach the bottom within 24 steps,
         # and avoid relying on pre-claim expected counts that become stale right after claiming in-modal.
         if not task._reward_page(title, boxes) or task._label(boxes, '领取奖励', (0.81, 0.13, 0.95, 0.95)):
             return None
@@ -585,6 +654,180 @@ def install_galgame_hooks():
     GalGameTask._play_step = _play_step
 
 
+def _is_remote_task(task):
+    interaction = getattr(getattr(task, 'executor', None), 'interaction', None)
+    return bool(getattr(interaction, 'is_remote', False))
+
+
+def measure_streamed_con_arc(
+    image,
+    ring_index,
+    *,
+    con_hues,
+    inner_ratio,
+    outer_ratio,
+    min_value,
+    angle_bins,
+    min_pixels_per_bin,
+    hue_tolerance=REMOTE_CON_HUE_TOLERANCE,
+    min_saturation=REMOTE_CON_MIN_SATURATION,
+):
+    """Measure concerto ring coverage with HSV tolerance for YUV420-compressed remote frames."""
+    import cv2
+    import numpy as np
+
+    if image is None or image.size == 0 or not (0 <= ring_index < len(con_hues)):
+        return 0
+    if image.shape[:2] != (63, 63):
+        image = cv2.resize(image, (63, 63))
+    h, w = image.shape[:2]
+    center_y, center_x = (h - 1) / 2, (w - 1) / 2
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    yy, xx = np.mgrid[0:h, 0:w]
+    distance = np.hypot(yy - center_y, xx - center_x)
+    band = (distance >= h * inner_ratio) & (distance <= h * outer_ratio + 1)
+    hue_diff = np.abs(hsv[..., 0].astype(np.int16) - con_hues[ring_index])
+    hue_diff = np.minimum(hue_diff, 180 - hue_diff)
+    mask = (
+        band
+        & (hue_diff <= hue_tolerance)
+        & (hsv[..., 1] >= min_saturation)
+        & (hsv[..., 2] >= min_value)
+    )
+    angles = (np.degrees(np.arctan2(xx - center_x, center_y - yy)) + 360) % 360
+    bin_size = 360 / angle_bins
+    counts = np.bincount((angles[mask] / bin_size).astype(int) % angle_bins, minlength=angle_bins)
+    covered = counts >= min_pixels_per_bin
+    if covered.all():
+        return 1
+    if not covered.any():
+        return 0
+    bridged = covered.copy()
+    for i in range(angle_bins):
+        if not covered[i] and covered[i - 1] and covered[(i + 1) % angle_bins]:
+            bridged[i] = True
+    if bridged.all():
+        return 1
+    return min(float(bridged.sum()) / angle_bins, 0.99)
+
+
+def install_remote_combat_hook():
+    """Harden remote lock-on entry, retarget throttling, brief occlusion grace, and concerto detection."""
+    from functools import wraps
+
+    from src.combat.CombatCheck import CombatCheck
+    from src.task import BaseCombatTask as base_combat_mod
+
+    BaseCombatTask = base_combat_mod.BaseCombatTask
+
+    if not getattr(CombatCheck.target_enemy, '_savemyliver_remote_combat', False):
+        original_target = CombatCheck.target_enemy
+        original_check = CombatCheck.do_check_in_combat
+        original_reset = CombatCheck.reset_to_false
+
+        def _end_reached(task):
+            end_cond = getattr(task, 'combat_end_condition', None)
+            return bool(end_cond is not None and end_cond())
+
+        def _visible_health(task):
+            return bool(task.in_team()[0] and task.check_health_bar())
+
+        @wraps(original_reset)
+        def reset_to_false(task, *args, **kwargs):
+            task._remote_last_enemy_seen = None
+            task._remote_used_grace = False
+            return original_reset(task, *args, **kwargs)
+
+        @wraps(original_target)
+        def target_enemy(task, wait=True):
+            if not _is_remote_task(task) or not wait:
+                return original_target(task, wait=wait)
+            if task.has_target():
+                task._remote_last_enemy_seen = time.monotonic()
+                return True
+            in_combat = bool(getattr(task, '_in_combat', False))
+            if _visible_health(task):
+                if in_combat:
+                    task._remote_last_enemy_seen = time.monotonic()
+                    return True
+                # Entering combat: send at most one throttled middle-click so a missed lock-on
+                # template or network latency never stalls entry for target_enemy_time_out (10s).
+                if task.middle_click(interval=REMOTE_RETARGET_INTERVAL):
+                    task.next_frame()
+                if task.has_target() or _visible_health(task):
+                    task._remote_last_enemy_seen = time.monotonic()
+                    return True
+                return False
+            if in_combat and task.in_team()[0] and not _end_reached(task):
+                last_seen = getattr(task, '_remote_last_enemy_seen', None)
+                if last_seen is not None and time.monotonic() - last_seen < REMOTE_COMBAT_GRACE_SECONDS:
+                    task._remote_used_grace = True
+                    return True
+            timeout = max(0.0, float(getattr(task, 'target_enemy_time_out', 3)))
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if _end_reached(task):
+                    return False
+                task.middle_click(interval=REMOTE_RETARGET_INTERVAL)
+                if task.has_target() or _visible_health(task):
+                    task._remote_last_enemy_seen = time.monotonic()
+                    return True
+                task.next_frame()
+                if task.has_target() or _visible_health(task):
+                    task._remote_last_enemy_seen = time.monotonic()
+                    return True
+            return False
+
+        @wraps(original_check)
+        def do_check_in_combat(task, target):
+            if not _is_remote_task(task):
+                return original_check(task, target)
+            scene = getattr(task, 'scene', None)
+            scene_cached = bool(
+                getattr(task, '_in_combat', False)
+                and scene is not None
+                and scene.in_combat() is not None
+            )
+            task._remote_used_grace = False
+            result = original_check(task, target)
+            if not getattr(task, '_in_combat', False):
+                task._remote_last_enemy_seen = None
+            elif result and not scene_cached and not getattr(task, '_remote_used_grace', False):
+                task._remote_last_enemy_seen = time.monotonic()
+            return result
+
+        target_enemy._savemyliver_remote_combat = True
+        CombatCheck.reset_to_false = reset_to_false
+        CombatCheck.target_enemy = target_enemy
+        CombatCheck.do_check_in_combat = do_check_in_combat
+
+    if not getattr(BaseCombatTask.measure_con_arc, '_savemyliver_streamed_con', False):
+        original_measure = BaseCombatTask.measure_con_arc
+
+        @wraps(original_measure)
+        def measure_con_arc(task, image, ring_index):
+            base = original_measure(task, image, ring_index)
+            if base == 1:
+                return 1
+            streamed = bool(getattr(task, '_native_vision', {}).get('streamed', False))
+            if not (streamed or _is_remote_task(task)):
+                return base
+            relaxed = measure_streamed_con_arc(
+                image,
+                ring_index,
+                con_hues=base_combat_mod.con_hues,
+                inner_ratio=base_combat_mod.CON_RING_INNER_RATIO,
+                outer_ratio=base_combat_mod.CON_RING_OUTER_RATIO,
+                min_value=base_combat_mod.CON_MIN_VALUE,
+                angle_bins=base_combat_mod.CON_ANGLE_BINS,
+                min_pixels_per_bin=base_combat_mod.CON_MIN_PIXELS_PER_BIN,
+            )
+            return 1 if relaxed == 1 else max(base, relaxed)
+
+        measure_con_arc._savemyliver_streamed_con = True
+        BaseCombatTask.measure_con_arc = measure_con_arc
+
+
 def install_headless_dualpc_hooks(engine):
     from dualpc.combat import install_combat_hook
     from dualpc.compat import apply_game_patch
@@ -601,6 +844,7 @@ def install_headless_dualpc_hooks(engine):
 
     apply_game_patch(engine)
     install_combat_hook()
+    install_remote_combat_hook()
     install_task_input_hook()
     install_task_lookup_hook()
     install_navigation_hooks()
@@ -836,232 +1080,3 @@ def run_event(task, device, checkpoint, report, *, event_name, execute):
         report['outcome'] = 'reward_review_required'
     finally:
         device.armed = False
-
-
-def run(pid, execute, peer, title, *, daily=False, garden=False, event=None, engine=ENGINE, evidence_dir=None,
-        allow_isolated_desktop=False, skip_additional_tasks=False,
-        daily_farm=None, tacet_index=None, forgery_index=None, no_daily_nightmare=False,
-        url='http://127.0.0.1:59940/mcp'):
-    if not peer.isascii() or not peer.isdecimal() or not title.startswith(peer + '@'):
-        raise ValueError('Use the reviewed device ID and its complete RustDeskMCP window title')
-    if not title.endswith(' - Remote Desktop - RustDeskMCP'):
-        raise ValueError('Unexpected RustDeskMCP window title')
-    engine = engine.resolve()
-    if Path(sys.executable).resolve() != (engine / 'runtime/python.exe').resolve():
-        raise RuntimeError('Use runtime/python.exe from the selected OKWW-DualPC installation')
-    parsed_url = urlsplit(url)
-    mcp_port = parsed_url.port or (443 if parsed_url.scheme == 'https' else 80)
-    if not verify_mcp_listener(pid, port=mcp_port):
-        raise RuntimeError(f'Port {mcp_port} is not owned by the expected RustDeskMCP process')
-    user = ctypes.windll.user32
-    user.GetForegroundWindow.restype = wintypes.HWND
-    user.FindWindowW.restype = wintypes.HWND
-    desktop_name = current_desktop_name()
-    foreground = user.GetForegroundWindow()
-    interactive_desktop = desktop_name.lower() == 'default' or bool(foreground)
-    if not interactive_desktop and not allow_isolated_desktop:
-        raise RuntimeError(
-            f'Non-interactive desktop {desktop_name!r} cannot observe host foreground; '
-            'run from the interactive console or pass --allow-isolated-desktop explicitly'
-        )
-    if sum((bool(daily), bool(garden), event is not None)) > 1:
-        raise ValueError('Select at most one of daily, garden or event')
-    if event is not None and event not in EVENT_TASKS:
-        raise ValueError(f'Unsupported event task: {event!r}')
-    timeout = 7200 if event == 'galgame' else (3600 if (garden or event is not None) else (1800 if daily else 300))
-    deadline = time.monotonic() + timeout
-    end, changed = threading.Event(), threading.Event()
-    last_listener_check = [0.0]
-    prefix = f'event-{event}-' if event else ('garden-' if garden else ('daily-' if daily else 'combat-'))
-    parent = evidence_dir or ROOT / 'runs/services/rustdesk/dualpc'
-    directory = parent.resolve() / (prefix + uuid.uuid4().hex)
-    directory.mkdir(parents=True)
-    original_directory, original_argv, original_sys_path = Path.cwd(), sys.argv, list(sys.path)
-    print('Evidence:', directory, flush=True)
-    def guard():
-        require_no_safety_stop(ROOT)
-        now = time.monotonic()
-        if (directory / 'STOP').exists() or now >= deadline:
-            raise RuntimeError('STOP requested or task exceeded its deadline')
-        if now - last_listener_check[0] >= 0.25:
-            if not verify_mcp_listener(pid, port=mcp_port):
-                raise RuntimeError(f'RustDeskMCP listener {mcp_port} disappeared or PID changed')
-            last_listener_check[0] = now
-        if interactive_desktop:
-            if changed.is_set() or not foreground or user.GetForegroundWindow() != foreground:
-                raise RuntimeError('Local foreground changed')
-            hwnd = user.FindWindowW(None, title)
-            owner = wintypes.DWORD()
-            if not hwnd or hwnd == foreground or not user.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(owner)) or owner.value != pid:
-                raise RuntimeError('Original background RustDeskMCP game window not verified')
-    def monitor():
-        while not end.wait(.025):
-            if interactive_desktop and user.GetForegroundWindow() != foreground:
-                changed.set()
-    adapter = RustDeskMcpAdapter(url=url, read_only=not execute)
-    control = CombatControl(adapter) if execute else RustDeskMcpControl(adapter)
-    report = {'peer': peer, 'execute': execute, 'phase': 'connect',
-              'outcome': 'not_started', 'input_attempts': 0,
-              'desktop': desktop_name, 'foreground_monitored': interactive_desktop}
-    dev = None
-    thread = threading.Thread(target=monitor, daemon=True)
-    thread.start()
-    lease = (
-        WindowLease(window_lock_dir(ROOT), 'rustdesk:' + peer)
-        if execute
-        else contextlib.nullcontext()
-    )
-    try:
-        with lease, control:
-            guard()
-            state = control.connect(peer)
-            guard()
-            if state.get('display') != 0:
-                raise RuntimeError('Unexpected selected display')
-            owner = adapter.session, adapter.actual_session
-            def permit():
-                guard()
-                if not control.connected or control.peer_id != peer or owner != (adapter.session, adapter.actual_session):
-                    raise RuntimeError('Pinned desktop identity changed')
-            report['phase'] = 'initialize_runtime'
-            sys.path[:0] = [str(engine / 'vendor/ok-script'), str(engine)]
-            sys.argv = [str(engine / 'main_dualpc.py'), '--headless']
-            os.chdir(engine)
-            recovery = install_headless_dualpc_hooks(engine)
-            from config import config
-            from ok import OK
-            from src.task.TacetTask import TacetTask
-            settings = {k: v for k, v in config.items() if k not in {'windows', 'adb', 'browser', 'gui', 'blur_area', 'git_update', 'update_pyappify'}}
-            settings.update(use_gui=False, use_overlay=False, locale='zh_CN', allow_unicode_install_path=True,
-                            config_folder=str(directory / 'configs'), trigger_tasks=[], onetime_tasks=[], custom_tasks=False,
-                            screenshots_folder=str(directory), log_file=str(directory / 'okww.log'),
-                            error_log_file=str(directory / 'errors.log'), check_mutex=False, mcp={'enabled': False})
-            settings['global_configs'] = [*settings.get('global_configs', ()), recovery]
-            settings['supported_resolution'] = dict(settings['supported_resolution'], force_ratio=True)
-            settings['template_matching'] = dict(settings['template_matching'], coco_feature_json=str(engine / 'assets/coco_annotations.json'))
-            rt = OK(settings)
-            try:
-                ex = rt.task_executor
-                if not ex or ex.trigger_tasks or ex.method is not None or ex.interaction is not None:
-                    raise RuntimeError('Unexpected device or trigger owner')
-                dev = CombatDevice(control, permit, timeout=timeout)
-                ex.device_manager.hwnd_window = types.SimpleNamespace(
-                    hwnd=0, top_hwnd=0, pid=0, exists=True, visible=True, pos_valid=True,
-                    exe_full_path='', frame_aspect_ratio=16 / 9, hwnd_title='鸣潮', title='鸣潮',
-                    width=1920, height=1080, window_width=1920, window_height=1080,
-                    stop=lambda: None,
-                )
-                ex.device_manager.capture_method = ex.device_manager.interaction = dev
-                ex.device_manager.get_preferred_device = lambda: {'imei': 'pinned-rustdesk'} if dev.connected() else None
-                ex.paused = False
-                ex.thread = threading.current_thread()
-                if event is not None:
-                    task = register_event_task(rt, event)
-                elif daily or garden:
-                    daily_task = register_daily(rt)
-                    if garden:
-                        from src.task.GardenTask import GardenTask
-
-                        task = ex.get_task_by_class(GardenTask)
-                    else:
-                        task = daily_task
-                else:
-                    task = TacetTask(executor=ex, app=rt.headless_app)
-                    task._native_vision = {'streamed': True, 'capture_card': True}
-                    task.after_init(executor=ex, scene=ex.scene)
-                    task.post_init()
-                task._enabled = True
-                ex.current_task = task
-                if ex.interaction is not dev or ex.method is not dev:
-                    raise RuntimeError('Executor bypassed the remote device')
-                # Do not allow the generic combat helper to claim an incidental monthly card.
-                task.should_check_monthly_card = lambda: False
-                def checkpoint(label):
-                    permit()
-                    control.capture_image()[0].save(directory / (label + '.png'))
-                if event is not None:
-                    run_event(task, dev, checkpoint, report, event_name=event, execute=execute)
-                elif garden:
-                    run_garden(task, dev, checkpoint, report, execute=execute)
-                elif daily:
-                    run_daily(task, dev, checkpoint, report, execute=execute,
-                              skip_additional_tasks=skip_additional_tasks,
-                              daily_farm=daily_farm, tacet_index=tacet_index,
-                              forgery_index=forgery_index, no_daily_nightmare=no_daily_nightmare)
-                else:
-                    report['phase'] = 'single_battle'
-                    task.next_frame()
-                    preload_feature_set(task)
-                    report.update(single_battle(task, dev, checkpoint, execute=execute))
-                    if not execute:
-                        report['outcome'] = 'observation_only'
-            except Exception:
-                if (daily or garden or event is not None) and adapter.last_frame is not None:
-                    adapter.last_frame.copy_image().save(directory / 'last-observed.png')
-                raise
-            finally:
-                if dev:
-                    dev.armed = False
-                rt.quit()
-    except Exception as exc:
-        report.update(outcome='stopped', error=str(exc) or type(exc).__name__)
-        raise
-    finally:
-        sys.path[:] = original_sys_path
-        sys.argv = original_argv
-        os.chdir(original_directory)
-        end.set()
-        thread.join(1)
-        fg_unchanged = (not changed.is_set() and user.GetForegroundWindow() == foreground) if interactive_desktop else None
-        report.update(input_attempts=dev.attempts if dev else 0, foreground_unchanged=fg_unchanged)
-        (directory / 'result.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
-        print(json.dumps(report), flush=True)
-
-
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mcp-pid', type=int, required=True)
-    parser.add_argument('--peer-id', required=True)
-    parser.add_argument('--url', default='http://127.0.0.1:59940/mcp', help='RustDeskMCP local HTTP endpoint')
-    parser.add_argument('--window-title', required=True)
-    parser.add_argument('--daily', action='store_true', help='Select the native daily task')
-    parser.add_argument('--garden', action='store_true', help='Select the native Weekly Garden task')
-    parser.add_argument('--event', choices=EVENT_TASKS,
-                        help='Observe one built-in event/cultivation task (rahai-blocks, galgame, cultivation)')
-    parser.add_argument('--engine-dir', type=Path, default=ENGINE, help='Installed beta.127 workshop-engine directory')
-    parser.add_argument('--evidence-dir', type=Path, help='Parent directory for evidence')
-    parser.add_argument('--allow-isolated-desktop', action='store_true',
-                        help='Allow running from a non-interactive sandbox desktop using TCP listener PID verification')
-    parser.add_argument('--skip-additional-tasks', action='store_true',
-                        help='Skip post-daily extra tasks (such as Weekly Garden) for this run only')
-    parser.add_argument('--daily-farm', choices=sorted(DAILY_FARM_TARGETS),
-                        help='Override Which to Farm for this daily run only')
-    parser.add_argument('--tacet-index', type=int, help='1-based Tacet Suppression index for this daily run')
-    parser.add_argument('--forgery-index', type=int, help='1-based Forgery Challenge index for this daily run')
-    parser.add_argument('--no-daily-nightmare', action='store_true',
-                        help='Skip Nightmare Nest echo fallback for this daily run')
-    execute = parser.add_mutually_exclusive_group()
-    execute.add_argument('--execute-one', action='store_true')
-    execute.add_argument('--execute-daily', action='store_true')
-    execute.add_argument('--execute-garden', action='store_true')
-    execute.add_argument('--execute-event', choices=EVENT_TASKS,
-                         help='Execute one built-in event/cultivation task (rahai-blocks, galgame, cultivation)')
-    args = parser.parse_args()
-    is_daily = args.daily or args.execute_daily
-    is_garden = args.garden or args.execute_garden
-    selected_event = args.execute_event or args.event
-    if args.event and args.execute_event and args.event != args.execute_event:
-        parser.error('--event and --execute-event must match when both are provided')
-    if sum((bool(is_daily), bool(is_garden), selected_event is not None)) > 1 or (
-        (is_daily or is_garden or selected_event is not None) and args.execute_one
-    ):
-        parser.error('Conflicting task selection flags')
-    run(args.mcp_pid,
-        bool(args.execute_one or args.execute_daily or args.execute_garden or args.execute_event),
-        args.peer_id, args.window_title,
-        daily=is_daily, garden=is_garden, event=selected_event, engine=args.engine_dir, evidence_dir=args.evidence_dir,
-        allow_isolated_desktop=args.allow_isolated_desktop,
-        skip_additional_tasks=args.skip_additional_tasks,
-        daily_farm=args.daily_farm, tacet_index=args.tacet_index,
-        forgery_index=args.forgery_index, no_daily_nightmare=args.no_daily_nightmare,
-        url=args.url)

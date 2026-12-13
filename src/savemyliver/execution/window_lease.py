@@ -15,6 +15,8 @@ class WindowLease:
 
     def __init__(self, directory: Path, window_id: str):
         directory.mkdir(parents=True, exist_ok=True)
+        if window_id.startswith("yomori:"):
+            window_id = window_id.casefold()
         self.path = directory / (hashlib.sha256(window_id.encode()).hexdigest() + ".lock")
         self.file = None
 

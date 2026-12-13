@@ -63,16 +63,12 @@ pub fn default_monitor_targets(extra_presets: &[(String, String)], custom: &[Mon
             patterns: vec!["yomori".to_string()],
         },
         MonitorTarget {
-            label: "RustDeskMCP".to_string(),
-            patterns: vec!["rustdesk-mcp".to_string(), "rustdeskmcp".to_string(), "rustdesk".to_string()],
-        },
-        MonitorTarget {
             label: "代肝酱 HUD".to_string(),
             patterns: vec!["savemyliver-hud".to_string()],
         },
     ];
 
-    // Also include matching executable stems from companion.json presets (e.g. yomori/rustdesk/okww/sra)
+    // Also include matching executable stems from companion.json presets (e.g. yomori/okww/sra)
     for (preset_name, exe_path) in extra_presets {
         let Some(stem) = Path::new(exe_path)
             .file_stem()
@@ -95,12 +91,6 @@ pub fn default_monitor_targets(extra_presets: &[(String, String)], custom: &[Mon
         if preset_lower.contains("yomori") || stem.contains("yomori") {
             if !targets[0].patterns.contains(&stem) {
                 targets[0].patterns.push(stem);
-            }
-            continue;
-        }
-        if preset_lower.contains("rustdesk") || stem.contains("rustdesk") {
-            if !targets[1].patterns.contains(&stem) {
-                targets[1].patterns.push(stem);
             }
             continue;
         }
@@ -934,11 +924,10 @@ mod tests {
             ],
             &[],
         );
-        assert_eq!(targets.len(), 4);
+        assert_eq!(targets.len(), 3);
         assert_eq!(targets[0].label, "Yomori");
-        assert_eq!(targets[1].label, "RustDeskMCP");
-        assert_eq!(targets[2].label, "代肝酱 HUD");
-        assert_eq!(targets[3].label, "okww");
+        assert_eq!(targets[1].label, "代肝酱 HUD");
+        assert_eq!(targets[2].label, "okww");
 
         let mut prev = BTreeMap::new();
         prev.insert(101, 10_000_000); // 1.0s

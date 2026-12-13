@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 from collections import deque
 from pathlib import Path, PurePosixPath
@@ -18,6 +17,11 @@ from savemyliver.catalog.manifest import (
     load_package,
     package_file,
     validate_graph_file,
+)
+from savemyliver.catalog.preflight import (
+    check_skill_symbol,
+    graph_entry_path,
+    reject_redirect_chain,
 )
 from savemyliver.knowledge.evidence import identifier
 from savemyliver.knowledge.reflections import ALLOWED_REFLECTION_KINDS, load_reflections_from_path
@@ -35,17 +39,6 @@ UID_MASK_RGB = (24, 24, 28)
 MIN_UID_MASK_COVERAGE = 0.95
 
 
-def _reject_redirect_chain(base: Path, target: Path, label: str) -> None:
-    """Reject symlink/reparse points on target and any intermediate directory under base."""
-    cur = target
-    while True:
-        if (cur.exists() or cur.is_symlink()) and is_redirect(cur):
-            raise ValueError(f"linked activity package path is not allowed: {label}")
-        if cur == base or cur.parent == cur:
-            break
-        cur = cur.parent
-
-
 def resolve_package_dir(root: Path, target: str | Path) -> Path:
     """Resolve an event_id ('<game>.<slug>') or package directory path safely under root."""
     orig_root = Path(root)
@@ -60,7 +53,7 @@ def resolve_package_dir(root: Path, target: str | Path) -> Path:
         except ValueError:
             candidate = None
         if candidate is not None and (candidate.exists() or candidate.is_symlink()):
-            _reject_redirect_chain(root, candidate, raw)
+            reject_redirect_chain(root, candidate, raw)
             if candidate.is_dir():
                 return candidate
 
@@ -70,16 +63,16 @@ def resolve_package_dir(root: Path, target: str | Path) -> Path:
         if not resolved.is_relative_to(root):
             raise ValueError(f"package path escapes repository root: {target}")
         if path.is_relative_to(root):
-            _reject_redirect_chain(root, path, raw)
+            reject_redirect_chain(root, path, raw)
         elif orig_root.is_absolute() and path.is_relative_to(orig_root):
-            _reject_redirect_chain(root, root / path.relative_to(orig_root), raw)
+            reject_redirect_chain(root, root / path.relative_to(orig_root), raw)
         else:
             if (path.exists() or path.is_symlink()) and is_redirect(path):
                 raise ValueError(f"linked activity package path is not allowed: {raw}")
-            _reject_redirect_chain(root, resolved, raw)
+            reject_redirect_chain(root, resolved, raw)
     else:
         raw_path = root / path
-        _reject_redirect_chain(root, raw_path, raw)
+        reject_redirect_chain(root, raw_path, raw)
         resolved = raw_path.resolve()
         if not resolved.is_relative_to(root):
             raise ValueError(f"package path escapes repository root: {target}")
@@ -88,69 +81,11 @@ def resolve_package_dir(root: Path, target: str | Path) -> Path:
     return resolved
 
 
-def _static_check_skill_symbol(pkg: Path, spec: str) -> None:
-    """Verify 'skills/<module>.py:<fn>' syntax and top-level symbol binding without executing package code."""
-    if ":" not in spec:
-        raise ValueError("skill action requires 'skills/<module>.py:<function>'")
-    mod_rel, func_name = spec.split(":", 1)
-    mod_rel = mod_rel.strip()
-    func_name = func_name.strip()
-    posix = PurePosixPath(mod_rel)
-    if (
-        "\\" in mod_rel
-        or posix.is_absolute()
-        or ".." in posix.parts
-        or len(posix.parts) < 2
-        or posix.parts[0] != "skills"
-        or posix.suffix != ".py"
-        or not func_name
-    ):
-        raise ValueError("skill module must reside under 'skills/<module>.py'")
-    script_path = package_file(pkg, mod_rel)
-    _reject_redirect_chain(pkg, pkg / mod_rel, mod_rel)
-    source = script_path.read_text("utf-8")
-    tree = ast.parse(source, filename=mod_rel)
-    # Compile without executing to reject illegal bytecode syntax (e.g. top-level 'return'/'break').
-    compile(tree, mod_rel, "exec")
-    defined: set[str] = set()
-    for stmt in tree.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            defined.add(stmt.name)
-        elif isinstance(stmt, ast.Assign):
-            for tgt in stmt.targets:
-                if isinstance(tgt, ast.Name):
-                    defined.add(tgt.id)
-        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None and isinstance(stmt.target, ast.Name):
-            defined.add(stmt.target.id)
-        elif isinstance(stmt, ast.Import):
-            for alias in stmt.names:
-                defined.add(alias.asname or alias.name.split(".", 1)[0])
-        elif isinstance(stmt, ast.ImportFrom):
-            for alias in stmt.names:
-                if alias.name != "*":
-                    defined.add(alias.asname or alias.name)
-        elif isinstance(stmt, ast.Delete):
-            for tgt in stmt.targets:
-                if isinstance(tgt, ast.Name):
-                    defined.discard(tgt.id)
-    if func_name not in defined:
-        raise ValueError(f"skill symbol '{func_name}' not defined at top level in {mod_rel}")
-
-
 def _check_entry(name: str, status: str, summary: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
     item: dict[str, Any] = {"name": name, "status": status, "summary": summary}
     if details:
         item["details"] = details
     return item
-
-
-def _graph_entry_path(pkg: Path, manifest: EventManifest) -> str | None:
-    for entry in manifest.entrypoints.values():
-        if entry.type == "graph":
-            return entry.path
-    if (pkg / "graph.yaml").is_file():
-        return "graph.yaml"
-    return None
 
 
 def _pkg_template_file(pkg: Path, tpl_name: str) -> Path:
@@ -208,7 +143,7 @@ def _audit_graph_structure(
 
         if node.action.kind == "skill":
             try:
-                _static_check_skill_symbol(pkg, node.action.call)
+                check_skill_symbol(pkg, node.action.call)
             except Exception as exc:  # noqa: BLE001
                 errors.append({"node": node_name, "call": node.action.call, "error": str(exc)})
 
@@ -652,7 +587,7 @@ def audit_package(
     else:
         checks.append(_check_entry("manifest_contract", "PASS", f"manifest {manifest.id}@{manifest.version} ({manifest.status}) valid"))
 
-    graph_rel = _graph_entry_path(pkg, manifest)
+    graph_rel = graph_entry_path(pkg, manifest)
     graph: GraphSpec | None = None
     matchers: dict[str, Any] = {}
     if graph_rel is not None:

@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from savemyliver.catalog.profile import (
-    DEFAULT_RUSTDESK_URL,
     DEFAULT_YOMORI_URL,
     build_profile,
     configured_targets_summary,
@@ -16,8 +15,8 @@ from savemyliver.catalog.profile import (
     is_placeholder_target,
     load_profile,
     parse_game_overrides,
-    resolve_endpoints,
     resolve_game_target,
+    resolve_yomori_url,
     save_profile,
 )
 from savemyliver.commands.main import dispatch, parser
@@ -87,31 +86,28 @@ def test_legacy_runs_profile_yaml_fallback(tmp_path) -> None:
     assert readiness["using_legacy_path"] is True
 
 
-def test_ww_only_profile_requires_rustdesk_not_yomori(tmp_path) -> None:
-    profile = build_profile(["ww"], enable_daily=False, target_overrides={"ww": "rustdesk:999888777"})
+def test_ww_only_profile_requires_yomori(tmp_path) -> None:
+    profile = build_profile(["ww"], enable_daily=False, target_overrides={"ww": "yomori:ChannelW"})
     readiness = inspect_profile_readiness(tmp_path, profile)
-    assert readiness["required_carriers"] == ["rustdesk"]
-    assert all(item["component"] != "yomori" for item in readiness["checks"])
+    assert readiness["required_carriers"] == ["yomori"]
     assert all(item["type"] != "daily_script" for item in readiness["checks"])
 
 
-def test_resolve_endpoints_precedence(tmp_path, monkeypatch) -> None:
+def test_resolve_yomori_url_precedence(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv("SAVEMYLIVER_YOMORI_URL", raising=False)
-    monkeypatch.delenv("SAVEMYLIVER_RUSTDESK_URL", raising=False)
-    assert resolve_endpoints(tmp_path) == (DEFAULT_YOMORI_URL, DEFAULT_RUSTDESK_URL)
+    assert resolve_yomori_url(tmp_path) == DEFAULT_YOMORI_URL
 
     profile = build_profile(
         ["hsr"],
         target_overrides={"hsr": "ChanA"},
         yomori_url="http://127.0.0.1:23199/mcp/",
-        rustdesk_url="http://127.0.0.1:59999/mcp",
     )
     save_profile(tmp_path, profile)
-    assert resolve_endpoints(tmp_path) == ("http://127.0.0.1:23199/mcp/", "http://127.0.0.1:59999/mcp")
+    assert resolve_yomori_url(tmp_path) == "http://127.0.0.1:23199/mcp/"
 
     monkeypatch.setenv("SAVEMYLIVER_YOMORI_URL", "http://127.0.0.1:24000/mcp/")
-    assert resolve_endpoints(tmp_path)[0] == "http://127.0.0.1:24000/mcp/"
-    assert resolve_endpoints(tmp_path, yomori_url="http://127.0.0.1:25000/mcp/")[0] == "http://127.0.0.1:25000/mcp/"
+    assert resolve_yomori_url(tmp_path) == "http://127.0.0.1:24000/mcp/"
+    assert resolve_yomori_url(tmp_path, yomori_url="http://127.0.0.1:25000/mcp/") == "http://127.0.0.1:25000/mcp/"
 
 
 def test_setup_cli_creates_profile_and_doctor_reports_it(tmp_path) -> None:
@@ -249,8 +245,6 @@ def test_mcp_cli_subcommand_delegates_and_doctor_reports_vision_backend(monkeypa
                 "mcp",
                 "--yomori-url",
                 "http://127.0.0.1:23199/mcp/",
-                "--rustdesk-url",
-                "http://127.0.0.1:59999/mcp",
             ]
         )
         == 0
@@ -260,6 +254,21 @@ def test_mcp_cli_subcommand_delegates_and_doctor_reports_vision_backend(monkeypa
         str(tmp_path.resolve()),
         "--yomori-url",
         "http://127.0.0.1:23199/mcp/",
-        "--rustdesk-url",
-        "http://127.0.0.1:59999/mcp",
     ]
+
+
+def test_legacy_device_cannot_become_channel(tmp_path):
+    import yaml
+
+    profile = build_profile(["ww", "hsr"], target_overrides={"hsr": "Alpha"}, yomori_launch_task="Launch")
+    path = save_profile(tmp_path, profile)
+    raw = profile.model_dump()
+    raw["endpoints"]["rustdesk_url"] = "obsolete"
+    raw["games"]["ww"].update(backend="rustdesk", target="123456", channel_id="123456")
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    migrated = load_profile(tmp_path)
+    assert migrated.endpoints.yomori_launch_task == "Launch"
+    assert migrated.games["hsr"] == profile.games["hsr"]
+    assert not migrated.games["ww"].channel_id and resolve_game_target(tmp_path, "ww") is None
+    with pytest.raises(ValueError):
+        build_profile(["ww"], target_overrides={"ww": "rustdesk:123456"})

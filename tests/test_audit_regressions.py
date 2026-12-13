@@ -18,8 +18,6 @@ from pydantic import ValidationError
 
 from savemyliver.backends.okww.combat import CombatDevice
 from savemyliver.backends.okww.remote_device import OkwwRemoteDevice
-from savemyliver.backends.rustdesk.client import RustDeskMcpAdapter, RustDeskMcpError
-from savemyliver.backends.rustdesk.combat import CombatControl
 from savemyliver.backends.yomori.observe import call_mcp, validate_yomori_url
 from savemyliver.backends.yomori.region import RegionFrame, verify_channel_identity
 from savemyliver.catalog.manifest import load_package
@@ -98,72 +96,22 @@ def test_verify_channel_identity_fails_closed_and_matches_user() -> None:
         verify_channel_identity("ChannelA", {"channelId": "other", "channelName": "Other"})
 
 
-def test_game_stop_empty_target_distinguishes_partial_failed_and_not_enabled(monkeypatch, tmp_path: Path) -> None:
-    stopped_peers: list[str] = []
-
-    class FakeRd:
-        def __init__(self, *, url="", **_kw):
-            self.session = None
-            self.stopped = False
-            self.last_frame = None
-
-        async def connect(self, peer_id):
-            self.session = f"s-{peer_id}"
-            self.peer_id = peer_id
-
-        async def observe(self):
-            img = Image.new("RGB", (64, 48), (10, 20, 30))
-            self.last_frame = SimpleNamespace(
-                width=64, height=48, capture_unix_ms=1000, png=_png_bytes(img), copy_image=lambda: img.copy(),
-            )
-
-        async def stop(self):
-            stopped_peers.append(self.peer_id)
-            self.stopped = True
-            self.session = None
-
-    monkeypatch.setattr(game_mcp, "RustDeskMcpAdapter", FakeRd)
-    monkeypatch.setattr(game_mcp, "call_mcp", lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError("yomori down")))
-
-    srv = game_mcp.create_server(tmp_path)
-    srv_rd_only = game_mcp.create_server(tmp_path, yomori_url="")
-
+def test_stop_and_retired_targets(monkeypatch, tmp_path):
     def _unpack(res):
         return res[1] if isinstance(res, tuple) else json.loads(res[0].text)
 
-    async def run():
-        # 1) RustDesk stops, Yomori fails -> partial stop (top-level stopped MUST be False)
-        await srv.call_tool("game_observe", {"target": "rustdesk:999888"})
-        partial = _unpack(await srv.call_tool("game_stop", {"target": ""}))
-        assert partial["status"] == "partial"
-        assert partial["stopped"] is False
-        assert partial["rustdesk"] == {"status": "stopped", "stopped": True, "sessions": {"999888": {"status": "stopped", "stopped": True}}}
-        assert partial["yomori"]["status"] == "failed"
-        assert partial["yomori"]["stopped"] is False
-        assert "yomori" in partial["errors"]
+    def offline(*args, **kwargs):
+        raise ConnectionError("unavailable")
 
-        # 2) No active RustDesk + Yomori fails -> overall failed
-        failed = _unpack(await srv.call_tool("game_stop", {"target": ""}))
-        assert failed["status"] == "failed"
-        assert failed["stopped"] is False
-        assert failed["rustdesk"]["status"] == "not_active"
-
-        # 3) Targeted RustDesk without an active session -> not_active & stopped=False
-        targeted_missing = _unpack(await srv.call_tool("game_stop", {"target": "rustdesk:999888"}))
-        assert targeted_missing["status"] == "not_active"
-        assert targeted_missing["stopped"] is False
-        assert targeted_missing["active_session_found"] is False
-
-        # 4) Yomori explicitly disabled (not_enabled) + RustDesk stops -> fully stopped
-        await srv_rd_only.call_tool("game_observe", {"target": "rustdesk:777666"})
-        disabled_ok = _unpack(await srv_rd_only.call_tool("game_stop", {"target": ""}))
-        assert disabled_ok["status"] == "stopped"
-        assert disabled_ok["stopped"] is True
-        assert disabled_ok["yomori"] == {"status": "not_enabled", "stopped": False}
-        assert disabled_ok["rustdesk"]["status"] == "stopped"
-
-    asyncio.run(run())
-    assert stopped_peers == ["999888", "777666"]
+    monkeypatch.setattr(game_mcp, "call_mcp", offline)
+    server = game_mcp.create_server(tmp_path)
+    failed = _unpack(asyncio.run(server.call_tool("game_stop", {})))
+    assert failed["status"] == "failed" and not failed["stopped"]
+    disabled = game_mcp.create_server(tmp_path, yomori_url="")
+    assert _unpack(asyncio.run(disabled.call_tool("game_stop", {})))["status"] == "not_enabled"
+    for target in ("rustdesk:999888", "yomori:", "yomori:<channel>"):
+        with pytest.raises(ValueError):
+            game_mcp.channel_name(target)
 
 
 def test_event_run_reacquires_canonical_lease_on_status_fallback(monkeypatch, tmp_path: Path) -> None:
@@ -452,7 +400,7 @@ def test_profile_cli_guards_and_safe_path_reentry(tmp_path: Path) -> None:
     assert safe_path(tmp_path, "a", "b") == (tmp_path / "a" / "b").absolute()
 
 
-def test_okww_renew_holds_rustdesk_held_buttons_and_remote_release_on_fault() -> None:
+def test_okww_renew_holds_and_remote_release_on_fault() -> None:
     # 1) CombatDevice._renew_holds clears key from self.keys after send_key_up even if re-press fails
     events: list[tuple[str, str]] = []
 
@@ -503,22 +451,6 @@ def test_okww_renew_holds_rustdesk_held_buttons_and_remote_release_on_fault() ->
     rd.on_destroy()
     assert not rd.keys and not rd.buttons and len(rel_events) == 2
 
-    # 3) RustDeskMcpAdapter.stop counts _held_buttons alongside _held_keys
-    class CountingAdapter(RustDeskMcpAdapter):
-        async def _desktop_input(self, target, action, **values):
-            return {"success": True, "released": 0, "queued": False}
-
-    adapter = CountingAdapter()
-    adapter._desktop_owner = ("s", "a")
-    adapter._held_buttons["left"] = "pid-1"
-    with pytest.raises(RustDeskMcpError, match="not all confirmed inputs"):
-        asyncio.run(adapter.stop())
-
-    # CombatControl.disconnect clears self.buttons even when stop fails
-    ctrl2 = CombatControl(CountingAdapter())
-    ctrl2.buttons["left"] = "pid-1"
-    ctrl2.disconnect()
-    assert not ctrl2.buttons
 
 
 def test_tools_pr_review_json_test_impact_profile_and_trial_combat_fail_closed(monkeypatch) -> None:
@@ -557,7 +489,6 @@ def test_tools_pr_review_json_test_impact_profile_and_trial_combat_fail_closed(m
 def test_loopback_mcp_clients_block_redirects_and_bound_error_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from savemyliver.backends.rustdesk import client as rd_client
     from savemyliver.backends.yomori import observe as yomori_observe
 
     mode = {"response": "redirect"}
@@ -599,26 +530,15 @@ def test_loopback_mcp_clients_block_redirects_and_bound_error_reads(
         with pytest.raises(RuntimeError, match="redirect is disallowed"):
             call_mcp("yomori_status", {}, url=endpoint, timeout=5.0)
 
-        rd = RustDeskMcpAdapter(url=endpoint, read_only=True, timeout=5.0)
-        with pytest.raises(RustDeskMcpError, match="redirect is disallowed"):
-            asyncio.run(rd.ping())
-
         mode["response"] = "error"
         with pytest.raises(RuntimeError, match="MCP HTTP 500") as yomori_err:
             call_mcp("yomori_status", {}, url=endpoint, timeout=5.0)
         assert len(str(yomori_err.value)) < 500
 
-        with pytest.raises(RustDeskMcpError, match="RustDeskMCP HTTP 500") as rd_err:
-            asyncio.run(rd.ping())
-        assert len(str(rd_err.value)) < 500
-
         mode["response"] = "oversized"
         monkeypatch.setattr(yomori_observe, "MAX_MCP_RESPONSE_BYTES", 1024)
-        monkeypatch.setattr(rd_client, "MAX_MCP_RESPONSE_BYTES", 1024)
         with pytest.raises(RuntimeError, match="exceeded 1024 bytes"):
             call_mcp("yomori_status", {}, url=endpoint, timeout=5.0)
-        with pytest.raises(RustDeskMcpError, match="exceeded 1024 bytes"):
-            asyncio.run(rd.ping())
     finally:
         server.shutdown()
         server.server_close()

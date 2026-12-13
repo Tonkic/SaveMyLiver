@@ -1,5 +1,5 @@
 {
-  "daily_launch": ["yomori", "rustdesk"],
+  "daily_launch": ["yomori"],
   "presets": {
     "yomori": {
       "description": "启动本机 Yomori 主控（桌面会话）",
@@ -7,14 +7,6 @@
       "args": [],
       "cwd": "C:\\path\\to\\Yomori",
       "tcp_probe": "127.0.0.1:23100",
-      "hide_console": false
-    },
-    "rustdesk": {
-      "description": "启动本机 RustDeskMCP 服务",
-      "exe": "C:\\path\\to\\RustDeskMCP\\RustDeskMCP.exe",
-      "args": [],
-      "cwd": "C:\\path\\to\\RustDeskMCP",
-      "tcp_probe": "127.0.0.1:59940",
       "hide_console": false
     }
   }

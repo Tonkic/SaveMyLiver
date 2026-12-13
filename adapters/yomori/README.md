@@ -42,7 +42,7 @@ Yomori 是 SaveMyLiver 的会话载体。按[上游通道说明](https://github.
 
 如果主控窗口在启动命令结束时消失，先用资源管理器交互式启动主控端，或由管理员通过独立的交互式 Windows 任务启动，再从另一个终端检查窗口和 `qwinsta`。不要用普通权限终端的 `Wait-Process` 判断管理员主控端是否退出：访问被拒绝不代表进程已结束。验证时应让启动命令和连接命令都先返回，再复查窗口和目标会话。
 
-鸣潮使用 [RustDeskMCP 和 OKWW-DualPC](../okww-dualpc/README.md)，不走 Yomori。
+鸣潮也使用 Yomori；日常脚本见[本机 OKWW-DualPC](../okww-dualpc/README.md)。
 
 ## 备份和恢复通道
 

@@ -18,19 +18,18 @@ NODE_TEST = "tests/pi_visual_memory.test.mjs"
 # Each rule explicitly owns existing modules. A new module must opt in or runs full.
 # (source directory, module stems, pytest file stems); no collection to build the plan.
 RULES = {
-    "catalog": ("catalog", "audit compatibility manifest profile registry scaffold policy", "profile registry project_policy runtime memory offline_cli script_mcp audit_regressions frame_diff_guard game_l1_index package_audit"),
-    "simulation": ("orchestration", "run_history simulation graph_runner", "registry runtime offline_cli graph_runner audit_regressions frame_diff_guard package_audit"),
-    "execution": ("execution", "context mock_adapter pointer_flags", "runtime registry rustdesk_mcp okww_remote_device"),
-    "window-lock": ("execution", "window_lease", "window_lease runtime memory evidence okww_rustdesk_combat rustdesk_mcp graph_runner audit_regressions"),
-    "evidence": ("knowledge", "evidence memory memory_files records reflections storage", "evidence memory cleanup_preview offline_cli ui_templates rule_validation graph_runner audit_regressions reflection_distillation package_audit"),
+    "catalog": ("catalog", "audit preflight compatibility manifest profile registry scaffold policy", "profile registry project_policy runtime memory offline_cli script_mcp audit_regressions frame_diff_guard game_l1_index package_audit"),
+    "simulation": ("orchestration", "run_history simulation graph_runner event_context", "registry runtime offline_cli graph_runner audit_regressions frame_diff_guard package_audit"),
+    "execution": ("execution", "context mock_adapter pointer_flags frame_session", "runtime registry okww_yomori_adapter okww_remote_device"),
+    "window-lock": ("execution", "window_lease", "window_lease runtime memory evidence okww_runtime okww_yomori_adapter graph_runner audit_regressions"),
+    "evidence": ("knowledge", "evidence history_index memory memory_files records reflections storage", "evidence memory cleanup_preview offline_cli ui_templates rule_validation graph_runner audit_regressions reflection_distillation package_audit"),
     "grid": ("knowledge", "grid_route rule_validation", "grid_route rule_validation offline_cli audit_regressions"),
-    "templates": ("knowledge", "ui_templates", "ui_templates yomori_observe graph_runner audit_regressions frame_diff_guard package_audit"),
-    "game-mcp": ("interfaces", "game_mcp", "profile ui_templates yomori_observe rustdesk_mcp window_lease graph_runner script_mcp audit_regressions frame_diff_guard reflection_distillation game_l1_index"),
+    "templates": ("knowledge", "ui_templates preview", "ui_templates yomori_observe graph_runner audit_regressions frame_diff_guard package_audit"),
+    "game-mcp": ("interfaces", "game_mcp", "profile ui_templates yomori_observe okww_yomori_adapter window_lease graph_runner script_mcp audit_regressions frame_diff_guard reflection_distillation game_l1_index"),
     "script-mcp": ("backends", "script_mcp", "script_mcp profile ui_templates audit_regressions"),
-    "rustdesk": ("backends/rustdesk", "client combat", "rustdesk_mcp okww_rustdesk_combat ui_templates audit_regressions"),
-    "yomori": ("backends/yomori", "observe region", "yomori_observe yomori_task_catalog yomori_elevated_exec ui_templates script_mcp audit_regressions"),
+    "yomori": ("backends/yomori", "observe region frames d3d11", "yomori_observe yomori_task_catalog yomori_elevated_exec ui_templates script_mcp audit_regressions"),
     "sra": ("backends/sra", "client", "sra branding"),
-    "okww": ("backends/okww", "combat remote_device", "okww_remote_device okww_rustdesk_combat rustdesk_mcp audit_regressions"),
+    "okww": ("backends/okww", "combat remote_device yomori", "okww_yomori_task yomori_frames okww_remote_device okww_runtime okww_yomori_adapter audit_regressions"),
     "main-cli": ("commands", "main", "branding profile offline_cli project_policy runtime registry audit_regressions package_audit"),
     "offline-cli": ("commands", "offline", "offline_cli branding"),
 }

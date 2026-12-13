@@ -36,7 +36,7 @@ class _CombatClientFacade:
 
 class CombatDevice(OkwwRemoteDevice):
     is_remote = True
-    name = "SaveMyLiver RustDeskMCP combat"
+    name = "SaveMyLiver OKWW combat"
 
     def __init__(self, control, permit, *, timeout=300):
         super().__init__(control, permit, control.expected_size, timeout=timeout, frame_timeout=12)

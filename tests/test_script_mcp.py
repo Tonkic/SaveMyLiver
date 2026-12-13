@@ -231,7 +231,7 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(
             script_mcp_overrides={"hsr": endpoint},
         )
         save_profile(tmp_path, prof)
-        srv = game_mcp.create_server(tmp_path, yomori_url="", rustdesk_url="")
+        srv = game_mcp.create_server(tmp_path, yomori_url="")
 
         async def scenario() -> None:
             # 1) Unconfigured game returns empty tools cleanly
@@ -357,7 +357,7 @@ def test_script_mcp_empty_unconfigured_and_live_streamable_http_bridge(
                     else {"structuredContent": {}}
                 ),
             )
-            srv_with_yomori = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+            srv_with_yomori = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
             canon_res = _unpack(
                 await srv_with_yomori.call_tool(
                     "script_mcp_call",
@@ -528,8 +528,8 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
             else {"structuredContent": {}}
         ),
     )
-    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
-    srv_disabled = game_mcp.create_server(tmp_path, yomori_url="", rustdesk_url="")
+    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
+    srv_disabled = game_mcp.create_server(tmp_path, yomori_url="")
 
     async def scenario() -> None:
         disabled = _unpack(await srv_disabled.call_tool("daily_tasks", {"action": "list"}))
@@ -609,14 +609,27 @@ def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
         asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
 
 
+def _queue_test_pack(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from savemyliver.catalog.scaffold import scaffold
+    from savemyliver.knowledge.ui_templates import save_candidate
+
+    pkg = Path(scaffold(tmp_path, "hsr", "example-event", "Queue guard")["path"])
+    image = Image.new("RGB", (160, 120))
+    image.paste("white", (44, 44, 52, 52))
+    save_candidate(tmp_path, "hsr.example-event", "done", image, [40, 40, 16, 16], {}, in_pack=True)
+    (pkg / "graph.yaml").write_text(
+        "entry: done\nnodes:\n  done:\n    match: {template: done, search_xywh: [0, 0, 160, 120]}\n"
+        "    action: {kind: none}\n    terminal: true\n", encoding="utf-8",
+    )
+
+
 def test_event_run_rejects_when_yomori_daily_queue_is_running(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    import shutil
-
-    repo_root = Path(__file__).resolve().parents[1]
-    shutil.copytree(repo_root / "event_packs" / "hsr" / "example-event", tmp_path / "event_packs" / "hsr" / "example-event")
+    _queue_test_pack(tmp_path)
     observed = {"count": 0}
     status_calls = {"count": 0, "lease_held_on_second": False}
     lock_dir = window_lock_dir(tmp_path)
@@ -652,7 +665,7 @@ def test_event_run_rejects_when_yomori_daily_queue_is_running(
 
     monkeypatch.setattr(game_mcp, "observe_channel", fake_observe)
     monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
-    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
     with pytest.raises(Exception, match="Yomori daily task queue is currently running"):
         asyncio.run(srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"}))
     assert status_calls["count"] == 2
@@ -664,10 +677,7 @@ def test_event_run_fails_closed_when_yomori_status_unavailable_or_missing_queue(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    import shutil
-
-    repo_root = Path(__file__).resolve().parents[1]
-    shutil.copytree(repo_root / "event_packs" / "hsr" / "example-event", tmp_path / "event_packs" / "hsr" / "example-event")
+    _queue_test_pack(tmp_path)
     observed = {"count": 0}
 
     def fake_observe(*_args, **_kwargs):
@@ -675,7 +685,7 @@ def test_event_run_fails_closed_when_yomori_status_unavailable_or_missing_queue(
         raise AssertionError("observe_channel must not run when Yomori queue status cannot be verified")
 
     monkeypatch.setattr(game_mcp, "observe_channel", fake_observe)
-    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
 
     # 1) yomori_status raises ConnectionRefusedError / timeout -> fail closed
     monkeypatch.setattr(
@@ -742,7 +752,7 @@ def test_daily_tasks_start_holds_leases_across_async_isrunning_handoff(
 
     monkeypatch.setattr(game_mcp, "manage_tasks", fake_manage_tasks)
     monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
-    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
 
     started = _unpack(asyncio.run(srv.call_tool("daily_tasks", {"action": "start"})))
     assert started["async_queue_started"] is True
@@ -756,10 +766,7 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    import shutil
-
-    repo_root = Path(__file__).resolve().parents[1]
-    shutil.copytree(repo_root / "event_packs" / "hsr" / "example-event", tmp_path / "event_packs" / "hsr" / "example-event")
+    _queue_test_pack(tmp_path)
 
     monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_POLL_SECONDS", 0.01)
     monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_TIMEOUT_SECONDS", 0.04)
@@ -817,7 +824,7 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
                 else {"structuredContent": {}}
             ),
         )
-        srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+        srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
 
         async def scenario() -> None:
             started = _unpack(await srv.call_tool("daily_tasks", {"action": "start"}))
@@ -940,7 +947,7 @@ def test_game_act_rejects_fresh_frame_while_yomori_daily_queue_is_running(
         return {"structuredContent": {"dispatched": True}}
 
     monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
-    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
 
     async def scenario() -> None:
         obs = await srv.call_tool("game_observe", {"target": "ChannelA"})
@@ -1002,8 +1009,8 @@ def test_game_act_rejects_frames_captured_during_queue_or_across_process_queue_c
     monkeypatch.setattr(game_mcp, "manage_tasks", fake_manage_tasks)
 
     # Two independent MCP server instances sharing the same repository root (simulates Process A & Process B)
-    srv_a = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
-    srv_b = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/", rustdesk_url="")
+    srv_a = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
+    srv_b = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
 
     async def scenario() -> None:
         # Case 1: Frame captured while queue is running; queue finishes naturally -> old frame MUST be rejected!

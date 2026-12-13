@@ -7,10 +7,8 @@ version: 1
 
 endpoints:
   yomori_url: http://127.0.0.1:23100/mcp/
-  rustdesk_url: http://127.0.0.1:59940/mcp
   # 可选：预先在管理员 PowerShell 注册的交互式 Windows 计划任务名，供 MCP `game_launch` 一键在主桌面拉起
   yomori_launch_task: ""                  # 如 SaveMyLiver-Launch-Yomori
-  rustdesk_launch_task: ""                # 如 SaveMyLiver-Launch-RustDeskMCP
 
 games:
   hsr:
@@ -48,8 +46,8 @@ games:
 
   ww:
     enabled: false
-    backend: rustdesk
-    target: rustdesk:<你的远端设备ID>     # 鸣潮走本机 RustDeskMCP，不使用 Yomori
+    backend: yomori
+    target: yomori:<channel>
     channel_id: ""
     daily_script: okww-dualpc             # 可选：okww-dualpc | none
     game_exe: ""

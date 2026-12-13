@@ -28,7 +28,7 @@
   1. 安装 [Yomori](https://github.com/AITNR/Yomori/releases/latest)（自包含安装包，内置运行时与会话代理，无需装 .NET / Python / Git）。
   2. 在 Yomori「任务编排 → 添加脚本」里直接下载或更新各游戏官方日常成品包（如绝区零一条龙、终末地 OK-EF、崩铁 SRA / 三月七等，无需手动克隆 `third_party/` 源码）。
   3. 在 Yomori「设置 → 开发者」开启「本机 MCP 控制服务」，将 `http://127.0.0.1:23100/mcp/` 接入你的 AI Agent，并按本仓库知识与手册使用。
-- **完整版（需本地毫秒级快跑 `event_packs/` 限时活动包、提取抗闪烁模板或操作鸣潮双机）**：
+- **完整版（需本地毫秒级快跑 `event_packs/` 限时活动包、提取抗闪烁模板或使用[鸣潮本机引擎](adapters/okww-dualpc/README.md)）**：
   直接把下面这段话发给你的 AI Agent（Codex、Claude Code、Antigravity、Pi 等），让 AI 自动完成轻量核心环境初始化（5 个核心包，不再强制安装 OpenCV）并接入统一 MCP：
 
 ```text
@@ -47,7 +47,9 @@
 
 ## 致谢
 
-感谢 [StarRailAssistant](https://github.com/Shasnow/StarRailAssistant)、[绝区零一条龙](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon)、[OK-EF](https://github.com/AliceJump/ok-end-field) 和 [OKWW-DualPC](https://github.com/xueyuannnn/okww-dualpc) 的维护者提供游戏任务工具，也感谢 [Yomori](https://github.com/AITNR/Yomori) 和 [RustDeskMCP](docs/operations/rustdesk-mcp.md) 提供远程查看与操作能力。
+感谢 [StarRailAssistant](https://github.com/Shasnow/StarRailAssistant)、[绝区零一条龙](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon)、[OK-EF](https://github.com/AliceJump/ok-end-field) 和 [OKWW-DualPC](https://github.com/xueyuannnn/okww-dualpc) 的维护者提供游戏任务工具，也感谢 [Yomori](https://github.com/AITNR/Yomori) 提供独立会话能力。
+
+四款游戏共用 Yomori。活动先用 `event_context(detail="summary")` 检查就绪状态；[操作指南](docs/operations/game-mcp.md)介绍只读缩略图和按需返回终帧。
 
 ## 许可证
 

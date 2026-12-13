@@ -2,6 +2,7 @@
 
 import hashlib
 import stat
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -162,10 +163,16 @@ class GraphSpec(StrictModel):
         return self
 
 
+@lru_cache(maxsize=48)
+def _parsed_yaml(text: str):
+    # Revalidate paths and construct fresh models on every request.
+    return yaml.safe_load(text)
+
+
 def validate_graph_file(root: Path, relative: str) -> GraphSpec:
     graph_file = package_file(root, relative)
     try:
-        raw = yaml.safe_load(graph_file.read_text("utf-8"))
+        raw = _parsed_yaml(graph_file.read_text("utf-8"))
     except yaml.YAMLError as exc:
         raise ValueError(f"invalid graph YAML: {graph_file}") from exc
     if not isinstance(raw, dict):
@@ -201,7 +208,7 @@ def load_package(root: Path) -> tuple[EventManifest, str]:
     root = root.resolve()
     manifest_path = package_file(root, "event.yaml")
     try:
-        data = yaml.safe_load(manifest_path.read_text("utf-8"))
+        data = _parsed_yaml(manifest_path.read_text("utf-8"))
     except yaml.YAMLError as exc:
         raise ValueError(f"invalid event YAML: {manifest_path}") from exc
     manifest = EventManifest.model_validate(data)

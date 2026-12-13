@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
@@ -151,3 +152,27 @@ def test_failed_frame_metadata_cleans_or_reports_uncommitted_image(
     assert old_image.read_bytes() == old_bytes
     assert store.frame(published["ref"])[0] == published
     assert source.exists() and image.exists()
+
+
+def test_history_index_observes_external_changes_and_quota(tmp_path):
+    store = EvidenceStore(tmp_path)
+    frame = store.import_observation(observation(tmp_path)[0], 'run1')[0]
+    meta = store.path('run1', frame['image']).with_suffix('.json')
+    result = store.history(limit=1)
+    result['records'][0]['kind'] = 'caller mutation'
+    assert store.history()['records'][0]['kind'] == 'frame'
+    before = meta.stat()
+    meta.write_bytes(meta.read_bytes().replace(b'"sra"', b'"alt"'))
+    os.utime(meta, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert store.history()['records'][0]['backend'] == 'alt'
+    meta.write_bytes(b'{')
+    with pytest.raises(json.JSONDecodeError):
+        store.history()
+    meta.unlink()
+    assert store.history()['total'] == 0
+    initial = store.stats()
+    store.capacity = initial['bytes'] + 1
+    (store.root / 'run1' / 'extra').write_bytes(b'xx')
+    assert store.stats()['over_capacity']
+    with pytest.raises(ValueError, match='capacity'):
+        store._reserve(1)

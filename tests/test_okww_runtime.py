@@ -1,7 +1,5 @@
 """Single-battle and daily device safety without any live desktop I/O."""
 
-import base64
-import io
 import time
 from types import SimpleNamespace
 
@@ -9,8 +7,6 @@ import pytest
 from PIL import Image
 
 from savemyliver.backends.okww.combat import CombatDevice, single_battle
-from savemyliver.backends.rustdesk.client import RustDeskMcpAdapter, RustDeskMcpError
-from savemyliver.backends.rustdesk.combat import CombatControl
 
 
 def _make_control(edges):
@@ -140,58 +136,13 @@ def test_return_from_combat_alone_is_not_victory():
     assert not device.armed and result['outcome'] == 'unconfirmed'
 
 
-def test_combat_control_waits_for_advancing_frame_and_rejects_regression():
-    buf = io.BytesIO()
-    Image.new('RGB', (4, 4), (10, 20, 30)).save(buf, format='PNG')
-    png_b64 = base64.b64encode(buf.getvalue()).decode('ascii')
-    base_ms = time.time_ns() // 1_000_000
-    stamps = iter([base_ms, base_ms, base_ms, base_ms + 40, base_ms + 39])
-
-    class StreamingAdapter(RustDeskMcpAdapter):
-        async def _request(self, method, params=None):
-            if method == 'tools/list':
-                return {'tools': [{
-                    'name': 'desktop_input',
-                    'inputSchema': {'properties': {
-                        'action': {'enum': ['button_down', 'button_up', 'key_down', 'key_up', 'wheel', 'release_all']},
-                        'button': {'enum': ['left', 'middle', 'right']},
-                    }},
-                }]}
-            name = (params or {}).get('name')
-            if name == 'open_desktop_session':
-                return {'structuredContent': {
-                    'success': True, 'connected': True, 'needsPassword': False,
-                    'peerId': '100000001', 'session': 's1', 'actualSession': 'a1',
-                    'display': 0, 'displays': [{'index': 0, 'width': 4, 'height': 4}],
-                }}
-            if name == 'get_desktop_frame':
-                return {
-                    'structuredContent': {
-                        'success': True, 'session': 's1', 'actualSession': 'a1',
-                        'display': 0, 'capturedAtMs': next(stamps),
-                    },
-                    'content': [{'type': 'image', 'data': png_b64}],
-                }
-            return {'structuredContent': {'success': True, 'locked': False}}
-
-    with CombatControl(StreamingAdapter(), size=(4, 4)) as control:
-        control.connect('100000001')
-        assert control.wait_for_new_frame(None, timeout=1.0)
-        assert control.frame_generation == 1
-        # Two cached duplicate timestamps arrive before the next 30 FPS frame.
-        assert control.wait_for_new_frame(1, timeout=1.0)
-        assert control.frame_generation == 2
-        with pytest.raises(RustDeskMcpError, match='regressed'):
-            control.wait_for_new_frame(2, timeout=1.0)
-
-
 def test_run_daily_applies_in_memory_overrides_and_restores_original_config(monkeypatch):
     import sys
     import types as pytypes
     from pathlib import Path
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
-    import okww_rustdesk_combat as runner
+    import okww_runtime as runner
 
     fake_daily_mod = pytypes.ModuleType('src.task.DailyTask')
     fake_daily_mod.ADDITIONAL_TASKS = 'Additional Tasks to Run After Daily Task'
@@ -270,7 +221,7 @@ def test_preload_feature_set_runs_single_full_pass(monkeypatch):
     from pathlib import Path
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
-    import okww_rustdesk_combat as runner
+    import okww_runtime as runner
 
     calls = []
     feature_set = SimpleNamespace(
@@ -288,7 +239,7 @@ def test_run_garden_verifies_weekly_points_and_disarms_device(monkeypatch):
     from pathlib import Path
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
-    import okww_rustdesk_combat as runner
+    import okww_runtime as runner
 
     fake_dualpc = pytypes.ModuleType('dualpc')
     fake_garden_mod = pytypes.ModuleType('dualpc.garden')
@@ -368,7 +319,7 @@ def test_run_event_galgame_verifies_start_state_and_records_result(monkeypatch):
     from pathlib import Path
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
-    import okww_rustdesk_combat as runner
+    import okww_runtime as runner
 
     edges = []
     control = _make_control(edges)
@@ -400,7 +351,7 @@ def test_install_galgame_hooks_scans_full_reward_list_and_remembers_skipped_poin
     from pathlib import Path
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
-    import okww_rustdesk_combat as runner
+    import okww_runtime as runner
 
     class FakeBox:
         def __init__(self, name, x, y, w=40, h=24):
@@ -545,3 +496,343 @@ def test_install_galgame_hooks_scans_full_reward_list_and_remembers_skipped_poin
     assert ((7, 6), '综合教学楼') in task._skipped_commissions
     assert clicks
 
+
+def _install_fake_combat_modules(monkeypatch):
+    import sys
+    import types as pytypes
+
+    class FakeScene:
+        def __init__(self):
+            self._cached = None
+
+        def in_combat(self):
+            return self._cached
+
+        def set_in_combat(self):
+            self._cached = True
+            return True
+
+    class FakeCombatCheck:
+        def __init__(self, *, is_remote=True):
+            self.executor = pytypes.SimpleNamespace(interaction=pytypes.SimpleNamespace(is_remote=is_remote))
+            self._native_vision = {'streamed': is_remote, 'capture_card': is_remote}
+            self._in_combat = False
+            self.in_liberation = False
+            self.target_enemy_time_out = 10
+            self.combat_end_condition = None
+            self.scene = FakeScene()
+            self._target_visible = False
+            self._health_visible = False
+            self._party = True
+            self.middle_clicks = []
+            self.frames = 0
+            self.orig_target_calls = 0
+
+        def in_team(self):
+            return (self._party, 3 if self._party else 0)
+
+        def has_target(self):
+            return self._target_visible
+
+        def check_health_bar(self):
+            return self._health_visible
+
+        def middle_click(self, interval=-1):
+            self.middle_clicks.append(interval)
+            return True
+
+        def next_frame(self):
+            self.frames += 1
+
+        def reset_to_false(self, reason=''):
+            self._in_combat = False
+            self.scene._cached = None
+            return False
+
+        def target_enemy(self, wait=True):
+            self.orig_target_calls += 1
+            return False
+
+        def do_check_in_combat(self, target):
+            if self.in_liberation:
+                return True
+            if self._in_combat:
+                if self.scene.in_combat() is not None:
+                    return self.scene.in_combat()
+                if self.has_target() or self.check_health_bar():
+                    return self.scene.set_in_combat()
+                if self.combat_end_condition is not None and self.combat_end_condition():
+                    return self.reset_to_false(reason='end condition reached')
+                if self.target_enemy(wait=True):
+                    return self.scene.set_in_combat()
+                return self.reset_to_false(reason='target enemy failed')
+            if self.has_target() or self.check_health_bar():
+                if not self.has_target() and not self.target_enemy(wait=True):
+                    return False
+                self._in_combat = True
+                return True
+            return False
+
+    class FakeBaseCombatTask:
+        def __init__(self, *, is_remote=True, streamed=True):
+            self.executor = pytypes.SimpleNamespace(interaction=pytypes.SimpleNamespace(is_remote=is_remote))
+            self._native_vision = {'streamed': streamed, 'capture_card': is_remote}
+
+        def measure_con_arc(self, image, ring_index):
+            return 0.0
+
+    src_pkg = pytypes.ModuleType('src')
+    combat_pkg = pytypes.ModuleType('src.combat')
+    combat_mod = pytypes.ModuleType('src.combat.CombatCheck')
+    combat_mod.CombatCheck = FakeCombatCheck
+    task_pkg = pytypes.ModuleType('src.task')
+    base_mod = pytypes.ModuleType('src.task.BaseCombatTask')
+    base_mod.BaseCombatTask = FakeBaseCombatTask
+    base_mod.CON_RING_INNER_RATIO = 0.35119
+    base_mod.CON_RING_OUTER_RATIO = 0.42261
+    base_mod.CON_MIN_VALUE = 170
+    base_mod.CON_ANGLE_BINS = 72
+    base_mod.CON_MIN_PIXELS_PER_BIN = 3
+    base_mod.con_hues = [26, 134, 6, 102, 77, 161]
+
+    for name, mod in (
+        ('src', src_pkg),
+        ('src.combat', combat_pkg),
+        ('src.combat.CombatCheck', combat_mod),
+        ('src.task', task_pkg),
+        ('src.task.BaseCombatTask', base_mod),
+    ):
+        monkeypatch.setitem(sys.modules, name, mod)
+    return FakeCombatCheck, FakeBaseCombatTask
+
+
+def test_install_remote_combat_hook_enters_combat_on_visible_health_bar_without_blocking(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    import okww_runtime as runner
+
+    FakeCombatCheck, _ = _install_fake_combat_modules(monkeypatch)
+    runner.install_remote_combat_hook()
+    runner.install_remote_combat_hook()  # idempotent
+
+    # Entering combat with a visible enemy health bar but unmatched lock-on icon must not block 10s.
+    task = FakeCombatCheck(is_remote=True)
+    task._health_visible = True
+    assert task.do_check_in_combat(target=True) is True
+    assert task._in_combat is True
+    assert task.middle_clicks == [runner.REMOTE_RETARGET_INTERVAL]
+    assert task.frames == 1
+    assert task.orig_target_calls == 0
+
+    # If health bar vanishes right after the single lock-on probe, never fabricate combat entry.
+    disappearing = FakeCombatCheck(is_remote=True)
+    disappearing._health_visible = True
+    disappearing.next_frame = lambda: setattr(disappearing, '_health_visible', False)
+    assert disappearing.target_enemy(wait=True) is False
+    assert disappearing.middle_clicks == [runner.REMOTE_RETARGET_INTERVAL]
+
+    # Non-remote tasks delegate strictly to the original CombatCheck implementation.
+    local = FakeCombatCheck(is_remote=False)
+    local._health_visible = True
+    assert local.target_enemy(wait=True) is False
+    assert local.orig_target_calls == 1
+
+
+def test_install_remote_combat_hook_grace_window_and_throttled_retarget(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    import okww_runtime as runner
+
+    FakeCombatCheck, _ = _install_fake_combat_modules(monkeypatch)
+    runner.install_remote_combat_hook()
+
+    clock = [100.0]
+    monkeypatch.setattr(runner.time, 'monotonic', lambda: clock[0])
+
+    task = FakeCombatCheck(is_remote=True)
+    task._in_combat = True
+    task._target_visible = True
+    task.target_enemy_time_out = 1.0
+    assert task.do_check_in_combat(target=False) is True
+
+    # Brief effect occlusion within grace window stays in combat without pressing middle mouse.
+    task.scene._cached = None
+    task._target_visible = False
+    task._health_visible = False
+    clock[0] = 100.5
+    assert task.do_check_in_combat(target=False) is True
+    assert task.middle_clicks == []
+
+    # Cached scene reads during grace must NOT extend _remote_last_enemy_seen.
+    clock[0] = 100.9
+    assert task.do_check_in_combat(target=False) is True
+    assert task._remote_last_enemy_seen == 100.0
+
+    # End condition immediately bypasses grace.
+    task.scene._cached = None
+    task.combat_end_condition = lambda: True
+    assert task.do_check_in_combat(target=False) is False
+    assert task._remote_last_enemy_seen is None
+
+    # After grace expires, retarget retries using throttled REMOTE_RETARGET_INTERVAL and times out cleanly.
+    task._in_combat = True
+    task.combat_end_condition = None
+    task._remote_last_enemy_seen = 100.0
+    clock[0] = 101.2
+    task.next_frame = lambda: clock.__setitem__(0, clock[0] + 0.35)
+    assert task.do_check_in_combat(target=False) is False
+    assert task.middle_clicks
+    assert all(interval == runner.REMOTE_RETARGET_INTERVAL for interval in task.middle_clicks)
+
+
+def test_install_remote_combat_hook_relaxes_streamed_concerto_ring_without_false_full(monkeypatch):
+    from pathlib import Path
+
+    cv2 = pytest.importorskip("cv2", reason="OKWW HSV hook requires the vision extra")
+    import numpy as np
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    import okww_runtime as runner
+
+    _, FakeBaseCombatTask = _install_fake_combat_modules(monkeypatch)
+    runner.install_remote_combat_hook()
+
+    def make_ring(*, full=True, sat=75, hue=30, val=200, half=False):
+        hsv = np.zeros((63, 63, 3), dtype=np.uint8)
+        hsv[..., 1] = 15
+        hsv[..., 2] = 60
+        yy, xx = np.mgrid[0:63, 0:63]
+        dist = np.hypot(yy - 31.0, xx - 31.0)
+        band = (dist >= 63 * 0.35119) & (dist <= 63 * 0.42261 + 1)
+        if full:
+            mask = band & (yy <= 31) if half else band
+            hsv[mask] = (hue, sat, val)
+            if half:
+                hsv[band & (yy > 31)] = (0, 20, 190)
+        else:
+            hsv[band] = (0, 20, 200)
+        return cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+
+    remote = FakeBaseCombatTask(is_remote=True, streamed=True)
+    # Desaturated + slightly hue-shifted compressed Spectro ring reads full (1.0).
+    assert remote.measure_con_arc(make_ring(full=True, sat=72, hue=32, val=200), 0) == 1
+    # Half-filled ring must stay around 0.5 and never report full.
+    half_val = remote.measure_con_arc(make_ring(full=True, sat=72, hue=28, val=200, half=True), 0)
+    assert 0.4 <= half_val <= 0.6
+    # Empty bright grey track stays strictly 0.
+    assert remote.measure_con_arc(make_ring(full=False), 0) == 0
+
+    # Non-remote, non-streamed caller keeps original measurement untouched.
+    local = FakeBaseCombatTask(is_remote=False, streamed=False)
+    assert local.measure_con_arc(make_ring(full=True, sat=72, hue=32, val=200), 0) == 0
+
+
+def test_install_shared_cache_hook_redirects_onnxocr_cache_paths(monkeypatch, tmp_path):
+    import sys
+    import types as pytypes
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    import okww_runtime as runner
+
+    fake_onnxocr = pytypes.ModuleType('onnxocr')
+    fake_pb = pytypes.ModuleType('onnxocr.predict_base')
+    fake_pb.Path = Path
+    monkeypatch.setitem(sys.modules, 'onnxocr', fake_onnxocr)
+    monkeypatch.setitem(sys.modules, 'onnxocr.predict_base', fake_pb)
+
+    shared_root = tmp_path / 'shared-cache'
+    openvino_dir = runner.install_shared_cache_hook(shared_root)
+
+    assert openvino_dir == (shared_root / 'openvino').resolve()
+    assert openvino_dir.is_dir()
+    assert fake_pb.Path.cwd() / 'cache' / 'openvino' == openvino_dir
+    assert fake_pb.Path.cwd() / 'cache' / 'onnxruntime' == shared_root.resolve() / 'onnxruntime'
+    assert fake_pb.Path(tmp_path / 'model.onnx').resolve() == (tmp_path / 'model.onnx').resolve()
+    assert fake_pb.Path.cwd() / 'logs' == Path.cwd() / 'logs'
+
+
+def test_configure_and_shutdown_runtime_screenshots(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    import okww_runtime as runner
+
+    events = []
+    thread = SimpleNamespace(is_alive=lambda: True, join=lambda timeout=None: events.append(('join', timeout)))
+    screenshot = SimpleNamespace(
+        screenshot_folder='dir/_ok_screenshots',
+        click_screenshot_folder='dir/clicks',
+        stop=lambda: events.append(('stop', None)),
+        thread=thread,
+    )
+    runtime = SimpleNamespace(screenshot=screenshot, quit=lambda: events.append(('quit', None)))
+
+    runner.configure_runtime_screenshots(runtime, keep_artifacts=True)
+    assert screenshot.screenshot_folder == 'dir/_ok_screenshots'
+    assert screenshot.click_screenshot_folder == 'dir/clicks'
+
+    runner.configure_runtime_screenshots(runtime, keep_artifacts=False)
+    assert screenshot.screenshot_folder is None
+    assert screenshot.click_screenshot_folder is None
+
+    runner.shutdown_runtime(runtime)
+    assert events == [('stop', None), ('quit', None), ('join', 1.0)]
+
+
+def test_compact_run_artifacts_trims_clean_runs_and_preserves_failure_or_keep(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    import okww_runtime as runner
+
+    def seed_dir(name: str, *, with_verification: bool = True, with_last_observed: bool = False):
+        d = tmp_path / name
+        (d / 'configs').mkdir(parents=True)
+        (d / 'configs' / 'DailyTask.json').write_text('{}', encoding='utf-8')
+        (d / 'cache' / 'openvino').mkdir(parents=True)
+        (d / 'cache' / 'openvino' / 'model.blob').write_bytes(b'blob')
+        (d / '_ok_screenshots').mkdir()
+        (d / 'log').mkdir()
+        (d / 'log' / 'debug.png').write_bytes(b'png')
+        (d / 'before.png').write_bytes(b'before')
+        if with_verification:
+            (d / 'daily-verification.png').write_bytes(b'after')
+        if with_last_observed:
+            (d / 'last-observed.png').write_bytes(b'last')
+        return d
+
+    # Completed run trims clutter and before.png while preserving final verification image.
+    clean = seed_dir('clean-daily')
+    info = runner.compact_run_artifacts(clean, outcome='reward_review_required', keep_artifacts=False)
+    assert 'configs' in info['removed']
+    assert 'cache' in info['removed']
+    assert 'before.png' in info['removed']
+    assert (clean / 'daily-verification.png').is_file()
+    assert not (clean / 'before.png').exists()
+    assert not (clean / 'configs').exists()
+    assert not (clean / 'cache').exists()
+
+    # Read-only observation run keeps before.png since there is no terminal verification screenshot.
+    readonly = seed_dir('readonly-daily', with_verification=False)
+    runner.compact_run_artifacts(readonly, outcome='observation_only', keep_artifacts=False)
+    assert (readonly / 'before.png').is_file()
+    assert not (readonly / 'configs').exists()
+
+    # Failed/stopped run keeps full diagnostics (before, last-observed, configs, logs) intact.
+    failed = seed_dir('failed-daily', with_verification=False, with_last_observed=True)
+    runner.compact_run_artifacts(failed, outcome='stopped', keep_artifacts=False)
+    assert (failed / 'before.png').is_file()
+    assert (failed / 'last-observed.png').is_file()
+    assert (failed / 'configs' / 'DailyTask.json').is_file()
+    assert not (failed / '_ok_screenshots').exists()  # empty placeholder still removed
+
+    # keep_artifacts=True leaves everything untouched even on clean completion.
+    kept = seed_dir('kept-daily')
+    kept_info = runner.compact_run_artifacts(kept, outcome='reward_review_required', keep_artifacts=True)
+    assert kept_info['removed'] == []
+    assert (kept / 'before.png').is_file()
+    assert (kept / 'configs' / 'DailyTask.json').is_file()
+    assert (kept / 'log' / 'debug.png').is_file()

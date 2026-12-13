@@ -755,7 +755,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hud_status",
-            "description": "Inspect current HUD visibility, display affinity flag (capture_excluded), active agent cards, live carrier performance metrics (Yomori / RustDeskMCP / HUD CPU% & RAM MB), and locally allowlisted launch presets.",
+            "description": "Inspect current HUD visibility, display affinity flag (capture_excluded), active agent cards, live carrier performance metrics (Yomori / HUD CPU% & RAM MB), and locally allowlisted launch presets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -764,13 +764,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "companion_launch",
-            "description": "Launch a user-allowlisted local desktop program (such as Yomori or RustDeskMCP) from the Session 1 companion tray process so sandboxed agents can bring up visible desktop tools safely. Only preset names defined in local companion.json are allowed.",
+            "description": "Launch a user-allowlisted local desktop program (such as Yomori) from the Session 1 companion tray process so sandboxed agents can bring up visible desktop tools safely. Only preset names defined in local companion.json are allowed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "Preset name defined in local companion.json (e.g. 'yomori', 'rustdesk')."
+                        "description": "Preset name defined in local companion.json (e.g. 'yomori')."
                     },
                     "force": {
                         "type": "boolean",

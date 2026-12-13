@@ -42,7 +42,7 @@ def test_device_names_do_not_claim_yomori():
         type("Ctrl", (), {"expected_size": (32, 24), "remote_size": (32, 24), "connected": True})(),
         lambda: None,
     )
-    assert combat.get_name() == "SaveMyLiver RustDeskMCP combat"
+    assert combat.get_name() == "SaveMyLiver OKWW combat"
 
 
 def test_press_and_release_use_only_remote_transport():

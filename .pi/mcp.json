@@ -4,7 +4,7 @@
       "command": "uv",
       "args": ["run", "--project", ".", "--locked", "savemyliver", "mcp", "--root", "."],
       "exposure": "eager",
-      "description": "SaveMyLiver unified MCP for HSR/ZZZ/EF (Yomori) and WW (RustDeskMCP): observe, act, event_run, templates, and memory."
+      "description": "SaveMyLiver unified MCP for HSR/ZZZ/EF/WW (Yomori): observe, act, event_run, templates, and memory."
     }
   }
 }

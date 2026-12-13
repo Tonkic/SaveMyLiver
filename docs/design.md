@@ -1,6 +1,6 @@
 # SaveMyLiver 架构与执行边界
 
-SaveMyLiver 是一个基于 MCP 和 Agent Skills 的**多游戏活动探索与可进化脚本框架**。现成 AI Agent（Codex / Claude Code / Antigravity / Pi）在顶层负责理解新活动画面、因果反思与编写脚本；SaveMyLiver 在中层提供统一 MCP、声明式状态图与微算子高速执行器（`event_run`）、双帧防闪烁模板质检与记忆演进；游戏截图和键鼠派发由底层独立载体（Yomori 与 RustDeskMCP）完成，底层载体零反向依赖。
+SaveMyLiver 是一个基于 MCP 和 Agent Skills 的**多游戏活动探索与可进化脚本框架**。现成 AI Agent（Codex / Claude Code / Antigravity / Pi）在顶层负责理解新活动画面、因果反思与编写脚本；SaveMyLiver 在中层提供统一 MCP、声明式状态图与微算子高速执行器（`event_run`）、双帧防闪烁模板质检与记忆演进；游戏截图和键鼠派发由底层独立载体（Yomori）完成，底层载体零反向依赖。
 
 发行包、命令和 Python 模块统一使用 `savemyliver`（含 `savemyliver mcp` 统一 MCP 启动子命令），源码位于 `src/savemyliver/`，默认仅依赖 5 个纯轮子轻量核心包（模板匹配内置纯 NumPy 回退，OpenCV 为可选 `--extra vision` 扩展）；仅需日常队列与 AI 单步探索的用户也可零 Python 直连 Yomori 内置 HTTP MCP。安装与入口检查见 [Agent 快速操作手册](agent-quickstart.md)。
 
@@ -14,7 +14,7 @@ SaveMyLiver 采用领域驱动设计（DDD），以一个 Python 包、一个 CL
 | 知识、模板与反思 | `knowledge/`（含 `ui_templates.py`、`reflections.py`、`evidence.py`、`memory.py`） | 保存抗闪烁模板、UID 遮罩切片、跨用户因果反思（`reflections.jsonl`）与原始证据。 |
 | 运行编排与快跑引擎 | `orchestration/graph_runner.py`、`orchestration/simulation.py` | 本地毫秒级执行 `graph.yaml` 状态图与 `skills/*.py` 算子，遇未知画面热移交回 Agent；`simulation.py` 提供离线 `demo`。 |
 | 执行控制 | `execution/` | 维护 `runs/locks/` 跨进程窗口互斥锁、帧时效与动作预算。 |
-| 统一接口与后端适配 | `interfaces/game_mcp.py`、`backends/` | 向上暴露 13 个统一 MCP 工具（含 `game_launch`、Yomori 日常队列 `daily_tasks` 及按游戏过滤的脚本 MCP 桥接 `script_mcp_tools`/`script_mcp_call`），向下将动作路由至 Yomori、RustDeskMCP 或可选的单游戏脚本回环 MCP。 |
+| 统一接口与后端适配 | `interfaces/game_mcp.py`、`backends/` | 向上暴露 13 个统一 MCP 工具（含 `game_launch`、Yomori 日常队列 `daily_tasks` 及按游戏过滤的脚本 MCP 桥接 `script_mcp_tools`/`script_mcp_call`），向下将动作路由至 Yomori 或可选的单游戏脚本回环 MCP。 |
 
 新增行为由负责该规则的模块维护。比如新活动要识别领奖按钮，应在活动包定义目标和领奖成功条件，复用知识模块匹配模板，不在后端适配器添加游戏分支。以上是职责边界，不要求每个边界建一个服务或目录；每项功能只有一个实现位置。
 
@@ -51,13 +51,13 @@ Agent（Codex）：理解活动、查看画面、提出下一步
    |
    +--> 实机高速状态图与单步探索：interfaces.game_mcp
            --> orchestration.graph_runner (graph.yaml + skills/*.py)
-           --> Yomori MCP（星铁/绝区零/终末地）| RustDeskMCP（鸣潮）
+           --> Yomori MCP（四款游戏的通用会话接口）
            --> 未知画面热移交回 Agent + reflections.jsonl 记忆演进
 ```
 
 MCP、原生后端和 Maa 是执行接入方式，不是必须串联的处理流水线。MaaMCP 仍是后续可选执行器，当前未执行其 Pipeline。项目不实现新的 OCR、底层输入框架、Pipeline 解释器、Gateway 或 GUI。
 
-星铁、绝区零和终末地通过 Yomori、MCP 和对应任务脚本操作。鸣潮由用户本机运行 OKWW-DualPC，通过同一 RustDeskMCP 会话获取远端游戏画面和发送输入。连续任务、远端身份和输入释放仍需实机核验。详见[按游戏选择活动 MCP 路线](operations/game-mcp.md)。
+游戏映射、队列交接和窗口身份校验属于 SaveMyLiver。`execution/frame_session.py` 负责单次授权与取消排空；`knowledge/preview.py` 处理图片；`orchestration/event_context.py` 和 `catalog/preflight.py` 共享静态检查。只复用内容相同的解析和模板编译结果，不缓存匹配结论。Yomori 不接收游戏规则或活动包参数。详见[操作指南](operations/game-mcp.md)。
 
 ## 组件职责
 
@@ -77,7 +77,7 @@ MCP、原生后端和 Maa 是执行接入方式，不是必须串联的处理流
 | [窗口控制权](../src/savemyliver/execution/README.md) | 在统一的 `runs/locks/` 目录内按窗口标识互斥 | 不拦截不使用此锁的输入，不确认键鼠已释放 |
 | `execution/context.py` 和[模拟后端](../src/savemyliver/execution/mock_adapter.py) | 检查帧、动作预算与模拟挑战完成场景 | 仅用于离线 `demo` 自检 |
 | `backends/yomori/`、`backends/script_mcp.py`、`backends/sra/client.py` | 前者通过 Yomori 进程内无状态 MCP 取帧、派发输入与调度 `yomori_tasks`；`script_mcp.py` 为配置了 `script_mcp_url` 的单游戏提供按需回环 MCP 发现与调用（默认过滤底层截屏/键鼠原语并持锁保护）；`sra/client.py` 提供只读 SRA MCP CLI 采样 | `script_mcp.py` 默认屏蔽底层截屏/点击原语；`sra/client.py` 不发送输入 |
-| `backends/rustdesk/`、`backends/okww/`、`tools/rustdesk_dualpc.py`、`tools/okww_rustdesk_combat.py` | 通过本机 RustDeskMCP 获取远端画面、发送受监督单步或单局/日常动作 | 不在远程游戏机部署任务引擎 |
+| `backends/okww/`、`tools/okww_yomori_task.py` | 本机 OKWW-DualPC 读取绑定窗口的新帧并使用同一租约操作 | 禁止桌面兜底和并发写入 |
 
 
 ## 数据布局与权威记录
