@@ -100,3 +100,10 @@ PR 贡献约定：
 2. **登记测试影响**：新增源码模块时在 `tools/test_impact.py` 的 `RULES` 中登记源码与对应测试文件。
 3. **区分离线与实机结论**：PR 描述中如实列出实际执行的命令与结果，未连实机验证时明确标注“仅离线验证”，不将离线测试写成实机验收。
 4. **Fork 与外部贡献者说明**：外部贡献者只需确保本地检查与 GitHub `Offline tests` 通过即可，**不需要**在自己的 Fork 仓库中配置维护者专用的 TonKic API 密钥或自动审阅工作流（相关工作流默认关闭，详见[写作规范](documentation-standard.md)与[同步工作流](documentation-workflow.md)）。
+
+### 在 Linux 验证离线运行
+
+从源码目录执行 `uv sync --locked`，再运行 `uv run --no-sync pytest -q tests/test_mcp_stdio.py`。
+测试从与源码无关的工作目录启动真实 MCP 子进程，完成握手和工具发现；另一个进程运行不发送输入的演示，
+再通过 MCP 读取演示终态。测试使用独立的中文路径与临时数据目录，不需要 Yomori 或游戏。
+GitHub 的 **Linux offline runtime** 检查运行同一测试；它不验证 Windows 安装、桌宠、GPU 或真实游戏操作。
