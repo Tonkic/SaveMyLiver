@@ -78,7 +78,7 @@ function Assert-SmlAssetUri(
             $Uri.AbsolutePath -cmatch ('^/savemyliver/SaveMyLiver(?:' + $releaseSuffix +
                 '|/attach_files/[0-9]+/download/' + $filenamePattern + ')\z')) -or
         ($Redirect -and $Uri.IdnHost -eq 'foruda.gitee.com' -and
-            $Uri.AbsolutePath -cmatch ('^/attach_file/[0-9]+/' + $filenamePattern + '\z'))
+            $Uri.AbsolutePath -cmatch ('^/attach_file/[0-9]+/(?:' + $filenamePattern + '|' + [Regex]::Escape($Filename.ToLowerInvariant()) + ')\z'))
     } elseif ($Source -eq 'github') {
         ($Uri.IdnHost -eq 'github.com' -and -not $Uri.Query -and
             $Uri.AbsolutePath -cmatch ('^/Tonkic/SaveMyLiver' + $releaseSuffix + '\z')) -or

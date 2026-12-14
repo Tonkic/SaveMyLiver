@@ -1,1 +1,2 @@
-# Exact approved tags, one per line (e.g. v1.2.3). Empty means main only.
+# Exact approved tags, one per line.
+v0.1.0-preview.1

@@ -8,13 +8,15 @@
 
 ## Windows 桌面预览
 
+国内入口：[Gitee 安装指南](https://gitee.com/savemyliver/SaveMyLiver/blob/main/INSTALL.md) · [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases) · [版本清单](releases/windows-x64.json)。请以清单中已核验的下载源为准；仓库同步不代表附件已上线。
+
 护肝酱可把你已有的 AI 接到本机活动引擎。托盘小人和实时面板显示当前步骤、需要接管的问题和最终结果，不用 AI 反复刷新。Yomori 仍负责游戏窗口与会话；桌面预览不包含游戏或第三方日常脚本。
 
 **[安装护肝酱 Windows x64 预览版](INSTALL.md)**：把一段话交给能操作本机的 AI，或自己用 PowerShell 安装。当前 `v0.1.0-preview.1` 使用原版安装脚本和运行 ZIP，可离线转交，或明确选择 GitHub Release。它尚未登记国内附件或单个离线包。
 
 对清单已登记单包的版本，国内模式优先检查 Gitee，不可用时可从本机下载目录继续，或按提示在浏览器手动下载。不会自动切到 GitHub。安装前核对文件大小和 SHA-256，安装后运行无游戏输入的演示。
 
-[Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。预览附原创轻量桌宠，暂不支持 Cubism 模型。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/windows-x64.md)。
+[Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。预览附原创轻量桌宠，暂不支持 Cubism 模型。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/domestic-publish.md)。
 
 需要开发或运行源码，请转到 [Agent 快速操作手册](docs/agent-quickstart.md)和[开发指南](docs/developer-guide.md)。只连接 Yomori 可看图和单步操作，但不会获得护肝酱活动包执行器。实际游戏活动仍要通过对应版本、窗口和通道预检；演示不代表实机成功。
 
@@ -26,7 +28,7 @@
 
 让自己的 AI 整理、检查并预览投稿。默认可[生成官方投稿邮件草稿](docs/operations/contribution-email.md)，确认收件地址和附件后用现有邮箱发送，无需 Git、GitHub 或 Gitee 账号。开发者仍可选择 Fork 和 PR；[自托管 HTTP 网关](docs/operations/community-contributions.md)是可选渠道，不是邮件投稿的前提。真实邮箱自动收件尚未开启。
 
-[GitHub](https://github.com/Tonkic/SaveMyLiver) 是上游，[Gitee](https://gitee.com/savemyliver/SaveMyLiver) 是同一仓库的国内镜像，不单独维护第二条主线。活动包可在这个仓库独立构建、发行和更新。
+GitHub 是上游，[Gitee](https://gitee.com/savemyliver/SaveMyLiver) 是同一仓库的国内镜像，不单独维护第二条主线。活动包可在这个仓库独立构建、发行和更新。
 
 ## 致谢
 
