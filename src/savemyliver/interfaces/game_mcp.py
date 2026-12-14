@@ -33,6 +33,7 @@ from savemyliver.backends.yomori.observe import (
     stop_control,
 )
 from savemyliver.backends.yomori.region import RegionFrame, observe_pixels, verify_channel_identity
+from savemyliver.catalog.layout import pack_for_event, resolve_root
 from savemyliver.catalog.profile import (
     channel_name,
     configured_targets_summary,
@@ -58,6 +59,7 @@ from savemyliver.knowledge.reflections import (
     retrieve_reflections,
     validate_reflection_write,
 )
+from savemyliver.knowledge.storage import safe_path
 from savemyliver.knowledge.ui_templates import (
     compute_frame_diff,
     crop,
@@ -67,7 +69,6 @@ from savemyliver.knowledge.ui_templates import (
 )
 from savemyliver.orchestration.event_context import MAX_GAME_INDEX_BYTES as MAX_GAME_INDEX_BYTES
 from savemyliver.orchestration.event_context import event_details, inspect_event
-from savemyliver.orchestration.graph_runner import event_package_dir
 from savemyliver.orchestration.live_events import TaskStopped, run_live
 from savemyliver.orchestration.task_status import TaskRun, get_task, list_tasks, request_stop
 
@@ -1027,11 +1028,11 @@ def create_server(
             obs = session.frames.get(snapshot_frame_id.strip())
             if obs is None:
                 raise ValueError("unknown or expired snapshot_frame_id")
-            pkg = event_package_dir(root, event_id)
+            pkg = pack_for_event(root, event_id, writable=True)
             slug_name = identifier(fixture_name.strip() or f"{node or 'scene'}_{uuid.uuid4().hex[:6]}")
             rel = f"fixtures/{slug_name}.png"
-            out_path = pkg / rel
-            if out_path.is_symlink():
+            out_path = safe_path(pkg, rel)
+            if safe_path(pack_for_event(root, event_id), rel).exists():
                 raise FileExistsError(f"fixture already exists: {rel}; choose a new fixture_name")
             out_path.parent.mkdir(parents=True, exist_ok=True)
             masked = mask_uid(obs.image)
@@ -1369,11 +1370,11 @@ def create_server(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--root", type=Path)
     parser.add_argument("--yomori-url", default="")
     args = parser.parse_args(argv)
 
-    resolved_root = args.root.resolve()
+    resolved_root = resolve_root(args.root)
     yomori_url = resolve_yomori_url(resolved_root, yomori_url=args.yomori_url or None)
     create_server(resolved_root, yomori_url=yomori_url).run(transport="stdio")
 

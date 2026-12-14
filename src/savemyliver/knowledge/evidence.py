@@ -382,8 +382,12 @@ class EvidenceStore:
         list(self._records())  # Fail closed on corrupt published metadata.
         runs = {identifier(p.name) for p in self.root.glob("*")
                 if p.is_dir() and not p.name.startswith(".")}
-        for directory in ("event_packs", "game_packs", "docs"):
-            base = safe_path(self.project, directory)
+        from savemyliver.catalog.layout import catalog_roots
+
+        references = [safe_path(root, folder) for root in catalog_roots(self.project)
+                      for folder in ("event_packs", "game_packs", "docs")]
+        references.append(safe_path(self.project, "local", "drafts"))
+        for base in references:
             for page in base.rglob("*"):
                 if page.suffix.lower() not in {".md", ".yaml", ".yml", ".json", ".jsonl"}:
                     continue

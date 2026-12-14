@@ -3,6 +3,7 @@
 import uuid
 from pathlib import Path
 
+from savemyliver.catalog.layout import event_pack_dir
 from savemyliver.catalog.manifest import load_package
 from savemyliver.knowledge import memory_files
 from savemyliver.knowledge.evidence import (
@@ -24,7 +25,7 @@ class EventMemory:
         game, slug = event_id.split(".", 1)
         identifier(game)
         identifier(slug)
-        self.package = safe_path(self.project, "event_packs", game, slug)
+        self.package = event_pack_dir(self.project, game, slug)
         manifest, digest = load_package(self.package)
         if manifest.id != event_id:
             raise ValueError("event identity differs from package path")

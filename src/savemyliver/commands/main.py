@@ -10,6 +10,13 @@ import yaml
 
 from savemyliver.backends.sra.client import observe_sra, sra_session, tool_inventory
 from savemyliver.catalog.audit import audit_all_packages, audit_package
+from savemyliver.catalog.layout import (
+    catalog_roots,
+    event_pack_dirs,
+    resolve_pack_path,
+    resolve_root,
+    resource_root,
+)
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.policy import check_project
 from savemyliver.catalog.profile import (
@@ -43,7 +50,7 @@ async def sra_command(args, root):
 
 def parser():
     result = argparse.ArgumentParser(description="SaveMyLiver 活动知识与回放开发工具")
-    result.add_argument("--root", type=Path, default=Path.cwd(), help="项目根目录")
+    result.add_argument("--root", type=Path, default=None, help="用户数据目录（源码模式默认当前目录）")
     sub = result.add_subparsers(dest="command", required=True)
     sub.add_parser("index", help="校验并索引活动包；变动标记 stale")
     check = sub.add_parser("validate", help="校验单个活动包")
@@ -77,7 +84,7 @@ def parser():
     setup.add_argument("--show", action="store_true", help="查看当前本机配置与就绪状态")
     sub.add_parser("doctor", help="检查本地活动包和开发环境，不启动后端")
     mcp_cmd = sub.add_parser("mcp", help="启动统一 SaveMyLiver stdio MCP 服务（兼容 uvx / uv run）")
-    mcp_cmd.add_argument("--root", dest="mcp_root", type=Path, default=None, help="项目根目录（默认继承顶层 --root 或当前目录）")
+    mcp_cmd.add_argument("--root", dest="mcp_root", type=Path, default=None, help="用户数据目录（默认继承顶层 --root 或运行环境）")
     mcp_cmd.add_argument("--yomori-url", default="", help="覆盖 Yomori 本机 MCP 地址")
     sub.add_parser("policy", help="检查项目目录、活动包和文档归属政策")
     audit = sub.add_parser("audit", help="对活动包执行离线交付审计与对抗回归（静态语法与符号检查，不执行包内代码，不授予 verified）")
@@ -97,7 +104,7 @@ def parser():
 
 
 def dispatch(args):
-    root = args.root.resolve()
+    root = resolve_root(args.root)
     if args.command in {"evidence", "memory", "model"}:
         from savemyliver.commands.offline import dispatch_offline
 
@@ -111,7 +118,7 @@ def dispatch(args):
             return audit_all_packages(root, run_adversarial=not args.no_adversarial, strict=args.strict)
         return audit_package(root, args.target, run_adversarial=not args.no_adversarial, strict=args.strict)
     if args.command == "validate":
-        path = args.path if args.path.is_absolute() else root / args.path
+        path = resolve_pack_path(root, args.path)
         manifest, digest = load_package(path)
         return {"manifest": manifest.model_dump(), "digest": digest}
     if args.command == "new":
@@ -193,12 +200,12 @@ def dispatch(args):
     if args.command == "doctor":
         packages = []
         package_errors = []
-        for path in sorted((root / "event_packs").glob("*/*/event.yaml")):
+        for package in event_pack_dirs(root):
             try:
-                manifest, _ = load_package(path.parent)
+                manifest, _ = load_package(package)
                 packages.append(manifest.id)
             except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
-                package_errors.append({"path": str(path.parent.relative_to(root).as_posix()), "error": str(exc)})
+                package_errors.append({"path": "/".join(package.parts[-3:]), "error": str(exc)})
         try:
             profile_status = inspect_profile_readiness(root, load_profile(root))
         except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -215,6 +222,7 @@ def dispatch(args):
         return {
             "python": sys.version.split()[0],
             "root": str(root),
+            **({"resources": str(resources)} if (resources := resource_root(root)) else {}),
             "vision_backend": template_matching_backend(),
             "packages": packages,
             **({"package_errors": package_errors} if package_errors else {}),
@@ -225,7 +233,7 @@ def dispatch(args):
     with Registry(root / "data" / "events.sqlite") as registry:
         if args.command == "index":
             packs = root / "event_packs"
-            if not packs.is_dir():
+            if not any((base / "event_packs").is_dir() for base in catalog_roots(root)):
                 raise ValueError("event_packs not found; pass --root or create an event with new")
             return registry.index(packs)
         if args.command == "search":
@@ -257,7 +265,7 @@ def main(argv=None):
         if args.command == "mcp":
             from savemyliver.interfaces.game_mcp import main as mcp_main
 
-            mcp_root = (args.mcp_root if args.mcp_root is not None else args.root).resolve()
+            mcp_root = resolve_root(args.mcp_root if args.mcp_root is not None else args.root)
             mcp_argv = ["--root", str(mcp_root)]
             if args.yomori_url:
                 mcp_argv.extend(["--yomori-url", args.yomori_url])
