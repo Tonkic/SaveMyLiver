@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import shutil
+import stat
 import subprocess
 import tomllib
 from pathlib import Path
@@ -83,11 +84,30 @@ def copy_resources(root: Path, destination: Path, reviewed: set[str]) -> int:
     return count
 
 
+def _linked(path: Path) -> bool:
+    info = path.lstat()
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def check_fresh_payload(payload: Path, output: Path) -> None:
+    allowed = {"runtime", "savemyliver-hud.exe", "pets"}
+    if _linked(payload) or any(entry.name not in allowed for entry in payload.iterdir()):
+        raise ValueError("expected a fresh payload with only runtime, HUD and optional pets")
+    resolved_payload, resolved_output = payload.resolve(), output.resolve()
+    if resolved_payload.is_relative_to(resolved_output) or resolved_output.is_relative_to(resolved_payload):
+        raise ValueError("payload and output directories must not overlap")
+    for entry in payload.rglob("*"):
+        if _linked(entry) or not (entry.is_file() or entry.is_dir()):
+            raise ValueError(f"invalid staged input: {entry.relative_to(payload).as_posix()}")
+
+
 def payload_files(root: Path) -> dict[str, dict[str, str | int]]:
     files = {}
     for path in sorted(root.rglob("*")):
         name = path.relative_to(root).as_posix()
-        if path.is_symlink() or not path.resolve().is_relative_to(root):
+        if _linked(path) or not path.resolve().is_relative_to(root):
             raise ValueError(f"symlink or escaping entry in bundle: {name}")
         if path.is_file() and name != MANIFEST:
             files[name] = {"sha256": digest(path), "size": path.stat().st_size}
@@ -95,9 +115,18 @@ def payload_files(root: Path) -> dict[str, dict[str, str | int]]:
 
 
 def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[str]) -> Path:
+    check_fresh_payload(payload, output)
     required = ("runtime/python.exe", "savemyliver-hud.exe")
     if not all((payload / path).is_file() for path in required):
         raise ValueError("missing Windows runtime or HUD")
+    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    output.mkdir(parents=True, exist_ok=True)
+    version = data["project"]["version"]
+    source_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    archive = output / f"SaveMyLiver-{version}-{source_revision[:12]}-windows-x64.zip"
+    sidecar = archive.with_suffix(".zip.sha256")
+    if any(item.exists() or item.is_symlink() for item in (archive, sidecar)):
+        raise ValueError("refusing to replace existing release artifacts")
     packages = payload / "runtime" / "Lib" / "site-packages"
     # The embeddable runtime enables site yet ignores Python environment
     # overrides. Set the policy at startup even for a raw python.exe invocation.
@@ -115,10 +144,6 @@ def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[st
     for generated in (packages / "bin", packages / "Scripts", payload / "runtime" / "Scripts"):
         if generated.is_dir():
             shutil.rmtree(generated)
-    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    output.mkdir(parents=True, exist_ok=True)
-    version = data["project"]["version"]
-    source_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     resource_count = copy_resources(root, payload / "resources", reviewed)
     shutil.copyfile(root / "LICENSE", payload / "LICENSE")
     shutil.copyfile(root / "tools/release/savemyliver.cmd", payload / "savemyliver.cmd")
@@ -136,18 +161,25 @@ def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[st
     (payload / MANIFEST).write_text(
         json.dumps(saved, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    archive = output / f"SaveMyLiver-{version}-{source_revision[:12]}-windows-x64.zip"
-    # Fix order and ZIP metadata; the manifest records content, never temporary paths.
-    with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=6) as archive_out:
-        for name in sorted((*saved["files"], MANIFEST)):
-            member = ZipInfo(name, EPOCH)
-            member.compress_type = ZIP_DEFLATED
-            member.external_attr = 0o100644 << 16
-            with (payload / name).open("rb") as source, archive_out.open(member, "w") as stream:
-                shutil.copyfileobj(source, stream)
-    archive.with_suffix(".zip.sha256").write_text(
-        f"{digest(archive)}  {archive.name}\n", encoding="ascii"
-    )
+    # Only remove outputs created by this attempt; never clobber a concurrent build.
+    created = []
+    try:
+        with archive.open("xb") as target:
+            created.append(archive)
+            with ZipFile(target, "w", ZIP_DEFLATED, compresslevel=6) as archive_out:
+                for name in sorted((*saved["files"], MANIFEST)):
+                    member = ZipInfo(name, EPOCH)
+                    member.compress_type = ZIP_DEFLATED
+                    member.external_attr = 0o100644 << 16
+                    with (payload / name).open("rb") as source, archive_out.open(member, "w") as stream:
+                        shutil.copyfileobj(source, stream)
+        with sidecar.open("x", encoding="ascii", newline="\n") as checksums:
+            created.append(sidecar)
+            checksums.write(f"{digest(archive)}  {archive.name}\n")
+    except BaseException:
+        for item in reversed(created):
+            item.unlink(missing_ok=True)
+        raise
     return archive
 
 
@@ -174,7 +206,7 @@ def main() -> int:
     if args.command == "verify":
         verify(args.payload.resolve(strict=True))
     else:
-        print(build(args.source.resolve(strict=True), args.payload.resolve(strict=True),
+        print(build(args.source.resolve(strict=True), args.payload.absolute(),
                     args.output.resolve(), args.python_version, set(args.reviewed_image_pack)))
     return 0
 

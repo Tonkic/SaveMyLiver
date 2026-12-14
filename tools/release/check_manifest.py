@@ -22,6 +22,23 @@ def main() -> None:
         (stage / "runtime" / "python.exe").write_bytes(b"fixture: not executable")
         (stage / "savemyliver-hud.exe").write_bytes(b"fixture: not executable")
         command = [sys.executable, "-X", "utf8", "-B", str(tool)]
+        build = [*command, "build", "--source", str(root), "--payload", str(stage),
+                 "--output", str(out), "--python-version", "3.14.11"]
+        stale = stage / "resources" / "local" / "stray-user-config.json"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("private staging fixture", encoding="utf-8")
+        result = subprocess.run(build, capture_output=True, cwd=work)
+        assert result.returncode != 0 and b"fresh payload" in result.stderr
+        assert not out.exists() and stale.is_file()
+        shutil.rmtree(stage / "resources")
+
+        overlap = build.copy()
+        overlap[overlap.index("--output") + 1] = str(stage / "output")
+        result = subprocess.run(overlap, capture_output=True, cwd=work)
+        assert result.returncode != 0 and b"must not overlap" in result.stderr
+        assert not (stage / "output").exists()
+        clean_stage = work_path / "pristine"
+        shutil.copytree(stage, clean_stage)
         subprocess.run(
             [*command, "build", "--source", str(root), "--payload", str(stage),
              "--output", str(out), "--python-version", "3.14.11"],
@@ -30,6 +47,12 @@ def main() -> None:
         archive = next(out.glob("*.zip"))
         expected = hashlib.sha256(archive.read_bytes()).hexdigest()
         assert archive.with_suffix(".zip.sha256").read_text().split()[0] == expected
+        again = build.copy()
+        again[again.index("--payload") + 1] = str(clean_stage)
+        result = subprocess.run(again, capture_output=True, cwd=work)
+        assert result.returncode != 0 and b"refusing to replace" in result.stderr
+        assert hashlib.sha256(archive.read_bytes()).hexdigest() == expected
+        assert not (clean_stage / "resources").exists()
         extracted = work_path / "提取"
         with ZipFile(archive) as zipped:
             zipped.extractall(extracted)
