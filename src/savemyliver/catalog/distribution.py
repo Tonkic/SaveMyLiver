@@ -20,6 +20,7 @@ from zipfile import BadZipFile, ZipFile
 from pydantic import Field, model_validator
 
 from savemyliver.catalog.layout import event_pack_dir, resource_root
+from savemyliver.catalog.limits import DEFAULT_TRANSFER_BYTES
 from savemyliver.catalog.manifest import Compatibility, Status, StrictModel, load_package
 from savemyliver.knowledge.evidence import atomic_write, json_bytes, store_lock
 from savemyliver.knowledge.storage import MAX_JSON, read_json, safe_path
@@ -27,7 +28,7 @@ from savemyliver.knowledge.storage import MAX_JSON, read_json, safe_path
 EVENT = r"^(zzz|ww|ef|hsr)\.[a-z0-9][a-z0-9-]{0,79}$"
 SEMVER = r"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$"
 SHA = r"^[0-9a-f]{64}$"
-MAX_ARCHIVE = 64 * 1024**2
+MAX_ARCHIVE = DEFAULT_TRANSFER_BYTES
 MAX_CONTENT = 128 * 1024**2
 MAX_MEMBER = 24 * 1024**2
 MAX_FILES = 1024

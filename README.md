@@ -22,6 +22,12 @@
 
 固定和已知流程直接运行沉淀好的本地脚本，响应快且不消耗模型额度；遇到没有现成脚本的新活动或意外弹窗，AI 通过已授权的截图与操作工具观察游戏、尝试下一步，并把跑通的经验继续沉淀为可复用脚本，越多人使用就越通用。进阶接入与贡献说明见 [Agent 快速操作手册](docs/agent-quickstart.md)与[开发指南](docs/developer-guide.md)。
 
+## 向项目反馈或投稿
+
+让自己的 AI 整理、检查并预览投稿，在确认实际要发送的文件后，再通过官方贡献网关提交。普通参与者不需要 Git、GitHub 或 Gitee 账号；开发者仍可选择 Fork 和 PR。网关尚未上线时，可按[贡献网关说明](docs/operations/community-contributions.md)在本地端到端测试，不把本机结果视为已投稿给官方。
+
+[GitHub](https://github.com/Tonkic/SaveMyLiver) 是上游，[Gitee](https://gitee.com/savemyliver/SaveMyLiver) 是同一仓库的国内镜像，不单独维护第二条主线。活动包可在这个仓库独立构建、发行和更新。
+
 ## 致谢
 
 感谢 [StarRailAssistant](https://github.com/Shasnow/StarRailAssistant)、[绝区零一条龙](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon)、[OK-EF](https://github.com/AliceJump/ok-end-field) 和 [OKWW-DualPC](https://github.com/xueyuannnn/okww-dualpc) 的维护者提供游戏任务工具，也感谢 [Yomori](https://github.com/AITNR/Yomori) 提供独立会话能力。

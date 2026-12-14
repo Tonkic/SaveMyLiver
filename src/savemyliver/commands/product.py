@@ -20,7 +20,7 @@ from savemyliver.backends.yomori.observe import (
     validate_yomori_url,
 )
 
-SKILLS = ("savemyliver-event", "savemyliver-skill-author")
+SKILLS = ("savemyliver-event", "savemyliver-skill-author", "savemyliver-contribute")
 PI_SERVER = "savemyliver"
 PI_OWNER = "Tonkic/SaveMyLiver"
 MAX_CONFIG = 1024 * 1024

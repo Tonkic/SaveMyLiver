@@ -54,7 +54,7 @@ try {
         if ($config.mcpServers.other.command -ne "untouched" -or
             (Get-Content -Raw -LiteralPath $sentinel).Trim() -ne "keep-user-data" -or
             $prefs.defaultModel -ne "untouched" -or "untouched" -notin $prefs.skills -or
-            @($prefs.skills).Count -ne 3) {
+            @($prefs.skills).Count -ne 4) {
             throw "Installation/repair modified unrelated Pi configuration or user data."
         }
         $programHome = Join-Path $env:LOCALAPPDATA "Programs/SaveMyLiver"
