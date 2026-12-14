@@ -107,14 +107,25 @@ def upload(frame, path):
         frame.locator('.diskdao3').filter(has_text='上传文件').click()
         frame.locator('#filePicker input[type=file]').set_input_files(str(path.resolve()))
         frame.get_by_text('开始上传', exact=True).click()
-        try:
-            items.first.wait_for(state='attached', timeout=480000)
-        except BrowserTimeout:
-            # The cloud UI can keep a stale list even after a successful upload.
-            pass
-        page.goto(HOME, wait_until='domcontentloaded', timeout=45000)
-        frame = manager(page)
-        items = listing(frame, path.name)
+        # Never navigate the uploading page away while a transfer may still be active.
+        probe = None
+        for _ in range(12):
+            try:
+                items.first.wait_for(state='attached', timeout=40000)
+            except BrowserTimeout:
+                if probe is None:
+                    probe = page.context.new_page()
+                frame_page = probe
+            else:
+                frame_page = page
+            frame_page.goto(HOME, wait_until='domcontentloaded', timeout=45000)
+            frame = manager(frame_page)
+            refreshed = listing(frame, path.name)
+            if refreshed.count() or frame_page is page:
+                items = refreshed
+                break
+        else:
+            raise ValueError('No confirmed upload after polling; inspect before retrying')
     if items.count() != 1:
         raise ValueError('Upload missing or ambiguous after refresh; inspect before retrying')
     items.first.click()

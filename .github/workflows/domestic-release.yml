@@ -105,9 +105,16 @@ jobs:
         with:
           name: checked-windows-${{ github.run_id }}
           path: stage
+      - id: reviewed
+        run: echo "digest=$(sha256sum .github/domestic-release.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Require exact mirrored tag, then upload and anonymously verify
         env:
-          GITEE_TOKEN: ${{ inputs.mode != 'verify' && secrets.SML_GITEE_RELEASE_TOKEN || '' }}
+          GITEE_TOKEN: >-
+            ${{ inputs.mode != 'verify' && (secrets.SML_GITEE_RELEASE_TOKEN ||
+                (github.event_name == 'workflow_dispatch' && inputs.mode == 'both' &&
+                 github.run_attempt == '1' && github.sha == vars.SML_PREVIEW1_AUTHORIZED_SHA &&
+                 steps.reviewed.outputs.digest == '31a7f421a467bb1fe15c195a40db537943ba124141f4dba6127ce01c00a6d5a6' &&
+                 secrets.GITEE_TOKEN)) || '' }}
           MODE: ${{ inputs.mode == 'verify' && 'verify' || 'gitee' }}
         run: |
           python3 -I tools/release/domestic_publish.py "$MODE"

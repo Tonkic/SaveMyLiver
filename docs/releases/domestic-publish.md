@@ -14,6 +14,8 @@
 每个 Environment 限定受保护的 `main`，初期加维护者审批。发布凭据放入对应环境，不提供给 PR、邮件或活动投稿。以下仓库变量缺省关闭，仅 `true` 启用。
 
 - `SML_DOMESTIC_AUTO`：合入修改计划的提交时自动执行。手动 `both` 同样允许正式版创建 GitHub Release。不要在未授权时启用。
+
+Preview 1 单次生产验证例外：仅在维护者明确授权时设置临时仓库变量 `SML_PREVIEW1_AUTHORIZED_SHA` 为已审核的完整主线提交。仅手动 `both` 的首次尝试且计划文件摘要精确匹配时，Gitee 上传步骤在缺少专用令牌时可用 `GITEE_TOKEN`。验证结束删除该变量，其他版本仍需独立发行令牌。
 - `SML_GITHUB_RELEASE_ENABLED`：仅带 `run_id` 的正式版需要。`sml-github-release` 任务使用 `contents: write`，先校验 CI 身份，创建时要求标签已存在。已有版本只回读安装脚本、运行包、离线包及摘要文件，不覆盖。缺件、草稿或内容不一致需人工检查。单渠道重试 `gitee`/`lanzou` 只回读 GitHub，不创建。带 `run_id` 的计划在 GitHub 步骤未通过时禁止国内写入。
 - `GITEE_MIRROR_ENABLED`：按[镜像手册](../operations/gitee-mirror.md)先 probe，再授权单向快进。独立于附件发布。
 - `SML_GITEE_RELEASE_ENABLED`：`sml-gitee-release` 使用独立 `SML_GITEE_RELEASE_TOKEN`。Git 认证成功不代表有 API 权限。确认远端标签后创建 Gitee Release 并上传附件。同名只校验；失败可能留下无附件发行版。手动 `verify` 只检查 Gitee 匿名下载和完整摘要。镜像超时可在同步后重试。
