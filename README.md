@@ -12,9 +12,9 @@
 
 护肝酱可把你已有的 AI 接到本机活动引擎。托盘小人和实时面板显示当前步骤、需要接管的问题和最终结果，不用 AI 反复刷新。Yomori 仍负责游戏窗口与会话；桌面预览不包含游戏或第三方日常脚本。
 
-**[安装护肝酱 Windows x64 预览版](INSTALL.md)**：把一段话交给能操作本机的 AI，或自己用 PowerShell 安装。当前 `v0.1.0-preview.1` 使用原版安装脚本和运行 ZIP，可离线转交，或明确选择 GitHub Release。它尚未登记国内附件或单个离线包。
+**[安装 Windows x64 预览版](INSTALL.md)**：默认从 [Gitee 下载单个离线包](https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.1/SaveMyLiver-v0.1.0-preview.1-offline-x64.zip)，无需注册或访问 GitHub。把下面一句话发给能操作本机的 AI：
 
-对清单已登记单包的版本，国内模式优先检查 Gitee，不可用时可从本机下载目录继续，或按提示在浏览器手动下载。不会自动切到 GitHub。安装前核对文件大小和 SHA-256，安装后运行无游戏输入的演示。
+> 请按 https://gitee.com/savemyliver/SaveMyLiver/raw/main/INSTALL.md 从 Gitee 安装护肝酱 Windows x64 v0.1.0-preview.1，核验清单和安装脚本，确认 Pi 目录后接入并启动桌宠，只做无输入演示，不访问 GitHub、不操作游戏。
 
 [Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。预览附原创轻量桌宠，暂不支持 Cubism 模型。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/domestic-publish.md)。
 
