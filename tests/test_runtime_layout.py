@@ -205,3 +205,45 @@ def test_linked_draft_cannot_write_into_bundle(installed):
     with pytest.raises(ValueError, match="linked"):
         record_reflection(home, EVENT, "禁止", "跨目录写入")
     assert not (resources / EXAMPLE / "references/reflections.jsonl").exists()
+
+
+def test_fresh_stdio_catalog_lists_reference_packs_without_indexing(installed):
+    home, resources, cwd = installed
+    author = home / EXAMPLE
+    shutil.copytree(resources / EXAMPLE, author)
+    malformed = resources / "event_packs/hsr/bad"
+    malformed.mkdir()
+    (malformed / "event.yaml").write_text("[", encoding="utf-8")
+    next_pack = resources / "event_packs/hsr/second-example"
+    shutil.copytree(resources / EXAMPLE, next_pack)
+    manifest = next_pack / "event.yaml"
+    manifest.write_text(manifest.read_text("utf-8").replace(EVENT, "hsr.second-example"), encoding="utf-8")
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "savemyliver", "mcp"], cwd=cwd,
+        env={k: os.environ[k] for k in ("SAVEMYLIVER_HOME", "SAVEMYLIVER_RESOURCE_ROOT", "PYTHONPATH")},
+    )
+
+    async def scenario():
+        async with asyncio.timeout(30):
+            async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
+                await client.initialize()
+
+                async def catalog(**kwargs):
+                    result = await client.call_tool("event_context", {"detail": "catalog", **kwargs})
+                    assert not result.isError, result.content
+                    return json.loads(result.content[0].text)
+
+                first = await catalog(game="hsr", limit=1)
+                row, = first["entries"]
+                assert row["event_id"] == EVENT and row["source"] == "user"
+                assert row["availability"] == "reference_only" and first["unavailable"] == 1
+                assert first["next_cursor"] == EVENT
+                last = await catalog(game="hsr", limit=1, after=first["next_cursor"])
+                row, = last["entries"]
+                assert row["event_id"] == "hsr.second-example" and row["source"] == "bundled"
+                assert last["next_cursor"] is None
+                assert (await catalog(query="SECOND-example"))["entries"] == [row]
+                assert (await catalog(game="ww"))["entries"] == []
+
+    asyncio.run(scenario())
+    assert not (home / "data").exists() and not (home / "runs").exists() and not list(cwd.iterdir())
