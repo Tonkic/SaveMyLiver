@@ -116,6 +116,7 @@ def payload_files(root: Path) -> dict[str, dict[str, str | int]]:
 
 def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[str]) -> Path:
     check_fresh_payload(payload, output)
+    payload = payload.resolve(strict=True)
     required = ("runtime/python.exe", "savemyliver-hud.exe")
     if not all((payload / path).is_file() for path in required):
         raise ValueError("missing Windows runtime or HUD")

@@ -39,8 +39,11 @@ def main() -> None:
         assert not (stage / "output").exists()
         clean_stage = work_path / "pristine"
         shutil.copytree(stage, clean_stage)
+        intermediate = work_path / "parent alias"
+        intermediate.mkdir()
+        aliased_stage = intermediate / ".." / stage.name
         subprocess.run(
-            [*command, "build", "--source", str(root), "--payload", str(stage),
+            [*command, "build", "--source", str(root), "--payload", str(aliased_stage),
              "--output", str(out), "--python-version", "3.14.11"],
             check=True, cwd=work,
         )
