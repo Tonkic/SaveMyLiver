@@ -1,0 +1,186 @@
+import hashlib
+import json
+import stat
+from copy import deepcopy
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+import pytest
+import yaml
+
+from savemyliver.catalog import distribution as packs
+
+
+@pytest.fixture
+def make_store(tmp_path):
+    source = Path(__file__).resolve().parents[1] / "event_packs" / "hsr" / "example-event"
+    home = tmp_path / "本地 配置"
+    root = home / "event_packs" / "hsr" / "example-event"
+    archives = {}
+    entries = []
+    for version in ("0.1.0", "0.2.0"):
+        archive = tmp_path / f"activity-{version}.zip"
+        manifest = yaml.safe_load((source / "event.yaml").read_text(encoding="utf-8"))
+        manifest["version"] = version
+        with ZipFile(archive, "w", ZIP_DEFLATED) as zipped:
+            for f in source.rglob("*"):
+                if f.is_file() and f.name != "event.yaml" and f.suffix != ".pyc":
+                    zipped.write(f, f.relative_to(source).as_posix())
+            zipped.writestr("event.yaml", yaml.safe_dump(manifest, allow_unicode=True))
+            zipped.writestr("unexecuted.py", "raise Exception('must not execute anything on install')")
+        archives[version] = archive
+        entries.append({
+            "event_id": "hsr.example-event", "name": manifest["name"], "status": manifest["status"],
+            "compatibility": manifest["compatibility"], "min_runtime": "0.1.0",
+            "version": version, "url": f"https://github.com/Tonkic/SaveMyLiver/releases/download/v{version}/pack.zip",
+            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(), "size": archive.stat().st_size,
+        })
+    catalog = tmp_path / "trusted.json"
+
+    def factory(*, replace=None, runtime="0.1.0"):
+        data = {"schema_version": 1, "releases": deepcopy(entries)}
+        if replace is not None:
+            replace(data)
+        catalog.write_text(json.dumps(data), encoding="utf-8")
+        pin = hashlib.sha256(catalog.read_bytes()).hexdigest()
+        return packs.PackStore(home, catalog, pin, runtime=runtime), root, archives
+    return factory
+
+
+def test_offline_cache_upgrade_rollback_remove(make_store, monkeypatch):
+    store, root, archives = make_store()
+    monkeypatch.setattr(packs, "build_opener", lambda *_: pytest.fail("offline contacted network"))
+    ident = "hsr.example-event"
+    with pytest.raises(ValueError, match="offline"):
+        store.install(ident, version="0.1.0", offline=True)
+    assert store.install(ident, version="0.1.0", source=archives["0.1.0"], offline=True)["changed"]
+    assert (root / "unexecuted.py").exists()
+    assert not store.install(ident, version="0.1.0", offline=True)["changed"]
+    assert store.install(ident, source=archives["0.2.0"], offline=True)["version"] == "0.2.0"
+    assert store.rollback(ident)["version"] == "0.1.0"
+    rows = store.list("示例", game="hsr")
+    assert len(rows) == 2 and all(row["archive_cached"] and not row["replay_allowed"] for row in rows)
+    assert [row["installed_version"] for row in rows] == ["0.1.0"] * 2
+    assert store.remove(ident)["removed"]
+    assert not root.exists()
+    assert store.rollback(ident)["version"] == "0.1.0"
+
+
+def test_preserve_drafts_and_edited_managed_data(make_store):
+    store, root, archives = make_store()
+    ident = "hsr.example-event"
+    root.mkdir(parents=True)
+    personal = root / "draft.txt"
+    personal.write_text("keep")
+    with pytest.raises(ValueError, match="unmanaged"):
+        store.install(ident, version="0.1.0", source=archives["0.1.0"])
+    assert personal.read_text() == "keep"
+    personal.unlink()
+    root.rmdir()
+    store.install(ident, version="0.1.0", source=archives["0.1.0"])
+    personal.write_text("after install")
+    with pytest.raises(ValueError, match="edited"):
+        store.remove(ident)
+    assert personal.read_text() == "after install"
+
+
+def test_catalog_trust_release_compatibility_and_digest(make_store):
+    with pytest.raises(ValueError, match="official HTTPS|trusted repository"):
+        make_store(replace=lambda data: data["releases"][0].update(url="https://example.org/evil.zip"))
+    store, _, archives = make_store()
+    with pytest.raises(ValueError, match="catalog digest mismatch"):
+        packs.load_catalog(store.home.parent / "trusted.json", "a" * 64)
+    with pytest.raises(ValueError, match="size|SHA-256|shorter"):
+        store.install("hsr.example-event", version="0.1.0", source=archives["0.2.0"])
+    store, _, archives = make_store(runtime="0.0.1")
+    with pytest.raises(ValueError, match="incompatible"):
+        store.install("hsr.example-event", source=archives["0.2.0"])
+    assert all(not entry["compatible"] for entry in store.list())
+
+
+@pytest.mark.parametrize("one,two", [
+    ("../outside.py", None), ("siblings\x00.py", None), ("folder/sub:stream.py", None),
+    ("AUX.txt", None), ("dir/Main.py", "DIR/other.py"), ("a/b/", "a/b/"),
+])
+def test_reject_windows_and_zip_traversal(tmp_path, one, two):
+    if "\x00" in one:
+        # ZipFile's writer normalizes this; verify its reader-side path parser directly.
+        with pytest.raises(ValueError, match="unsafe"):
+            packs._member_parts(one)
+        return
+    file = tmp_path / "activity.zip"
+    with ZipFile(file, "w") as zipped:
+        zipped.writestr(one, "")
+        if two is not None:
+            zipped.writestr(two, "")
+    destination = tmp_path / "write"
+    destination.mkdir()
+    with pytest.raises(ValueError):
+        packs._extract(file, destination)
+    assert not (tmp_path / "outside.py").exists()
+
+
+def test_reject_link_and_untrusted_redirect(tmp_path):
+    archive = tmp_path / "activity.zip"
+    with ZipFile(archive, "w") as data:
+        info = ZipInfo("linked.py")
+        info.create_system = 3
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        data.writestr(info, "../elsewhere")
+    with pytest.raises(ValueError, match="regular files"):
+        packs._extract(archive, tmp_path / "write")
+    with pytest.raises(ValueError, match="trusted"):
+        packs._release_url("https://notgithub.com/evil.zip", redirected=True)
+
+
+def test_restore_after_receipt_write_failure(make_store, monkeypatch):
+    store, root, archives = make_store()
+    ident = "hsr.example-event"
+    store.install(ident, version="0.1.0", source=archives["0.1.0"])
+    original = packs.atomic_write
+
+    def crash(path, raw):
+        if path.name == "state.json":
+            raise OSError("test failed receipt")
+        original(path, raw)
+
+    monkeypatch.setattr(packs, "atomic_write", crash)
+    with pytest.raises(OSError, match="test failed receipt"):
+        store.install(ident, source=archives["0.2.0"])
+    assert packs.load_package(root)[0].version == "0.1.0"
+    monkeypatch.setattr(packs, "atomic_write", original)
+    assert store.install(ident, offline=True)["version"] == "0.2.0"
+
+
+def test_cli_lists_pinned_catalog_without_running_package(make_store, capsys):
+    store, _, _ = make_store()
+    catalog = store.home.parent / "trusted.json"
+    pin = hashlib.sha256(catalog.read_bytes()).hexdigest()
+    assert packs.main(["--home", str(store.home), "--catalog", str(catalog),
+                       "--catalog-sha256", pin, "list", "--game", "hsr"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["releases"]) == 2
+
+
+def test_build_deterministic_activity_zip_for_offline_install(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    repository = Path(__file__).resolve().parents[1]
+    source = repository / "event_packs" / "hsr" / "example-event"
+
+    def build(output):
+        subprocess.run([
+            sys.executable, str(repository / "tools" / "build_activity_catalog.py"),
+            "--tag", "pack-smoke", "--min-runtime", "0.1.0", "--output", str(output),
+            str(source),
+        ], check=True, env={**os.environ, "PYTHONPATH": str(repository / "src")}, capture_output=True)
+        return (output / "catalog.sha256").read_text().strip()
+
+    first, second = tmp_path / "first", tmp_path / "second"
+    pin = build(first)
+    assert pin == build(second)
+    store = packs.PackStore(tmp_path / "用户 数据", first / "catalog.json", pin, runtime="0.1.0")
+    archive = first / "hsr.example-event-0.1.0.zip"
+    assert archive.read_bytes() == (second / archive.name).read_bytes()
+    assert store.install("hsr.example-event", offline=True, source=archive)["changed"]
