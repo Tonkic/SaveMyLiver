@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
+from default_pet_layout import BUILTIN_PET_FILES, BUILTIN_PET_ID
+
 
 def main() -> None:
     root = Path(__file__).resolve().parents[2]
@@ -37,6 +39,16 @@ def main() -> None:
         result = subprocess.run(overlap, capture_output=True, cwd=work)
         assert result.returncode != 0 and b"must not overlap" in result.stderr
         assert not (stage / "output").exists()
+        pet = stage / "pets" / BUILTIN_PET_ID
+        pet.mkdir(parents=True)
+        for name in BUILTIN_PET_FILES:
+            (pet / name).write_bytes(b"built-in pet bytes")
+        stale_pet = pet / "personal.json"
+        stale_pet.write_bytes(b"private pet config fixture")
+        result = subprocess.run(build, capture_output=True, cwd=work)
+        assert result.returncode != 0 and b"generated built-in pet files" in result.stderr
+        assert not out.exists()
+        stale_pet.unlink()
         clean_stage = work_path / "pristine"
         shutil.copytree(stage, clean_stage)
         intermediate = work_path / "parent alias"
@@ -64,6 +76,7 @@ def main() -> None:
         assert any(name.startswith("resources/skills/") for name in files)
         assert any(name.startswith("resources/game_packs/") for name in files)
         assert "resources/event_packs/hsr/example-event/event.yaml" in files
+        assert f"pets/{BUILTIN_PET_ID}/pet.json" in files
         # The embedded runtime loads this .pth via site. Check the policy's
         # execution in a clean child without suppressing bytecode on the CLI.
         policy = "runtime/Lib/site-packages/000-savemyliver-runtime.pth"

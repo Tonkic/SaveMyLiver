@@ -16,6 +16,8 @@ import tomllib
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from default_pet_layout import BUILTIN_PET_FILES, BUILTIN_PET_ID
+
 MANIFEST = "bundle-manifest.json"
 EPOCH = (1980, 1, 1, 0, 0, 0)
 TEXT = {".json", ".jsonl", ".md", ".py", ".toml", ".txt", ".yaml", ".yml"}
@@ -101,6 +103,14 @@ def check_fresh_payload(payload: Path, output: Path) -> None:
     for entry in payload.rglob("*"):
         if _linked(entry) or not (entry.is_file() or entry.is_dir()):
             raise ValueError(f"invalid staged input: {entry.relative_to(payload).as_posix()}")
+    pets = payload / "pets"
+    if pets.exists():
+        original = pets / BUILTIN_PET_ID
+        if (not pets.is_dir() or {entry.name for entry in pets.iterdir()} != {BUILTIN_PET_ID}
+                or not original.is_dir()
+                or {entry.name for entry in original.iterdir()} != BUILTIN_PET_FILES
+                or any(not entry.is_file() for entry in original.iterdir())):
+            raise ValueError("expected only the generated built-in pet files")
 
 
 def payload_files(root: Path) -> dict[str, dict[str, str | int]]:
