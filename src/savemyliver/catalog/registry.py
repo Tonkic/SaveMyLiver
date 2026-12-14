@@ -7,12 +7,13 @@ from pathlib import Path
 import yaml
 
 from savemyliver.catalog.compatibility import rejection_reasons
-from savemyliver.catalog.layout import event_pack_dirs
+from savemyliver.catalog.layout import event_pack_dirs, pack_for_event
 from savemyliver.catalog.manifest import load_package
 
 
 class Registry:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, home: Path | None = None):
+        self.home = home
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
@@ -72,16 +73,23 @@ class Registry:
         if row is None:
             raise ValueError(f"event not indexed: {event_id}; run index first")
         data = dict(row)
-        self._check_current(data)
+        if reasons := self._check_current(data):
+            data["rejection_reasons"] = reasons
         return data
 
-    @staticmethod
-    def _check_current(data):
+    def _check_current(self, data):
         try:
-            _, digest = load_package(Path(data["path"]))
-            if digest == data["digest"]:
-                return []
-            reason = "package_changed"
+            indexed = Path(data["path"])
+            effective = pack_for_event(self.home, data["id"]) if self.home is not None else indexed
+            if not (effective / "event.yaml").is_file():
+                reason = "package_unavailable_or_invalid"
+            elif effective.resolve() != indexed:
+                reason = "package_location_changed"
+            else:
+                manifest, digest = load_package(effective)
+                if manifest.id == data["id"] and digest == data["digest"]:
+                    return []
+                reason = "package_changed"
         except (OSError, ValueError, TypeError, yaml.YAMLError):
             reason = "package_unavailable_or_invalid"
         data["status"] = "stale"
