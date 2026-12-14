@@ -68,7 +68,7 @@ def test_stdio_unified_mcp_and_script_reuse(tmp_path):
             assert {t.name for t in (await client.list_tools()).tools} == {
                 "game_targets", "game_launch", "game_observe", "game_act", "game_stop",
                 "template_save", "template_check", "event_run", "event_context", "event_reflect",
-                "daily_tasks", "script_mcp_tools", "script_mcp_call",
+                "daily_tasks", "script_mcp_tools", "script_mcp_call", "task_status",
             }
 
             async def observe(ref, area):
@@ -486,7 +486,7 @@ def test_savemyliver_mcp_cli_stdio_handshake(tmp_path, entry_kind):
             assert tools == {
                 "game_targets", "game_launch", "game_observe", "game_act", "game_stop",
                 "template_save", "template_check", "event_run", "event_context", "event_reflect",
-                "daily_tasks", "script_mcp_tools", "script_mcp_call",
+                "daily_tasks", "script_mcp_tools", "script_mcp_call", "task_status",
             }
 
     asyncio.run(scenario())

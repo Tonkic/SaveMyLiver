@@ -369,3 +369,35 @@ def test_offline_preflight_and_content_invalidation(tmp_path, monkeypatch):
     assert not details()["readiness"]["ready"]
     path.unlink()
     assert json.loads(asyncio.run(srv.call_tool("event_run", args))[0].text)["status"] == "not_ready"
+
+
+def test_installed_event_context_and_event_run_share_trust_readiness(tmp_path, monkeypatch):
+    from savemyliver.catalog.distribution import approve_local_pack
+    from savemyliver.catalog.manifest import load_package
+    from savemyliver.interfaces import game_mcp
+    from savemyliver.orchestration.event_context import event_details
+
+    home = tmp_path / "writable"
+    home.mkdir()
+    resources = tmp_path / "resources"
+    resources.mkdir()
+    monkeypatch.setenv("SAVEMYLIVER_RESOURCE_ROOT", str(resources))
+    event = "hsr.context-trust"
+    path = Path(scaffold(home, "hsr", "context-trust", "Trust")["path"])
+    (path / "graph.yaml").write_text(
+        "entry: test\nnodes:\n  test:\n    match: {template: icon, search_xywh: [0, 0, 160, 120]}\n"
+        "    action: {kind: none}\n    terminal: true\n", encoding="utf-8",
+    )
+    img, _ = _scene_with(_textured_icon((20, 100, 210)))
+    save_candidate(home, event, "icon", img, [40, 50, 16, 16], {})
+    monkeypatch.setattr(game_mcp, "call_mcp", lambda *a, **kw: pytest.fail("unexpected RPC"))
+    srv = create_server(home)
+    for detail in ("summary", "normal", "full"):
+        readiness = event_details(home, event, "", "", detail)["readiness"]
+        assert not readiness["ready"] and "Unreviewed local activity" in readiness["reason"]
+    result = json.loads(asyncio.run(srv.call_tool("event_run", {"event_id": event, "target": "offline"}))[0].text)
+    assert result["status"] == "not_ready" and result["readiness"] == readiness
+    approve_local_pack(home, event, load_package(path)[1])
+    assert event_details(home, event, "", "", "summary")["readiness"]["ready"]
+    (path / "SKILL.md").write_text("# modified draft\n", encoding="utf-8")
+    assert not event_details(home, event, "", "", "summary")["readiness"]["ready"]

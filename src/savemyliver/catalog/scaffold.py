@@ -2,6 +2,7 @@
 
 import yaml
 
+from savemyliver.catalog.layout import event_pack_dir
 from savemyliver.catalog.manifest import EventManifest
 
 
@@ -20,7 +21,9 @@ def scaffold(root, game, slug, name):
         "limits": {"max_retries": 0, "timeout_seconds": 120, "max_actions": 40},
     }
     EventManifest.model_validate(data)
-    target = root / "event_packs" / game / slug
+    target = event_pack_dir(root, game, slug)
+    if target.exists():
+        raise FileExistsError(f"event package already exists: {game}.{slug}")
     target.mkdir(parents=True, exist_ok=False)
     (target / "skills").mkdir()
     (target / "templates").mkdir()

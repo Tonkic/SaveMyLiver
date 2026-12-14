@@ -2,6 +2,8 @@
 
 已知按钮或图标的模板名时，直接调用 `template_check`。服务在本地匹配当前区域，只返回结构化结果，不把模板、当前截图或历史图送给模型。首次采样或需要审阅未知画面时，再用 `game_observe` 查看整帧或 `xywh` 局部图。模板工具本身不发送任何输入。
 
+[安装版](runtime-layout.md)不会改写包内模板。下文的共享模板写入路径适用于源码模式；安装模式下，`in_pack=true` 将脱敏候选保存在用户目录的 `local/drafts/<game>/<slug>/templates/` 中。
+
 ## 启用统一服务
 
 在 MCP 客户端加载 [stdio 配置](../../.agents/servers/savemyliver.json)，重新连接并检查工具列表（`game_targets`、`game_launch`、`game_observe`、`game_act`、`game_stop`、`template_save`、`template_check`、`event_run`、`event_context`、`event_reflect`、`daily_tasks`、`script_mcp_tools`、`script_mcp_call`）。项目采用单一轻量 `uv sync` 环境，核心模板匹配内置纯 NumPy `TM_CCOEFF_NORMED` 回退（默认无需安装 `opencv-python-headless`）；若安装了可选 `--extra vision` 扩展，则自动优先走 `cv2.matchTemplate` 加速（可通过 `savemyliver doctor` 的 `vision_backend` 字段查看当前生效后端）。

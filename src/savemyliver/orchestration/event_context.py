@@ -3,6 +3,8 @@
 from pathlib import Path
 from typing import Any
 
+from savemyliver.catalog.distribution import ensure_execution_trusted
+from savemyliver.catalog.layout import catalog_roots, resource_root
 from savemyliver.catalog.manifest import is_redirect, load_package, validate_graph_file
 from savemyliver.catalog.preflight import graph_entry_path
 from savemyliver.knowledge.evidence import identifier
@@ -14,6 +16,14 @@ CONTEXT_REFLECTIONS_MAX_CHARS = 3600
 
 
 def _read_game_index(root: Path, game: str) -> tuple[str | None, str | None]:
+    for base in catalog_roots(root):
+        path, text = _game_index_at(base, game)
+        if path:
+            return path, text
+    return None, None
+
+
+def _game_index_at(root: Path, game: str) -> tuple[str | None, str | None]:
     game_packs_dir = root / "game_packs"
     game_dir = game_packs_dir / identifier(game)
     idx_path = game_dir / "index.md"
@@ -49,6 +59,7 @@ def inspect_event(root: Path, event_id: str):
         readiness = {"ready": False, "reason": "no_graph"}
     else:
         try:
+            ensure_execution_trusted(root, event_id, pkg, digest)
             plan = prepare_graph(root, event_id, relative)
         except (ValueError, OSError, RuntimeError, SyntaxError, KeyError, TypeError) as exc:
             readiness = {"ready": False, "reason": str(exc)}
@@ -106,4 +117,6 @@ def event_details(root: Path, event_id: str, query: str, node: str, detail: str)
     if game_index_path and game_index:
         response["game_index_path"] = game_index_path
         response["game_index"] = game_index
+        if resource_root(root):
+            response["game_index_note"] = "仅供参考，通道、路径与脚本配置以本机 profile 为准。"
     return response

@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ImageContent, TextContent
 
 from savemyliver.backends.script_mcp import (
@@ -33,6 +33,8 @@ from savemyliver.backends.yomori.observe import (
     stop_control,
 )
 from savemyliver.backends.yomori.region import RegionFrame, observe_pixels, verify_channel_identity
+from savemyliver.catalog.distribution import runtime_pack_lease
+from savemyliver.catalog.layout import pack_for_event, resolve_root
 from savemyliver.catalog.profile import (
     channel_name,
     configured_targets_summary,
@@ -58,6 +60,7 @@ from savemyliver.knowledge.reflections import (
     retrieve_reflections,
     validate_reflection_write,
 )
+from savemyliver.knowledge.storage import safe_path
 from savemyliver.knowledge.ui_templates import (
     compute_frame_diff,
     crop,
@@ -67,8 +70,8 @@ from savemyliver.knowledge.ui_templates import (
 )
 from savemyliver.orchestration.event_context import MAX_GAME_INDEX_BYTES as MAX_GAME_INDEX_BYTES
 from savemyliver.orchestration.event_context import event_details, inspect_event
-from savemyliver.orchestration.graph_runner import event_package_dir
-from savemyliver.orchestration.live_events import run_live
+from savemyliver.orchestration.live_events import TaskStopped, run_live
+from savemyliver.orchestration.task_status import TaskRun, get_task, list_tasks, request_stop
 
 VALID_MOUSE_BUTTONS = frozenset({"left", "right", "middle"})
 DEFAULT_FRAME_TTL_SECONDS = 15.0
@@ -182,6 +185,7 @@ def create_server(
         key: str = "",
         button: str = "left",
         hold_ms: int = 0,
+        before_input=None,
     ) -> dict[str, Any]:
         btn = button.strip().lower()
         if act in {"click", "double_click", "drag"} and btn not in VALID_MOUSE_BUTTONS:
@@ -204,15 +208,18 @@ def create_server(
             if not key.strip():
                 raise ValueError("key name is required (e.g. 'Esc', 'Enter', 'F8')")
             params["key"] = key.strip()
-        return await session.dispatch(
-            lambda: extract_structured(
+        def send():
+            if before_input is not None:
+                before_input()
+            return extract_structured(
                 call_mcp(
                     "yomori_input",
                     {"channel": target_id, "action": act, **{k: v for k, v in params.items() if v is not None}},
                     url=yomori_url,
                 )
             )
-        )
+
+        return await session.dispatch(send)
 
     async def _probe_yomori(timeout: float = 3.0) -> dict[str, Any]:
         if not yomori_url.strip():
@@ -842,22 +849,15 @@ def create_server(
         session.invalidate()
         return await asyncio.to_thread(find_template, root, event, name, image, search_xywh, threshold)
 
-    @server.tool()
-    async def event_run(
-        event_id: str,
-        target: str = "",
-        start_node: str = "",
-        max_steps: int = 0,
-        include_final_frame: bool = True,
-    ):
-        """Run an event pack's fast local graph.yaml + skills/*.py; resolves target from local/profile.yaml when omitted."""
-        if type(max_steps) is not int or max_steps < 0 or max_steps > 500:
-            raise ValueError("max_steps must be an integer in [0, 500]")
-        epoch = session.stop_epoch
+    async def _event_run_inner(task, event_id, target, start_node, max_steps, include_final_frame, epoch):
         manifest, _, plan, readiness = await asyncio.to_thread(inspect_event, root, event_id)
         session.check_stop(epoch)
+        if task.stop_requested():
+            raise TaskStopped()
         if plan is None:
-            result = {"status": "not_ready", "event_id": event_id, "readiness": readiness}
+            with contextlib.suppress(OSError):
+                task.update("waiting_user", reason="Event package is not ready; inspect event_context.")
+            result = {"status": "not_ready", "event_id": event_id, "run_id": task.run_id, "readiness": readiness}
             return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
         if start_node and start_node not in plan.graph.nodes:
             raise ValueError(f"unknown start_node '{start_node}'")
@@ -879,12 +879,16 @@ def create_server(
             root, manifest, plan, resolved_target, start_node=start_node, max_steps=max_steps,
             session=session, epoch=epoch, capture=_capture_live, dispatch=_dispatch_backend_action,
             check_idle=_assert_yomori_queue_idle, read_epoch=_read_yomori_queue_epoch,
+            task=task, release_input=lambda channel: asyncio.to_thread(stop_control, channel, url=yomori_url),
         )
+        result["run_id"] = task.run_id
         final_epoch, final_idle = await asyncio.to_thread(_snapshot_yomori_queue_state_sync)
         session.check_stop(epoch)
         final_idle = final_idle and queue_epoch >= 0 and queue_epoch == final_epoch
         _reset_exploration_stats(final_win_id)
         if not include_final_frame and result["status"] == "completed":
+            with contextlib.suppress(OSError):
+                task.update("succeeded", step=str(result.get("terminal_node") or "Finished"))
             return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
         final_obs = ObservedFrame(
             image=final_img,
@@ -922,10 +926,82 @@ def create_server(
                 limit=5,
                 max_chars=HANDOFF_REFLECTIONS_MAX_CHARS,
             )
+        with contextlib.suppress(OSError):
+            if result["status"] == "handoff":
+                task.update("waiting_user", reason="Automatic execution stopped here; verify the new observation.")
+            else:
+                task.update("succeeded", step=str(result.get("terminal_node") or "Finished"))
         return [
             TextContent(type="text", text=json.dumps(result, ensure_ascii=False)),
             ImageContent(type="image", mimeType=final_mime, data=base64.b64encode(final_bytes).decode("ascii")),
         ]
+
+    @server.tool()
+    async def event_run(
+        event_id: str,
+        ctx: Context,
+        target: str = "",
+        start_node: str = "",
+        max_steps: int = 0,
+        include_final_frame: bool = True,
+    ):
+        """Run an activity graph. Query task_status for progress or to request a run-specific stop."""
+        if type(max_steps) is not int or max_steps < 0 or max_steps > 500:
+            raise ValueError("max_steps must be an integer in [0, 500]")
+        task = TaskRun(root, event_id)
+        epoch = session.stop_epoch
+
+        async def _heartbeat():
+            seconds = 0
+            while True:
+                await asyncio.sleep(1)
+                seconds += 1
+                with contextlib.suppress(OSError):
+                    task.heartbeat()
+                if seconds % 10 == 0:
+                    # Transport keepalive with no total, not claimed game completion.
+                    with contextlib.suppress(Exception):
+                        await ctx.report_progress(seconds, message="Activity still running")
+
+        pulse = asyncio.create_task(_heartbeat())
+        try:
+            with runtime_pack_lease(root, event_id):
+                return await _event_run_inner(task, event_id, target, start_node, max_steps, include_final_frame, epoch)
+        except TaskStopped as exc:
+            state = "failed" if exc.release_failed else "cancelled"
+            reason = "Input release could not be confirmed; check the game window." if exc.release_failed else "Stopped by user."
+            with contextlib.suppress(OSError):
+                task.update(state, reason=reason)
+            result = {"event_id": event_id, "run_id": task.run_id, "status": state, "reason": reason}
+            return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
+        except asyncio.CancelledError:
+            with contextlib.suppress(OSError):
+                task.update("cancelled", reason="The requesting host ended the run.")
+            raise
+        except Exception:
+            was_stopped = epoch != session.stop_epoch
+            with contextlib.suppress(OSError):
+                task.update("cancelled" if was_stopped else "failed", reason=(
+                    "Emergency stop was requested; verify the game again." if was_stopped else
+                    "Execution stopped; check the MCP response and game window."
+                ))
+            raise
+        finally:
+            pulse.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await pulse
+
+    @server.tool()
+    async def task_status(action: str = "list", run_id: str = "", limit: int = 20) -> dict[str, Any]:
+        """List local activity runs, read an exact run_id, or request stop for that active run."""
+        if action == "list" and not run_id:
+            return {"tasks": await asyncio.to_thread(list_tasks, root, limit=limit)}
+        if action == "get" and run_id:
+            task = await asyncio.to_thread(get_task, root, run_id)
+            return {"status": "found" if task else "not_found", "task": task}
+        if action == "stop" and run_id:
+            return await asyncio.to_thread(request_stop, root, run_id)
+        raise ValueError("use list without a run_id, or get/stop with the exact run_id")
 
     @server.tool()
     def event_context(event_id: str, query: str = "", node: str = "", detail: str = "full") -> dict[str, Any]:
@@ -965,11 +1041,11 @@ def create_server(
             obs = session.frames.get(snapshot_frame_id.strip())
             if obs is None:
                 raise ValueError("unknown or expired snapshot_frame_id")
-            pkg = event_package_dir(root, event_id)
+            pkg = pack_for_event(root, event_id, writable=True)
             slug_name = identifier(fixture_name.strip() or f"{node or 'scene'}_{uuid.uuid4().hex[:6]}")
             rel = f"fixtures/{slug_name}.png"
-            out_path = pkg / rel
-            if out_path.is_symlink():
+            out_path = safe_path(pkg, rel)
+            if safe_path(pack_for_event(root, event_id), rel).exists():
                 raise FileExistsError(f"fixture already exists: {rel}; choose a new fixture_name")
             out_path.parent.mkdir(parents=True, exist_ok=True)
             masked = mask_uid(obs.image)
@@ -1307,11 +1383,11 @@ def create_server(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--root", type=Path)
     parser.add_argument("--yomori-url", default="")
     args = parser.parse_args(argv)
 
-    resolved_root = args.root.resolve()
+    resolved_root = resolve_root(args.root)
     yomori_url = resolve_yomori_url(resolved_root, yomori_url=args.yomori_url or None)
     create_server(resolved_root, yomori_url=yomori_url).run(transport="stdio")
 

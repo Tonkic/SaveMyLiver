@@ -11,6 +11,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, PngImagePlugin
 
+from savemyliver.catalog.layout import pack_for_event
 from savemyliver.knowledge.evidence import atomic_write, identifier, store_lock
 
 from .records import EvidenceContext
@@ -54,14 +55,16 @@ def template_path(project, event, name):
 
 def pack_template_path(project, event, name):
     EvidenceContext(event_id=event)
-    game, slug = event.split(".", 1)
-    return safe_path(Path(project), "event_packs", identifier(game), identifier(slug),
-                     "templates", identifier(name) + ".png")
+    package = pack_for_event(project, event)
+    return safe_path(package, "templates", identifier(name) + ".png")
 
 
 def resolve_template_path(project, event, name):
     in_pack = pack_template_path(project, event, name)
-    return in_pack if in_pack.is_file() else template_path(project, event, name)
+    if in_pack.is_file():
+        return in_pack
+    draft = safe_path(pack_for_event(project, event, writable=True), "templates", in_pack.name)
+    return draft if draft.is_file() else template_path(project, event, name)
 
 
 def check_patch_stability(first: Image.Image, second: Image.Image, *, max_changed_ratio: float = 0.15, channel_tol: int = 20) -> float:
@@ -239,9 +242,15 @@ def mask_uid(
 
 
 def save_candidate(project, event, name, frame, xywh, source, *, in_pack: bool = False, second_patch: Image.Image | None = None):
-    path = pack_template_path(project, event, name) if in_pack else template_path(project, event, name)
-    if in_pack and not (path.parent.parent / "event.yaml").is_file():
-        raise FileNotFoundError(f"event package manifest not found for {event!r}; create the event pack first")
+    if in_pack:
+        original = pack_template_path(project, event, name)
+        if not (original.parent.parent / "event.yaml").is_file():
+            raise FileNotFoundError(f"event package manifest not found for {event!r}; create the event pack first")
+        if original.exists():
+            raise FileExistsError("template already exists; use a new name")
+        path = safe_path(pack_for_event(project, event, writable=True), "templates", original.name)
+    else:
+        path = template_path(project, event, name)
     patch = crop(frame, xywh)
     if min(patch.size) < 4 or max(patch.size) > 512:
         raise ValueError("template dimensions must be 4..512 pixels")

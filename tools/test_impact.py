@@ -18,8 +18,8 @@ NODE_TEST = "tests/pi_visual_memory.test.mjs"
 # Each rule explicitly owns existing modules. A new module must opt in or runs full.
 # (source directory, module stems, pytest file stems); no collection to build the plan.
 RULES = {
-    "catalog": ("catalog", "audit preflight compatibility manifest profile registry scaffold policy", "profile registry project_policy runtime memory offline_cli script_mcp audit_regressions frame_diff_guard game_l1_index package_audit"),
-    "simulation": ("orchestration", "run_history simulation graph_runner event_context", "registry runtime offline_cli graph_runner audit_regressions frame_diff_guard package_audit"),
+    "catalog": ("catalog", "audit preflight compatibility manifest profile registry scaffold policy layout distribution limits", "profile registry project_policy runtime memory offline_cli script_mcp audit_regressions frame_diff_guard game_l1_index package_audit runtime_layout activity_distribution"),
+    "simulation": ("orchestration", "run_history simulation graph_runner event_context live_events task_status", "registry runtime offline_cli graph_runner audit_regressions frame_diff_guard package_audit task_status runtime_layout"),
     "execution": ("execution", "context mock_adapter pointer_flags frame_session", "runtime registry okww_yomori_adapter okww_remote_device"),
     "window-lock": ("execution", "window_lease", "window_lease runtime memory evidence okww_runtime okww_yomori_adapter graph_runner audit_regressions"),
     "evidence": ("knowledge", "evidence history_index memory memory_files records reflections storage", "evidence memory cleanup_preview offline_cli ui_templates rule_validation graph_runner audit_regressions reflection_distillation package_audit"),
@@ -30,6 +30,8 @@ RULES = {
     "yomori": ("backends/yomori", "observe region frames d3d11 stream opencl windows", "yomori_windows yomori_frames yomori_frame_pipe yomori_gpu yomori_opencl frame_benchmarks yomori_benchmark okww_yomori_adapter yomori_observe yomori_task_catalog yomori_elevated_exec ui_templates script_mcp audit_regressions"),
     "sra": ("backends/sra", "client", "sra branding"),
     "okww": ("backends/okww", "combat remote_device yomori", "okww_yomori_task okww_yomori_probe yomori_frames okww_remote_device okww_runtime okww_yomori_adapter audit_regressions"),
+    "contributions": ("contributions", "gateway quarantine client client_archive private_receipt maintainer", "contribution_gateway contribution_quarantine contribution_maintainer contribution_product_flow"),
+    "product": ("commands", "product", "product_bootstrap task_status runtime_layout activity_distribution"),
     "main-cli": ("commands", "main", "branding profile offline_cli project_policy runtime registry audit_regressions package_audit"),
     "offline-cli": ("commands", "offline", "offline_cli branding"),
 }

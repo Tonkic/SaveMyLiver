@@ -3,7 +3,7 @@ name: savemyliver-event
 description: Explore a game event in SaveMyLiver, run existing event graphs via MCP, or step through unfamiliar screens and record reflections.
 ---
 
-在项目根目录配合统一 MCP 服务（`.agents/servers/savemyliver.json`）使用。先按游戏阅读精简 L1 索引 `game_packs/<game>/index.md`，需要详细排障背景时再按指针阅读 `game_packs/<game>/knowledge.md`。
+使用已经接入的统一 MCP 服务。Windows 发行版无需源码目录；源码版的 MCP 配置在 `.agents/servers/savemyliver.json`。先按游戏阅读精简 L1 索引 `game_packs/<game>/index.md`，需要详细排障背景时再按指针阅读 `game_packs/<game>/knowledge.md`。
 
 1. 仅用于活动。四款游戏在 `game_targets` 核对 Yomori 通道、`configured_targets` 和 `script_mcps`，不猜目标。已配置计划任务且获授权时，可用 `game_launch(carrier="yomori")`。
 2. 检查是否已有输入方：

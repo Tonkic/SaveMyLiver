@@ -64,6 +64,23 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml --locked
 
 - `SAVEMYLIVER_HUD_PORT`：覆盖默认端口 `23150`。
 - `SAVEMYLIVER_COMPANION_CONFIG`：指定本地 `companion.json` 路径。
+- `SAVEMYLIVER_HOME`：SaveMyLiver 数据根目录。HUD 从其 `local/pets/` 加载角色，默认使用 `local/companion.json` 和 `local/hud_prefs.json`。`--config` 和 `SAVEMYLIVER_COMPANION_CONFIG` 指定的预设优先。若明确设置数据根目录，不再从当前工作目录自动继承其他启动白名单。
+
+## 查看和停止本机活动
+
+启动 HUD 后，用同一数据目录运行 SaveMyLiver 活动。执行器写入状态快照时，HUD 自动打开现有小面板。无需 AI 逐秒调用工具，不抓取游戏画面，也不额外启动 Python 服务。此卡片只跟踪 SaveMyLiver 执行器，不代表 Yomori 的全部日常队列。
+
+Windows 默认读取 `%LOCALAPPDATA%\SaveMyLiver\runs\status`。如果执行器使用源码工作区或指定了数据根目录，请在启动 HUD 前把 `SAVEMYLIVER_HOME` 设置为**同一个本地绝对路径**。例如在仓库根目录运行：
+
+```powershell
+$env:SAVEMYLIVER_HOME = (Get-Location).Path
+.\adapters\hud-companion\target\release\savemyliver-hud.exe --open-dialog
+```
+
+- **本机活动**卡置于首位。优先显示正在停止的活动，其次是最近启动的活跃活动。只展示一条执行器快照，保留其他 Agent 标签。卡片显示游戏、活动、当前步骤、耗时和本轮编号前 8 位。没有可信百分比时不画进度条。执行器超过 15 秒未更新则显示「已失联」，不推断成功。「待接管」表示自动执行已结束，需要人工检查。
+- **停止**仅针对点击时显示的那一轮。HUD 重新核验快照后独占创建对应的空 `<run_id>.stop`，等待执行器回报；「停止中」不等于「已停止」。不会结束进程、停止其他队列或注销副会话。关闭、折叠或隐藏面板不停止任务。
+- 数据来自 `runs/status/<run_id>.json`（版本 1，文件名为 32 位小写十六进制运行 ID）。后台读取间隔在活动时约 1 秒、空闲时约 2 秒；每次最多解析 32 个近期候选，每份不超过 4 KiB。超过 5 分钟未更新的记录不再显示。隐藏 HUD 时暂停读取；启动参数 `--no-run-feed` 可完全关闭。
+- `hud_status` 中的 `cards` 会包含此摘要。请勿在步骤和原因中填写凭据等敏感数据。保留名称「本机活动」不可用 `hud_update` 写入；`hud_clear` 只清除 Agent 卡片。未新增停止类 MCP 工具。
 
 ## 接入任意 AI Agent（MCP 配置）
 
@@ -96,9 +113,9 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml --locked
 复制模板 [`companion.example.json`](companion.example.json) 到以下任一位置并填入你本机的 `.exe` 路径（`local/` 已加入 `.gitignore`，不会提交到仓库）：
 
 1. `--config` 参数或 `SAVEMYLIVER_COMPANION_CONFIG` 指定路径
-2. 与 `savemyliver-hud.exe` 同目录的 `companion.json`
-3. 当前工作目录下的 `local/companion.json`
-4. 当前工作目录下的 `companion.json`（回退路径）
+2. 数据根目录的 `local/companion.json`（显式设置 `SAVEMYLIVER_HOME` 时到此为止）
+3. 与 `savemyliver-hud.exe` 同目录的 `companion.json`，或上级目录的 `local/companion.json`
+4. 当前工作目录下的 `local/companion.json`、`companion.json`（兼容旧版）
 
 配置示例：
 
@@ -131,9 +148,11 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml --locked
 - `local/pets/<角色名>/`（推荐）
 - `<savemyliver-hud.exe 同目录>/pets/<角色名>/`
 
+**这不是 Live2D Cubism 运行时。** 当前不解析 `.model3.json` 或 `.moc3`，没有角色包时只显示面板。接入其他渲染器时，可从 `src/pet.rs` 的 `PetActivity::from_status` 读取动作语义，以 `src/win32_hud.rs` 的 `render_pet_window` 为绘制边界，保留现有状态与窗口生命周期。引入 Cubism 前须单独核对 SDK 和角色模型的使用、分发授权。
+
 支持三种零门槛格式，放好后点击设置页或右键「重新加载 companion.json / 桌宠目录」即可热切换：
 
-1. **Coopanion / Live2D 分层 2D 动漫模型（推荐，如自制护肝酱、大肥鱼 `whale`、Claude 娘、社区二游皮肤）**：
+1. **Coopanion 分层 2D 动漫模型（推荐，如自制护肝酱、大肥鱼 `whale`、Claude 娘、社区二游皮肤）**：
    - 将模型目录（含 `model.json`、`tex/*.png`、`feat/*.png` 及可选 `figure.json`，`figure.json` 支持 `name`、`accent`、`theme` 与角色专属 `idle_lines`）放入 `local/pets/<角色名>/` 即可。
    - `model.json` 除标准 Coopanion 骨骼外，额外支持 `twintailL`/`twintailR` 独立双马尾、`eyemask` + `mask_slide_max` 下拉眼罩与 `feat/eyemask_*.png` 情绪点阵、`armMaskUp`/`armMaskDown` 推拉眼罩手臂，以及可选 `walk_frames` + `walk_rect` 3/4 侧面自然散步帧；全程由 Rust 原生 GDI+ 按 `z` 层级与骨骼枢轴渲染，无 Electron 内存开销。
 2. **高清多行精灵图表包（兼容 `mihoyoCodexPets` / `DyberPet` 导出的多行图及 `SeakMengs/WindowPet` 的 JSON 格式）**：
@@ -174,8 +193,9 @@ cargo build --release --manifest-path adapters/hud-companion/Cargo.toml --locked
 
 ## 当前验证状态与限制
 
-- **已验证**：`cargo test --locked --offline` 共 17 项测试全部通过（0 警告，覆盖嵌入 `assets/savemyliver.ico` 多尺寸帧解析与 Win32 `HICON` 创建、系统 CPU%/GB 换算、多进程 CPU%/内存聚合、任务完成/失败状态转换去重计数与 `started_at_ms` 计时、毛玻璃画布渲染/`blend_from` 平滑淡入淡出/`blit_circle_avatar` 圆形头像裁切、角色专属 RGB 动态主题色合成与亮度自适应对比度字色、Coopanion `model.json` 分层模型解析与 `feat` 坐标投影、护肝酱眼罩/散步帧/`figure.json` 语料解析、多行高清精灵图帧数查询与单次末帧钳制切片、编号帧序列与 GIF 回退、气泡自主对话与超时清理、主题/桌宠发现、JSON-RPC 2.0 校验、批处理/响应体积上限、`chunked` 传输、`Origin`/`Host` 403 拦截、未知预设与 `.bat` 拦截、回环 `tcp_probe` 幂等跳过）；MSVC Debug 构建已验证 `.exe` 内嵌图标资源（`ExtractIconExW` 返回 `count=1`、大/小 `HICON` 均可提取）。历史 Windows 11（Build 26300）实测 Release 二进制：
+- **本机活动卡**：Linux 运行 `cargo test --locked --offline` 及无界面 HUD 与本地执行器的快照联调；`cargo check --locked --target x86_64-pc-windows-msvc --all-targets` 检查 Windows 分支。尚未验证 Windows 实际绘制、鼠标停止点击或游戏实机执行。
+- **既往 Windows 版本验证**：`cargo test --locked --offline` 共 17 项测试全部通过（0 警告，覆盖嵌入 `assets/savemyliver.ico` 多尺寸帧解析与 Win32 `HICON` 创建、系统 CPU%/GB 换算、多进程 CPU%/内存聚合、任务完成/失败状态转换去重计数与 `started_at_ms` 计时、毛玻璃画布渲染/`blend_from` 平滑淡入淡出/`blit_circle_avatar` 圆形头像裁切、角色专属 RGB 动态主题色合成与亮度自适应对比度字色、Coopanion `model.json` 分层模型解析与 `feat` 坐标投影、护肝酱眼罩/散步帧/`figure.json` 语料解析、多行高清精灵图帧数查询与单次末帧钳制切片、编号帧序列与 GIF 回退、气泡自主对话与超时清理、主题/桌宠发现、JSON-RPC 2.0 校验、批处理/响应体积上限、`chunked` 传输、`Origin`/`Host` 403 拦截、未知预设与 `.bat` 拦截、回环 `tcp_probe` 幂等跳过）；MSVC Debug 构建已验证 `.exe` 内嵌图标资源（`ExtractIconExW` 返回 `count=1`、大/小 `HICON` 均可提取）。历史 Windows 11（Build 26300）实测 Release 二进制：
   - 交互态下确认 `SaveMyLiver HUD` 启用原生 DWM 圆角（`DWMWA_WINDOW_CORNER_PREFERENCE = 2`）、无 `WS_EX_LAYERED` 阻断亚克力模糊（`ex=0x8000088`）、零外框阴影填充（`388×244`）；开启鼠标穿透后自动切换为 `WS_EX_LAYERED | WS_EX_TRANSPARENT`（`ex=0x80800A8`）并显示右上解锁胶囊，关闭穿透后无缝恢复原生亚克力毛玻璃窗口。
   - 从 `%TEMP%` 启动，自动发现本地分层角色包并抓取系统 CPU、内存及 DXGI+PDH 独显显存指标，并发推送运行中任务与失败任务后准确计入 `cards=2 / failed=1`，展开面板私有内存约 `12.86 MB`，退出后无残留进程。
   - 历史多角色包实测：曾于同机验证 6 套高清二次元角色热切换与主题色联动，私有内存区间 `7.6 MB–17.83 MB`（切回 `大肥鱼` 后回落至 `7.6 MB` 无泄漏）。
-- **尚未验证**：Windows 10 / 远程桌面（软件渲染）环境下的亚克力模糊降级观感、纯核显机型与 NVIDIA/Intel 独显机型的 PDH 显存回退表现、Coopanion 皮肤配色切换（`schemes`）/ 换装（`outfits`）选择器、窗口边缘爬墙物理引擎、Live2D/Spine 骨骼模型渲染、多显示器热插拔 DPI 切换、长时挂机稳定性，以及用真实本机多款外部 `.exe` 走完一键启动全流程。
+- **尚未验证**：Windows 10 / 远程桌面（软件渲染）环境下的亚克力模糊降级观感、纯核显机型与 NVIDIA/Intel 独显机型的 PDH 显存回退表现、Coopanion 皮肤配色切换（`schemes`）/ 换装（`outfits`）选择器、窗口边缘爬墙物理引擎、多显示器热插拔 DPI 切换、长时挂机稳定性，以及用真实本机多款外部 `.exe` 走完一键启动全流程。

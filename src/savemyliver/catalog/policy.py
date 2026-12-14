@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from savemyliver.catalog.layout import event_pack_dirs, resource_root
 from savemyliver.catalog.manifest import is_redirect, load_package
 
 MARKDOWN_LINK = re.compile(r"\[[^\]\n]*\]\(([^)\n]+)\)")
@@ -90,6 +91,18 @@ def _check_package(root: Path, manifest_path: Path) -> tuple[str, str, set[str]]
 def check_project(root: Path) -> dict:
     """Validate repository ownership boundaries and return a JSON-safe summary."""
     root = root.resolve()
+    if resource_root(root):
+        # Release resources omit the repository's source-only docs and adapters.
+        packages = event_pack_dirs(root)
+        if not packages:
+            raise PolicyViolation("no activity package manifests found")
+        digests = {}
+        for package in packages:
+            base = package.parents[2]
+            _, digest, _ = _check_package(base, package / "event.yaml")
+            digests[str(package.relative_to(base))] = digest
+        return {"status": "ok", "scope": "installed_packages", "event_packs": len(packages),
+                "package_digests": digests}
     docs = root / "docs"
     event_packs = root / "event_packs"
     if not event_packs.is_dir():

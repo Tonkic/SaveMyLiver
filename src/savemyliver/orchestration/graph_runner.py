@@ -9,6 +9,7 @@ import inspect
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +18,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from savemyliver.catalog.layout import pack_for_event
 from savemyliver.catalog.manifest import (
     ActionSpec,
     GraphSpec,
@@ -25,8 +27,6 @@ from savemyliver.catalog.manifest import (
     validate_graph_file,
 )
 from savemyliver.catalog.preflight import check_skill_symbol, resolve_skill_script_path
-from savemyliver.knowledge.evidence import identifier
-from savemyliver.knowledge.storage import safe_path
 from savemyliver.knowledge.ui_templates import compute_frame_diff, load_matcher
 
 __all__ = [
@@ -47,10 +47,7 @@ class HandoffRequired(RuntimeError):
 
 
 def event_package_dir(project: Path, event_id: str) -> Path:
-    if "." not in event_id:
-        raise ValueError("event_id must look like '<game>.<slug>'")
-    game, slug = event_id.split(".", 1)
-    return safe_path(Path(project), "event_packs", identifier(game), identifier(slug))
+    return pack_for_event(project, event_id)
 
 
 def load_graph(project: Path, event_id: str, relative_path: str = "graph.yaml") -> tuple[Path, GraphSpec]:
@@ -192,7 +189,10 @@ def _load_skill_callable(pkg: Path, spec: str):
     module = importlib.util.module_from_spec(module_spec)
     sys.modules[mod_name] = module
     try:
-        module_spec.loader.exec_module(module)
+        # Bundles are read-only. Never consume stale bytecode or create __pycache__
+        # beside a reviewed skill (the package digest deliberately excludes it).
+        code = compile(script_path.read_bytes(), str(script_path), "exec", dont_inherit=True)
+        exec(code, module.__dict__)
     except ModuleNotFoundError as exc:
         sys.modules.pop(mod_name, None)
         missing = exc.name or ""
@@ -259,6 +259,7 @@ async def run_event_graph(
     timeout_seconds: float | None = None,
     max_unchanged_actions: int | None = None,
     plan: GraphPlan | None = None,
+    on_step: Callable[[str], None] | None = None,
 ) -> tuple[dict[str, Any], Image.Image, bytes]:
     if type(max_steps) is not int or max_steps < 0 or max_steps > 500:
         raise ValueError("max_steps must be an integer in [0, 500]")
@@ -452,6 +453,8 @@ async def run_event_graph(
             )
         triggers[matched_name] = count
         steps += 1
+        if on_step is not None:
+            on_step(matched_name)
         act = node.action
         jump_to: str | None = None
         action_focus: list[tuple[int, int]] | None = None

@@ -8,7 +8,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from savemyliver.knowledge.evidence import atomic_write, identifier, store_lock, utc_now
+from savemyliver.catalog.layout import pack_for_event
+from savemyliver.knowledge.evidence import atomic_write, store_lock, utc_now
 from savemyliver.knowledge.storage import safe_path
 
 _KIND_WEIGHT = {
@@ -30,10 +31,8 @@ def _tokens(text: str) -> set[str]:
 
 
 def reflections_path(project: Path, event_id: str) -> Path:
-    if "." not in event_id:
-        raise ValueError("event_id must look like '<game>.<slug>'")
-    game, slug = event_id.split(".", 1)
-    return safe_path(Path(project), "event_packs", identifier(game), identifier(slug), "references", "reflections.jsonl")
+    draft = pack_for_event(project, event_id, writable=True)
+    return safe_path(draft, "references", "reflections.jsonl")
 
 
 def _parse_jsonl(raw: str, *, strict: bool = False) -> list[dict[str, Any]]:
@@ -68,7 +67,13 @@ def load_reflections_from_path(path: Path, *, strict: bool = False) -> list[dict
 
 
 def load_reflections(project: Path, event_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
-    return load_reflections_from_path(reflections_path(project, event_id), strict=strict)
+    package = pack_for_event(project, event_id)
+    bundled = safe_path(package, "references", "reflections.jsonl")
+    draft = reflections_path(project, event_id)
+    rows = load_reflections_from_path(bundled, strict=strict)
+    if draft != bundled:
+        rows.extend(load_reflections_from_path(draft, strict=strict))
+    return rows
 
 
 def _parse_supersede_ids(raw: str) -> list[str]:
@@ -101,7 +106,7 @@ def validate_reflection_write(
         allowed = ", ".join(sorted(_KIND_WEIGHT))
         raise ValueError(f"unsupported reflection kind {clean_kind!r} (allowed: {allowed})")
     path = reflections_path(project, event_id)
-    if not (path.parent.parent / "event.yaml").is_file():
+    if not (pack_for_event(project, event_id) / "event.yaml").is_file():
         raise FileNotFoundError(f"event package manifest not found for {event_id!r}; create the event pack first")
     existing = path.read_text("utf-8") if path.is_file() else ""
     if len(existing.encode("utf-8")) > MAX_REFLECTIONS_BYTES:
@@ -140,7 +145,7 @@ def record_reflection(
     target_ids = _parse_supersede_ids(supersedes_id)
 
     path = reflections_path(project, event_id)
-    if not (path.parent.parent / "event.yaml").is_file():
+    if not (pack_for_event(project, event_id) / "event.yaml").is_file():
         raise FileNotFoundError(f"event package manifest not found for {event_id!r}; create the event pack first")
     path.parent.mkdir(parents=True, exist_ok=True)
 

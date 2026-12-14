@@ -309,11 +309,11 @@ uv run savemyliver evidence cleanup-preview
 uv run savemyliver evidence stats --capacity-bytes 2147483648
 ```
 
-`cleanup-preview` 列出工作记忆以及活动包、游戏包和 `docs` 文本中显式引用的证据目录。只将其用于人工核对；预览无法识别仓库外的引用。
+`cleanup-preview` 列出工作记忆以及活动包、游戏包、个人草稿和 `docs` 文本中显式引用的证据目录。[安装版](operations/runtime-layout.md)同时检查用户目录与内置资源。只将其用于人工核对；预览无法识别仓库外的引用。
 
 | 字段 | 含义 |
 | --- | --- |
-| `protected_runs` | 工作记忆（当前、旧包或历史条目）以及 `event_packs`、`game_packs`、`docs` 文本中显式引用过的运行目录 |
+| `protected_runs` | 工作记忆（当前、旧包或历史条目）以及 `event_packs`、`game_packs`、`local/drafts`、`docs` 文本中显式引用过的运行目录 |
 | `incomplete_files` | 没有对应元数据的残留原图路径；仍计入容量 |
 | `unreferenced_runs` | 未被本次扫描到的记忆引用的实际运行目录 |
 | `delete_enabled` | 始终为 `false` |

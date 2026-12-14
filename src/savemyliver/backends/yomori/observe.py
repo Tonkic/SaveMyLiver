@@ -69,13 +69,32 @@ def call_mcp(
     url: str = DEFAULT_YOMORI_MCP_URL,
     timeout: float = 20.0,
 ) -> dict[str, Any]:
+    return _mcp_rpc("tools/call", {"name": name, "arguments": arguments}, url=url, timeout=timeout, label=name)
+
+
+def describe_endpoint(url: str, *, timeout: float = 2.0) -> dict[str, Any]:
+    """Negotiate and list advertised tools, without sending any control inputs."""
+    info = _mcp_rpc("initialize", {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "SaveMyLiver-Doctor", "version": "1"},
+    }, url=url, timeout=timeout, label="initialize")
+    listing = _mcp_rpc("tools/list", {}, url=url, timeout=timeout, label="tools/list")
+    server = info.get("serverInfo", {})
+    tools = listing.get("tools", [])
+    version = server.get("version") if isinstance(server, dict) else None
+    return {"version": version[:64] if isinstance(version, str) else None,
+            "tools": sorted({tool["name"] for tool in tools
+                             if isinstance(tool, dict) and isinstance(tool.get("name"), str)})}
+
+
+def _mcp_rpc(method: str, params: dict[str, Any], *, url: str, timeout: float, label: str) -> dict[str, Any]:
     validated_url = validate_yomori_url(url)
     token = os.environ.get("YOMORI_MCP_TOKEN", "").strip()
     body = json.dumps({
         "jsonrpc": "2.0",
         "id": 1,
-        "method": "tools/call",
-        "params": {"name": name, "arguments": arguments},
+        "method": method,
+        "params": params,
     }).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     request = urllib.request.Request(validated_url, body, headers)
@@ -85,28 +104,28 @@ def call_mcp(
         with _LOCAL_MCP_OPENER.open(request, timeout=max(0.01, float(timeout))) as response:
             raw = response.read(MAX_MCP_RESPONSE_BYTES + 1)
             if len(raw) > MAX_MCP_RESPONSE_BYTES:
-                raise RuntimeError(f"MCP response exceeded {MAX_MCP_RESPONSE_BYTES} bytes for {name}")
+                raise RuntimeError(f"MCP response exceeded {MAX_MCP_RESPONSE_BYTES} bytes for {label}")
             payload = json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read(MAX_ERROR_BODY_BYTES).decode("utf-8", errors="replace")
         finally:
             exc.close()
-        raise RuntimeError(f"MCP HTTP {exc.code} for {name}: {detail[:400]}") from exc
+        raise RuntimeError(f"MCP HTTP {exc.code} for {label}: {detail[:400]}") from exc
     except json.JSONDecodeError as exc:
-        raise RuntimeError(f"MCP returned invalid JSON for {name}") from exc
+        raise RuntimeError(f"MCP returned invalid JSON for {label}") from exc
     if not isinstance(payload, dict):
-        raise RuntimeError(f"MCP returned non-object response for {name}")
+        raise RuntimeError(f"MCP returned non-object response for {label}")
     if "error" in payload:
         err = payload["error"]
         msg = err.get("message", "unknown error") if isinstance(err, dict) else str(err)
-        raise RuntimeError(f"MCP rejected {name}: {msg}")
+        raise RuntimeError(f"MCP rejected {label}: {msg}")
     result = payload.get("result")
     if not isinstance(result, dict):
-        raise RuntimeError(f"MCP response has no result object for {name}")
+        raise RuntimeError(f"MCP response has no result object for {label}")
     if result.get("isError"):
         message = next((item.get("text") for item in result.get("content", []) if isinstance(item, dict) and item.get("type") == "text"), "unknown error")
-        raise RuntimeError(f"MCP rejected {name}: {message}")
+        raise RuntimeError(f"MCP rejected {label}: {message}")
     return result
 
 

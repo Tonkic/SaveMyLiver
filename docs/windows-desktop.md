@@ -1,0 +1,61 @@
+# 安装护肝酱 Windows 桌面预览
+
+预览面向 **Windows x64 + 本机 Pi**。它包含同一套 SaveMyLiver 活动执行核心、打包的 Python 运行时、游戏知识、示例活动和可选的 Rust 桌面伴侣。不需要全局 Python、Git、uv 或 Rust。它**不包含 Yomori、游戏、第三方日常脚本，或未经授权可再分发的活动素材**。其他 AI 宿主可手动使用相同的 stdio MCP；本机回环不能直接作为云端 AI 的 URL。
+
+## 安装并接入
+
+从 [官方 Releases](https://github.com/Tonkic/SaveMyLiver/releases) 下载维护者发布的安装脚本和 Windows x64 发行包。检查发布页对应版本和 SHA-256，再运行已经审阅的本地脚本。不要下载并执行来自活动包或陌生服务器的命令。
+
+- 已有可信 ZIP：传 `-ZipPath` 和该版本的 SHA-256。
+- 官方已发布：可用 `-Version <标签>`，或省略版本选最新正式发行物。脚本只认官方仓库里带 SHA-256 的唯一 Windows x64 ZIP；没有匹配物就退出。复用或修复时也校验已安装文件。
+- 明确允许时加 `-ConfigurePi`，只写入自己的 MCP 条目与技能路径。遇到同名但不是安装器管理的 MCP 条目时停止，不覆盖。
+- 可选 `-LaunchHud`。脚本不会代你登录游戏或 Yomori、修改 Windows 权限、运行游戏或选定通道。
+
+```powershell
+.\Install-SaveMyLiver.ps1 -ZipPath ".\<官方包>.zip" -Sha256 "<该包的 SHA-256>" -ConfigurePi -LaunchHud
+```
+
+安装后重启 Pi 会话，确认本机 MCP 可见。默认使用 Pi 的用户配置目录；如果 Pi Desktop 使用不同的 Agent 目录，传 `-PiAgentDir`。面向[已有原生 MCP 支持的 Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md)，不自动安装或替换 Pi，也不读取它的 `auth.json`。手动接入时，安装脚本的 JSON 预览会给出实际 `command`、`args` 和环境变量。
+
+程序在 `%LOCALAPPDATA%\Programs\SaveMyLiver\packages\` 按摘要保存，用户数据在 `%LOCALAPPDATA%\SaveMyLiver\`。使用 `-Repair` 可重新展开同一已验证版本。
+
+## 卸载与保留个人配置
+
+退出使用该发行版的程序，再运行 `.\Install-SaveMyLiver.ps1 -Uninstall`。卸载会在移除程序前清理本安装登记的**全部 Pi 目录**，无需重复指定 `-ConfigurePi` 或逐个传入配置目录。它只注销仍由本安装管理的 MCP 和安装器加入的技能路径，保留其他服务、原有技能、用户改成其他启动命令的服务，以及个人配置、模型、活动包、草稿与运行证据。
+
+安装器通过用户数据目录下的 `local/pi-skills.json` 查找登记记录，不搜索其他 Pi 目录。旧版漏记的目录可用 `-PiAgentDir` 明确指定；无法确认归属的技能路径需自行核对。若 Pi 配置损坏、被占用或发生路径重定向，安装器会停止删除程序。修复提示中的配置或权限后，重新运行卸载命令即可；不必删除个人数据。
+
+## 验证演示与运行状态
+
+在 PowerShell 读取已验证版本的安装位置：
+
+```powershell
+$base = Join-Path $env:LOCALAPPDATA 'Programs\SaveMyLiver'
+$current = Get-Content (Join-Path $base 'current.json') -Raw | ConvertFrom-Json
+$package = Join-Path (Join-Path $base 'packages') $current.package
+$python = Join-Path $package 'runtime\python.exe'
+& $python -m savemyliver.commands.product doctor --json --probe-yomori
+& $python -m savemyliver.commands.product demo
+```
+
+演示使用原有模拟策略，可在没有游戏或 Yomori 的机器上运行。它不会发出游戏输入，也不授予已实机验证状态。启动伴侣后，可以看到进度未知时的阶段文案与最终结果。关闭 HUD 不停止活动；指定运行的停止按钮只发送停止请求，收到执行器终态后才确认。
+
+要运行真实活动，请安装或复用兼容的 [Yomori](https://github.com/AITNR/Yomori/releases/latest)，在界面授权本机 MCP，选择并确认游戏副会话。通过 `game_targets` 和观察核对游戏，再用 `event_context(detail="summary")` 检查适配包。未通过版本、分辨率、窗口身份和输入互斥等检查时停止。活动包独立安装、更新、离线使用和回退见[活动包分发](activity-pack-distribution.md)；不要把来源未知的包交给执行器。
+
+## 预览边界
+
+发行包内有原创的轻量 GIF 小人；自定义分层角色、精灵图和 GIF 仍可使用。未支持 Cubism 原生模型。受控的活动停止不等同于自动暂停恢复；未知场景交回用户或 AI，继续前重新确认窗口与游戏状态。Windows CI 验证安装产品时也不等同于真实游戏验收。构建和自包含包检查见 [Windows 构建说明](../tools/release/README.md)。
+
+用户数据与资源的优先级见[运行目录与活动包覆盖](operations/runtime-layout.md)。
+
+### 运行本机自编活动包
+
+默认只运行内置、校验无误的受管活动包。编辑后的本机草稿可以审计和观察，但不会自动运行其中的 Python 微技能。检查整个包并确认内容后，可用安装版执行器的 `approve-draft` 记录该活动的 SHA-256：
+
+```powershell
+& $python -m savemyliver.commands.product approve-draft <活动ID> --digest <审阅后得到的包SHA-256>
+```
+
+摘要变化后必须重新审阅。审批只表示本机允许使用该版本，不等于活动已通过实机验证。Python 微技能在普通本机进程中运行，摘要校验不是沙盒。
+
+受管活动在执行期间不会被活动包管理命令覆盖。同一个活动的换包、卸载或回退应在对应运行结束后进行。

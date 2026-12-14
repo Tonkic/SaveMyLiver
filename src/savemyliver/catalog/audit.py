@@ -10,6 +10,12 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from savemyliver.catalog.layout import (
+    catalog_roots,
+    event_pack_dirs,
+    resolve_pack_path,
+    resource_root,
+)
 from savemyliver.catalog.manifest import (
     EventManifest,
     GraphSpec,
@@ -53,11 +59,17 @@ def resolve_package_dir(root: Path, target: str | Path) -> Path:
         except ValueError:
             candidate = None
         if candidate is not None and (candidate.exists() or candidate.is_symlink()):
-            reject_redirect_chain(root, candidate, raw)
+            base = next(base for base in catalog_roots(root) if candidate.is_relative_to(base))
+            reject_redirect_chain(base, candidate, raw)
             if candidate.is_dir():
                 return candidate
 
     path = Path(raw)
+    resources = resource_root(root)
+    if resources:
+        path = resolve_pack_path(root, path)
+        if path.is_relative_to(resources / "event_packs"):
+            root = resources
     if path.is_absolute():
         resolved = path.resolve()
         if not resolved.is_relative_to(root):
@@ -548,6 +560,7 @@ def audit_package(
     root = Path(root).resolve()
     checks: list[dict[str, Any]] = []
     pkg = resolve_package_dir(root, target)
+    root = next(base for base in catalog_roots(root) if pkg.is_relative_to(base))
 
     try:
         manifest, digest = load_package(pkg)
@@ -637,27 +650,12 @@ def audit_all_packages(
 ) -> dict[str, Any]:
     """Audit all event packages under event_packs/."""
     root = Path(root).resolve()
-    event_packs = root / "event_packs"
-    if not event_packs.is_dir():
+    if not any((base / "event_packs").is_dir() for base in catalog_roots(root)):
         raise FileNotFoundError("event_packs directory not found")
-    if is_redirect(event_packs):
-        raise ValueError("linked event_packs directory is not allowed")
-
-    pkg_dirs: list[Path] = []
-    for game_dir in sorted(event_packs.iterdir()):
-        if is_redirect(game_dir):
-            raise ValueError(f"linked directory is not allowed under event_packs: {game_dir.relative_to(root)}")
-        if not game_dir.is_dir():
-            continue
-        for pkg_dir in sorted(game_dir.iterdir()):
-            if is_redirect(pkg_dir):
-                raise ValueError(f"linked activity package is not allowed: {pkg_dir.relative_to(root)}")
-            if pkg_dir.is_dir() and (pkg_dir / "event.yaml").is_file():
-                pkg_dirs.append(pkg_dir)
 
     reports = [
         audit_package(root, pkg_dir, run_adversarial=run_adversarial, strict=strict)
-        for pkg_dir in pkg_dirs
+        for pkg_dir in event_pack_dirs(root)
     ]
     counts = {"PASS": 0, "PARTIAL": 0, "FAIL": 0}
     for report in reports:

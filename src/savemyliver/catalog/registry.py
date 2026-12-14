@@ -7,7 +7,8 @@ from pathlib import Path
 import yaml
 
 from savemyliver.catalog.compatibility import rejection_reasons
-from savemyliver.catalog.manifest import is_redirect, load_package
+from savemyliver.catalog.layout import event_pack_dirs
+from savemyliver.catalog.manifest import load_package
 
 
 class Registry:
@@ -33,16 +34,12 @@ class Registry:
         # Validate everything before modifying the index; duplicate IDs are errors.
         packages = []
         ids = set()
-        for path in sorted(packs.glob("*/*/event.yaml")):
-            if is_redirect(path.parent.parent) or not path.resolve().is_relative_to(
-                packs.resolve()
-            ):
-                raise ValueError(f"package must stay inside event_packs: {path}")
-            manifest, digest = load_package(path.parent)
+        for path in event_pack_dirs(packs.parent, directory=packs.name):
+            manifest, digest = load_package(path)
             if manifest.id in ids:
                 raise ValueError(f"duplicate event id: {manifest.id}")
             ids.add(manifest.id)
-            packages.append((path.parent.resolve(), manifest, digest))
+            packages.append((path.resolve(), manifest, digest))
         result = []
         with self.db:
             existing = {
