@@ -4,10 +4,9 @@
 
 ## 安装并接入
 
-从 [官方 Releases](https://github.com/Tonkic/SaveMyLiver/releases) 下载维护者发布的安装脚本和 Windows x64 发行包。检查发布页对应版本和 SHA-256，再运行已经审阅的本地脚本。不要下载并执行来自活动包或陌生服务器的命令。
+首次安装请从[固定版本安装说明](../INSTALL.md)开始。先核对来源、版本、两个文件的字节数和 SHA-256。使用仓库的引导脚本选择来源，或在审阅过的原版安装脚本所在目录使用下方离线命令。不要将源码 ZIP 当成 Windows 发行包。
 
-- 已有可信 ZIP：传 `-ZipPath` 和该版本的 SHA-256。
-- 官方已发布：可用 `-Version <标签>`，或省略版本选最新正式发行物。脚本只认官方仓库里带 SHA-256 的唯一 Windows x64 ZIP；没有匹配物就退出。复用或修复时也校验已安装文件。
+- 下方命令中的 `<官方包>` 和 `<该包的 SHA-256>` 请替换为同一版本的实际文件名和可信摘要。复用或修复时也校验已安装文件。
 - 明确允许时加 `-ConfigurePi`，只写入自己的 MCP 条目与技能路径。遇到同名但不是安装器管理的 MCP 条目时停止，不覆盖。
 - 可选 `-LaunchHud`。脚本不会代你登录游戏或 Yomori、修改 Windows 权限、运行游戏或选定通道。
 
@@ -40,7 +39,7 @@ $python = Join-Path $package 'runtime\python.exe'
 
 演示使用原有模拟策略，可在没有游戏或 Yomori 的机器上运行。它不会发出游戏输入，也不授予已实机验证状态。启动伴侣后，可以看到进度未知时的阶段文案与最终结果。关闭 HUD 不停止活动；指定运行的停止按钮只发送停止请求，收到执行器终态后才确认。
 
-要运行真实活动，请安装或复用兼容的 [Yomori](https://github.com/AITNR/Yomori/releases/latest)，在界面授权本机 MCP，选择并确认游戏副会话。通过 `game_targets` 和观察核对游戏，再用 `event_context(detail="summary")` 检查适配包。未通过版本、分辨率、窗口身份和输入互斥等检查时停止。活动包独立安装、更新、离线使用和回退见[活动包分发](activity-pack-distribution.md)；不要把来源未知的包交给执行器。
+要运行真实活动，请安装或复用兼容的 [Yomori](https://github.com/AITNR/Yomori/releases)，在界面授权本机 MCP，选择并确认游戏副会话。通过 `game_targets` 和观察核对游戏，再用 `event_context(detail="summary")` 检查适配包。未通过版本、分辨率、窗口身份和输入互斥等检查时停止。活动包独立安装、更新、离线使用和回退见[活动包分发](activity-pack-distribution.md)；不要把来源未知的包交给执行器。
 
 ## 预览边界
 
@@ -53,7 +52,7 @@ $python = Join-Path $package 'runtime\python.exe'
 默认只运行内置、校验无误的受管活动包。编辑后的本机草稿可以审计和观察，但不会自动运行其中的 Python 微技能。检查整个包并确认内容后，可用安装版执行器的 `approve-draft` 记录该活动的 SHA-256：
 
 ```powershell
-& $python -m savemyliver.commands.product approve-draft <活动ID> --digest <审阅后得到的包SHA-256>
+& $python -m savemyliver.commands.product approve-draft "<活动ID>" --digest "<审阅后得到的包SHA-256>"
 ```
 
 摘要变化后必须重新审阅。审批只表示本机允许使用该版本，不等于活动已通过实机验证。Python 微技能在普通本机进程中运行，摘要校验不是沙盒。
