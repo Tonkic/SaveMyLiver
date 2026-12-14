@@ -10,4 +10,4 @@
 
 ZIP 外 `.zip.sha256` 使用 SHA-256 校验完整下载；ZIP 内 `bundle-manifest.json` 记录源码提交、程序与 Python 版本，以及每个文件的大小和 SHA-256。哈希是完整性校验，不替代可信的发行来源。带数据和安全隐私边界的安装升级逻辑不由打包脚本处理。
 
-Windows CI 会提取到不含源码、含中文和空格的目录，并隔离 Git、外部 Python 和 Rust 的路径；检查嵌入解释器、视觉依赖、模拟活动、MCP stdio、HUD 健康检查以及运行时没有改写 ZIP 内容。此检查不会打开游戏或发送真实游戏输入，不等同于 Windows 游戏实机测试，也不能替代真实干净 Windows 对 VC 运行库及特殊 Windows 版本（例如 N 版系统组件）的核验。还可在有 Python 3.11+ 和 Git 的开发机执行 `python tools/release/check_manifest.py` 验证本地 staging 及损坏探测。
+Windows CI 会提取到不含源码、含中文和空格的目录，并隔离 Git、外部 Python 和 Rust 的路径；检查嵌入解释器、视觉依赖、模拟活动、MCP stdio、HUD 健康检查以及运行时没有改写 ZIP 内容。随后在隔离目录用发行安装脚本测试离线部署、接入 Pi（保留已有设置）、重复安装、修复、产品模拟演示和卸载保留用户数据。此检查不会打开游戏或发送真实游戏输入，不等同于 Windows 游戏实机测试，也不能替代真实干净 Windows 对 VC 运行库及特殊 Windows 版本（例如 N 版系统组件）的核验。还可在有 Python 3.11+ 和 Git 的开发机执行 `python tools/release/check_manifest.py` 验证本地 staging 及损坏探测。

@@ -13,7 +13,7 @@ $payload = Join-Path $work "程序 中文目录"
 $data = Join-Path $work "用户 数据"
 $cwd = Join-Path $work "非源码 工作目录"
 New-Item -ItemType Directory -Path $data, $cwd -Force | Out-Null
-$envNames = @("PATH", "SAVEMYLIVER_HOME", "SAVEMYLIVER_RESOURCE_ROOT", "PYTHONPATH", "PYTHONHOME")
+$envNames = @("PATH", "LOCALAPPDATA", "SAVEMYLIVER_HOME", "SAVEMYLIVER_RESOURCE_ROOT", "PYTHONPATH", "PYTHONHOME")
 $oldEnv = @{}
 foreach ($name in $envNames) { $oldEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
@@ -29,6 +29,56 @@ try {
         & $python -X utf8 -B "$PSScriptRoot/windows_bundle.py" verify --payload $payload
         & $python -X utf8 -B "$PSScriptRoot/smoke_runtime.py" --payload $payload
         & $python -X utf8 -B "$PSScriptRoot/windows_bundle.py" verify --payload $payload
+
+        # Separately exercise the same script distributed to users, using the
+        # verified local ZIP. No online install and no real host configuration.
+        $env:LOCALAPPDATA = Join-Path $work "安装 资料"
+        $homePath = Join-Path $env:LOCALAPPDATA "SaveMyLiver"
+        $profile = Join-Path $work "测试 Pi 配置"
+        $env:SAVEMYLIVER_HOME = $homePath
+        Remove-Item Env:SAVEMYLIVER_RESOURCE_ROOT -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Path $profile, (Join-Path $homePath "local") -Force | Out-Null
+        $sentinel = Join-Path $homePath "local/keep.txt"
+        "keep-user-data" | Set-Content -Encoding ascii -LiteralPath $sentinel
+        $mcp = Join-Path $profile "mcp.json"
+        $settings = Join-Path $profile "settings.json"
+        '{"mcpServers":{"other":{"command":"untouched"}}}' | Set-Content -Encoding ascii -LiteralPath $mcp
+        '{"defaultModel":"untouched","skills":["untouched"]}' | Set-Content -Encoding ascii -LiteralPath $settings
+        $installer = Join-Path $PSScriptRoot "../Install-SaveMyLiver.ps1"
+        $installArgs = @{ZipPath = $Archive; Sha256 = $expected; ConfigurePi = $true; PiAgentDir = $profile}
+        & $installer @installArgs
+        & $installer @installArgs
+        & $installer @installArgs -Repair
+        $config = Get-Content -Raw -LiteralPath $mcp | ConvertFrom-Json
+        $prefs = Get-Content -Raw -LiteralPath $settings | ConvertFrom-Json
+        if ($config.mcpServers.other.command -ne "untouched" -or
+            (Get-Content -Raw -LiteralPath $sentinel).Trim() -ne "keep-user-data" -or
+            $prefs.defaultModel -ne "untouched" -or "untouched" -notin $prefs.skills -or
+            @($prefs.skills).Count -ne 3) {
+            throw "Installation/repair modified unrelated Pi configuration or user data."
+        }
+        $programHome = Join-Path $env:LOCALAPPDATA "Programs/SaveMyLiver"
+        $pointer = Join-Path $programHome "current.json"
+        $selected = Get-Content -LiteralPath $pointer -Raw | ConvertFrom-Json
+        $current = Join-Path $programHome "packages/$($selected.package)"
+        $installedPython = Join-Path $current "runtime/python.exe"
+        if ($config.mcpServers.savemyliver.command -ne $installedPython -or $selected.sha256 -ne $expected) {
+            throw "Pi is not wired to the verified installed runtime."
+        }
+        $demo = & $installedPython -X utf8 -B -m savemyliver.commands.product --home $homePath --resources (Join-Path $current "resources") demo --step-delay 0 | ConvertFrom-Json
+        if ($demo.status -ne "succeeded" -or $demo.mode -ne "simulation" -or $demo.input_sent) {
+            throw "The installed product demo did not pass as simulation."
+        }
+        & $installer -Uninstall -ConfigurePi -PiAgentDir $profile
+        $config = Get-Content -Raw -LiteralPath $mcp | ConvertFrom-Json
+        $prefs = Get-Content -Raw -LiteralPath $settings | ConvertFrom-Json
+        if ((Test-Path -LiteralPath $pointer) -or (Test-Path -LiteralPath $current) -or
+            -not (Test-Path -LiteralPath $sentinel) -or
+            $config.mcpServers.other.command -ne "untouched" -or $config.mcpServers.savemyliver -or
+            $prefs.defaultModel -ne "untouched" -or @($prefs.skills).Count -ne 1 -or
+            $prefs.skills[0] -ne "untouched") {
+            throw "Uninstall left a managed Pi entry or removed unrelated data."
+        }
     } finally {
         Pop-Location
     }
