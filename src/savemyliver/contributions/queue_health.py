@@ -15,14 +15,13 @@ from savemyliver.contributions.mail_ingest import (
     MARKER,
     RECORD_CHARGE,
 )
-from savemyliver.contributions.maintainer import _read_record
+from savemyliver.contributions.maintainer import _STATES, _read_record
 from savemyliver.knowledge.storage import safe_path
 
 # Charges include reserved metadata headroom, not merely the JSON file length.
 _RECORD_ID = re.compile(r"[a-f0-9]{32}")
 _HASH = re.compile(r"[a-f0-9]{64}")
 _HTTP_MARKER = b"SaveMyLiver HTTP quarantine v1\n"
-_STATUSES = ("pending", "needs_changes", "approved", "rejected", "published")
 _SCAN_CAP = 40_000
 
 
@@ -33,7 +32,7 @@ def _stamp(path: Path):
     return info.st_mtime_ns, info.st_ctime_ns
 
 
-def _entries(directory: Path, suffix: str):
+def _entries(directory: Path, suffix: str, *, legacy_http: bool):
     if not directory.exists():
         return
     if not directory.is_dir():
@@ -43,6 +42,8 @@ def _entries(directory: Path, suffix: str):
             raise ValueError("scan_limit_reached")
         if entry.suffix == suffix and _RECORD_ID.fullmatch(entry.stem):
             yield entry
+        elif legacy_http:
+            raise ValueError("invalid_queue_layout")
 
 
 def inspect_queue(root: Path, channel: str, *, quota_bytes: int | None = None,
@@ -58,29 +59,33 @@ def inspect_queue(root: Path, channel: str, *, quota_bytes: int | None = None,
     charge = RECORD_CHARGE if mail else _MAX_RECORD_BYTES
     root = safe_path(root)
     mail_marker = safe_path(root, "mail-quarantine")
-    if not root.is_dir() or mail != mail_marker.is_file():
+    http_marker = safe_path(root, "http-quarantine")
+    if not root.is_dir() or mail != mail_marker.is_file() or (mail and http_marker.exists()):
         raise ValueError("wrong_queue_channel_or_layout")
     if mail:
         with mail_marker.open("rb") as stream:
             if stream.read(len(MARKER) + 1) != MARKER:
                 raise ValueError("wrong_queue_channel_or_layout")
-    elif (marker := safe_path(root, "http-quarantine")).exists():
-        if not marker.is_file():
+    elif http_marker.exists():
+        if not http_marker.is_file():
             raise ValueError("invalid_queue_layout")
-        with marker.open("rb") as stream:
+        with http_marker.open("rb") as stream:
             if stream.read(len(_HTTP_MARKER) + 1) != _HTTP_MARKER:
                 raise ValueError("invalid_queue_layout")
+    legacy_http = not mail and not http_marker.exists()
+    if legacy_http and any(entry.name not in {"records", "archives", "incoming", ".locks"} for entry in root.iterdir()):
+        raise ValueError("invalid_queue_layout")
     records = safe_path(root, "records")
     archives = safe_path(root, "archives")
     if not mail and not (records.is_dir() and archives.is_dir() and safe_path(root, "incoming").is_dir()):
         raise ValueError("wrong_queue_channel_or_layout")
     before = (_stamp(records), _stamp(archives))
-    counts = dict.fromkeys(_STATUSES, 0)
+    counts = dict.fromkeys(sorted(_STATES), 0)
     known = set()
     problems = dict.fromkeys(("invalid_records", "missing_archives", "size_mismatches", "orphan_archives"), 0)
     oldest = None
     observed_bytes = 0
-    for entry in _entries(records, ".json"):
+    for entry in _entries(records, ".json", legacy_http=legacy_http):
         known.add(entry.stem)
         try:
             row = _read_record(safe_path(records, entry.name), entry.stem)
@@ -113,7 +118,7 @@ def inspect_queue(root: Path, channel: str, *, quota_bytes: int | None = None,
         observed_bytes += actual_size
         if actual_size != size:
             problems["size_mismatches"] += 1
-    problems["orphan_archives"] = sum(entry.stem not in known for entry in _entries(archives, ".zip"))
+    problems["orphan_archives"] = sum(entry.stem not in known for entry in _entries(archives, ".zip", legacy_http=legacy_http))
     changed = before != (_stamp(records), _stamp(archives))
     clean = not changed and not any(problems.values())
     charged = observed_bytes + len(known) * charge

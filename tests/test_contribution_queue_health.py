@@ -77,3 +77,14 @@ def test_rejects_bad_http_marker_and_incomplete_receipt_record(tmp_path):
     state = inspect_queue(tmp_path, "http")
     assert state["status"] == "inconsistent" and state["problems"]["invalid_records"] == 1
     assert state["max_next_upload_bytes_before_reservations"] is None
+
+
+def test_rejects_mixed_or_foreign_legacy_queue(tmp_path):
+    mail = init_root(tmp_path / "mail")
+    (mail / "http-quarantine").write_bytes(b"SaveMyLiver HTTP quarantine v1\n")
+    with pytest.raises(ValueError, match="wrong_queue_channel_or_layout"):
+        inspect_queue(mail, "mail")
+    http = Store(tmp_path / "legacy-http", Limits()).root
+    (http / "records/catalog.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid_queue_layout"):
+        inspect_queue(http, "http")
