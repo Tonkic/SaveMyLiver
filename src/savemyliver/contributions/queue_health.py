@@ -15,10 +15,13 @@ from savemyliver.contributions.mail_ingest import (
     MARKER,
     RECORD_CHARGE,
 )
+from savemyliver.contributions.maintainer import _read_record
 from savemyliver.knowledge.storage import safe_path
 
 # Charges include reserved metadata headroom, not merely the JSON file length.
 _RECORD_ID = re.compile(r"[a-f0-9]{32}")
+_HASH = re.compile(r"[a-f0-9]{64}")
+_HTTP_MARKER = b"SaveMyLiver HTTP quarantine v1\n"
 _STATUSES = ("pending", "needs_changes", "approved", "rejected", "published")
 _SCAN_CAP = 40_000
 
@@ -61,6 +64,12 @@ def inspect_queue(root: Path, channel: str, *, quota_bytes: int | None = None,
         with mail_marker.open("rb") as stream:
             if stream.read(len(MARKER) + 1) != MARKER:
                 raise ValueError("wrong_queue_channel_or_layout")
+    elif (marker := safe_path(root, "http-quarantine")).exists():
+        if not marker.is_file():
+            raise ValueError("invalid_queue_layout")
+        with marker.open("rb") as stream:
+            if stream.read(len(_HTTP_MARKER) + 1) != _HTTP_MARKER:
+                raise ValueError("invalid_queue_layout")
     records = safe_path(root, "records")
     archives = safe_path(root, "archives")
     if not mail and not (records.is_dir() and archives.is_dir() and safe_path(root, "incoming").is_dir()):
@@ -74,23 +83,18 @@ def inspect_queue(root: Path, channel: str, *, quota_bytes: int | None = None,
     for entry in _entries(records, ".json"):
         known.add(entry.stem)
         try:
-            record = safe_path(records, entry.name)
-            if not record.is_file():
-                raise ValueError("not a regular record")
-            with record.open("rb") as stream:
-                data = stream.read(charge + 1)
-            if len(data) > charge:
-                raise ValueError("record too large")
-            row = json.loads(data)
-            if not isinstance(row, dict):
-                raise ValueError("invalid record")
-            status, size, created = row.get("status"), row.get("size_bytes"), row.get("created_at_ms")
-            if (row.get("submission_id") != entry.stem or type(row.get("schema_version")) is not int
-                    or row["schema_version"] != 1 or not isinstance(status, str) or status not in counts
-                    or type(size) is not int or not 1 <= size <= DEFAULT_TRANSFER_BYTES
-                    or type(created) is not int or not 0 <= created <= 2**53 - 1
-                    or (row.get("source") == "email") != mail):
-                raise ValueError("invalid record")
+            row = _read_record(safe_path(records, entry.name), entry.stem)
+            status, size, created = row["status"], row["size_bytes"], row["created_at_ms"]
+            if (row.get("source") == "email") != mail:
+                raise ValueError("wrong record channel")
+            if not mail:
+                if not all(isinstance(row.get(key), str) and _HASH.fullmatch(row[key])
+                           for key in ("token_hash", "idempotency_hash")):
+                    raise ValueError("missing HTTP receipt fields")
+                aliases = row.get("retry_aliases", [])
+                if (not isinstance(aliases, list) or len(aliases) > 64
+                        or any(not isinstance(alias, str) or not _HASH.fullmatch(alias) for alias in aliases)):
+                    raise ValueError("invalid HTTP receipt aliases")
         except (OSError, ValueError):
             problems["invalid_records"] += 1
             continue

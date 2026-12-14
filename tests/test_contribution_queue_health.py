@@ -4,9 +4,16 @@ import json
 import subprocess
 import sys
 
+import pytest
+
 from savemyliver.contributions.gateway import Limits, Store
 from savemyliver.contributions.mail_ingest import init_root
 from savemyliver.contributions.queue_health import inspect_queue
+
+META = {
+    "schema_version": 1, "kind": "blocker_feedback", "activity_id": None,
+    "file_count": 1, "evidence_count": 0, "has_code": False,
+}
 
 
 def test_empty_and_full_quota_use_actual_record_headroom(tmp_path):
@@ -20,8 +27,8 @@ def test_empty_and_full_quota_use_actual_record_headroom(tmp_path):
 
     archive = store.root / "incoming" / "test.part"
     archive.write_bytes(b"fixture")
-    ident, _ = store.commit(staging=archive, length=7, digest="a" * 64, metadata={},
-                            token_hash="private bearer hash", idempotency_hash="private idempotency hash")
+    ident, _ = store.commit(staging=archive, length=7, digest="a" * 64, metadata=META,
+                            token_hash="c" * 64, idempotency_hash="d" * 64)
     full = inspect_queue(store.root, "http", record_limit=1)
     assert full["counts"]["pending"] == 1 and full["oldest_pending_seconds"] >= 0
     assert full["committed_charge_bytes"] == 7 + 1_048_576
@@ -36,7 +43,8 @@ def test_cli_reports_only_aggregates_and_never_repairs_records(tmp_path):
     record = root / f"records/{ident}.json"
     record.write_text(json.dumps({
         "schema_version": 1, "submission_id": ident, "status": "pending",
-        "size_bytes": 5, "created_at_ms": 1, "metadata": {"summary": "private note"},
+        "size_bytes": 5, "created_at_ms": 1, "metadata": {**META, "summary": "private note"},
+        "token_hash": "c" * 64, "idempotency_hash": "d" * 64, "digest": "e" * 64,
     }), encoding="utf-8")
     orphan = root / f"archives/{other}.zip"
     orphan.write_bytes(b"not opened or removed")
@@ -52,3 +60,20 @@ def test_cli_reports_only_aggregates_and_never_repairs_records(tmp_path):
     assert state["max_next_upload_bytes_before_reservations"] is None
     assert all(secret not in result.stdout for secret in (ident, other, "private note", str(root)))
     assert before == {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+def test_rejects_bad_http_marker_and_incomplete_receipt_record(tmp_path):
+    Store(tmp_path, Limits())
+    marker = tmp_path / "http-quarantine"
+    marker.write_bytes(b"not an HTTP queue")
+    with pytest.raises(ValueError, match="invalid_queue_layout"):
+        inspect_queue(tmp_path, "http")
+    marker.unlink()  # Legacy HTTP roots have no marker.
+    ident = "f" * 32
+    (tmp_path / f"records/{ident}.json").write_text(json.dumps({
+        "schema_version": 1, "submission_id": ident, "status": "pending",
+        "size_bytes": 5, "created_at_ms": 1, "metadata": META, "digest": "a" * 64,
+    }), encoding="utf-8")
+    (tmp_path / f"archives/{ident}.zip").write_bytes(b"12345")
+    state = inspect_queue(tmp_path, "http")
+    assert state["status"] == "inconsistent" and state["problems"]["invalid_records"] == 1
+    assert state["max_next_upload_bytes_before_reservations"] is None
