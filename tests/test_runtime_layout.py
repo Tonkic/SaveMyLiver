@@ -247,3 +247,21 @@ def test_fresh_stdio_catalog_lists_reference_packs_without_indexing(installed):
 
     asyncio.run(scenario())
     assert not (home / "data").exists() and not (home / "runs").exists() and not list(cwd.iterdir())
+
+def test_catalog_ignores_other_games_invalid_paths_and_does_not_reveal_shadowed_pack(installed):
+    from savemyliver.catalog.discovery import discover_events
+
+    home, _, _ = installed
+    bad = home / "event_packs/zzz/broken"
+    bad.parent.mkdir(parents=True)
+    try:
+        bad.symlink_to(home / "nonexistent", target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable")
+    assert discover_events(home, game="hsr")["entries"][0]["event_id"] == EVENT
+    assert discover_events(home, game="zzz")["unavailable"] == 1
+    masked = home / EXAMPLE
+    masked.parent.mkdir(parents=True)
+    masked.symlink_to(home / "missing pack", target_is_directory=True)
+    result = discover_events(home, game="hsr")
+    assert result["unavailable"] == 1 and result["entries"] == []

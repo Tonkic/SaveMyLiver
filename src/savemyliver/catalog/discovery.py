@@ -4,10 +4,11 @@ from pathlib import Path
 
 import yaml
 
-from savemyliver.catalog.layout import event_pack_dirs, resource_root
+from savemyliver.catalog.layout import catalog_roots, resource_root
 from savemyliver.catalog.manifest import EventManifest, is_redirect
 from savemyliver.catalog.preflight import graph_entry_path
 from savemyliver.knowledge.evidence import identifier
+from savemyliver.knowledge.storage import safe_path
 
 _GAMES = frozenset({"hsr", "zzz", "ef", "ww"})
 _SCAN_LIMIT = 200
@@ -39,6 +40,49 @@ def _entry(path: Path, event_id: str, source: str) -> dict:
     }
 
 
+def _effective_paths(root: Path, game: str) -> tuple[dict[str, Path | None], int]:
+    """Read a catalog without letting an invalid path poison unrelated entries."""
+    choices: dict[str, Path | None] = {}
+    blocked_games = set()
+    unavailable_groups = 0
+    games = (game,) if game else sorted(_GAMES)
+    for base in catalog_roots(root):
+        try:
+            packs = safe_path(base, "event_packs")
+        except (OSError, ValueError):
+            # An invalid higher-priority resource layer must not silently fall back.
+            unavailable_groups += 1
+            break
+        for folder in games:
+            if folder in blocked_games:
+                continue
+            try:
+                game_dir = safe_path(packs, folder)
+                if not game_dir.exists():
+                    continue
+                packages = list(game_dir.iterdir())
+            except (OSError, ValueError):
+                unavailable_groups += 1
+                blocked_games.add(folder)
+                continue
+            for package in packages:
+                try:
+                    event_id = f"{folder}.{identifier(package.name)}"
+                except ValueError:
+                    continue
+                if event_id in choices:
+                    continue
+                try:
+                    manifest = safe_path(game_dir, package.name, "event.yaml")
+                    if manifest.is_file():
+                        choices[event_id] = package
+                except (OSError, ValueError):
+                    # A linked override blocks this exact ID rather than revealing
+                    # the hidden bundled activity as if it were the effective pack.
+                    choices[event_id] = None
+    return choices, unavailable_groups
+
+
 def discover_events(root: Path, *, game: str = "", query: str = "",
                     limit: int = 10, after: str = "") -> dict:
     if game and game not in _GAMES:
@@ -56,18 +100,11 @@ def discover_events(root: Path, *, game: str = "", query: str = "",
     resources = resource_root(root)
     home = root.resolve()
     rows = []
-    unavailable = 0
+    choices, unavailable = _effective_paths(root, game)
     scanned = 0
     previous = None
     next_cursor = None
-    for path in event_pack_dirs(root):
-        folder = path.parent.name
-        if folder not in _GAMES or (game and folder != game):
-            continue
-        try:
-            event_id = f"{folder}.{identifier(path.name)}"
-        except ValueError:
-            continue
+    for event_id, path in sorted(choices.items()):
         if event_id <= after:
             continue
         if len(rows) == limit or scanned == _SCAN_LIMIT:
@@ -75,6 +112,9 @@ def discover_events(root: Path, *, game: str = "", query: str = "",
             break
         scanned += 1
         previous = event_id
+        if path is None:
+            unavailable += 1
+            continue
         local = resources is None or path.is_relative_to(home)
         source = "workspace" if resources is None else ("user" if local else "bundled")
         try:
