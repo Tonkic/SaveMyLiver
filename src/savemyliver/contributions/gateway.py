@@ -27,6 +27,7 @@ from savemyliver.knowledge.storage import FileLock, safe_path
 
 MAX_UPLOAD_BYTES = DEFAULT_TRANSFER_BYTES
 _ID = re.compile(r"[a-f0-9]{32}")
+_HASH = re.compile(r"[a-f0-9]{64}")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _IDEM = re.compile(r"[A-Za-z0-9_.~-]{16,128}")
 _COLLECTION = "/v1/submissions"
@@ -63,9 +64,53 @@ def _check_root_layout(root: Path) -> Path:
         with marker.open("rb") as stream:
             if stream.read(len(_ROOT_MARKER_BYTES) + 1) != _ROOT_MARKER_BYTES:
                 raise ValueError("invalid HTTP quarantine marker")
-    elif names & _ROOT_DIRS and not _ROOT_DIRS <= names:
-        raise ValueError("incomplete legacy HTTP quarantine; use a dedicated empty directory")
+    elif names & _ROOT_DIRS:
+        if not _ROOT_DIRS <= names:
+            raise ValueError("incomplete legacy HTTP quarantine; use a dedicated empty directory")
+        _check_legacy_records(root)
     return root
+
+
+def _check_legacy_records(root: Path) -> None:
+    """Never allow startup cleanup on untyped, unpaired files."""
+    refusal = "unrecognized legacy HTTP quarantine; inspect and back up the directory before migration"
+    records = safe_path(root, "records")
+    archives = safe_path(root, "archives")
+    if any(safe_path(root, "incoming").iterdir()):
+        raise ValueError(refusal)
+    ids = set()
+    for index, entry in enumerate(records.iterdir(), 1):
+        if index > 20_000 or entry.suffix != ".json" or not _ID.fullmatch(entry.stem):
+            raise ValueError(refusal)
+        try:
+            record = safe_path(records, entry.name)
+            if not record.is_file():
+                raise ValueError(refusal)
+            with record.open("rb") as stream:
+                raw = stream.read(_MAX_RECORD_BYTES + 1)
+            if len(raw) > _MAX_RECORD_BYTES:
+                raise ValueError(refusal)
+            row = json.loads(raw)
+            if (not isinstance(row, dict) or type(row.get("schema_version")) is not int
+                    or row["schema_version"] != 1 or row.get("submission_id") != entry.stem
+                    or row.get("source") == "email"
+                    or not all(isinstance(row.get(key), str) and _HASH.fullmatch(row[key])
+                               for key in ("digest", "token_hash", "idempotency_hash"))
+                    or type(row.get("size_bytes")) is not int or not 1 <= row["size_bytes"] <= MAX_UPLOAD_BYTES):
+                raise ValueError(refusal)
+            aliases = row.get("retry_aliases", [])
+            if (not isinstance(aliases, list) or len(aliases) > 64
+                    or any(not isinstance(alias, str) or not _HASH.fullmatch(alias) for alias in aliases)):
+                raise ValueError(refusal)
+            archive = safe_path(archives, f"{entry.stem}.zip")
+            if not archive.is_file() or archive.stat().st_size != row["size_bytes"]:
+                raise ValueError(refusal)
+        except (OSError, ValueError):
+            raise ValueError(refusal) from None
+        ids.add(entry.stem)
+    for index, entry in enumerate(archives.iterdir(), 1):
+        if index > 20_000 or entry.suffix != ".zip" or entry.stem not in ids:
+            raise ValueError(refusal)
 
 
 @dataclass(frozen=True)

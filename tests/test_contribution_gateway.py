@@ -132,9 +132,24 @@ def test_upgrades_legacy_root_and_rejects_invalid_marker(tmp_path):
         assert code == 201
     marker = tmp_path / "http-quarantine"
     assert marker.is_file()
+    marker.unlink()  # Simulate a populated queue created before the marker existed.
     with gateway(tmp_path) as server:
         assert request(server, "GET", f"{URL}/{row['submission_id']}")[0] == 200
+    assert marker.is_file()
     marker.write_text("invalid marker", encoding="utf-8")
     with pytest.raises(ValueError, match="invalid HTTP quarantine marker"):
         GatewayServer(("127.0.0.1", 0), tmp_path)
     assert len(list((tmp_path / "archives").iterdir())) == 1
+
+def test_unknown_legacy_contents_are_not_claimed_or_cleaned(tmp_path):
+    for name in ("archives", "records", "incoming"):
+        (tmp_path / name).mkdir()
+    unrelated = tmp_path / "records" / "catalog.json"
+    unrelated.write_text("workspace fixture", encoding="utf-8")
+    archive = tmp_path / "archives" / ("a" * 32 + ".zip")
+    archive.write_bytes(b"ordinary unpaired archive")
+    with pytest.raises(ValueError, match="unrecognized legacy"):
+        GatewayServer(("127.0.0.1", 0), tmp_path)
+    assert not (tmp_path / "http-quarantine").exists()
+    assert archive.read_bytes() == b"ordinary unpaired archive" and unrelated.is_file()
+    assert not (tmp_path / ".locks").exists()
