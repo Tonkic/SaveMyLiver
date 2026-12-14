@@ -100,3 +100,12 @@ PR 贡献约定：
 2. **登记测试影响**：新增源码模块时在 `tools/test_impact.py` 的 `RULES` 中登记源码与对应测试文件。
 3. **区分离线与实机结论**：PR 描述中如实列出实际执行的命令与结果，未连实机验证时明确标注“仅离线验证”，不将离线测试写成实机验收。
 4. **Fork 与外部贡献者说明**：外部贡献者只需确保本地检查与 GitHub `Offline tests` 通过即可，**不需要**在自己的 Fork 仓库中配置维护者专用的 TonKic API 密钥或自动审阅工作流（相关工作流默认关闭，详见[写作规范](documentation-standard.md)与[同步工作流](documentation-workflow.md)）。
+
+### 验证非编辑式 Linux wheel 安装
+
+在有 Git、uv 和 Python 3.12 的 Linux 开发机上，从仓库运行
+`uv run --no-project --python 3.12 python tools/release/smoke_linux_wheel.py`。
+它构建普通 wheel，只安装锁定的核心依赖和该 wheel，在空工作目录验证实际导入位置、只读资源整理、
+诊断和无输入演示。需限制联网时先准备 uv 的解释器和依赖缓存，再给命令加 `--offline`。
+脚本不发布产物，不是 Linux 玩家安装器，也不验证 Yomori、桌宠或游戏；**Linux wheel installation** 工作流
+在相关代码进入主线后运行同一检查，维护者也可手动运行。
