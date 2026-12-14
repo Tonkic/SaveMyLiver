@@ -4,7 +4,7 @@
 
 ## 分清已发布版本与候选包
 
-- **当前 `v0.1.0-preview.1`** 的[官方清单](../../releases/windows-x64.json)只登记两个必需的 GitHub 附件，没有 `offline_package`。`sources.gitee` 和 `sources.lanzou` 仍为 `null`。保持现有预览页、标签、文件和哈希不变。
+- **当前 `v0.1.0-preview.1`** 的[官方清单](../../releases/windows-x64.json)已登记匿名下载并校验通过的 Gitee 单包（91,807,524 字节），保留原始 GitHub 双附件。蓝奏云带码分享不作为默认来源，`sources.lanzou` 保持 `null`。历史版本补发使用[固定压缩环境](domestic-publish.md)，不改变已发布文件和哈希。
 - **新版本**：从通过验收的同一次 Windows 构建中取得单个离线 ZIP（工作流产物 `savemyliver-windows-x64-offline` 中的实际文件）。每个渠道都分发这个文件的原始字节。打包工具另生成 `.zip.sha256` 和 `windows-x64.candidate.json`，供复核，不代表任何渠道已上线。Actions 下载时套的外层归档、源码压缩包都不能作为离线 ZIP 分发。
 - 不要根据两份内层文件的哈希推算外层 ZIP 的哈希。即使安装器、运行包和版本相同，重新压缩或修改说明也可能改变外层字节。只有取得**要分发的那个 ZIP** 并独立验证后，才能登记它。
 
@@ -47,7 +47,7 @@ $setup = @{
 `--expected-manifest` 要求提交、安装器和运行包都匹配指定版本。输出目录不能已有同名产物。不要拿演练结果替换旧版或已分发的文件。
 
 ```powershell
-python tools/release/build_windows_offline.py --runtime .\stage\upstream\SaveMyLiver-0.1.0-84ac85af3101-windows-x64.zip --installer .\stage\upstream\Install-SaveMyLiver.ps1 --version v0.1.0-preview.1 --commit 84ac85af3101eef41b1ed5597012d0a0df31d355 --output-dir .\stage\offline --expected-manifest releases/windows-x64.json
+uv run --no-project --managed-python --python 3.14.4 python -I tools/release/build_windows_offline.py --runtime .\stage\upstream\SaveMyLiver-0.1.0-84ac85af3101-windows-x64.zip --installer .\stage\upstream\Install-SaveMyLiver.ps1 --version v0.1.0-preview.1 --commit 84ac85af3101eef41b1ed5597012d0a0df31d355 --output-dir .\stage\offline --expected-manifest releases/windows-x64.json
 if ($LASTEXITCODE -ne 0) { throw 'Offline package build failed' }
 $setup.ManifestPath = '.\stage\offline\windows-x64.candidate.json'
 $package = '.\stage\offline\SaveMyLiver-v0.1.0-preview.1-offline-x64.zip'

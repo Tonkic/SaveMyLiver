@@ -1,25 +1,20 @@
 # 安装护肝酱 Windows x64 预览版
 
-**当前 `v0.1.0-preview.1` 仍使用两个发行附件。** [发行清单](releases/windows-x64.json)没有登记这个版本的单包、Gitee 附件或蓝奏云分享页。能访问 [Gitee 仓库](https://gitee.com/savemyliver/SaveMyLiver)不代表能下载发行附件。现在可以离线使用原件，或明确选择官方 GitHub Release。
+**国内安装默认走 Gitee，无需注册或访问 GitHub。** 当前预览版 `v0.1.0-preview.1` 的[单个离线包](https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.1/SaveMyLiver-v0.1.0-preview.1-offline-x64.zip)为 91,807,524 字节，SHA-256 为 `872b2430ea20d1462c70b69db4d82849a1946216115eab9b18a0bf2666300403`。
 
 适用于 Windows x64 普通用户。演示无需 Git、系统 Python、编译器、CUDA 或游戏。Pi、Yomori、游戏和第三方日常脚本不随包提供。要接入 Pi，请先安装支持本机 MCP 的 Pi。
 
 ## 把这一段发给能操作本机的 AI
 
-> 请看 https://gitee.com/savemyliver/SaveMyLiver 根目录的 INSTALL.md 和 releases/windows-x64.json，帮我安装 Windows x64 护肝酱 v0.1.0-preview.1。优先用我提供的原件，否则按国内模式检查 Gitee 和本机文件。需要手动下载时告诉我官方分享页、文件名和保存位置，未获同意不访问 GitHub。核对来源、大小和 SHA-256，审阅安装脚本，不换版本、不改装源码。确认我的 Pi 目录，保留原配置，注册 MCP 和技能，启动桌宠。只做资源检查和无输入模拟，不登录、不操作游戏、不发邮件。缺文件、权限或配置有冲突就停下告诉我。最后报告来源、版本和结果。
+> 请按 https://gitee.com/savemyliver/SaveMyLiver/raw/main/INSTALL.md 从 Gitee 安装护肝酱 Windows x64 v0.1.0-preview.1，核验清单和安装脚本，确认 Pi 目录后接入并启动桌宠，只做无输入演示，不访问 GitHub、不操作游戏。
+
+给 AI：使用下方国内模式，先核对文件大小和 SHA-256、审阅脚本，再安装。保留现有 Pi 配置，冲突时停止。不登录游戏、不发邮件。报告实际来源、版本和演示结果。
 
 ## 准备安装文件
 
-先看 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)和[国内清单](https://gitee.com/savemyliver/SaveMyLiver/raw/main/releases/windows-x64.json)。若目标版本未登记国内资源，请使用已校验的本地原件；下方 GitHub 链接仅供明确选择海外源时使用。
+在空目录中取得 [Gitee 引导脚本](https://gitee.com/savemyliver/SaveMyLiver/raw/main/tools/Install-SaveMyLiver-FromManifest.ps1) 和 [Gitee 发行清单](https://gitee.com/savemyliver/SaveMyLiver/raw/main/releases/windows-x64.json)，保留原始文件名。按下文暂存时会自动下载 ZIP。不要下载仓库源码，也不要把网页直接交给 PowerShell 执行。
 
-**当前预览版**：在可联网的设备上从[官方预览页](https://github.com/Tonkic/SaveMyLiver/releases/tag/v0.1.0-preview.1)取得下表两件原件，放到目标电脑同一个目录。不要解压运行 ZIP、替换成仓库中的同名 PS1 或下载 Source code。访问不了 GitHub 时，可以让可信的人转交原件，再对照下表核验。
-
-| 必需的 Release 附件 | 字节数 | SHA-256 |
-| --- | ---: | --- |
-| [Install-SaveMyLiver.ps1](https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.1/Install-SaveMyLiver.ps1) | 13165 | `9b0c97922f356d89fcc46f01767e093247ccc96f2a3aba6c3a1d44a9741bcd7c` |
-| [SaveMyLiver-0.1.0-84ac85af3101-windows-x64.zip](https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.1/SaveMyLiver-0.1.0-84ac85af3101-windows-x64.zip) | 92444822 | `3550cb3d421c4f8bf7d904bbfe62bdf94363343c6a051345fa5b3f633286ea4b` |
-
-**清单已登记 `offline_package` 的版本**：只需一份 `SaveMyLiver-<版本>-offline-x64.zip`。有以下两种安装方式：
+如已通过可信渠道取得同一份离线包，可选择以下方式：
 
 - **只带一个 ZIP**：先从独立可信的发行说明或清单取得外层 ZIP 的文件名、字节数和 SHA-256。用文件属性和 `Get-FileHash -Algorithm SHA256` 核对后，只解压外层到本机新目录。按 `INSTALL.zh-CN.txt` 复核 `SHA256SUMS.txt` 列出的安装脚本和内层运行 ZIP，审阅脚本后安装。内层 ZIP 保持原样，不需要另取引导脚本。
 - **由 AI 或引导脚本校验**：不要自行解压外层 ZIP，按下文暂存。只有外层 ZIP 和内层两个文件都校验通过才可安装。文件名相同或内层版本一致，都不能代替外层 ZIP 校验。SHA-256 不是数字签名，不能只相信下载包自带的校验值。
@@ -35,15 +30,7 @@ $setup = @{
 }
 ```
 
-**当前预览版**：将两件附件放入工作目录下的 `assets` 文件夹，执行第一条命令。若明确允许从 GitHub 下载，用第二条替代第一条（去掉开头的 `#`）。
-
-```powershell
-$staged = .\Install-SaveMyLiver-FromManifest.ps1 @setup -Source offline -Directory .\assets -StageOnly | ConvertFrom-Json
-# $staged = .\Install-SaveMyLiver-FromManifest.ps1 @setup -Source github -Directory .\assets -StageOnly | ConvertFrom-Json
-$staged
-```
-
-**使用单包的版本**：先将 `$setup` 中的版本替换成清单已登记单包的准确标签。默认国内模式 `-Source domestic` 只尝试登记的 Gitee 附件，不会自动改用 GitHub。若未登记 Gitee、服务器拒绝匿名下载或网络暂不可用，则检查本机下载目录里同名的完整外层 ZIP。要从已登记的 GitHub Release 下载，请显式使用上面的 `-Source github` 命令。
+**默认国内模式**：优先下载清单登记的 Gitee 附件。网络不可用时检查下载目录是否已有同名离线包，不会自动改用 GitHub。已有两件内层原件时，可改用 `-Source offline -Directory .\assets`；仅在用户明确允许时改用 `-Source github -Directory .\assets`。
 
 ```powershell
 $downloads = Join-Path $HOME 'Downloads'
