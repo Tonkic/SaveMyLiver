@@ -38,6 +38,8 @@ def main() -> None:
         assert any(name.startswith("resources/game_packs/") for name in files)
         assert "resources/event_packs/hsr/example-event/event.yaml" in files
         assert not any("ruffy-kitchen" in name or "/fixtures/" in name for name in files)
+        zzz_notes = (extracted / "resources/game_packs/zzz/knowledge.md").read_text(encoding="utf-8")
+        assert "D:\\zzz-one-dragon" not in zzz_notes and "Gamer" not in zzz_notes
         (extracted / "runtime" / "python.exe").write_bytes(b"changed")
         result = subprocess.run(
             [*command, "verify", "--payload", str(extracted)], capture_output=True, cwd=work

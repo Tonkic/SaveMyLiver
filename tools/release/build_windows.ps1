@@ -1,6 +1,6 @@
 # Core product preview: build and verify a Windows x64 portable ZIP. Never publishes.
 [CmdletBinding()]
-param([string]$OutputDirectory = "dist/windows")
+param([string]$OutputDirectory = "dist/windows", [string[]]$ReviewedImagePacks = @())
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 if (-not $IsWindows -or [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne "X64") {
@@ -40,10 +40,20 @@ try {
     $wheel = @(Get-ChildItem -LiteralPath $wheelhouse -File -Filter "*.whl")
     if ($wheel.Count -ne 1) { throw "Expected exactly one SaveMyLiver wheel." }
     & $uv pip install --no-deps --only-binary ":all:" --python $python --target $packages $wheel[0].FullName
-    & $cargo build --locked --release --manifest-path "adapters/hud-companion/Cargo.toml" --target x86_64-pc-windows-msvc --target-dir (Join-Path $work "cargo")
+    $oldRustFlags = $env:RUSTFLAGS
+    try {
+        # The shipped HUD lives next to (not inside) the Python runtime directory.
+        $env:RUSTFLAGS = "$oldRustFlags -C target-feature=+crt-static".Trim()
+        & $cargo build --locked --release --manifest-path "adapters/hud-companion/Cargo.toml" --target x86_64-pc-windows-msvc --target-dir (Join-Path $work "cargo")
+    } finally {
+        if ($null -eq $oldRustFlags) { Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue }
+        else { $env:RUSTFLAGS = $oldRustFlags }
+    }
     Copy-Item -LiteralPath (Join-Path $work "cargo/x86_64-pc-windows-msvc/release/savemyliver-hud.exe") -Destination $root
     # The manifest tool runs in the bundled interpreter; no build Python is used for assembly.
-    & $python -X utf8 tools/release/windows_bundle.py build --source $repo --payload $root --output $out --python-version $pythonVersion
+    $imageArgs = @()
+    foreach ($pack in $ReviewedImagePacks) { $imageArgs += "--reviewed-image-pack", $pack }
+    & $python -X utf8 tools/release/windows_bundle.py build --source $repo --payload $root --output $out --python-version $pythonVersion @imageArgs
     $zip = @(Get-ChildItem -LiteralPath $out -File -Filter "SaveMyLiver-*-windows-x64.zip")
     if ($zip.Count -ne 1) { throw "Expected one ZIP in the output directory." }
     & "$PSScriptRoot/smoke_windows.ps1" -Archive $zip[0].FullName

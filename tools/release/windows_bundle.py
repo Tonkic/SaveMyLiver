@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tomllib
@@ -18,6 +19,9 @@ MANIFEST = "bundle-manifest.json"
 EPOCH = (1980, 1, 1, 0, 0, 0)
 TEXT = {".json", ".jsonl", ".md", ".py", ".toml", ".txt", ".yaml", ".yml"}
 IMAGE = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+LOCAL_REFERENCE = re.compile(
+    r"(?:[A-Z]:[\\/]|/Users/|/home/|Gamer[0-9]*\b|tools/[^ ]+-gamer\.cmd)", re.I,
+)
 
 
 def digest(path: Path) -> str:
@@ -63,7 +67,15 @@ def copy_resources(root: Path, destination: Path, reviewed: set[str]) -> int:
             *relative.parts[1:] if relative.parts[0] == ".agents" else relative.parts
         )
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        if relative.parts[0] == "game_packs" and kind == ".md":
+            # Public source notes can still describe historical developer setups.
+            # Do not present account names or machine-local paths to a fresh AI host.
+            clean = (line for line in source.read_text(encoding="utf-8").splitlines()
+                     if not LOCAL_REFERENCE.search(line))
+            note = "> 发行版参考资料，不是安装预设；以本机核对的通道、入口与实际画面为准。"
+            target.write_text(note + "\n\n" + "\n".join(clean) + "\n", encoding="utf-8")
+        else:
+            shutil.copyfile(source, target)
         count += 1
     for category in ("event_packs", "game_packs", "skills"):
         if not (destination / category).exists():

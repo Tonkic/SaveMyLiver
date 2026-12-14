@@ -6,8 +6,8 @@
 ./tools/release/build_windows.ps1 -OutputDirectory dist/windows
 ```
 
-产物包含嵌入式 Python、项目 wheel、从 `uv.lock` 带哈希安装的预编译 wheel、项目游戏资料和技能、活动包及预编译 HUD。嵌入式 Python 的版本和 SHA-256 钉在脚本中。更新 Python 时应同时更新官网来源、哈希、ABI 路径和冒烟测试；不打包 Yomori、任何第三方游戏安装器或用户素材。默认不随包公开含需另行核验图像素材的活动；只在材料整理及授权核验完成后，再由发布者明确放行该活动包的图像数据。不会搬运活动测试截图、账户、用户配置或本地草稿。
+产物包含嵌入式 Python、项目 wheel、从 `uv.lock` 带哈希安装的预编译 wheel、项目游戏资料和技能、活动包及预编译 HUD。嵌入式 Python 的版本和 SHA-256 钉在脚本中。更新 Python 时应同时更新官网来源、哈希、ABI 路径和冒烟测试；不打包 Yomori、任何第三方游戏安装器或用户素材。默认不随包公开含需另行核验图像素材的活动；只在材料整理及授权核验完成后，再由发布者使用 `-ReviewedImagePacks "游戏目录/活动目录"` 明确放行该活动包的图像数据。发行版游戏资料跳过开发者本机账号、绝对盘符路径及专用启动器引用。不会搬运活动测试截图、账户、用户配置或本地草稿。
 
 ZIP 外 `.zip.sha256` 使用 SHA-256 校验完整下载；ZIP 内 `bundle-manifest.json` 记录源码提交、程序与 Python 版本，以及每个文件的大小和 SHA-256。哈希是完整性校验，不替代可信的发行来源。带数据和安全隐私边界的安装升级逻辑不由打包脚本处理。
 
-Windows CI 会提取到不含源码、含中文和空格的目录，并隔离 Git、外部 Python 和 Rust 的路径；检查嵌入解释器、视觉依赖、模拟活动、MCP stdio、HUD 健康检查以及运行时没有改写 ZIP 内容。此检查不会打开游戏或发送真实游戏输入，不等同于 Windows 游戏实机测试。还可在有 Python 3.11+ 和 Git 的开发机执行 `python tools/release/check_manifest.py` 验证本地 staging 及损坏探测。
+Windows CI 会提取到不含源码、含中文和空格的目录，并隔离 Git、外部 Python 和 Rust 的路径；检查嵌入解释器、视觉依赖、模拟活动、MCP stdio、HUD 健康检查以及运行时没有改写 ZIP 内容。此检查不会打开游戏或发送真实游戏输入，不等同于 Windows 游戏实机测试，也不能替代真实干净 Windows 对 VC 运行库及特殊 Windows 版本（例如 N 版系统组件）的核验。还可在有 Python 3.11+ 和 Git 的开发机执行 `python tools/release/check_manifest.py` 验证本地 staging 及损坏探测。
