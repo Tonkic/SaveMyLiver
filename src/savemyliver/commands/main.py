@@ -98,13 +98,19 @@ def parser():
     sra.add_argument("--url", default="http://127.0.0.1:5000/mcp")
     sra.add_argument("--timeout", type=float, default=15)
     from savemyliver.commands.offline import add_commands
+    from savemyliver.commands.runs import add_commands as add_run_commands
 
     add_commands(sub)
+    add_run_commands(sub)
     return result
 
 
 def dispatch(args):
     root = resolve_root(args.root)
+    if args.command == "runs":
+        from savemyliver.commands.runs import dispatch_runs
+
+        return dispatch_runs(args, root)
     if args.command in {"evidence", "memory", "model"}:
         from savemyliver.commands.offline import dispatch_offline
 
