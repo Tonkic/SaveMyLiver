@@ -1,0 +1,50 @@
+"""Offline staging regression; simulates executable inputs without running them."""
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from zipfile import ZipFile
+
+
+def main() -> None:
+    root = Path(__file__).resolve().parents[2]
+    tool = root / "tools/release/windows_bundle.py"
+    with tempfile.TemporaryDirectory(prefix="sml archive 中文 ") as work:
+        work_path = Path(work)
+        stage = work_path / "stage"
+        out = work_path / "out"
+        (stage / "runtime").mkdir(parents=True)
+        (stage / "runtime" / "python.exe").write_bytes(b"fixture: not executable")
+        (stage / "savemyliver-hud.exe").write_bytes(b"fixture: not executable")
+        command = [sys.executable, str(tool)]
+        subprocess.run(
+            [*command, "build", "--source", str(root), "--payload", str(stage),
+             "--output", str(out), "--python-version", "3.14.11"],
+            check=True, cwd=work,
+        )
+        archive = next(out.glob("*.zip"))
+        expected = hashlib.sha256(archive.read_bytes()).hexdigest()
+        assert archive.with_suffix(".zip.sha256").read_text().split()[0] == expected
+        extracted = work_path / "提取"
+        with ZipFile(archive) as zipped:
+            zipped.extractall(extracted)
+        subprocess.run([*command, "verify", "--payload", str(extracted)], check=True, cwd=work)
+        files = json.loads((extracted / "bundle-manifest.json").read_text())["files"]
+        assert any(name.startswith("resources/skills/") for name in files)
+        assert any(name.startswith("resources/game_packs/") for name in files)
+        assert "resources/event_packs/hsr/example-event/event.yaml" in files
+        assert not any("ruffy-kitchen" in name or "/fixtures/" in name for name in files)
+        (extracted / "runtime" / "python.exe").write_bytes(b"changed")
+        result = subprocess.run(
+            [*command, "verify", "--payload", str(extracted)], capture_output=True, cwd=work
+        )
+        assert result.returncode != 0 and b"SHA-256 mismatch" in result.stderr
+    print("Staging and relocation integrity check passed.")
+
+
+if __name__ == "__main__":
+    main()
