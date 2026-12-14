@@ -3,7 +3,7 @@
 import hashlib
 import io
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -375,6 +375,18 @@ def _match_template_numpy(area_arr: Any, pixels: Any) -> Any:
     return np.clip(scores, -1.0, 1.0).astype(np.float32, copy=False)
 
 
+@dataclass(frozen=True)
+class TemplateMatcher:
+    """Callable matcher with dimensions from the same validated template bytes."""
+
+    template_size: tuple[int, int]
+    source_size: tuple[int, int]
+    match: Callable
+
+    def __call__(self, frame, search_xywh, threshold=0.95):
+        return self.match(frame, search_xywh, threshold)
+
+
 def load_matcher_from_path(path: Path, event: str, name: str):
     """Load one validated template matcher directly from an explicit template PNG path."""
     try:
@@ -403,7 +415,11 @@ def _compile_matcher(event, name, raw, cv2):
             or hashlib.sha256(template.tobytes()).hexdigest() != meta["rgb_sha256"]):
         raise ValueError("template identity or pixels changed")
     pixels = np.asarray(template)
-    source_size = tuple(meta["size"])
+    dimensions = meta.get("size")
+    if (not isinstance(dimensions, list) or len(dimensions) != 2
+            or any(type(n) is not int or n <= 0 for n in dimensions)):
+        raise ValueError("invalid template source resolution")
+    source_size = tuple(dimensions)
     w, h = template.size
     rx = max(2, w // 2)
     ry = max(2, h // 2)
@@ -447,7 +463,7 @@ def _compile_matcher(event, name, raw, cv2):
         return {"status": "unique", "score": best,
                 "xywh": [search_xywh[0] + x, search_xywh[1] + y, w, h]}
 
-    return match
+    return TemplateMatcher((w, h), source_size, match)
 
 
 def load_matcher(project, event, name):
