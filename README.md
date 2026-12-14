@@ -21,6 +21,7 @@
 [Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。预览附原创轻量桌宠，暂不支持 Cubism 模型。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/domestic-publish.md)。
 
 需要开发或运行源码，请转到 [Agent 快速操作手册](docs/agent-quickstart.md)和[开发指南](docs/developer-guide.md)。只连接 Yomori 可看图和单步操作，但不会获得护肝酱活动包执行器。实际游戏活动仍要通过对应版本、窗口和通道预检；演示不代表实机成功。
+在任意工作目录运行 `savemyliver --version` 即可查看当前版本，无需启动游戏、连接后端或加载工作区。
 
 ## 实现原理
 

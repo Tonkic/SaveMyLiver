@@ -9,7 +9,8 @@ import yaml
 
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.registry import Registry
-from savemyliver.commands.main import main, scaffold
+from savemyliver.catalog.scaffold import scaffold
+from savemyliver.commands.main import main
 from savemyliver.orchestration.run_history import RunHistory
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "event_packs" / "hsr" / "example-event"
