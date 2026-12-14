@@ -179,6 +179,7 @@ def test_precedence_and_fail_closed(installed, monkeypatch):
     with pytest.raises(ValueError, match="overlap"):
         resolve_root(resources.parent)
     monkeypatch.delenv("SAVEMYLIVER_HOME")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(home.parent / "本地 数据"))
     assert resolve_root() == home.parent / "本地 数据/SaveMyLiver"
     monkeypatch.setenv("SAVEMYLIVER_RESOURCE_ROOT", "relative/path")
@@ -205,3 +206,31 @@ def test_linked_draft_cannot_write_into_bundle(installed):
     with pytest.raises(ValueError, match="linked"):
         record_reflection(home, EVENT, "禁止", "跨目录写入")
     assert not (resources / EXAMPLE / "references/reflections.jsonl").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX installed data home")
+def test_linux_installed_entrypoints_agree_on_xdg_without_moving_data(installed, monkeypatch):
+    home, resources, cwd = installed
+    xdg = home.parent / "自选 XDG 路径"
+    legacy = home.parent / "原有位置"
+    monkeypatch.delenv("SAVEMYLIVER_HOME")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg))
+    monkeypatch.setenv("LOCALAPPDATA", str(legacy))
+
+    def product(*args):
+        result = subprocess.run(
+            [sys.executable, "-m", "savemyliver.commands.product", *args],
+            check=True, capture_output=True, encoding="utf-8", timeout=20,
+        )
+        return json.loads(result.stdout)
+
+    expected = xdg / "SaveMyLiver"
+    assert Path(cli("doctor")["root"]) == expected
+    assert Path(product("--resources", str(resources), "doctor")["home"]) == expected
+    assert not expected.exists() and not legacy.exists()
+
+    monkeypatch.setenv("XDG_DATA_HOME", "ignore-this-relative-path")
+    assert Path(cli("doctor")["root"]) == legacy / "SaveMyLiver"
+    assert Path(product("--home", str(home), "--resources", str(resources), "doctor")["home"]) == home
+    assert not list(cwd.iterdir())

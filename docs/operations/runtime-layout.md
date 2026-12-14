@@ -5,7 +5,7 @@
 ## 选择数据目录
 
 - 安装版启动器向 CLI 和 stdio MCP 传入绝对路径 `SAVEMYLIVER_RESOURCE_ROOT`，指向程序目录下的 `resources`。可用绝对路径 `SAVEMYLIVER_HOME` 指定个人数据目录。两个目录不能相同或互相包含。支持中文和带空格的路径。
-- 数据目录按以下顺序选择：显式 `mcp --root`、顶层 `--root`、`SAVEMYLIVER_HOME`、安装环境的 `%LOCALAPPDATA%\SaveMyLiver`。未提供 `LOCALAPPDATA` 时，安装模式使用用户主目录下的 `.local/share/SaveMyLiver`。显式指定数据目录不会关闭已配置的内置资源。
+- 数据目录按以下顺序选择：显式 `mcp --root`、顶层 `--root`、`SAVEMYLIVER_HOME`、安装环境的每用户数据目录。Linux 优先使用绝对的 `$XDG_DATA_HOME/SaveMyLiver`；未设置或使用相对路径时回退（如提供 `LOCALAPPDATA` 则保留兼容，否则使用 `~/.local/share/SaveMyLiver`）。Windows 保持 `%LOCALAPPDATA%\SaveMyLiver` 优先。更改目录不会自动迁移旧数据，可用 `SAVEMYLIVER_HOME` 指回原目录。显式指定数据目录不会关闭已配置的内置资源。
 - 从源码开发时，不设置这两个环境变量。在项目根目录运行 `uv run savemyliver doctor`，或使用 `--root` 指定工作区。切换环境后重启 MCP。环境变量只应传给目标进程，不要写成全局配置。
 - 仅安装 Python wheel 不会下载活动包。不要把数据目录指向程序目录，也不要把本机私有配置打进安装包。
 
