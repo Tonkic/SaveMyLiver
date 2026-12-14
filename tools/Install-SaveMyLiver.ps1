@@ -193,11 +193,17 @@ try {
     if ($exists -and -not $Repair) { Assert-BundlePayload $package $manifestHash }
     Product $package @('doctor', '--json', '--probe-yomori')
     $pointerTemp = Join-Path $root ('.current-' + [Guid]::NewGuid().ToString('N'))
+    $pointerBackup = Join-Path $root ('.previous-pointer-' + [Guid]::NewGuid().ToString('N'))
     try {
         @{package=$packageName; sha256=$actual; manifestSha256=$manifestHash} | ConvertTo-Json -Compress | Set-Content -LiteralPath $pointerTemp -Encoding Ascii
-        if (Test-Path -LiteralPath $pointer) { [IO.File]::Replace($pointerTemp, $pointer, $null) }
+        if (Test-Path -LiteralPath $pointer) { [IO.File]::Replace($pointerTemp, $pointer, $pointerBackup) }
         else { [IO.File]::Move($pointerTemp, $pointer) }
-    } finally { if (Test-Path -LiteralPath $pointerTemp) { Remove-Item -LiteralPath $pointerTemp -Force } }
+    } finally {
+        if (Test-Path -LiteralPath $pointerTemp) { Remove-Item -LiteralPath $pointerTemp -Force }
+        if ((Test-Path -LiteralPath $pointer) -and (Test-Path -LiteralPath $pointerBackup)) {
+            Remove-Item -LiteralPath $pointerBackup -Force
+        }
+    }
     if ($ConfigurePi) { Product $package @('pi', '--apply') }
     else { Product $package @('pi') }
     if ($LaunchHud) {
