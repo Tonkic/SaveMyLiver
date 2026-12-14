@@ -171,6 +171,29 @@ class ReviewStore:
                 limit, selected(), key=lambda row: (row["created_at_ms"], row["submission_id"])
             )
 
+    def find_digest(self, digest: str) -> dict:
+        """Find the review state in a private queue, without publishing a lookup API."""
+        if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
+            raise ValueError("The full submission SHA-256 is required.")
+        match = None
+        with _record_lock(self.root):
+            records = safe_path(self.root, "records")
+            if records.is_dir():
+                for index, entry in enumerate(records.iterdir(), 1):
+                    if index > 20_000:
+                        raise ValueError("Review queue exceeds the lookup limit.")
+                    if entry.suffix != ".json" or not _SUBMISSION_ID.fullmatch(entry.stem):
+                        continue
+                    row = _read_record(self._path(entry.stem), entry.stem)
+                    if row["digest"] != digest:
+                        continue
+                    if match is not None:
+                        raise ValueError("Multiple records match the same submission digest.")
+                    match = _public(row)
+        if match is None:
+            raise ValueError("Submission record not found.")
+        return match
+
     def _verified_archive(self, row: dict) -> tuple[bytes, dict]:
         archive = safe_path(self.root, "archives", f"{row['submission_id']}.zip")
         if not archive.is_file():
@@ -326,6 +349,8 @@ def main(argv: list[str] | None = None) -> int:
     listing.add_argument("--limit", type=int, default=20)
     get = commands.add_parser("get", help="show one redacted submission record")
     get.add_argument("submission_id")
+    lookup = commands.add_parser("lookup", help="find a review record by exact ZIP SHA-256 in this private queue")
+    lookup.add_argument("--digest", required=True)
     inspect = commands.add_parser("inspect", help="show verified private submission context; do not share")
     inspect.add_argument("submission_id")
     review = commands.add_parser("review", help="record a human decision for an exact digest")
@@ -346,6 +371,8 @@ def main(argv: list[str] | None = None) -> int:
             result = store.list(args.status, args.limit)
         elif args.command == "get":
             result = store.get(args.submission_id)
+        elif args.command == "lookup":
+            result = store.find_digest(args.digest)
         elif args.command == "inspect":
             result = store.inspect(args.submission_id)
         elif args.command == "review":

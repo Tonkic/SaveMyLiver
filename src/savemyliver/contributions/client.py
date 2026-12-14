@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from savemyliver.contributions import consent
+from savemyliver.contributions import consent, mail_format
 from savemyliver.contributions.client_archive import preview as _preview
 from savemyliver.contributions.client_archive import reviewed_archive
 from savemyliver.contributions.private_receipt import read_receipt, save_receipt
@@ -100,9 +100,14 @@ def _state(path: Path, endpoint: str) -> dict:
     return state
 
 
-def preview(source: Path, output: Path, *, endpoint: str | None = None, **kwargs) -> dict:
+def preview(source: Path, output: Path, *, endpoint: str | None = None,
+            email: bool = False, **kwargs) -> dict:
+    if email and endpoint is not None:
+        raise ValueError("choose exactly one contribution channel")
     destination = _origin(endpoint) if endpoint is not None else None
     result = _preview(source, output, **kwargs)
+    if email:
+        result.update(mail_format.preview_details(result))
     if destination is not None:
         result["endpoint"] = destination
         result["consent"] = consent.details(sha256=result["sha256"], kind=result["kind"],
@@ -154,7 +159,15 @@ def main(argv=None) -> int:
     local.add_argument("--output", required=True, type=Path, help="新 ZIP 路径，必须在暂存目录外")
     local.add_argument("--evidence", action="append", default=[], help="逐个指定 evidence/ 内的文件名")
     local.add_argument("--confirm-redacted", action="store_true", help="已逐张确认所有截图均已脱敏")
-    local.add_argument("--endpoint", help="仅预览可信服务地址，不访问网络")
+    target = local.add_mutually_exclusive_group()
+    target.add_argument("--endpoint", help="仅预览可信服务地址，不访问网络")
+    target.add_argument("--email", action="store_true", help="离线预览官方投稿邮件及实际收件方")
+    mail = subs.add_parser("export-email", help="导出已批准的邮件草稿，不发送", allow_abbrev=False)
+    mail.add_argument("archive", type=Path)
+    mail.add_argument("--output", type=Path, required=True, help="新建 .eml 草稿路径")
+    mail.add_argument("--confirm-consent", required=True, help="用户已批准的邮件预览 consent_code")
+    mail.add_argument("--max-message-bytes", type=int, default=mail_format.MAX_MESSAGE_BYTES,
+                      help="邮件平台允许的整封编码后邮件字节数")
     send = subs.add_parser("submit", help="仅在用户同意本次预览及接收地址后提交", allow_abbrev=False)
     send.add_argument("archive", type=Path)
     send.add_argument("--confirm-consent", required=True, help="用户已批准的预览 consent_code")
@@ -165,8 +178,11 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.action == "preview":
-            result = preview(args.source, args.output, endpoint=args.endpoint,
+            result = preview(args.source, args.output, endpoint=args.endpoint, email=args.email,
                              evidence=args.evidence, confirm_redacted=args.confirm_redacted)
+        elif args.action == "export-email":
+            result = mail_format.export(args.archive, args.output, confirm_consent=args.confirm_consent,
+                                        max_message_bytes=args.max_message_bytes)
         elif args.action == "submit":
             result = submit(args.archive, endpoint=args.endpoint, confirm_consent=args.confirm_consent,
                             receipt=args.receipt)
@@ -176,6 +192,7 @@ def main(argv=None) -> int:
         # Never echo untrusted server content, private receipts or local validation input.
         message = {
             "preview": "预览失败，检查材料、脱敏确认、大小限制和输出路径。未上传。",
+            "export-email": "邮件草稿未生成，请核对原预览确认码、输出路径和邮件平台大小限制。未发送。",
             "submit": "尚未确认提交成功。请核对确认码、地址和回执；重试时复用原 ZIP 和回执。",
             "status": "查询失败，请核对服务地址和私人回执。"
         }[args.action]

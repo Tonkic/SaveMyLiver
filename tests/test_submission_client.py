@@ -251,3 +251,47 @@ def test_preview_consent_blocks_mismatch_without_network(staging, monkeypatch, c
     with pytest.raises(ValueError, match="confirmation does not match"):
         client.submit(output, endpoint=endpoint, confirm_consent=code, receipt=receipt)
     assert not receipt.exists()
+
+
+def test_official_mail_draft_round_trip_offline(staging, capsys):
+    from email import policy
+    from email.parser import BytesParser
+
+    from savemyliver.contributions import mail_format
+
+    source, output, _ = staging
+    draft = output.with_suffix(".eml")
+    assert client.main(["preview", str(source), "--output", str(output), "--email"]) == 0
+    info = json.loads(capsys.readouterr().out)
+    assert info["to"] == mail_format.OFFICIAL_RECIPIENT
+    assert info["consent"]["destination"] == info["to"] and info["consent"]["channel"] == "email"
+    params = ["export-email", str(output), "--output", str(draft), "--confirm-consent",
+              info["consent"]["consent_code"]]
+    assert client.main(params) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "draft_only" and result["sent"] is False
+    assert result["message_size"] == draft.stat().st_size == info["message_size"]
+    message = BytesParser(policy=policy.default).parsebytes(draft.read_bytes())
+    assert str(message["To"]) == info["to"] and message["Subject"] == info["subject"]
+    assert message["From"] is None and message["Bcc"] is None and message["Cc"] is None
+    assert message.get_body().get_content().strip() == info["body"]
+    parts = list(message.iter_attachments())
+    assert len(parts) == 1 and parts[0].get_filename() == info["attachment_name"]
+    assert parts[0].get_payload(decode=True) == output.read_bytes()
+    assert client.main(params) == 1   # would overwrite a local draft
+    assert draft.is_file()
+
+
+def test_mail_draft_rejects_other_confirmation_and_provider_limit(staging, capsys):
+    source, output, _ = staging
+    draft = output.with_suffix(".eml")
+    info = client.preview(source, output, email=True)
+    http = client.consent.details(sha256=info["sha256"], kind=info["kind"], channel="http",
+                                  destination="https://review.invalid:443")
+    params = ["export-email", str(output), "--output", str(draft), "--confirm-consent"]
+    assert client.main([*params, http["consent_code"]]) == 1
+    assert client.main([*params, info["consent"]["consent_code"], "--max-message-bytes", "128"]) == 1
+    assert not draft.exists()
+    output.write_bytes(b"changed")
+    assert client.main([*params, info["consent"]["consent_code"]]) == 1
+    assert not draft.exists() and capsys.readouterr().out == ""

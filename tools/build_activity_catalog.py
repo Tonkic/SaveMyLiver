@@ -11,6 +11,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from savemyliver.catalog.distribution import (
+    GITHUB,
     MAX_CONTENT,
     MAX_FILES,
     MAX_MEMBER,
@@ -22,10 +23,11 @@ from savemyliver.catalog.manifest import load_package
 from savemyliver.knowledge.evidence import atomic_write, json_bytes
 
 
-def build_entry(source: Path, output: Path, tag: str, minimum: str, maximum: str | None):
+def build_entry(source: Path, output: Path, tag: str, minimum: str, maximum: str | None,
+                *, mirrors=(), gitee_attachment_id=None):
     manifest, _ = load_package(source)
     filename = f"{manifest.id}-{manifest.version}.zip"
-    url = f"https://github.com/Tonkic/SaveMyLiver/releases/download/{tag}/{filename}"
+    url = f"{GITHUB}{tag}/{filename}"
     target = output / filename
     if target.exists():
         raise ValueError(f"refusing to replace versioned activity archive {filename}")
@@ -63,7 +65,8 @@ def build_entry(source: Path, output: Path, tag: str, minimum: str, maximum: str
         entry = Release(event_id=manifest.id, name=manifest.name, version=manifest.version,
                         status=manifest.status, compatibility=manifest.compatibility,
                         min_runtime=minimum, max_runtime=maximum,
-                        url=url, sha256=digest, size=staged.stat().st_size)
+                        url=url, sha256=digest, size=staged.stat().st_size,
+                        mirrors=list(mirrors), gitee_attachment_id=gitee_attachment_id)
         with target.open("xb") as stream, staged.open("rb") as zipped:
             shutil.copyfileobj(zipped, stream)
     return entry
@@ -75,17 +78,33 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--min-runtime", required=True)
     parser.add_argument("--max-runtime")
+    parser.add_argument("--gitee", action="store_true", help="declare an official same-tag Gitee ZIP mirror")
+    parser.add_argument("--gitee-attachment-id", type=int,
+                        help="pin the official Gitee attachment instead of the tag route (single pack)")
+    parser.add_argument("--lanzou", action="store_true", help="declare a manual browser download, never a URL")
     parser.add_argument("--previous", type=Path, help="earlier catalog checked by the maintainer")
     parser.add_argument("packages", type=Path, nargs="+", help="explicitly reviewed event pack roots")
     args = parser.parse_args(argv)
+    if args.gitee_attachment_id is not None and (
+            not args.gitee or len(args.packages) != 1 or not 1 <= args.gitee_attachment_id < 10**19):
+        parser.error("--gitee-attachment-id requires --gitee, one package and a positive ID")
+    mirrors = [name for name in ("gitee", "lanzou") if getattr(args, name)]
     args.output.mkdir(parents=True, exist_ok=True)
     if (args.output / "catalog.json").exists():
         parser.error("refusing to replace an existing output catalog")
     previous = Catalog.model_validate_json(args.previous.read_bytes()).releases if args.previous else []
-    created = [build_entry(path, args.output, args.tag, args.min_runtime, args.max_runtime)
+    created = [build_entry(path, args.output, args.tag, args.min_runtime, args.max_runtime,
+                           mirrors=mirrors, gitee_attachment_id=args.gitee_attachment_id)
                for path in args.packages]
     catalog = Catalog(schema_version=1, releases=previous + created)
-    raw = json_bytes(catalog.model_dump())
+    # Preserve the original v1 representation for GitHub-only consumers.
+    document = catalog.model_dump()
+    for release in document["releases"]:
+        if not release["mirrors"]:
+            del release["mirrors"]
+        if release["gitee_attachment_id"] is None:
+            del release["gitee_attachment_id"]
+    raw = json_bytes(document)
     atomic_write(args.output / "catalog.json", raw)
     digest = hashlib.sha256(raw).hexdigest()
     atomic_write(args.output / "catalog.sha256", (digest + "\n").encode())

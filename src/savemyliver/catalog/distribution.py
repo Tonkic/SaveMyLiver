@@ -6,19 +6,23 @@ import json
 import os
 import re
 import shutil
+import ssl
 import stat
 import sys
 import tempfile
 from contextlib import nullcontext
+from http.client import HTTPException
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as installed_version
 from pathlib import Path
-from urllib.parse import urlsplit
+from typing import Literal
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationError, model_validator
 
 from savemyliver.catalog.layout import event_pack_dir, resource_root
 from savemyliver.catalog.limits import DEFAULT_TRANSFER_BYTES
@@ -34,7 +38,15 @@ MAX_CONTENT = 128 * 1024**2
 MAX_MEMBER = 24 * 1024**2
 MAX_FILES = 1024
 CHUNK = 128 * 1024
-RELEASES = r"/Tonkic/SaveMyLiver/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.zip"
+GITHUB = "https://github.com/Tonkic/SaveMyLiver/releases/download/"
+GITEE = "https://gitee.com/savemyliver/SaveMyLiver"
+ASSET = r"(?!\.{1,2}/)[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.zip"
+SOURCE_ORDER = {
+    "auto": ("github", "gitee"),
+    "gitee-first": ("gitee", "github"),
+    "github-only": ("github",),
+    "gitee-only": ("gitee",),
+}
 CDN = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 RESERVED = {"CON", "PRN", "AUX", "NUL", *[f"COM{i}" for i in range(10)],
             *[f"LPT{i}" for i in range(10)],
@@ -48,13 +60,12 @@ def _version(value):
 
 
 def _release_url(url, *, redirected=False):
-    parsed = urlsplit(url)
-    if (parsed.scheme != "https" or parsed.netloc != parsed.hostname or parsed.fragment
-            or parsed.username or parsed.password):
+    # Compare the original bytes. urlsplit alone silently strips some control characters.
+    if not url.startswith("https://") or any(ord(c) <= 32 or c in "\\#" for c in url):
         raise ValueError("release URL must be official HTTPS")
-    if parsed.hostname == "github.com" and not parsed.query and re.fullmatch(RELEASES, parsed.path):
+    if not redirected and url.startswith(GITHUB) and re.fullmatch(ASSET, url[len(GITHUB):]):
         return url
-    if redirected and parsed.hostname in CDN:
+    if redirected and urlsplit(url).netloc in CDN:
         return url
     raise ValueError("release URL not on the trusted repository or asset CDN")
 
@@ -70,13 +81,34 @@ class Release(StrictModel):
     url: str = Field(max_length=1024)
     size: int = Field(ge=1, le=MAX_ARCHIVE)
     sha256: str = Field(pattern=SHA)
+    mirrors: list[Literal["gitee", "lanzou"]] = Field(default_factory=list, max_length=2)
+    gitee_attachment_id: int | None = Field(default=None, ge=1, le=10**19 - 1)
 
     @model_validator(mode="after")
     def boundaries(self):
         _release_url(self.url)
+        if len(set(self.mirrors)) != len(self.mirrors):
+            raise ValueError("duplicate release mirror")
+        if self.gitee_attachment_id is not None and "gitee" not in self.mirrors:
+            raise ValueError("Gitee attachment requires an approved Gitee mirror")
         if self.max_runtime and _version(self.max_runtime) < _version(self.min_runtime):
             raise ValueError("invalid runtime compatibility range")
         return self
+
+    @property
+    def filename(self):
+        return self.url.rsplit("/", 1)[-1]
+
+    def sources(self, preference):
+        if preference not in SOURCE_ORDER:
+            raise ValueError("unknown activity pack source preference")
+        available = {"github": _release_url(self.url)}
+        if "gitee" in self.mirrors:
+            if self.gitee_attachment_id is not None:
+                available["gitee"] = f"{GITEE}/attach_files/{self.gitee_attachment_id}/download/{self.filename}"
+            else:
+                available["gitee"] = f"{GITEE}/releases/download/{self.url[len(GITHUB):]}"
+        return {key: available[key] for key in SOURCE_ORDER[preference] if key in available}
 
 
 class Catalog(StrictModel):
@@ -104,12 +136,45 @@ def load_catalog(path: Path, trusted_sha256: str):
         raw = stream.read(MAX_JSON + 1)
     if len(raw) > MAX_JSON or hashlib.sha256(raw).hexdigest() != trusted_sha256:
         raise ValueError("trusted catalog digest mismatch")
-    return Catalog.model_validate_json(raw)
+    try:
+        return Catalog.model_validate_json(raw)
+    except ValidationError as exc:
+        # Never echo untrusted input such as an accidentally pasted temporary download URL.
+        reason = exc.errors(include_input=False, include_context=False, include_url=False)[0]["msg"]
+        raise ValueError(f"invalid activity catalog: {reason}") from None
 
 
 class _ReleaseRedirect(HTTPRedirectHandler):
+    """A signed CDN URL is valid only within this one official asset request."""
+
+    def __init__(self, provider, origin, item):
+        super().__init__()
+        self.provider = provider
+        self.origin = origin
+        self.item = item
+
+    def check(self, url):
+        if url == self.origin:
+            return
+        if self.provider == "github":
+            _release_url(url, redirected=True)
+            return
+        if self.provider == "gitee":
+            if (self.item.gitee_attachment_id is None
+                    and re.fullmatch(re.escape(GITEE) + r"/attach_files/[1-9][0-9]{0,18}/download/"
+                                     + re.escape(self.item.filename), url)):
+                return
+            if url.startswith("https://foruda.gitee.com/") and not any(ord(c) <= 32 or c in "\\#" for c in url):
+                parsed = urlsplit(url)
+                values = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=3)
+                if (re.fullmatch(r"/attach_file/[0-9]+/" + re.escape(self.item.filename), parsed.path)
+                        and set(values) == {"token", "ts", "attname"} and values["token"][0]
+                        and values["ts"][0].isdigit() and values["attname"] == [self.item.filename]):
+                    return
+        raise ValueError("untrusted activity asset redirect")
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _release_url(newurl, redirected=True)
+        self.check(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -125,6 +190,39 @@ def _verified_stream(stream, sink, release):
         remaining -= len(data)
     if stream.read(1) or digest.hexdigest() != release.sha256:
         raise ValueError("archive size or SHA-256 mismatch")
+
+
+def _download(item, preference, directory):
+    sources = item.sources(preference)
+    if not sources:
+        raise ValueError("no approved Gitee mirror for this release; use --offline --archive")
+    # Each attempt uses a fresh file. Never retry trust, byte-integrity or filesystem errors.
+    unavailable = []
+    for provider, url in sources.items():
+        redirect = _ReleaseRedirect(provider, url, item)
+        opener = build_opener(redirect)
+        temporary = directory / f"{provider}.zip"
+        try:
+            request = Request(url, headers={"Accept": "application/zip"})
+            with opener.open(request, timeout=20) as stream:
+                redirect.check(stream.geturl())
+                with temporary.open("xb") as sink:
+                    _verified_stream(stream, sink, item)
+        except HTTPError as exc:
+            exc.close()
+            if exc.code not in {404, 408, 429} and not 500 <= exc.code < 600:
+                raise ValueError(f"{provider} rejected the download (HTTP {exc.code})") from None
+        except URLError as exc:
+            if isinstance(exc.reason, ssl.SSLError) or not isinstance(exc.reason, OSError):
+                raise ValueError(f"{provider} secure download failed") from None
+        except (TimeoutError, ConnectionError):
+            pass
+        except (ssl.SSLError, HTTPException):
+            raise ValueError(f"{provider} secure download failed") from None
+        else:
+            return temporary, provider, unavailable
+        unavailable.append(provider)
+    raise ValueError(f"activity sources unavailable: {', '.join(unavailable)}; use --offline --archive")
 
 
 def _member_parts(name):
@@ -301,6 +399,9 @@ class PackStore:
                     "installed": bool(receipt and receipt["version"] == item.version and target.is_dir()),
                     "installed_version": receipt["version"] if receipt else None,
                     "archive_cached": self._cache(item).is_file(),
+                    "download_sources": list(item.sources("auto")),
+                    "manual_download": "lanzou" if "lanzou" in item.mirrors else None,
+                    "filename": item.filename, "size": item.size, "sha256": item.sha256,
                     "replay_allowed": False,
                 })
         return results
@@ -308,28 +409,27 @@ class PackStore:
     def _cache(self, release):
         return safe_path(self.meta, "archives", release.sha256 + ".zip")
 
-    def _archive(self, item, offline, source, directory):
+    def _archive(self, item, offline, source, directory, preference):
         cache = self._cache(item)
-        temporary = directory / "package.zip"
-        from_network = source is None and not cache.is_file()
-        if from_network and offline:
+        if source is not None or cache.is_file():
+            archive = Path(source) if source is not None else cache
+            if str(archive).startswith(("\\\\", "//")) or not archive.is_file():
+                raise ValueError("expected a local activity archive file")
+            temporary = directory / "package.zip"
+            with archive.open("rb") as stream, temporary.open("xb") as sink:
+                _verified_stream(stream, sink, item)
+            provider, unavailable = ("archive" if source is not None else "cache"), []
+        elif offline:
             raise ValueError("no cached activity release; offline installation cannot download")
-        if from_network:
-            opener = build_opener(_ReleaseRedirect())
-            stream = opener.open(Request(_release_url(item.url), headers={"Accept": "application/zip"}), timeout=20)
         else:
-            stream = (Path(source) if source is not None else cache).open("rb")
-        with stream, temporary.open("xb") as sink:
-            if from_network:
-                _release_url(stream.geturl(), redirected=True)
-            _verified_stream(stream, sink, item)
+            temporary, provider, unavailable = _download(item, preference, directory)
         if not cache.exists() or source is not None:
             cache.parent.mkdir(parents=True, exist_ok=True)
             # Rename rather than copying a validated payload into a concurrently visible path.
             duplicate = directory / "cache.zip"
             shutil.copyfile(temporary, duplicate)
             os.replace(duplicate, cache)
-        return temporary
+        return temporary, provider, unavailable
 
     def _state(self, entry):
         path = safe_path(entry, "state.json")
@@ -432,18 +532,23 @@ class PackStore:
         elif receipt:
             raise ValueError("managed activity vanished; refusing to change its receipt")
 
-    def _install(self, target, entry, state, item, *, offline, source):
+    def _install(self, target, entry, state, item, *, offline, source, preference="auto"):
         if not self._compatible(item):
             raise ValueError("activity release is incompatible with the current runtime")
         old = state["current"]
         self._verify_current(target, old)
-        if old and old["sha256"] == item.sha256:
-            return {"event_id": item.event_id, "version": item.version, "changed": False,
-                    "replay_allowed": False}
+        unchanged = old is not None and old["sha256"] == item.sha256
+        result = {"event_id": item.event_id, "version": item.version, "changed": not unchanged,
+                  "replay_allowed": False}
+        if unchanged and source is None:
+            return {**result, "source": "installed", "unavailable": []}
         entry.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="stage-", dir=entry) as work:
             directory = Path(work)
-            archive = self._archive(item, offline, source, directory)
+            archive, provider, unavailable = self._archive(item, offline, source, directory, preference)
+            result.update(source=provider, unavailable=unavailable)
+            if unchanged:
+                return result
             staged = directory / "activity"
             staged.mkdir()
             _extract(archive, staged)
@@ -453,15 +558,15 @@ class PackStore:
                 raise ValueError("activity manifest does not match trusted release metadata")
             new = {"version": item.version, "digest": digest, "sha256": item.sha256}
             self._replace(target, entry, staged, old, new, old)
-        return {"event_id": item.event_id, "version": item.version, "changed": True,
-                "replay_allowed": False}
+        return result
 
-    def install(self, event_id, *, version=None, offline=False, source=None):
+    def install(self, event_id, *, version=None, offline=False, source=None, preference="auto"):
         target, entry = self._paths(event_id)
         item = self._release(event_id, version)
         with store_lock(self.meta, "activity-packs"), store_lock(entry, "running-or-updating"):
             self._recover(target, entry)
-            return self._install(target, entry, self._state(entry), item, offline=offline, source=source)
+            return self._install(target, entry, self._state(entry), item, offline=offline,
+                                 source=source, preference=preference)
 
     def rollback(self, event_id):
         target, entry = self._paths(event_id)
@@ -501,6 +606,9 @@ def main(argv=None):
     install.add_argument("--version")
     install.add_argument("--archive", type=Path)
     install.add_argument("--offline", action="store_true")
+    install.add_argument("--source", choices=SOURCE_ORDER, default="auto",
+                         help="online source order; --archive and cache take precedence. "
+                              "auto prefers GitHub, gitee-only never contacts GitHub")
     for name in ("rollback", "remove"):
         actions.add_parser(name).add_argument("event_id")
     args = parser.parse_args(argv)
@@ -511,7 +619,8 @@ def main(argv=None):
         if args.action == "list":
             result = {"releases": store.list(args.query, game=args.game)}
         elif args.action == "install":
-            result = store.install(args.event_id, version=args.version, offline=args.offline, source=args.archive)
+            result = store.install(args.event_id, version=args.version, offline=args.offline,
+                                   source=args.archive, preference=args.source)
         else:
             result = getattr(store, args.action)(args.event_id)
     except (OSError, BadZipFile, ValueError, RuntimeError) as exc:

@@ -1,8 +1,11 @@
 import hashlib
+import io
 import json
+import ssl
 import stat
 from copy import deepcopy
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
@@ -169,11 +172,11 @@ def test_build_deterministic_activity_zip_for_offline_install(tmp_path):
     repository = Path(__file__).resolve().parents[1]
     source = repository / "event_packs" / "hsr" / "example-event"
 
-    def build(output):
+    def build(output, *extra):
         subprocess.run([
             sys.executable, str(repository / "tools" / "build_activity_catalog.py"),
             "--tag", "pack-smoke", "--min-runtime", "0.1.0", "--output", str(output),
-            str(source),
+            *extra, str(source),
         ], check=True, env={**os.environ, "PYTHONPATH": str(repository / "src")}, capture_output=True)
         return (output / "catalog.sha256").read_text().strip()
 
@@ -184,6 +187,16 @@ def test_build_deterministic_activity_zip_for_offline_install(tmp_path):
     archive = first / "hsr.example-event-0.1.0.zip"
     assert archive.read_bytes() == (second / archive.name).read_bytes()
     assert store.install("hsr.example-event", offline=True, source=archive)["changed"]
+    assert "mirrors" not in json.loads((first / "catalog.json").read_bytes())["releases"][0]
+    multi = tmp_path / "multi"
+    other_pin = build(multi, "--gitee", "--lanzou", "--gitee-attachment-id", "12345")
+    assert other_pin != pin
+    assert archive.read_bytes() == (multi / archive.name).read_bytes()
+    mirrored = packs.load_catalog(multi / "catalog.json", other_pin).releases[0]
+    assert mirrored.mirrors == ["gitee", "lanzou"]
+    assert mirrored.sources("gitee-only") == {
+        "gitee": f"{packs.GITEE}/attach_files/12345/download/{archive.name}"
+    }
 
 
 def test_installed_runtime_requires_reviewed_exact_local_content(tmp_path, monkeypatch):
@@ -299,3 +312,203 @@ def test_recovery_will_not_remove_unmanaged_replacement(make_store, monkeypatch)
     assert (store.meta / "entries" / ident / "transaction.json").is_file()
     root.rename(root.with_name("preserved"))
     assert fresh.rollback(ident)["version"] == "0.1.0"
+
+
+def mirrored(data):
+    data["releases"][-1]["mirrors"] = ["gitee", "lanzou"]
+
+
+class Payload(io.BytesIO):
+    def __init__(self, raw, url):
+        super().__init__(raw)
+        self.url = url
+
+    def geturl(self):
+        return self.url
+
+
+def fake_network(monkeypatch, respond):
+    attempts = []
+
+    class Opener:
+        def __init__(self, redirect):
+            self.redirect = redirect
+
+        def open(self, request, *, timeout):
+            assert timeout == 20
+            assert not request.has_header("Authorization")
+            attempts.append(request.full_url)
+            return respond(request, self.redirect)
+
+    monkeypatch.setattr(packs, "build_opener", Opener)
+    return attempts
+
+
+GITEE_URL = "https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.2.0/pack.zip"
+GH_URL = "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.2.0/pack.zip"
+ATTACHMENT = "https://gitee.com/savemyliver/SaveMyLiver/attach_files/98765/download/pack.zip"
+FORUDA = "https://foruda.gitee.com/attach_file/12345678/pack.zip?token=private-link&ts=123&attname=pack.zip"
+
+
+def test_gitee_only_cli_uses_authorized_attachment_chain(make_store, monkeypatch, capsys):
+    store, _, archives = make_store(replace=mirrored)
+    info = store.list()[-1]
+    assert info["download_sources"] == ["github", "gitee"]
+    assert info["manual_download"] == "lanzou"
+    assert info["sha256"] == hashlib.sha256(archives["0.2.0"].read_bytes()).hexdigest()
+
+    def response(req, handler):
+        assert req.full_url == GITEE_URL
+        for url in (ATTACHMENT, FORUDA):
+            req = handler.redirect_request(req, None, 302, "Found", {}, url)
+        return Payload(archives["0.2.0"].read_bytes(), req.full_url)
+
+    attempts = fake_network(monkeypatch, response)
+    catalog = store.home.parent / "trusted.json"
+    pin = hashlib.sha256(catalog.read_bytes()).hexdigest()
+    assert packs.main(["--home", str(store.home), "--catalog", str(catalog), "--catalog-sha256", pin,
+                       "install", "hsr.example-event", "--source", "gitee-only"]) == 0
+    captured = capsys.readouterr()
+    assert "private-link" not in captured.out + captured.err
+    assert json.loads(captured.out)["source"] == "gitee"
+    assert attempts == [GITEE_URL]
+
+
+@pytest.mark.parametrize(("preference", "order", "source"), [
+    ("auto", [GH_URL, GITEE_URL], "gitee"),
+    ("gitee-first", [GITEE_URL, GH_URL], "github"),
+])
+def test_source_fallback_uses_fresh_verified_bytes(make_store, monkeypatch, preference, order, source):
+    store, _, archives = make_store(replace=mirrored)
+    raw = archives["0.2.0"].read_bytes()
+
+    class Interrupted(Payload):
+        def read(self, count=-1):
+            if self.tell():
+                raise TimeoutError("interrupted")
+            return super().read(8)
+
+    def response(req, handler):
+        if req.full_url == order[0]:
+            if preference == "auto":
+                raise HTTPError(req.full_url, 404, "missing", {}, None)
+            return Interrupted(raw, req.full_url)
+        url = req.full_url if source == "gitee" else "https://release-assets.githubusercontent.com/x?token=x"
+        return Payload(raw, url)
+
+    attempts = fake_network(monkeypatch, response)
+    result = store.install("hsr.example-event", preference=preference)
+    assert attempts == order
+    assert result["source"] == source and len(result["unavailable"]) == 1
+    assert store._cache(store.catalog.releases[-1]).read_bytes() == raw
+    assert result["replay_allowed"] is False
+
+
+@pytest.mark.parametrize("target", [
+    GH_URL, f"{GITEE_URL}?secret=private-link", "https://objects.githubusercontent.com/pack.zip",
+    GITEE_URL.replace("savemyliver/", "other/"), ATTACHMENT.replace("pack.zip", "other.zip"),
+    FORUDA.replace("https:", "http:"), FORUDA.replace("foruda.gitee.com", "foruda.gitee.com.example.org"),
+    FORUDA.replace("foruda.gitee.com", "user@foruda.gitee.com"), FORUDA.replace("pack.zip", "other.zip"),
+    FORUDA.replace("/12345678/", "/../"), FORUDA.replace("&attname=pack.zip", "&attname=other.zip"),
+    FORUDA.replace("token=", "redirect="), FORUDA + "#fragment",
+])
+def test_gitee_redirect_policy_fails_closed(make_store, monkeypatch, target):
+    store, root, archives = make_store(replace=mirrored)
+
+    def response(req, handler):
+        with pytest.raises(ValueError):
+            handler.redirect_request(req, None, 302, "Found", {}, target)
+        # Even a custom opener that ignores the redirect hook must fail a final-URL check.
+        return Payload(archives["0.2.0"].read_bytes(), target)
+
+    attempts = fake_network(monkeypatch, response)
+    with pytest.raises(ValueError, match="untrusted") as error:
+        store.install("hsr.example-event", preference="gitee-first")
+    assert "private-link" not in str(error.value)
+    assert attempts == [GITEE_URL] and not root.exists()
+
+
+@pytest.mark.parametrize("problem", ["short", "long", "digest", "tls", "403", "redirect"])
+def test_integrity_and_policy_errors_never_switch_mirrors(make_store, monkeypatch, problem):
+    store, root, archives = make_store(replace=mirrored)
+    store.install("hsr.example-event", version="0.1.0", source=archives["0.1.0"])
+
+    def response(req, handler):
+        if problem == "tls":
+            raise URLError(ssl.SSLCertVerificationError("private-link"))
+        if problem == "403":
+            raise HTTPError(req.full_url, 403, "private-link", {}, None)
+        raw = archives["0.2.0"].read_bytes()
+        if problem == "redirect":
+            return Payload(raw, FORUDA)
+        bad = {"short": raw[:-1], "long": raw + b"!", "digest": b"!" + raw[1:]}[problem]
+        return Payload(bad, req.full_url)
+
+    attempts = fake_network(monkeypatch, response)
+    with pytest.raises(ValueError) as error:
+        store.install("hsr.example-event")
+    assert "private-link" not in str(error.value)
+    assert attempts == [GH_URL]
+    assert not store._cache(store.catalog.releases[-1]).exists()
+    assert packs.load_package(root)[0].version == "0.1.0"
+
+
+@pytest.mark.parametrize("provider", ["github", "gitee"])
+def test_exclusive_source_cannot_use_other_provider(make_store, monkeypatch, provider):
+    store, _, _ = make_store(replace=mirrored)
+
+    def response(req, handler):
+        raise HTTPError(req.full_url, 503, "private-link", {}, None)
+
+    attempts = fake_network(monkeypatch, response)
+    with pytest.raises(ValueError, match="unavailable"):
+        store.install("hsr.example-event", preference=f"{provider}-only")
+    assert attempts == [GITEE_URL if provider == "gitee" else GH_URL]
+
+
+def test_legacy_catalog_missing_mirror_and_explicit_manual_import(make_store, monkeypatch):
+    monkeypatch.setattr(packs, "build_opener", lambda *_: pytest.fail("unexpected network request"))
+    store, _, archives = make_store()
+    assert store.list()[-1]["download_sources"] == ["github"]
+    with pytest.raises(ValueError, match="no approved Gitee"):
+        store.install("hsr.example-event", preference="gitee-only")
+    store, _, archives = make_store(replace=mirrored)
+    with pytest.raises(ValueError, match="offline"):
+        store.install("hsr.example-event", offline=True, preference="gitee-first")
+    result = store.install("hsr.example-event", offline=True, source=archives["0.2.0"])
+    assert result["source"] == "archive"
+    with pytest.raises(ValueError, match="size|SHA-256|shorter"):
+        store.install("hsr.example-event", offline=True, source=archives["0.1.0"])
+    store.remove("hsr.example-event")
+    assert store.install("hsr.example-event", preference="gitee-only")["source"] == "cache"
+
+
+@pytest.mark.parametrize("fields", [
+    {"url": GITEE_URL}, {"url": GH_URL.replace("/v0.2.0/", "/../")},
+    {"mirrors": ["gitee", "gitee"]}, {"mirrors": [FORUDA]}, {"mirrors": ["https://example.org"]},
+    {"gitee_attachment_id": 10}, {"mirrors": ["gitee"], "gitee_attachment_id": -1},
+])
+def test_catalog_rejects_untrusted_or_ambiguous_sources(make_store, fields):
+    with pytest.raises(ValueError) as error:
+        make_store(replace=lambda data: data["releases"][-1].update(fields))
+    assert "private-link" not in str(error.value)
+
+
+def test_fixed_gitee_attachment_cannot_be_substituted(make_store, monkeypatch):
+    def pinned(data):
+        mirrored(data)
+        data["releases"][-1]["gitee_attachment_id"] = 98765
+
+    store, _, archives = make_store(replace=pinned)
+
+    def response(req, handler):
+        assert req.full_url == ATTACHMENT
+        for target in (ATTACHMENT.replace("98765", "777"), GITEE_URL, GH_URL):
+            with pytest.raises(ValueError):
+                handler.redirect_request(req, None, 302, "Found", {}, target)
+        redirected = handler.redirect_request(req, None, 302, "Found", {}, FORUDA)
+        return Payload(archives["0.2.0"].read_bytes(), redirected.full_url)
+
+    attempts = fake_network(monkeypatch, response)
+    assert store.install("hsr.example-event", preference="gitee-only")["source"] == "gitee"
+    assert attempts == [ATTACHMENT]
