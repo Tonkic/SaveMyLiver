@@ -1,6 +1,8 @@
-name: Linux wheel installation
+name: Linux runtime and wheel
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     paths:
@@ -26,3 +28,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Build wheel and run its installed entrypoints
         run: uv run --no-project --python 3.12 python tools/release/smoke_linux_wheel.py
+      - name: Install locked test dependencies
+        run: uv sync --locked --python 3.12
+      - name: Check real CLI and MCP stdio processes
+        run: uv run --no-sync pytest -q tests/test_mcp_stdio.py

@@ -107,5 +107,6 @@ PR 贡献约定：
 `uv run --no-project --python 3.12 python tools/release/smoke_linux_wheel.py`。
 它构建普通 wheel，只安装锁定的核心依赖和该 wheel，在空工作目录验证实际导入位置、只读资源整理、
 诊断和无输入演示。需限制联网时先准备 uv 的解释器和依赖缓存，再给命令加 `--offline`。
-脚本不发布产物，不是 Linux 玩家安装器，也不验证 Yomori、桌宠或游戏；**Linux wheel installation** 工作流
-在相关代码进入主线后运行同一检查，维护者也可手动运行。
+脚本不发布产物，不是 Linux 玩家安装器，也不验证 Yomori、桌宠或游戏；**Linux runtime and wheel** 工作流
+在 PR 及相关主线变更中运行同一检查，维护者也可手动运行。它也运行 `uv run --no-sync pytest -q tests/test_mcp_stdio.py`：
+从空工作目录启动真实 MCP 子进程完成握手与工具发现，用另一个进程运行无输入演示，再在 MCP 上读取该运行终态。
