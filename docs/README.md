@@ -4,9 +4,10 @@
 
 ## 新手与 AI Agent 上手
 
+- [Windows 桌面预览安装](windows-desktop.md)：发行包、Pi 接入、状态面板和模拟验收。
 - [项目首页 Quick Start](../README.md#quick-start)：按需选择零 Python 极简版或完整统一 MCP 路线。
 - [Agent 快速操作手册](agent-quickstart.md)：供 Codex、Claude Code、Antigravity、Pi 等直接读取执行的自动部署与运行指南（本机私有配置模板见 [`profile.example.yaml`](examples/profile.example.yaml)）。
-- [按游戏选择活动 MCP 路线](operations/game-mcp.md)：四款游戏的载体分工、统一 13 个 MCP 工具入口与安全规则。
+- [按游戏选择活动 MCP 路线](operations/game-mcp.md)：四款游戏的载体分工、统一 MCP 工具入口与安全规则。
 
 ## 活动包与框架开发
 

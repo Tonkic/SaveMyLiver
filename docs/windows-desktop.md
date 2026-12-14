@@ -1,0 +1,41 @@
+# 安装护肝酱 Windows 桌面预览
+
+预览面向 **Windows x64 + 本机 Pi**。它包含同一套 SaveMyLiver 活动执行核心、打包的 Python 运行时、游戏知识、示例活动和可选的 Rust 桌面伴侣。不需要全局 Python、Git、uv 或 Rust。它**不包含 Yomori、游戏、第三方日常脚本，或未经授权可再分发的活动素材**。其他 AI 宿主可手动使用相同的 stdio MCP；本机回环不能直接作为云端 AI 的 URL。
+
+## 安装并接入
+
+从 [官方 Releases](https://github.com/Tonkic/SaveMyLiver/releases) 下载维护者发布的安装脚本和 Windows x64 发行包。检查发布页对应版本和 SHA-256，再运行已经审阅的本地脚本。不要下载并执行来自活动包或陌生服务器的命令。
+
+- 已有可信 ZIP：传 `-ZipPath` 和该版本的 SHA-256。
+- 官方已发布：可用 `-Version <标签>`，或省略版本选最新正式发行物。脚本只认官方仓库里带 SHA-256 的唯一 Windows x64 ZIP；没有匹配物就退出。
+- 明确允许时加 `-ConfigurePi`，只写入自己的 MCP 条目与技能路径。遇到同名但不是安装器管理的 MCP 条目时停止，不覆盖。
+- 可选 `-LaunchHud`。脚本不会代你登录游戏或 Yomori、修改 Windows 权限、运行游戏或选定通道。
+
+```powershell
+.\Install-SaveMyLiver.ps1 -ZipPath ".\<官方包>.zip" -Sha256 "<该包的 SHA-256>" -ConfigurePi -LaunchHud
+```
+
+安装后重启 Pi 会话，确认本机 MCP 可见。默认使用 Pi 的用户配置目录；如果 Pi Desktop 使用不同的 Agent 目录，传 `-PiAgentDir`。不自动安装或替换 Pi，也不读取它的 `auth.json`。手动接入时，安装脚本的 JSON 预览会给出实际 `command`、`args` 和环境变量。
+
+程序在 `%LOCALAPPDATA%\Programs\SaveMyLiver\packages\` 按摘要保存，用户数据在 `%LOCALAPPDATA%\SaveMyLiver\`。使用 `-Repair` 可重新展开同一已验证版本。卸载时退出使用该发行版的程序，再用 `-Uninstall -ConfigurePi` 移除受管程序和本安装登记的 Pi 项；配置、模型、活动包、草稿、日志与证据默认保留。可不传 `-ConfigurePi`，但现有 Pi 注册不会清理。
+
+## 验证演示与运行状态
+
+在 PowerShell 读取已验证版本的安装位置：
+
+```powershell
+$base = Join-Path $env:LOCALAPPDATA 'Programs\SaveMyLiver'
+$current = Get-Content (Join-Path $base 'current.json') -Raw | ConvertFrom-Json
+$package = Join-Path (Join-Path $base 'packages') $current.package
+$python = Join-Path $package 'runtime\python.exe'
+& $python -m savemyliver.commands.product doctor --json --probe-yomori
+& $python -m savemyliver.commands.product demo
+```
+
+演示使用原有模拟策略，可在没有游戏或 Yomori 的机器上运行。它不会发出游戏输入，也不授予已实机验证状态。启动伴侣后，可以看到进度未知时的阶段文案与最终结果。关闭 HUD 不停止活动；指定运行的停止按钮只发送停止请求，收到执行器终态后才确认。
+
+要运行真实活动，请安装或复用兼容的 [Yomori](https://github.com/AITNR/Yomori/releases/latest)，在界面授权本机 MCP，选择并确认游戏副会话。通过 `game_targets` 和观察核对游戏，再用 `event_context(detail="summary")` 检查适配包。未通过版本、分辨率、窗口身份和输入互斥等检查时停止。活动包独立安装、更新、离线使用和回退见[活动包分发](activity-pack-distribution.md)；不要把来源未知的包交给执行器。
+
+## 预览边界
+
+现有分层角色、精灵图和 GIF 仍可使用，不宣称支持 Cubism 原生模型。受控的活动停止不等同于自动暂停恢复；未知场景交回用户或 AI，继续前重新确认窗口与游戏状态。Windows CI 验证安装产品时也不等同于真实游戏验收。构建和自包含包检查见 [Windows 构建说明](../tools/release/README.md)。

@@ -30,7 +30,7 @@ function Product([string]$package, [string[]]$productArgs) {
     $exe = Join-Path $package 'runtime\python.exe'
     $resources = Join-Path $package 'resources'
     $piArgs = $script:ConvertArgs
-    & $exe -m savemyliver.commands.product --home $home --resources $resources @piArgs @productArgs
+    & $exe -X utf8 -B -m savemyliver.commands.product --home $home --resources $resources @piArgs @productArgs
     if ($LASTEXITCODE -ne 0) { throw "SaveMyLiver product action failed (exit $LASTEXITCODE)." }
 }
 

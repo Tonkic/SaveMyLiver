@@ -62,7 +62,7 @@ uv run savemyliver show hsr.my-event
 
 ## 接入统一 MCP 与实机后端
 
-在 AI 宿主（Codex / Claude Code / Antigravity / Pi）中加载 [`.agents/servers/savemyliver.json`](../.agents/servers/savemyliver.json)（内部调用 `savemyliver mcp --root .`），即可使用全部 13 个工具（详见[多游戏活动 MCP 路线](operations/game-mcp.md)与[模板与区域取帧](operations/ui-templates.md)）：
+在 AI 宿主（Codex / Claude Code / Antigravity / Pi）中加载 [`.agents/servers/savemyliver.json`](../.agents/servers/savemyliver.json)（内部调用 `savemyliver mcp --root .`），即可使用统一工具（详见[多游戏活动 MCP 路线](operations/game-mcp.md)与[模板与区域取帧](operations/ui-templates.md)）：
 
 - **四游戏路由**：统一使用用户配置的 Yomori 通道。鸣潮另需本机 OKWW-DualPC 工坊引擎。每个窗口只允许一个输入方。
 - **配置注意**：运行 `uv run savemyliver setup --games ...` 会按本次传入的 `--games` 重建 `local/profile.yaml` 的游戏条目；修改单项参数时请一并传入完整的在玩游戏与目标映射，或直接编辑 `local/profile.yaml`。

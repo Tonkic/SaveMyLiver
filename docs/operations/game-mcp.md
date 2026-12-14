@@ -9,6 +9,9 @@
 | 终末地（`ef`） | SaveMyLiver MCP → 用户配置的 Yomori 本机通道；日常队列可由 Yomori 会话代理调用 OK-EF。 |
 | 鸣潮（`ww`） | Yomori 独立副会话；每日和周常使用[本机 OKWW-DualPC](../../adapters/okww-dualpc/README.md)，与活动输入互斥。 |
 
+
+`task_status(action="list" | "get" | "stop", run_id=...)` 用于查询活动执行器的真实运行状态，或对已选定的活动运行请求停止。停止请求不等同于已停止，面板应等待终态；Yomori 日常队列与活动运行仍有不同的停止入口。未知总进度不显示百分比。面板关闭不会终止活动运行。
+
 ## 使用统一 SaveMyLiver MCP 操作四款游戏
 
 1. 加载 [`savemyliver.json`](../../.agents/servers/savemyliver.json)，在 `game_targets` 核对通道、`configured_targets` 和 `script_mcps`。`target` 为通道名或 `yomori:<channel>`；旧设备配置须重新绑定。参考 [profile.example.yaml](../examples/profile.example.yaml)，`setup --games` 要列出所有在玩的游戏。配置 `yomori_launch_task` 后可用 `game_launch(carrier="yomori", wait_seconds=15)`；传 `0` 不等待，`all` 仅含 Yomori。

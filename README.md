@@ -6,40 +6,17 @@
 
 **护肝酱（SaveMyLiver）**是一个游戏 Agent 框架，目标是让 AI 帮你完成每日任务和限时活动。可在 AI Agent（Codex、Claude Code、Antigravity、Pi 等）中一键调用。
 
-## 为什么做护肝酱？
+## Windows 桌面预览
 
-**每日任务**
+护肝酱可把你已有的 AI 接到本机活动引擎。托盘小人和实时面板显示当前步骤、需要接管的问题和最终结果，不用 AI 反复刷新。Yomori 仍负责游戏窗口与会话；桌面预览不包含游戏或第三方日常脚本。
 
-作为每天都要重复领奖、点菜单的玩家，\
-我想要 AI 帮我完成每日任务，\
-以便省下花在重复操作上的时间。
+向已能在本机运行 Windows 命令的 AI 发送：
 
-**限时活动**
+> 帮我安装护肝酱 Windows 完整预览，接入我的 Pi，启动桌面伴侣并运行一个不操作游戏的演示。先验证官方发行物，不动我的旧配置；遇到登录、通道选择或权限提示时问我。
 
-作为遇到新活动却没有现成脚本可用的玩家，\
-我想要 AI 根据游戏画面摸索玩法，帮我完成活动，\
-以便少花一些时间在限时活动上。
+[Windows 预览安装与验证](docs/windows-desktop.md)是普通用户入口。预览构建由 [Windows 发行工作流](.github/workflows/windows-product.yml)生成；只有已上传的官方发行版才支持自动下载，不能用源码 ZIP 代替。重复安装会复用同版本，数据另存。没有官方发行资产时，可用可信 CI 构建的 ZIP 和摘要离线安装。真正的 Cubism 模型暂不支持，现有轻量桌宠仍可用。
 
-## Quick Start
-
-护肝酱支持**按需分层安装**，不必一次性搭完整开发环境：
-
-- **极简版（推荐 · 零 Python 安装，适合日常任务 + AI 看画面单步打活动）**：
-  1. 安装 [Yomori](https://github.com/AITNR/Yomori/releases/latest)（自包含安装包，内置运行时与会话代理，无需装 .NET / Python / Git）。
-  2. 在 Yomori「任务编排 → 添加脚本」里直接下载或更新各游戏官方日常成品包（如绝区零一条龙、终末地 OK-EF、崩铁 SRA / 三月七等，无需手动克隆 `third_party/` 源码）。
-  3. 在 Yomori「设置 → 开发者」开启「本机 MCP 控制服务」，将 `http://127.0.0.1:23100/mcp/` 接入你的 AI Agent，并按本仓库知识与手册使用。
-- **完整版（需本地毫秒级快跑 `event_packs/` 限时活动包、提取抗闪烁模板或使用[鸣潮本机引擎](adapters/okww-dualpc/README.md)）**：
-  直接把下面这段话发给你的 AI Agent（Codex、Claude Code、Antigravity、Pi 等），让 AI 自动完成轻量核心环境初始化（5 个核心包，不再强制安装 OpenCV）并接入统一 MCP：
-
-```text
-请阅读 https://github.com/Tonkic/SaveMyLiver 仓库中的 docs/agent-quickstart.md，按手册选择适合我的路线完成部署并接入 MCP，完成后告诉我当前可操作的游戏状态。
-```
-
-如果已经克隆到本地，也可以直接对当前目录里的 Agent 说：
-
-```text
-请阅读 docs/agent-quickstart.md，帮我完成初始化并准备运行游戏任务。
-```
+需要开发或运行源码，请转到 [Agent 快速操作手册](docs/agent-quickstart.md)和[开发指南](docs/developer-guide.md)。只连接 Yomori 可看图和单步操作，但不会获得护肝酱活动包执行器。实际游戏活动仍要通过对应版本、窗口和通道预检；演示不代表实机成功。
 
 ## 实现原理
 
