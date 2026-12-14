@@ -15,3 +15,11 @@ Clients must use the HTTPS URL for any nonlocal connection. Do not log Authoriza
 - Only SHA-256 hashes of the high-entropy bearer and the idempotency identifier are stored. Do not display, persist, or share the original bearer outside the submitting client's private storage.
 - The gateway stages uploads under `incoming/`, atomically promotes validated bytes to `archives/`, and commits an atomic record in `records/`. Interrupted orphan writes are cleaned at startup. Bounds apply to concurrent connections, per-IP request rates, total disk reservations, stored records, inactivity and upload duration. The default data quota is 2 GB; manage retention outside the gateway under controlled maintenance and restart it after manual maintenance.
 - This command is a deployable local service, not a hosted endpoint. No release, public URL, or automated production deployment is implied.
+
+To inspect a queue without starting the service or changing records, run
+`python -m savemyliver.contributions.queue_health --root /srv/private/savemyliver-quarantine --channel http`.
+Use `--channel mail` for the mail quarantine. If the service uses non-default quota or record limits, pass
+`--quota-bytes` and `--max-records`. The output contains aggregate counts, the age of the oldest pending item,
+and estimated space after reserving metadata for another upload. It does not account for uploads currently
+in flight or verify archive contents. Exit code 0 means the snapshot is consistent; 1 means it changed or
+has missing/mismatched files; 2 means it could not be read. No identifying data is emitted or repairs performed.
