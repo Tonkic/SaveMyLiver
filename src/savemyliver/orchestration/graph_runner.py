@@ -9,6 +9,7 @@ import inspect
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -259,6 +260,7 @@ async def run_event_graph(
     timeout_seconds: float | None = None,
     max_unchanged_actions: int | None = None,
     plan: GraphPlan | None = None,
+    on_step: Callable[[str], None] | None = None,
 ) -> tuple[dict[str, Any], Image.Image, bytes]:
     if type(max_steps) is not int or max_steps < 0 or max_steps > 500:
         raise ValueError("max_steps must be an integer in [0, 500]")
@@ -452,6 +454,8 @@ async def run_event_graph(
             )
         triggers[matched_name] = count
         steps += 1
+        if on_step is not None:
+            on_step(matched_name)
         act = node.action
         jump_to: str | None = None
         action_focus: list[tuple[int, int]] | None = None
