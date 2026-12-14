@@ -257,6 +257,30 @@ def test_event_run_requires_explicit_target_or_profile_binding(
     assert len(compact) == 1 and "frame_id" not in json.loads(compact[0].text)
     assert json.loads(compact[0].text)["status"] == "completed"
 
+    # Transient terminal text must neither report success nor suppress evidence.
+    from io import BytesIO
+
+    from savemyliver.orchestration.task_status import get_task
+
+    buffer = BytesIO()
+    Image.new("RGB", SIZE, "#272727").save(buffer, format="PNG")
+    blank = buffer.getvalue()
+    frames = iter((d_png, blank))
+
+    def transient_scene(channel="", *, xywh=None, url=""):
+        return next(frames), {"channelId": channel, "width": SIZE[0], "height": SIZE[1]}
+
+    with monkeypatch.context() as transient:
+        transient.setattr(game_mcp, "observe_channel", transient_scene)
+        blocks = asyncio.run(srv.call_tool("event_run", {
+            "event_id": "hsr.solo-chan", "target": "ZzzOnly", "include_final_frame": False,
+        }))
+    handoff = json.loads(blocks[0].text)
+    assert len(blocks) == 2
+    assert handoff["status"] == "handoff" and handoff["reason"] == "terminal_not_confirmed"
+    assert handoff["actions"] == 0
+    assert get_task(tmp_path, handoff["run_id"])["status"] == "waiting_user"
+
     # 3) Binding hsr in local/profile.yaml allows omitting target for hsr (while disabled games fail closed).
     observed_channels.clear()
     prof = build_profile(["hsr"], enable_daily=False, target_overrides={"hsr": "ZzzOnly"})
