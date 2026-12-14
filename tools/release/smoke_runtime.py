@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import queue
 import socket
 import subprocess
@@ -14,9 +15,12 @@ import urllib.request
 from pathlib import Path
 
 
-def assert_mcp(python: str) -> None:
+def assert_mcp(python: str, registration: dict | None = None) -> None:
+    spec = registration or {"command": python, "args": ["-X", "utf8", "-B", "-m", "savemyliver", "mcp"]}
     with subprocess.Popen(
-        [python, "-X", "utf8", "-B", "-m", "savemyliver", "mcp"],
+        [spec["command"], *spec["args"]],
+        cwd=spec.get("cwd"),
+        env={**os.environ, **spec.get("env", {})},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -47,7 +51,7 @@ def assert_mcp(python: str) -> None:
             )
             process.stdin.flush()
             tools = json.loads(messages.get(timeout=30))["result"]["tools"]
-            assert {"event_run", "game_stop"} <= {tool["name"] for tool in tools}
+            assert {"event_run", "game_stop", "task_status"} <= {tool["name"] for tool in tools}
         finally:
             process.terminate()
 
@@ -82,9 +86,17 @@ def assert_hud(payload: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--payload", type=Path, required=True)
+    parser.add_argument("--payload", type=Path)
+    parser.add_argument("--pi-config", type=Path)
     args = parser.parse_args()
     python = sys.executable
+    if args.pi_config:
+        registration = json.loads(args.pi_config.read_text(encoding="utf-8-sig"))["mcpServers"]["savemyliver"]
+        assert_mcp(python, registration)
+        print("Registered Pi stdio command, environment and working directory passed.")
+        return
+    if args.payload is None:
+        parser.error("--payload is required for relocation smoke")
     subprocess.run(
         [python, "-X", "utf8", "-B", "-c",
          "import cv2, mcp, numpy, PIL, savemyliver, yaml; print(cv2.__version__)"],

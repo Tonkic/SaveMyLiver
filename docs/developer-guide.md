@@ -1,6 +1,6 @@
 # 开发与验证 SaveMyLiver
 
-如果只想快速安装试用，请从[首页的 Quick Start](../README.md#quick-start)或 [Agent 快速操作手册](agent-quickstart.md)开始。本页面向活动包贡献者、Agent 技能开发者和项目维护者。除非另有说明，命令都在项目根目录的 PowerShell 中执行。
+如果只想快速安装试用，请从[首页的 Quick Start](windows-desktop.md)或 [Agent 快速操作手册](agent-quickstart.md)开始。本页面向活动包贡献者、Agent 技能开发者和项目维护者。除非另有说明，命令都在项目根目录的 PowerShell 中执行。
 
 ## 文档分层导航
 

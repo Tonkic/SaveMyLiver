@@ -184,3 +184,27 @@ def test_build_deterministic_activity_zip_for_offline_install(tmp_path):
     archive = first / "hsr.example-event-0.1.0.zip"
     assert archive.read_bytes() == (second / archive.name).read_bytes()
     assert store.install("hsr.example-event", offline=True, source=archive)["changed"]
+
+
+def test_installed_runtime_requires_reviewed_exact_local_content(tmp_path, monkeypatch):
+    from shutil import copytree
+
+    from savemyliver.catalog.distribution import approve_local_pack, ensure_execution_trusted
+    from savemyliver.catalog.manifest import load_package
+
+    source = Path(__file__).resolve().parents[1] / "event_packs" / "hsr" / "example-event"
+    home = tmp_path / "home"
+    resources = tmp_path / "resources"
+    resources.mkdir()
+    target = home / "event_packs" / "hsr" / "example-event"
+    copytree(source, target)
+    monkeypatch.setenv("SAVEMYLIVER_RESOURCE_ROOT", str(resources))
+    event_id = "hsr.example-event"
+    digest = load_package(target)[1]
+    with pytest.raises(ValueError, match="Unreviewed"):
+        ensure_execution_trusted(home, event_id, target, digest)
+    assert approve_local_pack(home, event_id, digest)["replay_allowed"] is False
+    ensure_execution_trusted(home, event_id, target, digest)
+    (target / "SKILL.md").write_text("new contents", encoding="utf-8")
+    with pytest.raises(ValueError, match="Unreviewed"):
+        ensure_execution_trusted(home, event_id, target, load_package(target)[1])

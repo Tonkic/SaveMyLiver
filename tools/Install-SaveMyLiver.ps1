@@ -19,7 +19,7 @@ $architecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 }
 if ($architecture -ne 'AMD64') { throw 'This preview supports Windows x64, not ARM64.' }
 
 $root = Join-Path $env:LOCALAPPDATA 'Programs\SaveMyLiver'
-$home = Join-Path $env:LOCALAPPDATA 'SaveMyLiver'
+$productHome = Join-Path $env:LOCALAPPDATA 'SaveMyLiver'
 $pointer = Join-Path $root 'current.json'
 $packages = Join-Path $root 'packages'
 $temporary = $null
@@ -30,8 +30,54 @@ function Product([string]$package, [string[]]$productArgs) {
     $exe = Join-Path $package 'runtime\python.exe'
     $resources = Join-Path $package 'resources'
     $piArgs = $script:ConvertArgs
-    & $exe -X utf8 -B -m savemyliver.commands.product --home $home --resources $resources @piArgs @productArgs
+    & $exe -X utf8 -B -m savemyliver.commands.product --home $productHome --resources $resources @piArgs @productArgs
     if ($LASTEXITCODE -ne 0) { throw "SaveMyLiver product action failed (exit $LASTEXITCODE)." }
+}
+
+function Assert-BundlePayload([string]$packagePath, [string]$expectedManifest) {
+    $manifestPath = Join-Path $packagePath 'bundle-manifest.json'
+    if ($expectedManifest -notmatch '^[0-9a-f]{64}$' -or
+        (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedManifest) {
+        throw 'Installed manifest does not match the trusted bundle. Repair from a verified ZIP.'
+    }
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($manifest.schema_version -ne 1 -or $manifest.product -ne 'SaveMyLiver' -or $manifest.platform -ne 'windows-x64') {
+        throw 'Package manifest identifies an unexpected product or platform.'
+    }
+    $expected = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $null = $expected.Add('bundle-manifest.json')
+    $null = $expected.Add('.savemyliver-package')
+    foreach ($field in $manifest.files.PSObject.Properties) {
+        $relative = $field.Name
+        if (-not $relative -or $relative.StartsWith('/') -or $relative.Contains([char]92) -or $relative.Contains(':') -or
+            @($relative.Split('/') | Where-Object { -not $_ -or $_ -in '.', '..' }).Count -ne 0 -or
+            -not $expected.Add($relative)) { throw 'Invalid file path in trusted manifest.' }
+        $item = Get-Item -LiteralPath (Join-Path $packagePath $relative)
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Length -ne $field.Value.size -or
+            (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $field.Value.sha256) {
+            throw "Installed file failed integrity verification: $relative. Repair from a verified ZIP."
+        }
+    }
+    foreach ($item in Get-ChildItem -LiteralPath $packagePath -Force -Recurse) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Installed payload contains a link.' }
+        if ($item.PSIsContainer) { continue }
+        $relative = $item.FullName.Substring($packagePath.Length + 1).Replace('\','/')
+        if (-not $expected.Contains($relative)) { throw "Unexpected file in installed payload: $relative." }
+    }
+}
+
+function Get-BundleManifestHash([string]$archive) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        $entry = $zip.GetEntry('bundle-manifest.json')
+        if ($null -eq $entry -or $entry.Length -gt 8000000) { throw 'Trusted bundle manifest is missing or too large.' }
+        $stream = $entry.Open()
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant() }
+        finally { $stream.Dispose(); $sha.Dispose() }
+    } finally { $zip.Dispose() }
 }
 
 function Read-CurrentPath {
@@ -41,6 +87,10 @@ function Read-CurrentPath {
     $path = Join-Path $packages $selected.package
     if (-not (Test-Path -LiteralPath (Join-Path $path '.savemyliver-package') -PathType Leaf)) {
         throw 'Previous package ownership could not be verified.'
+    }
+    if ($ConfigurePi) {
+        if (-not $selected.PSObject.Properties['manifestSha256']) { throw 'Repair the installed bundle before unregistering Pi.' }
+        Assert-BundlePayload $path $selected.manifestSha256
     }
     return $path
 }
@@ -108,6 +158,7 @@ try {
     if ((Get-Item -LiteralPath $ZipPath).Length -gt 700000000) { throw 'Bundle is too large.' }
     $actual = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $Sha256.ToLowerInvariant()) { throw 'Bundle SHA-256 mismatch. Nothing was installed.' }
+    $manifestHash = Get-BundleManifestHash $ZipPath
     $packageName = 'package-' + $actual.Substring(0,16)
     $package = Join-Path $packages $packageName
     $marker = Join-Path $package '.savemyliver-package'
@@ -124,6 +175,7 @@ try {
             foreach ($required in @('runtime\python.exe','resources\event_packs','resources\game_packs','resources\skills','savemyliver-hud.exe')) {
                 if (-not (Test-Path -LiteralPath (Join-Path $stage $required))) { throw "Bundle is missing $required." }
             }
+            Assert-BundlePayload $stage $manifestHash
             Set-Content -LiteralPath (Join-Path $stage '.savemyliver-package') -Value $actual -Encoding Ascii
             if ($exists) {
                 $backup = Join-Path $packages ('.backup-' + [Guid]::NewGuid().ToString('N'))
@@ -138,10 +190,11 @@ try {
             if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
         }
     }
+    if ($exists -and -not $Repair) { Assert-BundlePayload $package $manifestHash }
     Product $package @('doctor', '--json', '--probe-yomori')
     $pointerTemp = Join-Path $root ('.current-' + [Guid]::NewGuid().ToString('N'))
     try {
-        @{package=$packageName; sha256=$actual} | ConvertTo-Json -Compress | Set-Content -LiteralPath $pointerTemp -Encoding Ascii
+        @{package=$packageName; sha256=$actual; manifestSha256=$manifestHash} | ConvertTo-Json -Compress | Set-Content -LiteralPath $pointerTemp -Encoding Ascii
         if (Test-Path -LiteralPath $pointer) { [IO.File]::Replace($pointerTemp, $pointer, $null) }
         else { [IO.File]::Move($pointerTemp, $pointer) }
     } finally { if (Test-Path -LiteralPath $pointerTemp) { Remove-Item -LiteralPath $pointerTemp -Force } }
@@ -150,7 +203,7 @@ try {
     if ($LaunchHud) {
         $priorHome = $env:SAVEMYLIVER_HOME
         try {
-            $env:SAVEMYLIVER_HOME = $home
+            $env:SAVEMYLIVER_HOME = $productHome
             Start-Process -FilePath (Join-Path $package 'savemyliver-hud.exe') -WorkingDirectory $package
         } finally { $env:SAVEMYLIVER_HOME = $priorHome }
     }

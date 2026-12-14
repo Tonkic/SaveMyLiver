@@ -102,6 +102,9 @@ def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[st
     for cache in sorted(packages.rglob("__pycache__"), reverse=True):
         if cache.is_dir():
             shutil.rmtree(cache)
+    # Wheel installation can record the temporary build wheel's absolute URL.
+    for local_metadata in packages.glob("savemyliver-*.dist-info/direct_url.json"):
+        local_metadata.unlink()
     # Entry scripts created by wheel installers may embed the temporary build
     # path. The relocatable launcher is the only supported command entry.
     for generated in (packages / "bin", packages / "Scripts", payload / "runtime" / "Scripts"):

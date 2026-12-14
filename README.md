@@ -14,7 +14,7 @@
 
 > 帮我安装护肝酱 Windows 完整预览，接入我的 Pi，启动桌面伴侣并运行一个不操作游戏的演示。先验证官方发行物，不动我的旧配置；遇到登录、通道选择或权限提示时问我。
 
-[Windows 预览安装与验证](docs/windows-desktop.md)是普通用户入口。预览构建由 [Windows 发行工作流](.github/workflows/windows-product.yml)生成；只有已上传的官方发行版才支持自动下载，不能用源码 ZIP 代替。重复安装会复用同版本，数据另存。没有官方发行资产时，可用可信 CI 构建的 ZIP 和摘要离线安装。真正的 Cubism 模型暂不支持，现有轻量桌宠仍可用。
+[Windows 预览安装与验证](docs/windows-desktop.md)是普通用户入口。预览构建由 [Windows 发行工作流](.github/workflows/windows-product.yml)生成；只有已上传的官方发行版才支持自动下载，不能用源码 ZIP 代替。重复安装会复用同版本，数据另存。没有官方发行资产时，可用可信 CI 构建的 ZIP 和摘要离线安装。预览附原创轻量桌宠，真正的 Cubism 模型暂不支持。
 
 需要开发或运行源码，请转到 [Agent 快速操作手册](docs/agent-quickstart.md)和[开发指南](docs/developer-guide.md)。只连接 Yomori 可看图和单步操作，但不会获得护肝酱活动包执行器。实际游戏活动仍要通过对应版本、窗口和通道预检；演示不代表实机成功。
 

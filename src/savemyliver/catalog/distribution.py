@@ -9,6 +9,7 @@ import shutil
 import stat
 import sys
 import tempfile
+from contextlib import nullcontext
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as installed_version
 from pathlib import Path
@@ -18,6 +19,7 @@ from zipfile import BadZipFile, ZipFile
 
 from pydantic import Field, model_validator
 
+from savemyliver.catalog.layout import event_pack_dir, resource_root
 from savemyliver.catalog.manifest import Compatibility, Status, StrictModel, load_package
 from savemyliver.knowledge.evidence import atomic_write, json_bytes, store_lock
 from savemyliver.knowledge.storage import MAX_JSON, read_json, safe_path
@@ -181,6 +183,58 @@ def _extract(archive, destination):
 
 def _valid_digest(digest):
     return isinstance(digest, str) and re.fullmatch(SHA, digest)
+
+
+def _runtime_receipt(home: Path, event_id: str) -> Path:
+    if not re.fullmatch(r"[a-z0-9_-]+\.[a-z0-9_-]+", event_id):
+        raise ValueError("invalid activity ID")
+    return safe_path(home, ".pack-store", "entries", event_id, "state.json")
+
+
+def runtime_pack_lease(home: Path, event_id: str):
+    """Prevent a managed update from replacing executable activity files mid-run."""
+    if resource_root(home) is None:
+        return nullcontext()
+    state_path = _runtime_receipt(home, event_id)
+    return store_lock(state_path.parent, "running-or-updating")
+
+
+def ensure_execution_trusted(home: Path, event_id: str, package: Path, digest: str) -> None:
+    """Enforce the installed distribution boundary; local source remains author mode."""
+    bundled = resource_root(home)
+    if bundled is None or package.is_relative_to(bundled / "event_packs"):
+        return
+    state_path = _runtime_receipt(home, event_id)
+    if safe_path(state_path.parent, "transaction.json").exists():
+        raise ValueError("Activity package update is incomplete; repair it before running.")
+    if state_path.is_file():
+        receipt = read_json(state_path).get("current")
+        if isinstance(receipt, dict) and receipt.get("digest") == digest and _valid_digest(receipt.get("sha256")):
+            return
+        raise ValueError("Managed activity does not match its installed receipt; reinstall the reviewed version.")
+    approval = safe_path(home, "local", "activity-approvals", event_id + ".json")
+    if approval.is_file() and read_json(approval).get("digest") == digest:
+        return
+    raise ValueError("Unreviewed local activity. Audit it, then explicitly approve this exact digest in the local CLI.")
+
+
+def approve_local_pack(home: Path, event_id: str, digest: str) -> dict:
+    if not _valid_digest(digest):
+        raise ValueError("Approval requires a reviewed, exact SHA-256 digest.")
+    state_path = _runtime_receipt(home, event_id)
+    if state_path.exists():
+        raise ValueError("Managed activity cannot be overridden by local draft approval.")
+    game, slug = event_id.split(".", 1)
+    package = event_pack_dir(home, game, slug)
+    if not package.is_relative_to(home / "event_packs"):
+        raise ValueError("Only local authored content can be approved here.")
+    manifest, actual = load_package(package)
+    if manifest.id != event_id or actual != digest:
+        raise ValueError("Activity contents changed; re-audit before approving.")
+    path = safe_path(home, "local", "activity-approvals", event_id + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, json_bytes({"event_id": event_id, "digest": actual}))
+    return {"status": "approved_local", "event_id": event_id, "digest": actual, "replay_allowed": False}
 
 
 class PackStore:
@@ -371,13 +425,13 @@ class PackStore:
     def install(self, event_id, *, version=None, offline=False, source=None):
         target, entry = self._paths(event_id)
         item = self._release(event_id, version)
-        with store_lock(self.meta, "activity-packs"):
+        with store_lock(self.meta, "activity-packs"), store_lock(entry, "running-or-updating"):
             self._recover(target, entry)
             return self._install(target, entry, self._state(entry), item, offline=offline, source=source)
 
     def rollback(self, event_id):
         target, entry = self._paths(event_id)
-        with store_lock(self.meta, "activity-packs"):
+        with store_lock(self.meta, "activity-packs"), store_lock(entry, "running-or-updating"):
             self._recover(target, entry)
             state = self._state(entry)
             previous = state["previous"]
@@ -390,7 +444,7 @@ class PackStore:
 
     def remove(self, event_id):
         target, entry = self._paths(event_id)
-        with store_lock(self.meta, "activity-packs"):
+        with store_lock(self.meta, "activity-packs"), store_lock(entry, "running-or-updating"):
             self._recover(target, entry)
             current = self._state(entry)["current"]
             self._verify_current(target, current)

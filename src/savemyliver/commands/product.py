@@ -12,9 +12,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+from savemyliver import __version__
 from savemyliver.backends.yomori.observe import (
     DEFAULT_YOMORI_MCP_URL,
     call_mcp,
+    describe_endpoint,
     validate_yomori_url,
 )
 
@@ -86,8 +88,9 @@ def _registration(python: Path, resources: Path, home: Path) -> dict[str, Any]:
     return {
         "type": "stdio",
         "command": str(python),
-        "args": ["-m", "savemyliver", "mcp"],
+        "args": ["-X", "utf8", "-B", "-m", "savemyliver", "mcp"],
         "cwd": str(resources.parent),
+        "timeout": 3700,
         "env": {
             "SAVEMYLIVER_HOME": str(home),
             "SAVEMYLIVER_RESOURCE_ROOT": str(resources),
@@ -145,7 +148,7 @@ def configure_pi(pi_dir: Path, python: Path, resources: Path, home: Path, *, app
     else:
         previous_entry = servers.get(PI_SERVER, {})
         registration = _registration(python, resources, home)
-        new_servers = {**servers, PI_SERVER: {**previous_entry, **registration, "env": {
+        new_servers = {**servers, PI_SERVER: {**previous_entry, **registration, "timeout": previous_entry.get("timeout", registration["timeout"]), "env": {
             **previous_entry.get("env", {}), **registration["env"],
         }}}
     changes = []
@@ -195,6 +198,7 @@ def configure_pi(pi_dir: Path, python: Path, resources: Path, home: Path, *, app
 def doctor(home: Path, resources: Path, pi_dir: Path, probe_url: str | None) -> dict:
     result: dict[str, Any] = {
         "platform": sys.platform,
+        "runtime_version": __version__,
         "home": str(home),
         "resources": str(resources),
         "resources_ready": all((resources / name).is_dir() for name in ("event_packs", "game_packs", "skills")),
@@ -219,6 +223,8 @@ def doctor(home: Path, resources: Path, pi_dir: Path, probe_url: str | None) -> 
                 content = envelope.get("content", [])
                 data = json.loads(content[0].get("text", "{}")) if content else {}
             channels = data.get("channels", [])
+            identity = describe_endpoint(url, timeout=2.0)
+            missing = sorted({"yomori_screenshot", "yomori_input", "yomori_stop"} - set(identity["tools"]))
             result["yomori"] = {
                 "status": "connected" if isinstance(channels, list) else "unexpected_reply",
                 "endpoint": url,
@@ -226,6 +232,9 @@ def doctor(home: Path, resources: Path, pi_dir: Path, probe_url: str | None) -> 
                 "online": sum(1 for ch in channels if isinstance(ch, dict) and ch.get("agentOnline"))
                 if isinstance(channels, list) else 0,
                 "control_allowed": data.get("controlAllowed") is True,
+                "version": identity["version"],
+                "activity_input_tools_ready": not missing,
+                "missing_activity_tools": missing,
             }
         except (OSError, TypeError, ValueError, RuntimeError, AttributeError, IndexError):
             result["yomori"] = {
@@ -236,10 +245,9 @@ def doctor(home: Path, resources: Path, pi_dir: Path, probe_url: str | None) -> 
 
 
 def demo(home: Path, pause: float) -> dict:
-    from savemyliver.orchestration.task_status import TaskRun
-
     from savemyliver.catalog.registry import Registry
     from savemyliver.orchestration.simulation import run_demo
+    from savemyliver.orchestration.task_status import TaskRun
 
     task = TaskRun(home, "hsr.example-event", game="hsr")
     for phase in ("准备本地模拟环境", "读取模拟画面", "核对模拟结果"):
@@ -276,6 +284,9 @@ def main(argv: list[str] | None = None) -> int:
     check = commands.add_parser("doctor")
     check.add_argument("--probe-yomori", nargs="?", const=DEFAULT_YOMORI_MCP_URL)
     check.add_argument("--json", action="store_true", help="机器可读报告（默认也是 JSON）")
+    approval = commands.add_parser("approve-draft")
+    approval.add_argument("event_id")
+    approval.add_argument("--digest", required=True)
     demo_cmd = commands.add_parser("demo")
     demo_cmd.add_argument("--step-delay", type=float, default=1.0, choices=(0.0, 0.5, 1.0, 2.0))
     args = parser.parse_args(argv)
@@ -292,7 +303,12 @@ def main(argv: list[str] | None = None) -> int:
             if resources.is_dir():
                 os.environ["SAVEMYLIVER_RESOURCE_ROOT"] = str(resources)
             os.environ["SAVEMYLIVER_HOME"] = str(home)
-            result = demo(home, args.step_delay)
+            if args.command == "approve-draft":
+                from savemyliver.catalog.distribution import approve_local_pack
+
+                result = approve_local_pack(home, args.event_id, args.digest)
+            else:
+                result = demo(home, args.step_delay)
         print(json.dumps(result, ensure_ascii=False))
         return 1 if result.get("status") == "failed" else 0
     except (OSError, ValueError, RuntimeError) as exc:

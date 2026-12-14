@@ -50,6 +50,8 @@ try {
         else { $env:RUSTFLAGS = $oldRustFlags }
     }
     Copy-Item -LiteralPath (Join-Path $work "cargo/x86_64-pc-windows-msvc/release/savemyliver-hud.exe") -Destination $root
+    & $python -X utf8 -B tools/release/default_pet.py (Join-Path $root "pets/sml-mascot")
+    if ($LASTEXITCODE -ne 0) { throw "Built-in companion rendering failed." }
     # The manifest tool runs in the bundled interpreter; no build Python is used for assembly.
     $imageArgs = @()
     foreach ($pack in $ReviewedImagePacks) { $imageArgs += "--reviewed-image-pack", $pack }

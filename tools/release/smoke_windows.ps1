@@ -34,18 +34,18 @@ try {
         # verified local ZIP. No online install and no real host configuration.
         $env:LOCALAPPDATA = Join-Path $work "安装 资料"
         $homePath = Join-Path $env:LOCALAPPDATA "SaveMyLiver"
-        $profile = Join-Path $work "测试 Pi 配置"
+        $piProfile = Join-Path $work "测试 Pi 配置"
         $env:SAVEMYLIVER_HOME = $homePath
         Remove-Item Env:SAVEMYLIVER_RESOURCE_ROOT -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Path $profile, (Join-Path $homePath "local") -Force | Out-Null
+        New-Item -ItemType Directory -Path $piProfile, (Join-Path $homePath "local") -Force | Out-Null
         $sentinel = Join-Path $homePath "local/keep.txt"
         "keep-user-data" | Set-Content -Encoding ascii -LiteralPath $sentinel
-        $mcp = Join-Path $profile "mcp.json"
-        $settings = Join-Path $profile "settings.json"
+        $mcp = Join-Path $piProfile "mcp.json"
+        $settings = Join-Path $piProfile "settings.json"
         '{"mcpServers":{"other":{"command":"untouched"}}}' | Set-Content -Encoding ascii -LiteralPath $mcp
         '{"defaultModel":"untouched","skills":["untouched"]}' | Set-Content -Encoding ascii -LiteralPath $settings
         $installer = Join-Path $PSScriptRoot "../Install-SaveMyLiver.ps1"
-        $installArgs = @{ZipPath = $Archive; Sha256 = $expected; ConfigurePi = $true; PiAgentDir = $profile}
+        $installArgs = @{ZipPath = $Archive; Sha256 = $expected; ConfigurePi = $true; PiAgentDir = $piProfile}
         & $installer @installArgs
         & $installer @installArgs
         & $installer @installArgs -Repair
@@ -65,16 +65,17 @@ try {
         if ($config.mcpServers.savemyliver.command -ne $installedPython -or $selected.sha256 -ne $expected) {
             throw "Pi is not wired to the verified installed runtime."
         }
+        & $installedPython -X utf8 -B "$PSScriptRoot/smoke_runtime.py" --pi-config $mcp
         $demo = & $installedPython -X utf8 -B -m savemyliver.commands.product --home $homePath --resources (Join-Path $current "resources") demo --step-delay 0 | ConvertFrom-Json
         if ($demo.status -ne "succeeded" -or $demo.mode -ne "simulation" -or $demo.input_sent) {
             throw "The installed product demo did not pass as simulation."
         }
-        & $installer -Uninstall -ConfigurePi -PiAgentDir $profile
+        & $installer -Uninstall -ConfigurePi -PiAgentDir $piProfile
         $config = Get-Content -Raw -LiteralPath $mcp | ConvertFrom-Json
         $prefs = Get-Content -Raw -LiteralPath $settings | ConvertFrom-Json
         if ((Test-Path -LiteralPath $pointer) -or (Test-Path -LiteralPath $current) -or
             -not (Test-Path -LiteralPath $sentinel) -or
-            $config.mcpServers.other.command -ne "untouched" -or $config.mcpServers.savemyliver -or
+            $config.mcpServers.other.command -ne "untouched" -or $config.mcpServers.PSObject.Properties["savemyliver"] -or
             $prefs.defaultModel -ne "untouched" -or @($prefs.skills).Count -ne 1 -or
             $prefs.skills[0] -ne "untouched") {
             throw "Uninstall left a managed Pi entry or removed unrelated data."

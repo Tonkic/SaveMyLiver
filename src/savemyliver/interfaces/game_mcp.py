@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ImageContent, TextContent
 
 from savemyliver.backends.script_mcp import (
@@ -33,6 +33,7 @@ from savemyliver.backends.yomori.observe import (
     stop_control,
 )
 from savemyliver.backends.yomori.region import RegionFrame, observe_pixels, verify_channel_identity
+from savemyliver.catalog.distribution import ensure_execution_trusted, runtime_pack_lease
 from savemyliver.catalog.layout import pack_for_event, resolve_root
 from savemyliver.catalog.profile import (
     channel_name,
@@ -845,7 +846,13 @@ def create_server(
         return await asyncio.to_thread(find_template, root, event, name, image, search_xywh, threshold)
 
     async def _event_run_inner(task, event_id, target, start_node, max_steps, include_final_frame, epoch):
-        manifest, _, plan, readiness = await asyncio.to_thread(inspect_event, root, event_id)
+        manifest, digest, plan, readiness = await asyncio.to_thread(inspect_event, root, event_id)
+        if plan is not None:
+            try:
+                await asyncio.to_thread(ensure_execution_trusted, root, event_id, plan.package, digest)
+            except (ValueError, OSError) as exc:
+                plan = None
+                readiness = {"ready": False, "reason": str(exc)}
         session.check_stop(epoch)
         if task.stop_requested():
             raise TaskStopped()
@@ -934,6 +941,7 @@ def create_server(
     @server.tool()
     async def event_run(
         event_id: str,
+        ctx: Context,
         target: str = "",
         start_node: str = "",
         max_steps: int = 0,
@@ -946,14 +954,21 @@ def create_server(
         epoch = session.stop_epoch
 
         async def _heartbeat():
+            seconds = 0
             while True:
                 await asyncio.sleep(1)
+                seconds += 1
                 with contextlib.suppress(OSError):
                     task.heartbeat()
+                if seconds % 10 == 0:
+                    # Transport keepalive with no total, not claimed game completion.
+                    with contextlib.suppress(Exception):
+                        await ctx.report_progress(seconds, message="Activity still running")
 
         pulse = asyncio.create_task(_heartbeat())
         try:
-            return await _event_run_inner(task, event_id, target, start_node, max_steps, include_final_frame, epoch)
+            with runtime_pack_lease(root, event_id):
+                return await _event_run_inner(task, event_id, target, start_node, max_steps, include_final_frame, epoch)
         except TaskStopped as exc:
             state = "failed" if exc.release_failed else "cancelled"
             reason = "Input release could not be confirmed; check the game window." if exc.release_failed else "Stopped by user."

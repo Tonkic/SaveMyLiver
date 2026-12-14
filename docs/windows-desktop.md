@@ -7,7 +7,7 @@
 从 [官方 Releases](https://github.com/Tonkic/SaveMyLiver/releases) 下载维护者发布的安装脚本和 Windows x64 发行包。检查发布页对应版本和 SHA-256，再运行已经审阅的本地脚本。不要下载并执行来自活动包或陌生服务器的命令。
 
 - 已有可信 ZIP：传 `-ZipPath` 和该版本的 SHA-256。
-- 官方已发布：可用 `-Version <标签>`，或省略版本选最新正式发行物。脚本只认官方仓库里带 SHA-256 的唯一 Windows x64 ZIP；没有匹配物就退出。
+- 官方已发布：可用 `-Version <标签>`，或省略版本选最新正式发行物。脚本只认官方仓库里带 SHA-256 的唯一 Windows x64 ZIP；没有匹配物就退出。复用或修复时也校验已安装文件。
 - 明确允许时加 `-ConfigurePi`，只写入自己的 MCP 条目与技能路径。遇到同名但不是安装器管理的 MCP 条目时停止，不覆盖。
 - 可选 `-LaunchHud`。脚本不会代你登录游戏或 Yomori、修改 Windows 权限、运行游戏或选定通道。
 
@@ -15,7 +15,7 @@
 .\Install-SaveMyLiver.ps1 -ZipPath ".\<官方包>.zip" -Sha256 "<该包的 SHA-256>" -ConfigurePi -LaunchHud
 ```
 
-安装后重启 Pi 会话，确认本机 MCP 可见。默认使用 Pi 的用户配置目录；如果 Pi Desktop 使用不同的 Agent 目录，传 `-PiAgentDir`。不自动安装或替换 Pi，也不读取它的 `auth.json`。手动接入时，安装脚本的 JSON 预览会给出实际 `command`、`args` 和环境变量。
+安装后重启 Pi 会话，确认本机 MCP 可见。默认使用 Pi 的用户配置目录；如果 Pi Desktop 使用不同的 Agent 目录，传 `-PiAgentDir`。面向[已有原生 MCP 支持的 Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md)，不自动安装或替换 Pi，也不读取它的 `auth.json`。手动接入时，安装脚本的 JSON 预览会给出实际 `command`、`args` 和环境变量。
 
 程序在 `%LOCALAPPDATA%\Programs\SaveMyLiver\packages\` 按摘要保存，用户数据在 `%LOCALAPPDATA%\SaveMyLiver\`。使用 `-Repair` 可重新展开同一已验证版本。卸载时退出使用该发行版的程序，再用 `-Uninstall -ConfigurePi` 移除受管程序和本安装登记的 Pi 项；配置、模型、活动包、草稿、日志与证据默认保留。可不传 `-ConfigurePi`，但现有 Pi 注册不会清理。
 
@@ -38,4 +38,18 @@ $python = Join-Path $package 'runtime\python.exe'
 
 ## 预览边界
 
-现有分层角色、精灵图和 GIF 仍可使用，不宣称支持 Cubism 原生模型。受控的活动停止不等同于自动暂停恢复；未知场景交回用户或 AI，继续前重新确认窗口与游戏状态。Windows CI 验证安装产品时也不等同于真实游戏验收。构建和自包含包检查见 [Windows 构建说明](../tools/release/README.md)。
+发行包内有原创的轻量 GIF 小人；自定义分层角色、精灵图和 GIF 仍可使用。未支持 Cubism 原生模型。受控的活动停止不等同于自动暂停恢复；未知场景交回用户或 AI，继续前重新确认窗口与游戏状态。Windows CI 验证安装产品时也不等同于真实游戏验收。构建和自包含包检查见 [Windows 构建说明](../tools/release/README.md)。
+
+用户数据与资源的优先级见[运行目录与活动包覆盖](operations/runtime-layout.md)。
+
+### 运行本机自编活动包
+
+默认只运行内置、校验无误的受管活动包。编辑后的本机草稿可以审计和观察，但不会自动运行其中的 Python 微技能。检查整个包并确认内容后，可用安装版执行器的 `approve-draft` 记录该活动的 SHA-256：
+
+```powershell
+& $python -m savemyliver.commands.product approve-draft <活动ID> --digest <审阅后得到的包SHA-256>
+```
+
+摘要变化后必须重新审阅。审批只表示本机允许使用该版本，不等于活动已通过实机验证。Python 微技能在普通本机进程中运行，摘要校验不是沙盒。
+
+受管活动在执行期间不会被活动包管理命令覆盖。同一个活动的换包、卸载或回退应在对应运行结束后进行。
