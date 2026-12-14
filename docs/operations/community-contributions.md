@@ -46,3 +46,7 @@ python -m savemyliver.contributions.client status --endpoint http://127.0.0.1:87
 - 维护者在服务器上用独立的本地审核命令 `python -m savemyliver.contributions.maintainer --help` 查看、标记需修改、拒绝或批准。维护操作不暴露在公网 API 上。只使用确认能公开给投稿人的处置说明。
 - 将通过审核的活动包导出到新目录，在维护者审查后的 Git 工作区运行仓库检查，按[维护者审核工作流](contribution-review.md)使用维护者自己的权限开 Draft PR；普通客户端和网关永远不拿仓库写令牌。原始投稿档案、收据与证据不会直接发布。合并与进入活动发行目录是独立审核，不因收到投稿或本地校验通过而自动发生。
 - 默认仅供隔离验证：上线前确认域名/TLS、隐私告知、保留与删除策略、日志权限、备份和异常告警。不要自动挂载含用户秘密的路径。[邮件通道](contribution-email.md)是独立流程；GitHub 上的 [IMAP 连通性测试](imap-readonly-smoke.md)不读取邮件或附件。
+
+维护者处理较长队列时，可运行 `python -m savemyliver.contributions.maintainer --root <私有隔离区> list --status pending --order oldest --page`。
+继续用同一排序和状态筛选，添加 `--after <next_cursor>`，直到游标为 `null`。这不是冻结的队列快照，
+筛选结果会随审核更新。原来的 `list` 命令仍默认返回最近的记录数组。
