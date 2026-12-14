@@ -10,11 +10,11 @@
 
 护肝酱可把你已有的 AI 接到本机活动引擎。托盘小人和实时面板显示当前步骤、需要接管的问题和最终结果，不用 AI 反复刷新。Yomori 仍负责游戏窗口与会话；桌面预览不包含游戏或第三方日常脚本。
 
-向已能在本机运行 Windows 命令的 AI 发送：
+**[安装护肝酱 Windows x64 预览版](INSTALL.md)**：把一段话交给能操作本机的 AI，或自己用 PowerShell 安装。当前 `v0.1.0-preview.1` 使用原版安装脚本和运行 ZIP，可离线转交，或明确选择 GitHub Release。它尚未登记国内附件或单个离线包。
 
-> 帮我安装护肝酱 Windows 完整预览，接入我的 Pi，启动桌面伴侣并运行一个不操作游戏的演示。先验证官方发行物，不动我的旧配置；遇到登录、通道选择或权限提示时问我。
+对清单已登记单包的版本，国内模式优先检查 Gitee，不可用时可从本机下载目录继续，或按提示在浏览器手动下载。不会自动切到 GitHub。安装前核对文件大小和 SHA-256，安装后运行无游戏输入的演示。
 
-[Windows 预览安装与验证](docs/windows-desktop.md)是普通用户入口。预览构建由 [Windows 发行工作流](.github/workflows/windows-product.yml)生成；只有已上传的官方发行版才支持自动下载，不能用源码 ZIP 代替。重复安装会复用同版本，数据另存。没有官方发行资产时，可用可信 CI 构建的 ZIP 和摘要离线安装。预览附原创轻量桌宠，真正的 Cubism 模型暂不支持。
+[Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。预览附原创轻量桌宠，暂不支持 Cubism 模型。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/windows-x64.md)。
 
 需要开发或运行源码，请转到 [Agent 快速操作手册](docs/agent-quickstart.md)和[开发指南](docs/developer-guide.md)。只连接 Yomori 可看图和单步操作，但不会获得护肝酱活动包执行器。实际游戏活动仍要通过对应版本、窗口和通道预检；演示不代表实机成功。
 
