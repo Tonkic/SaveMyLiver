@@ -60,11 +60,12 @@ def session(*, interactive=False):
 def manager(page):
     if not page.url.startswith(ORIGIN):
         raise ValueError('Login required; refresh the project session manually')
-    page.wait_for_selector('#mainframe', state='attached', timeout=15000)
-    frame = page.frame(name='mainframe')
+    # Wait for the control inside the actual iframe, not a transient window.name.
+    page.frame_locator('#mainframe').locator('.diskdao3').filter(has_text='上传文件').wait_for(timeout=30000)
+    element = page.locator('#mainframe').element_handle(timeout=5000)
+    frame = element.content_frame() if element else None
     if not frame:
-        raise ValueError('Expected the official file manager')
-    frame.locator('.diskdao3').filter(has_text='上传文件').wait_for()
+        raise ValueError('File manager iframe detached')
     if not frame.url.startswith(ORIGIN) or not page.url.startswith(ORIGIN):
         raise ValueError('Unexpected file manager origin')
     return frame
@@ -108,6 +109,7 @@ def upload(frame, path):
         frame.locator('#filePicker input[type=file]').set_input_files(str(path.resolve()))
         frame.get_by_text('开始上传', exact=True).click()
         # Never navigate the uploading page away while a transfer may still be active.
+        print('Lanzou: upload submitted; checking remote listing', flush=True)
         probe = None
         for _ in range(12):
             try:
@@ -128,6 +130,7 @@ def upload(frame, path):
             raise ValueError('No confirmed upload after polling; inspect before retrying')
     if items.count() != 1:
         raise ValueError('Upload missing or ambiguous after refresh; inspect before retrying')
+    print('Lanzou: unique remote listing confirmed; checking share', flush=True)
     items.first.click()
     box = frame.locator('#f_sha1')
     box.wait_for(state='visible')
