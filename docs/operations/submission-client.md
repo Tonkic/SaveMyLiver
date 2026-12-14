@@ -46,11 +46,11 @@ $endpoint = "https://review.example.invalid"
 ## 3. 提交获批的 ZIP，保存私人回执
 
 ```powershell
-$approved = "<用户已批准的顶层 sha256，64 位小写十六进制>"
-& $python -m savemyliver.contributions.client submit $zip --endpoint $endpoint --confirm-sha256 $approved --receipt $receipt
+$approved = "<获批预览中的 consent.consent_code>"
+& $python -m savemyliver.contributions.client submit $zip --endpoint $endpoint --confirm-consent $approved --receipt $receipt
 & $python -m savemyliver.contributions.client status --endpoint $endpoint --receipt $receipt
 ```
 
-客户端重新校验同一份字节并拒绝重定向。非 HTTPS 只允许本机回环测试。若文件或接收方更改，请重新预览和确认，不要直接计算新摘要代替用户同意。提交后返回投稿编号、状态及是否重复；`pending` 只表示等待审核，不等同于合并或发布。
+确认码绑定 ZIP SHA-256、投稿类型、渠道和标准化接收地址。客户端在创建回执或联网前重新校验，且拒绝重定向。非 HTTPS 只允许本机回环测试。若文件或接收方更改，请重新预览和确认，不要直接计算新摘要代替用户同意。提交后返回投稿编号、状态及是否重复；`pending` 只表示等待审核，不等同于合并或发布。
 
-回执仅供当前用户查询和重试，不要对外发送、提交到仓库或放进草稿。Windows 使用当前用户的 DPAPI 保护；其他系统使用仅所有者可读写的文件。连接中断且无法确定是否收到时，保留原 ZIP、获批摘要、地址和同一回执重试，不要创建新回执。每次新的投稿另用回执路径。
+回执仅供当前用户查询和重试，不要对外发送、提交到仓库或放进草稿。Windows 使用当前用户的 DPAPI 保护；其他系统使用仅所有者可读写的文件。连接中断且无法确定是否收到时，保留原 ZIP、获批确认码、地址和同一回执重试，不要创建新回执。每次新的投稿另用回执路径。

@@ -10,7 +10,9 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from savemyliver.contributions.client_archive import preview, reviewed_bytes
+from savemyliver.contributions import consent
+from savemyliver.contributions.client_archive import preview as _preview
+from savemyliver.contributions.client_archive import reviewed_archive
 from savemyliver.contributions.private_receipt import read_receipt, save_receipt
 from savemyliver.contributions.quarantine import ArchiveRejected
 from savemyliver.knowledge.storage import FileLock, safe_path
@@ -98,20 +100,33 @@ def _state(path: Path, endpoint: str) -> dict:
     return state
 
 
-def submit(archive: Path, *, endpoint: str, confirm_sha256: str, receipt: Path) -> dict:
-    """Require the approved digest even on retry. Persist identity before the first POST."""
+def preview(source: Path, output: Path, *, endpoint: str | None = None, **kwargs) -> dict:
+    destination = _origin(endpoint) if endpoint is not None else None
+    result = _preview(source, output, **kwargs)
+    if destination is not None:
+        result["endpoint"] = destination
+        result["consent"] = consent.details(sha256=result["sha256"], kind=result["kind"],
+                                            channel="http", destination=destination)
+    return result
+
+
+def submit(archive: Path, *, endpoint: str, confirm_consent: str, receipt: Path) -> dict:
+    """Check the entire approved scope before creating a receipt or contacting the network."""
     endpoint = _origin(endpoint)
-    body = reviewed_bytes(Path(archive), confirm_sha256)
+    body, checked = reviewed_archive(Path(archive))
+    digest = checked["sha256"]
+    consent.require(confirm_consent, sha256=digest, kind=checked["kind"],
+                    channel="http", destination=endpoint)
     path = _receipt_file(receipt)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with FileLock(safe_path(path.parent, ".locks"), path.name.casefold()):
         if path.exists():
             state = _state(path, endpoint)
-            if state["sha256"] != confirm_sha256:
+            if state["sha256"] != digest:
                 raise ValueError("receipt belongs to a different archive; use a new receipt")
         else:
             state = {
-                "schema_version": 1, "endpoint": endpoint, "sha256": confirm_sha256,
+                "schema_version": 1, "endpoint": endpoint, "sha256": digest,
                 "key": secrets.token_hex(16), "token": secrets.token_urlsafe(32),
                 "submission_id": "",
             }
@@ -142,7 +157,7 @@ def main(argv=None) -> int:
     local.add_argument("--endpoint", help="仅预览可信服务地址，不访问网络")
     send = subs.add_parser("submit", help="仅在用户同意本次预览及接收地址后提交", allow_abbrev=False)
     send.add_argument("archive", type=Path)
-    send.add_argument("--confirm-sha256", required=True, help="已向用户展示并获准的完整 ZIP 摘要")
+    send.add_argument("--confirm-consent", required=True, help="用户已批准的预览 consent_code")
     lookup = subs.add_parser("status", help="读取已确认的投稿状态", allow_abbrev=False)
     for sub in (send, lookup):
         sub.add_argument("--receipt", type=Path, required=True, help="个人专用的回执文件，重试时保持不变")
@@ -150,13 +165,10 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.action == "preview":
-            endpoint = _origin(args.endpoint) if args.endpoint else None
-            result = preview(args.source, args.output, evidence=args.evidence,
-                             confirm_redacted=args.confirm_redacted)
-            if endpoint:
-                result["endpoint"] = endpoint
+            result = preview(args.source, args.output, endpoint=args.endpoint,
+                             evidence=args.evidence, confirm_redacted=args.confirm_redacted)
         elif args.action == "submit":
-            result = submit(args.archive, endpoint=args.endpoint, confirm_sha256=args.confirm_sha256,
+            result = submit(args.archive, endpoint=args.endpoint, confirm_consent=args.confirm_consent,
                             receipt=args.receipt)
         else:
             result = status(endpoint=args.endpoint, receipt=args.receipt)
@@ -164,7 +176,7 @@ def main(argv=None) -> int:
         # Never echo untrusted server content, private receipts or local validation input.
         message = {
             "preview": "预览失败，检查材料、脱敏确认、大小限制和输出路径。未上传。",
-            "submit": "尚未确认提交成功。请核对摘要、地址和回执；重试时复用原 ZIP 和回执。",
+            "submit": "尚未确认提交成功。请核对确认码、地址和回执；重试时复用原 ZIP 和回执。",
             "status": "查询失败，请核对服务地址和私人回执。"
         }[args.action]
         error = {"error": message}

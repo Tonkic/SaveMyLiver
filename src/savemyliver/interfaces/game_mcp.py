@@ -33,7 +33,7 @@ from savemyliver.backends.yomori.observe import (
     stop_control,
 )
 from savemyliver.backends.yomori.region import RegionFrame, observe_pixels, verify_channel_identity
-from savemyliver.catalog.distribution import ensure_execution_trusted, runtime_pack_lease
+from savemyliver.catalog.distribution import runtime_pack_lease
 from savemyliver.catalog.layout import pack_for_event, resolve_root
 from savemyliver.catalog.profile import (
     channel_name,
@@ -185,6 +185,7 @@ def create_server(
         key: str = "",
         button: str = "left",
         hold_ms: int = 0,
+        before_input=None,
     ) -> dict[str, Any]:
         btn = button.strip().lower()
         if act in {"click", "double_click", "drag"} and btn not in VALID_MOUSE_BUTTONS:
@@ -207,15 +208,18 @@ def create_server(
             if not key.strip():
                 raise ValueError("key name is required (e.g. 'Esc', 'Enter', 'F8')")
             params["key"] = key.strip()
-        return await session.dispatch(
-            lambda: extract_structured(
+        def send():
+            if before_input is not None:
+                before_input()
+            return extract_structured(
                 call_mcp(
                     "yomori_input",
                     {"channel": target_id, "action": act, **{k: v for k, v in params.items() if v is not None}},
                     url=yomori_url,
                 )
             )
-        )
+
+        return await session.dispatch(send)
 
     async def _probe_yomori(timeout: float = 3.0) -> dict[str, Any]:
         if not yomori_url.strip():
@@ -846,13 +850,7 @@ def create_server(
         return await asyncio.to_thread(find_template, root, event, name, image, search_xywh, threshold)
 
     async def _event_run_inner(task, event_id, target, start_node, max_steps, include_final_frame, epoch):
-        manifest, digest, plan, readiness = await asyncio.to_thread(inspect_event, root, event_id)
-        if plan is not None:
-            try:
-                await asyncio.to_thread(ensure_execution_trusted, root, event_id, plan.package, digest)
-            except (ValueError, OSError) as exc:
-                plan = None
-                readiness = {"ready": False, "reason": str(exc)}
+        manifest, _, plan, readiness = await asyncio.to_thread(inspect_event, root, event_id)
         session.check_stop(epoch)
         if task.stop_requested():
             raise TaskStopped()

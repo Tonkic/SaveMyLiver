@@ -46,8 +46,8 @@ def test_player_to_maintainer_to_draft_export_and_private_status(tmp_path):
             digest = preview["sha256"]
             assert preview["manifest"]["summary"] == "模拟验证，用于本地投稿验收。"
             flags = ["--endpoint", url, "--receipt", receipt]
-            first = call("client", "submit", archive, "--confirm-sha256", digest, *flags)
-            retry = call("client", "submit", archive, "--confirm-sha256", digest, *flags)
+            first = call("client", "submit", archive, "--confirm-consent", preview["consent"]["consent_code"], *flags)
+            retry = call("client", "submit", archive, "--confirm-consent", preview["consent"]["consent_code"], *flags)
             ident = first["submission_id"]
             assert retry["submission_id"] == ident and retry["duplicate"] is True
             assert first["status"] == "pending" and receipt.is_file()
@@ -71,9 +71,9 @@ def test_player_to_maintainer_to_draft_export_and_private_status(tmp_path):
                 "summary": "活动画面需要人工接管。",
             }, ensure_ascii=False), encoding="utf-8")
             blocker_zip = tmp_path / "blocker.zip"
-            second = call("client", "preview", blocker, "--output", blocker_zip)
+            second = call("client", "preview", blocker, "--output", blocker_zip, "--endpoint", url)
             other_flags = ["--endpoint", url, "--receipt", tmp_path / "blocker-receipt.json"]
-            ticket = call("client", "submit", blocker_zip, "--confirm-sha256", second["sha256"], *other_flags)
+            ticket = call("client", "submit", blocker_zip, "--confirm-consent", second["consent"]["consent_code"], *other_flags)
             reported = call("maintainer", "--root", gateway_root, "inspect", ticket["submission_id"])
             assert "人工接管" in str(reported)
             call("maintainer", "--root", gateway_root, "review", ticket["submission_id"],

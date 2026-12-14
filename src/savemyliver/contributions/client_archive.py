@@ -159,13 +159,14 @@ def preview(source: Path, output: Path, *, evidence=(), confirm_redacted: bool =
             "sha256": hashlib.sha256(body).hexdigest(), "uploaded": False, "consent_required": True}
 
 
-def reviewed_bytes(archive: Path, confirm_sha256: str) -> bytes:
+def reviewed_archive(archive: Path, confirm_sha256: str | None = None) -> tuple[bytes, dict]:
     """Validate the very bytes sent, not a pathname the caller can replace during upload."""
     data = _read(safe_path(archive), rules.MAX_ARCHIVE)
-    if hashlib.sha256(data).hexdigest() != confirm_sha256:
+    digest = hashlib.sha256(data).hexdigest()
+    if confirm_sha256 is not None and digest != confirm_sha256:
         raise ValueError("archive differs from the explicitly approved SHA-256")
     with tempfile.TemporaryDirectory() as private:
         snapshot = Path(private) / "approved.zip"
         snapshot.write_bytes(data)
-        rules.validate_archive(snapshot)
-    return data
+        checked = rules.validate_archive(snapshot)
+    return data, {**checked, "sha256": digest}

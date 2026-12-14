@@ -29,7 +29,7 @@ python -m savemyliver.contributions.gateway --root /absolute/path/to/private-qua
 ```sh
 python -m savemyliver.contributions.client preview "$PWD/staging" --output "$PWD/reviewed.zip" --endpoint http://127.0.0.1:8780
 # 把结果和目标地址展示给用户，等待明确同意后：
-python -m savemyliver.contributions.client submit "$PWD/reviewed.zip" --endpoint http://127.0.0.1:8780 --confirm-sha256 '<预览摘要>' --receipt "$HOME/sml-private/receipt.json"
+python -m savemyliver.contributions.client submit "$PWD/reviewed.zip" --endpoint http://127.0.0.1:8780 --confirm-consent '<获批预览中的 consent.consent_code>' --receipt "$HOME/sml-private/receipt.json"
 python -m savemyliver.contributions.client status --endpoint http://127.0.0.1:8780 --receipt "$HOME/sml-private/receipt.json"
 ```
 

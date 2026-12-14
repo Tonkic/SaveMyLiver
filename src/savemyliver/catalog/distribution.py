@@ -15,6 +15,7 @@ from importlib.metadata import version as installed_version
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
 from pydantic import Field, model_validator
@@ -286,8 +287,11 @@ class PackStore:
                 ).casefold():
                     continue
                 target, entry = self._paths(item.event_id)
-                if entry.exists():
-                    self._recover(target, entry)
+                if safe_path(entry, "transaction.json").exists():
+                    with store_lock(entry, "running-or-updating"):
+                        self._recover(target, entry)
+                elif safe_path(entry, "backup").exists():
+                    raise ValueError("unexpected activity backup; refusing to overwrite")
                 receipt = self._state(entry).get("current")
                 compatible = self._compatible(item)
                 results.append({
@@ -335,14 +339,18 @@ class PackStore:
         if set(state) != {"current", "previous"}:
             raise ValueError("invalid activity receipt structure")
         for slot in ("current", "previous"):
-            value = state.get(slot)
-            if value is not None:
-                if not isinstance(value, dict) or set(value) != {"version", "digest", "sha256"}:
-                    raise ValueError("invalid activity receipt")
-                _version(value["version"])
-                if not _valid_digest(value["digest"]) or not _valid_digest(value["sha256"]):
-                    raise ValueError("invalid activity receipt digest")
+            self._validate_receipt(state[slot])
         return state
+
+    @staticmethod
+    def _validate_receipt(value):
+        if value is None:
+            return
+        if not isinstance(value, dict) or set(value) != {"version", "digest", "sha256"}:
+            raise ValueError("invalid activity receipt")
+        _version(value["version"])
+        if not _valid_digest(value["digest"]) or not _valid_digest(value["sha256"]):
+            raise ValueError("invalid activity receipt digest")
 
     def _recover(self, target, entry):
         journal, backup = safe_path(entry, "transaction.json"), safe_path(entry, "backup")
@@ -351,33 +359,58 @@ class PackStore:
                 raise ValueError("unexpected activity backup; refusing to overwrite")
             return
         record = read_json(journal)
+        if set(record) not in ({"old", "new"}, {"old", "new", "garbage"}):
+            raise ValueError("invalid activity transaction")
         old, new = record["old"], record["new"]
+        self._validate_receipt(old)
+        self._validate_receipt(new)
+        if old == new:
+            raise ValueError("invalid activity transaction receipts")
+        if "garbage" not in record:
+            # Older installers might have deleted part of the committed backup.
+            # Do not delete now-unverifiable files. Keep them outside the activity
+            # tree for manual recovery and let subsequent operations proceed.
+            record["garbage"] = f"retired-{uuid4().hex}"
+            atomic_write(journal, json_bytes(record))
+        name = record["garbage"]
+        if not isinstance(name, str) or not re.fullmatch(r"(?:garbage|retired)-[0-9a-f]{32}", name):
+            raise ValueError("invalid activity cleanup path")
+        garbage = safe_path(entry, name)
+        if garbage.exists() and not garbage.is_dir():
+            raise ValueError("invalid activity cleanup directory")
+        legacy = name.startswith("retired-")
         current = self._state(entry)["current"]
         if current == new:
             self._verify_current(target, new)
             if backup.exists():
-                self._verify_current(backup, old)
-                shutil.rmtree(backup)
+                if old is None or garbage.exists():
+                    raise ValueError("unexpected activity backup; refusing to overwrite")
+                if not legacy:
+                    self._verify_current(backup, old)
+                os.replace(backup, garbage)
         elif current == old:
             if backup.exists():
                 self._verify_current(backup, old)
-                if target.exists():
-                    self._verify_current(target, new)
-                    shutil.rmtree(target)
+            if target.exists() and (old is None or backup.exists()):
+                if garbage.exists():
+                    raise ValueError("unexpected activity cleanup directory")
+                self._verify_current(target, new)
+                os.replace(target, garbage)
+            if backup.exists():
                 os.replace(backup, target)
-            elif old is None and target.exists():
-                # Interrupted first install; never remove a directory outside the managed record.
-                _, digest = load_package(target)
-                if not new or digest != new["digest"]:
-                    raise ValueError("unexpected activity content during recovery")
-                shutil.rmtree(target)
+            self._verify_current(target, old)
         else:
             raise ValueError("activity transaction/receipt conflict")
+        # Once detached from backup/target, deletion can be resumed based on the
+        # journal-owned name. Never require a partial cleanup tree to hash again.
+        if garbage.exists() and not legacy:
+            shutil.rmtree(garbage)
         journal.unlink()
 
     def _replace(self, target, entry, staged, old, new, previous):
         journal, backup = safe_path(entry, "transaction.json"), safe_path(entry, "backup")
-        atomic_write(journal, json_bytes({"old": old, "new": new}))
+        garbage = f"garbage-{uuid4().hex}"
+        atomic_write(journal, json_bytes({"old": old, "new": new, "garbage": garbage}))
         try:
             if old:
                 os.replace(target, backup)

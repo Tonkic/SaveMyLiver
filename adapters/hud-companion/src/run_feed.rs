@@ -114,7 +114,6 @@ fn read_one(dir: &Path, id: u128, now: u64) -> Option<Observed> {
         || s.run_id != stem
         || s.started_at_ms == 0
         || s.started_at_ms > s.updated_at_ms
-        || s.updated_at_ms > now.saturating_add(2_000)
         || now.saturating_sub(s.updated_at_ms) > RETAIN_MS
         || s.progress.is_some_and(|v| !(0.0..=100.0).contains(&v))
         || s.event_id.trim().is_empty()
@@ -122,7 +121,9 @@ fn read_one(dir: &Path, id: u128, now: u64) -> Option<Observed> {
     {
         return None;
     }
-    let stale = s.status.active() && now.saturating_sub(s.updated_at_ms) > STALE_MS;
+    let stale = s.status.active()
+        && (now.saturating_sub(s.updated_at_ms) > STALE_MS
+            || s.updated_at_ms.saturating_sub(now) > STALE_MS);
     let live = s.status.active() && !stale;
     let pending = live
         && (s.status == Phase::Stopping
@@ -364,6 +365,11 @@ mod tests {
         s["progress"] = json!(31.8);
         dir.put(7, s);
         assert_eq!(latest(&dir.0, now).unwrap().card.progress, Some(31));
+        // Both readers use a symmetric grace interval while the clock is rebasing.
+        assert!(latest(&dir.0, now - STALE_MS).unwrap().live);
+        let future = latest(&dir.0, now - STALE_MS - 1).unwrap();
+        assert_eq!(future.label, "已失联");
+        assert!(!future.can_stop);
         let stale = latest(&dir.0, now + STALE_MS + 1).unwrap();
         assert_eq!(stale.label, "已失联");
         assert_eq!(stale.card.progress, None);

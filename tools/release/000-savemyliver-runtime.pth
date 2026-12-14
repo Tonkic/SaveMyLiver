@@ -1,0 +1,1 @@
+import sys; sys.dont_write_bytecode = True; [stream.reconfigure(encoding="utf-8") for stream in (sys.stdout, sys.stderr) if stream is not None]

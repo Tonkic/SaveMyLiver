@@ -99,6 +99,11 @@ def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[st
     if not all((payload / path).is_file() for path in required):
         raise ValueError("missing Windows runtime or HUD")
     packages = payload / "runtime" / "Lib" / "site-packages"
+    # The embeddable runtime enables site yet ignores Python environment
+    # overrides. Set the policy at startup even for a raw python.exe invocation.
+    packages.mkdir(parents=True, exist_ok=True)
+    policy = root / "tools/release/000-savemyliver-runtime.pth"
+    shutil.copyfile(policy, packages / policy.name)
     for cache in sorted(packages.rglob("__pycache__"), reverse=True):
         if cache.is_dir():
             shutil.rmtree(cache)

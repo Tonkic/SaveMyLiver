@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,27 @@ def main() -> None:
         assert any(name.startswith("resources/skills/") for name in files)
         assert any(name.startswith("resources/game_packs/") for name in files)
         assert "resources/event_packs/hsr/example-event/event.yaml" in files
+        # The embedded runtime loads this .pth via site. Check the policy's
+        # execution in a clean child without suppressing bytecode on the CLI.
+        policy = "runtime/Lib/site-packages/000-savemyliver-runtime.pth"
+        assert policy in files
+        package_dir = work_path / "site packages"
+        package_dir.mkdir()
+        shutil.copy(extracted / policy, package_dir)
+        (package_dir / "_sml_startup_fixture.py").write_text("value = 9", encoding="utf-8")
+        subprocess.run(
+            [sys.executable, "-I", "-S", "-c", """
+import site, sys
+assert not sys.dont_write_bytecode
+site.addsitedir(sys.argv[1])
+assert sys.dont_write_bytecode
+assert sys.stdout.encoding == sys.stderr.encoding == 'utf-8'
+import _sml_startup_fixture
+assert _sml_startup_fixture.value == 9
+""", str(package_dir)],
+            check=True, cwd=work,
+        )
+        assert not list(package_dir.rglob("*.pyc"))
         assert not any("ruffy-kitchen" in name or "/fixtures/" in name for name in files)
         zzz_notes = (extracted / "resources/game_packs/zzz/knowledge.md").read_text(encoding="utf-8")
         assert "D:\\zzz-one-dragon" not in zzz_notes and "Gamer" not in zzz_notes

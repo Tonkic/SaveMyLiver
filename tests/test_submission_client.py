@@ -57,6 +57,8 @@ def test_offline_cli_preview_and_selected_png(staging):
     assert info["manifest"]["summary"] == "点击后未到达下一页"
     assert info["consent_required"] and not info["uploaded"] and not info["has_code"]
     assert info["endpoint"] == "https://review.invalid:443"
+    assert info["consent"]["destination"] == "https://review.invalid:443"
+    assert info["consent"]["kind"] == "blocker_feedback"
     assert info["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
     assert b"not for upload" not in output.read_bytes()
     assert [f["path"] for f in info["files"]] == [
@@ -126,11 +128,11 @@ def test_sensitive_contents_never_published_or_printed(staging, capsys):
 def test_selected_links_and_confirmed_digest_mismatch_fail_before_network(staging, monkeypatch):
     source, output, receipt = staging
     monkeypatch.setattr(client, "_request", lambda *_: pytest.fail("unexpected network request"))
-    info = client.preview(source, output)
+    info = client.preview(source, output, endpoint="https://review.invalid")
     output.write_bytes(output.read_bytes() + b"unapproved")
-    for digest in [info["sha256"], hashlib.sha256(output.read_bytes()).hexdigest()]:
-        with pytest.raises(ValueError):
-            client.submit(output, endpoint="https://review.invalid", confirm_sha256=digest, receipt=receipt)
+    with pytest.raises(ValueError):
+        client.submit(output, endpoint="https://review.invalid",
+                      confirm_consent=info["consent"]["consent_code"], receipt=receipt)
     assert not receipt.exists()
     try:
         (source / "evidence/link.json").symlink_to(source / "private.json")
@@ -187,9 +189,9 @@ def receiver():
 def test_loopback_retry_private_receipt_and_status(staging, receiver, capsys):
     source, output, receipt = staging
     endpoint, server, sent = receiver
-    info = client.preview(source, output)
+    info = client.preview(source, output, endpoint=endpoint)
     args = ["--endpoint", endpoint, "--receipt", str(receipt)]
-    upload = ["submit", str(output), "--confirm-sha256", info["sha256"], *args]
+    upload = ["submit", str(output), "--confirm-consent", info["consent"]["consent_code"], *args]
     assert client.main(upload) == 1
     assert len(sent) == 1 and receipt.exists()  # no 307 follow
     state = read_receipt(receipt)
@@ -219,10 +221,33 @@ def test_loopback_retry_private_receipt_and_status(staging, receiver, capsys):
     with pytest.raises(ValueError, match="endpoint"):
         client.status(endpoint="https://other.invalid", receipt=receipt)
     other = output.with_name("other.zip")
-    changed = client.preview(source, other, evidence=["steps.json"])
+    changed = client.preview(source, other, endpoint=endpoint, evidence=["steps.json"])
     with pytest.raises(ValueError, match="different archive"):
-        client.submit(other, endpoint=endpoint, confirm_sha256=changed["sha256"], receipt=receipt)
+        client.submit(other, endpoint=endpoint, confirm_consent=changed["consent"]["consent_code"], receipt=receipt)
     assert len(sent) == 3
     server.ident = "0" * 32
     with pytest.raises(ValueError, match="invalid submission response"):
         client.status(endpoint=endpoint, receipt=receipt)
+
+
+@pytest.mark.parametrize("change", ["recipient", "kind", "channel", "digest"])
+def test_preview_consent_blocks_mismatch_without_network(staging, monkeypatch, change):
+    from savemyliver.contributions import consent
+
+    source, output, receipt = staging
+    endpoint = "https://review.invalid"
+    info = client.preview(source, output, endpoint=endpoint)
+    code = info["consent"]["consent_code"]
+    fields = {key: value for key, value in info["consent"].items() if key != "consent_code"}
+    if change == "recipient":
+        endpoint = "https://other.invalid"
+    else:
+        field, value = {
+            "kind": ("kind", "new_activity"), "channel": ("channel", "email"), "digest": ("sha256", "0"*64),
+        }[change]
+        fields[field] = value
+        code = consent.details(**fields)["consent_code"]
+    monkeypatch.setattr(client, "_request", lambda *_: pytest.fail("unexpected network request"))
+    with pytest.raises(ValueError, match="confirmation does not match"):
+        client.submit(output, endpoint=endpoint, confirm_consent=code, receipt=receipt)
+    assert not receipt.exists()

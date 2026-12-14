@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Any
 
+from savemyliver.catalog.distribution import ensure_execution_trusted
 from savemyliver.catalog.layout import catalog_roots, resource_root
 from savemyliver.catalog.manifest import is_redirect, load_package, validate_graph_file
 from savemyliver.catalog.preflight import graph_entry_path
@@ -58,6 +59,7 @@ def inspect_event(root: Path, event_id: str):
         readiness = {"ready": False, "reason": "no_graph"}
     else:
         try:
+            ensure_execution_trusted(root, event_id, pkg, digest)
             plan = prepare_graph(root, event_id, relative)
         except (ValueError, OSError, RuntimeError, SyntaxError, KeyError, TypeError) as exc:
             readiness = {"ready": False, "reason": str(exc)}

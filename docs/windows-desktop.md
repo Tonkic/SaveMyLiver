@@ -17,7 +17,13 @@
 
 安装后重启 Pi 会话，确认本机 MCP 可见。默认使用 Pi 的用户配置目录；如果 Pi Desktop 使用不同的 Agent 目录，传 `-PiAgentDir`。面向[已有原生 MCP 支持的 Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md)，不自动安装或替换 Pi，也不读取它的 `auth.json`。手动接入时，安装脚本的 JSON 预览会给出实际 `command`、`args` 和环境变量。
 
-程序在 `%LOCALAPPDATA%\Programs\SaveMyLiver\packages\` 按摘要保存，用户数据在 `%LOCALAPPDATA%\SaveMyLiver\`。使用 `-Repair` 可重新展开同一已验证版本。卸载时退出使用该发行版的程序，再用 `-Uninstall -ConfigurePi` 移除受管程序和本安装登记的 Pi 项；配置、模型、活动包、草稿、日志与证据默认保留。可不传 `-ConfigurePi`，但现有 Pi 注册不会清理。
+程序在 `%LOCALAPPDATA%\Programs\SaveMyLiver\packages\` 按摘要保存，用户数据在 `%LOCALAPPDATA%\SaveMyLiver\`。使用 `-Repair` 可重新展开同一已验证版本。
+
+## 卸载与保留个人配置
+
+退出使用该发行版的程序，再运行 `.\Install-SaveMyLiver.ps1 -Uninstall`。卸载会在移除程序前清理本安装登记的**全部 Pi 目录**，无需重复指定 `-ConfigurePi` 或逐个传入配置目录。它只注销仍由本安装管理的 MCP 和安装器加入的技能路径，保留其他服务、原有技能、用户改成其他启动命令的服务，以及个人配置、模型、活动包、草稿与运行证据。
+
+安装器通过用户数据目录下的 `local/pi-skills.json` 查找登记记录，不搜索其他 Pi 目录。旧版漏记的目录可用 `-PiAgentDir` 明确指定；无法确认归属的技能路径需自行核对。若 Pi 配置损坏、被占用或发生路径重定向，安装器会停止删除程序。修复提示中的配置或权限后，重新运行卸载命令即可；不必删除个人数据。
 
 ## 验证演示与运行状态
 

@@ -6,8 +6,8 @@ import pytest
 from savemyliver.commands.product import SKILLS, configure_pi, doctor
 
 
-def fixture(tmp_path):
-    root = tmp_path / "带空 格 程序"
+def fixture(tmp_path, *, package=None):
+    root = package or tmp_path / "带空 格 程序"
     python = root / "runtime/python.exe"
     python.parent.mkdir(parents=True)
     python.touch()
@@ -91,3 +91,133 @@ def test_installed_demo_produces_real_simulation_and_hud_snapshot(tmp_path, monk
     snapshot = _read(home / "runs" / "status" / f"{result['run_id']}.json")
     assert snapshot["status"] == "succeeded"
     assert snapshot["progress"] is None
+
+
+def _write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+
+
+def test_remove_all_profiles_including_mcp_only_and_old_versions(tmp_path, monkeypatch, capsys):
+    from savemyliver.commands.product import main, remove_pi_profiles
+
+    package_dir = tmp_path / "program" / "packages"
+    old = package_dir / ("package-" + "a" * 16)
+    new = package_dir / ("package-" + "b" * 16)
+    pi, old_exe, old_resources, home = fixture(tmp_path, package=old)
+    _, new_exe, new_resources, _ = fixture(tmp_path, package=new)
+    other = tmp_path / "其他 配置"
+    untracked = tmp_path / "未登记"
+    _write(untracked / "mcp.json", {"mcpServers": {"manual": {"command": "own"}}})
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(untracked))
+    before = (untracked / "mcp.json").read_bytes()
+    _write(pi / "mcp.json", {"mcpServers": {"other": {"command": "untouched"}}, "custom": 2})
+    _write(pi / "settings.json", {"theme": "dark", "skills": ["keep"]})
+    configure_pi(pi, old_exe, old_resources, home, apply=True, remove=False)
+    # First preview used the same owner and installation path without interpreter flags.
+    legacy = _read(pi / "mcp.json")
+    legacy["mcpServers"]["savemyliver"]["args"] = ["-m", "savemyliver", "mcp"]
+    _write(pi / "mcp.json", legacy)
+
+    # The user provided every desired skill; our only addition here is the MCP entry.
+    preexisting = {"skills": [str(new_resources / "skills" / name) for name in SKILLS], "sidebar": False}
+    _write(other / "settings.json", preexisting)
+    configure_pi(other, new_exe, new_resources, home, apply=True, remove=False)
+    ledger = home / "local/pi-skills.json"
+    assert _read(ledger)["profiles"][str(other)] == []
+    preview = remove_pi_profiles(new_exe, new_resources, home, apply=False)
+    assert preview["profile_count"] == 2 and len(preview["config_files"]) == 3
+    assert "savemyliver" in _read(pi / "mcp.json")["mcpServers"]
+    args = ["--home", str(home), "--resources", str(new_resources), "pi", "--remove-all", "--apply"]
+    assert main(args) == 0
+    assert len(json.loads(capsys.readouterr().out)["config_files"]) == 3
+    assert _read(pi / "mcp.json") == {"mcpServers": {"other": {"command": "untouched"}}, "custom": 2}
+    assert _read(pi / "settings.json") == {"theme": "dark", "skills": ["keep"]}
+    assert _read(other / "settings.json") == preexisting
+    assert _read(other / "mcp.json") == {"mcpServers": {}}
+    assert _read(ledger)["profiles"] == {}
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["config_files"] == []
+    assert (untracked / "mcp.json").read_bytes() == before
+
+
+def test_remove_scope_preserves_other_install_and_manual_mcp(tmp_path):
+    from savemyliver.commands.product import remove_pi_profiles
+
+    pi, exe, resources, home = fixture(tmp_path)
+    foreign, other_exe, other_resources, _ = fixture(tmp_path / "another-install")
+    configure_pi(pi, exe, resources, home, apply=True, remove=False)
+    configure_pi(foreign, other_exe, other_resources, home, apply=True, remove=False)
+    original = {p.name: p.read_bytes() for p in foreign.glob("*.json")}
+    changed = _read(pi / "mcp.json")
+    changed["mcpServers"]["savemyliver"]["command"] = "user-owned.exe"
+    _write(pi / "mcp.json", changed)
+    before = (pi / "mcp.json").read_bytes()
+    prefs = _read(pi / "settings.json")
+    duplicate = prefs["skills"][0]
+    prefs["skills"].extend([duplicate, "user-owned"])
+    _write(pi / "settings.json", prefs)
+    remove_pi_profiles(exe, resources, home, apply=True)
+    assert (pi / "mcp.json").read_bytes() == before
+    assert _read(pi / "settings.json")["skills"] == [duplicate, "user-owned"]
+    assert {p.name: p.read_bytes() for p in foreign.glob("*.json")} == original
+    assert set(_read(home / "local/pi-skills.json")["profiles"]) == {str(foreign)}
+
+
+def test_remove_all_preflight_then_recover_partial_write(tmp_path, monkeypatch):
+    from savemyliver.commands import product
+
+    pi, exe, resources, home = fixture(tmp_path)
+    second = tmp_path / "ZZ"
+    for agent in (pi, second):
+        configure_pi(agent, exe, resources, home, apply=True, remove=False)
+    path = second / "settings.json"
+    raw = path.read_bytes()
+    path.write_bytes(b"{invalid")
+    with pytest.raises(ValueError, match="ZZ"):
+        product.remove_pi_profiles(exe, resources, home, apply=True)
+    assert "savemyliver" in _read(pi / "mcp.json")["mcpServers"]
+    path.write_bytes(raw)
+    original = product._json_replace
+
+    def interrupted(target, old, doc):
+        if target == path:
+            raise OSError("locked Pi settings")
+        original(target, old, doc)
+
+    monkeypatch.setattr(product, "_json_replace", interrupted)
+    with pytest.raises(ValueError, match="locked Pi settings"):
+        product.remove_pi_profiles(exe, resources, home, apply=True)
+    assert set(_read(home / "local/pi-skills.json")["profiles"]) == {str(second)}
+    assert "savemyliver" not in _read(second / "mcp.json")["mcpServers"]
+    assert path.read_bytes() == raw
+    monkeypatch.setattr(product, "_json_replace", original)
+    product.remove_pi_profiles(exe, resources, home, apply=True)
+    assert _read(path)["skills"] == []
+    assert _read(home / "local/pi-skills.json")["profiles"] == {}
+
+
+def test_remove_rejects_unscoped_or_redirected_records(tmp_path):
+    from savemyliver.commands.product import remove_pi_profiles
+
+    pi, exe, resources, home = fixture(tmp_path)
+    _write(pi / "settings.json", {"skills": ["other"]})
+    configure_pi(pi, exe, resources, home, apply=True, remove=False)
+    ledger = home / "local/pi-skills.json"
+    original = ledger.read_bytes()
+    before = (pi / "settings.json").read_bytes()
+    for invalid in ({"profiles": {str(pi): ["other"]}}, {"profiles": {"relative": []}}, {}):
+        _write(ledger, invalid)
+        with pytest.raises(ValueError):
+            remove_pi_profiles(exe, resources, home, apply=True)
+        assert (pi / "settings.json").read_bytes() == before
+    ledger.write_bytes(original)
+    moved = tmp_path / "personal-profile"
+    pi.rename(moved)
+    try:
+        pi.symlink_to(moved, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks not available")
+    with pytest.raises(ValueError, match="重定向"):
+        remove_pi_profiles(exe, resources, home, apply=True)
+    assert (moved / "settings.json").read_bytes() == before

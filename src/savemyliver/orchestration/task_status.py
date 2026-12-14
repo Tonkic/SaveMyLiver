@@ -177,6 +177,7 @@ class TaskRun:
         self.run_id = uuid.uuid4().hex
         self.path = _status_path(self.root, self.run_id)
         self._last_publish = -float("inf")
+        self._started_tick = time.monotonic()
         stamp = now_ms()
         self._snapshot: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
@@ -200,11 +201,18 @@ class TaskRun:
         return self._snapshot.copy()
 
     def _publish(self) -> None:
-        stamp = max(self._snapshot["updated_at_ms"], now_ms())
+        tick = time.monotonic()
+        stamp = max(0, now_ms())
+        # Wall time can jump backwards or forwards. Keep the duration accurate
+        # using monotonic time, without pinning an active heartbeat in the future.
+        elapsed = max(0, round((tick - self._started_tick) * 1_000))
+        self._snapshot["started_at_ms"] = max(0, stamp - elapsed)
         self._snapshot["updated_at_ms"] = stamp
+        if self._snapshot["status"] in TERMINAL:
+            self._snapshot["finished_at_ms"] = stamp
         data = json.dumps(self._snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         atomic_write(_status_path(self.root, self.run_id), (data + "\n").encode("utf-8"))
-        self._last_publish = time.monotonic()
+        self._last_publish = tick
 
     def update(self, status: str, *, step: str | None = None, progress: object = _UNSET, reason: str | None = None) -> None:
         current = self._snapshot["status"]
@@ -225,7 +233,6 @@ class TaskRun:
             return
         self._snapshot.update(updates)
         if status in TERMINAL:
-            self._snapshot["finished_at_ms"] = max(self._snapshot["updated_at_ms"], now_ms())
             self._snapshot["needs_user"] = status == "waiting_user"
         if status != current or time.monotonic() - self._last_publish >= _MIN_STEP_SECONDS:
             self._publish()

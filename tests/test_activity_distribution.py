@@ -208,3 +208,94 @@ def test_installed_runtime_requires_reviewed_exact_local_content(tmp_path, monke
     (target / "SKILL.md").write_text("new contents", encoding="utf-8")
     with pytest.raises(ValueError, match="Unreviewed"):
         ensure_execution_trusted(home, event_id, target, load_package(target)[1])
+
+
+class CleanupInterrupted(BaseException):
+    """Model interruption after filesystem mutation without executing exception cleanup."""
+
+
+def test_recover_partly_deleted_committed_backup_in_fresh_process_view(make_store, monkeypatch):
+    store, root, archives = make_store()
+    ident = "hsr.example-event"
+    store.install(ident, version="0.1.0", source=archives["0.1.0"])
+    neighboring_draft = root.parent / "unmanaged" / "notes.txt"
+    neighboring_draft.parent.mkdir()
+    neighboring_draft.write_text("keep")
+    entry = store.meta / "entries" / ident
+    unrelated = entry / ("garbage-" + "0" * 32)
+    unrelated.mkdir()
+    (unrelated / "notes.txt").write_text("keep too")
+    original = packs.shutil.rmtree
+
+    def interrupted(path, *args, **kwargs):
+        if Path(path).name.startswith("garbage-"):
+            Path(path, "event.yaml").unlink()
+            raise CleanupInterrupted()
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as crash:
+        crash.setattr(packs.shutil, "rmtree", interrupted)
+        with pytest.raises(CleanupInterrupted):
+            store.install(ident, source=archives["0.2.0"])
+    assert packs.load_package(root)[0].version == "0.2.0"
+    assert (entry / "transaction.json").exists()
+
+    fresh, _, _ = make_store()
+    assert {row["installed_version"] for row in fresh.list()} == {"0.2.0"}
+    assert not (entry / "transaction.json").exists()
+    assert [child for child in entry.glob("garbage-*")] == [unrelated]
+    assert neighboring_draft.read_text() == "keep"
+    assert (unrelated / "notes.txt").read_text() == "keep too"
+    assert not fresh.install(ident, offline=True)["changed"]
+    assert fresh.rollback(ident)["version"] == "0.1.0"
+    assert fresh.install(ident, offline=True)["version"] == "0.2.0"
+
+
+def test_legacy_partial_backup_is_retired_without_destroying_surviving_files(make_store):
+    store, root, archives = make_store()
+    ident = "hsr.example-event"
+    store.install(ident, version="0.1.0", source=archives["0.1.0"])
+    entry = store.meta / "entries" / ident
+    old = json.loads((entry / "state.json").read_text())["current"]
+    old_skill = (root / "SKILL.md").read_bytes()
+    store.install(ident, source=archives["0.2.0"])
+    new = json.loads((entry / "state.json").read_text())["current"]
+    partial = entry / "backup"
+    partial.mkdir()
+    (partial / "SKILL.md").write_bytes(old_skill)
+    (entry / "transaction.json").write_text(json.dumps({"old": old, "new": new}))
+
+    fresh, _, _ = make_store()
+    assert {row["installed_version"] for row in fresh.list()} == {"0.2.0"}
+    retired, = entry.glob("retired-*")
+    assert (retired / "SKILL.md").read_bytes() == old_skill
+    assert not (entry / "transaction.json").exists()
+    assert fresh.rollback(ident)["version"] == "0.1.0"
+
+
+def test_recovery_will_not_remove_unmanaged_replacement(make_store, monkeypatch):
+    store, root, archives = make_store()
+    ident = "hsr.example-event"
+    store.install(ident, version="0.1.0", source=archives["0.1.0"])
+    original = packs.shutil.rmtree
+
+    def interrupted(path, *args, **kwargs):
+        if Path(path).name.startswith("garbage-"):
+            Path(path, "event.yaml").unlink()
+            raise CleanupInterrupted()
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as crash:
+        crash.setattr(packs.shutil, "rmtree", interrupted)
+        with pytest.raises(CleanupInterrupted):
+            store.remove(ident)
+    root.mkdir()
+    replacement = root / "draft.txt"
+    replacement.write_text("my replacement")
+    fresh, _, _ = make_store()
+    with pytest.raises(ValueError, match="unmanaged"):
+        fresh.install(ident, offline=True)
+    assert replacement.read_text() == "my replacement"
+    assert (store.meta / "entries" / ident / "transaction.json").is_file()
+    root.rename(root.with_name("preserved"))
+    assert fresh.rollback(ident)["version"] == "0.1.0"

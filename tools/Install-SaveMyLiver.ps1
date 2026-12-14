@@ -23,6 +23,8 @@ $productHome = Join-Path $env:LOCALAPPDATA 'SaveMyLiver'
 $pointer = Join-Path $root 'current.json'
 $packages = Join-Path $root 'packages'
 $temporary = $null
+$removePi = $Uninstall -and ($ConfigurePi -or $PiAgentDir -or
+    (Test-Path -LiteralPath (Join-Path $productHome 'local\pi-skills.json')))
 $script:ConvertArgs = @()
 if ($PiAgentDir) { $script:ConvertArgs += @('--pi-dir', $PiAgentDir) }
 
@@ -88,7 +90,7 @@ function Read-CurrentPath {
     if (-not (Test-Path -LiteralPath (Join-Path $path '.savemyliver-package') -PathType Leaf)) {
         throw 'Previous package ownership could not be verified.'
     }
-    if ($ConfigurePi) {
+    if ($removePi) {
         if (-not $selected.PSObject.Properties['manifestSha256']) { throw 'Repair the installed bundle before unregistering Pi.' }
         Assert-BundlePayload $path $selected.manifestSha256
     }
@@ -121,7 +123,12 @@ try {
     if ($Uninstall) {
         $existing = Read-CurrentPath
         if (-not $existing) { Write-Output 'SaveMyLiver is not registered as installed.'; return }
-        if ($ConfigurePi) { Product $existing @('pi', '--remove', '--apply') }
+        if ($removePi) {
+            try { Product $existing @('pi', '--remove-all', '--apply') }
+            catch {
+                throw "Pi cleanup did not finish. The runtime and retry records were kept. Correct the reported configuration or permissions and rerun -Uninstall. $($_.Exception.Message)"
+            }
+        }
         foreach ($entry in Get-ChildItem -LiteralPath $packages -Directory) {
             $marker = Join-Path $entry.FullName '.savemyliver-package'
             if ($entry.Name -match '^package-[0-9a-f]{16}$' -and -not ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -and

@@ -18,7 +18,6 @@ class TaskStopped(RuntimeError):
         self.release_failed = release_failed
 
 
-
 async def run_live(root, manifest, plan, resolved_target, *, start_node, max_steps,
                    session, epoch, capture, dispatch, check_idle, read_epoch,
                    task: TaskRun | None = None, release_input=None):
@@ -39,15 +38,27 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
     requested_stop = False
 
     def _step(step: str) -> None:
+        _check_stop()
         if task is not None:
             # UI telemetry should not change the engine's input authorization or outcome.
             with contextlib.suppress(OSError):
                 task.update("running", step=step)
 
     def _check_stop() -> None:
+        nonlocal requested_stop
         session.check_stop(epoch)
-        if requested_stop:
+        # The watcher accelerates cancellation while asleep or in flight. It
+        # is not the permission gate: a marker can arrive between watch ticks.
+        if requested_stop or (task is not None and task.stop_requested()):
+            requested_stop = True
             raise TaskStopped()
+
+    def _admit_input() -> None:
+        nonlocal input_attempted
+        # Runs in the transport worker, after any executor queueing. Only input
+        # admitted here counts as in flight; refused commands need no release.
+        _check_stop()
+        input_attempted = True
 
     async def _release_scoped_input() -> bool:
         if not input_attempted or release_input is None:
@@ -74,8 +85,6 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
         await check_idle("event_run")
         queue_epoch = read_epoch()
         _check_stop()
-        if task is not None and task.stop_requested():
-            raise TaskStopped()
         _step("Verify the game window")
 
         async def _capture_full():
@@ -95,6 +104,7 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
                     run_state["lease_win_id"] = cur_win_id
                     await check_idle("event_run")
                     queue_epoch = read_epoch()
+                    _check_stop()
                     if src.get("channel_id"):
                         run_state["target"] = str(src["channel_id"])
                     img_obj, png_bytes, src, _, cur_size, cur_win_id = await capture(
@@ -125,9 +135,12 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
         async def _act_fast(act: str, **kwargs):
             if run_state["size"] is None or run_state["win_id"] != run_state["lease_win_id"]:
                 raise RuntimeError("cannot dispatch action without a verified canonical window lease")
-            nonlocal generation, input_attempted
+            nonlocal generation
             _check_stop()
-            input_attempted = True
+            if task is not None:
+                kwargs["before_input"] = _admit_input
+            else:
+                _admit_input()
             result = await dispatch(
                 run_state["target"], run_state["size"], act, **kwargs,
             )
@@ -168,12 +181,11 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
             watcher = asyncio.create_task(_watch_stop())
             try:
                 result, final_img, final_png = await graph_task
-                if task.stop_requested() and session.stop_epoch == epoch:
-                    requested_stop = True
+                _check_stop()
+            except (asyncio.CancelledError, TaskStopped):
+                if requested_stop:
                     with contextlib.suppress(OSError):
                         task.update("stopping", reason="Releasing game input.")
-                    raise TaskStopped()
-            except (asyncio.CancelledError, TaskStopped):
                 # FrameSession.dispatch shields the local HTTP input call and drains it on
                 # cancellation. No other window is stopped, and no input gets retried.
                 released = await _release_scoped_input()
