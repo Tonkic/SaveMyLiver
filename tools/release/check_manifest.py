@@ -20,7 +20,7 @@ def main() -> None:
         (stage / "runtime").mkdir(parents=True)
         (stage / "runtime" / "python.exe").write_bytes(b"fixture: not executable")
         (stage / "savemyliver-hud.exe").write_bytes(b"fixture: not executable")
-        command = [sys.executable, str(tool)]
+        command = [sys.executable, "-X", "utf8", "-B", str(tool)]
         subprocess.run(
             [*command, "build", "--source", str(root), "--payload", str(stage),
              "--output", str(out), "--python-version", "3.14.11"],
