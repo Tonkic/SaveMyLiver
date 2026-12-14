@@ -33,3 +33,5 @@
 卸载时默认保留整个数据目录。需要清除个人数据时，先关闭伴侣和 MCP，核对 `doctor` 中的 `root`，确认已备份需要保留的配置、模型、活动草稿、记忆和历史，再单独移除数据目录。不要把这个步骤用于源码工作区。
 
 参阅[证据和记忆](../evidence-memory.md)与[模板操作](ui-templates.md)。
+
+Linux 的独立无头 HUD 尚未切换到 XDG 查找。如果在 Linux 单独运行 HUD，请为 HUD 和 Python/MCP 两边显式设置相同的绝对 `SAVEMYLIVER_HOME`；这不代表已完成 Linux 桌宠验收。
