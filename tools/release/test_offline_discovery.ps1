@@ -126,24 +126,34 @@ param([string]$ZipPath, [string]$Sha256, [switch]$ConfigurePi, [switch]$LaunchHu
         throw 'Explicit renamed local ZIP was not handed off safely.'
     }
     Remove-Item -LiteralPath $env:SML_DISCOVERY_TEST
-    $row.sources.lanzou = @{page = 'https://sml.lanzoui.com/share1'}
-    Write-SmlTestManifest
-    $manual = Invoke-SaveMyLiverManifestBootstrap @params -DownloadDirectory $downloads | ConvertFrom-Json
-    if ($manual.status -cne 'manual_download_required' -or $manual.page -cne $row.sources.lanzou.page -or
-        $manual.filename -cne $row.offline_package.filename -or $manual.sha256 -cne $row.offline_package.sha256 -or
-        $manual.size -ne $row.offline_package.size -or $test.calls -ne 0) {
-        throw 'Browser handoff did not display the exact offline file.'
+    foreach ($goodPage in @('https://sml.lanzoui.com/share1', 'https://savemyliver.lanzoul.com/share1')) {
+        $row.sources.lanzou = @{page = $goodPage}
+        Write-SmlTestManifest
+        $manual = Invoke-SaveMyLiverManifestBootstrap @params -DownloadDirectory $downloads | ConvertFrom-Json
+        if ($manual.status -cne 'manual_download_required' -or $manual.page -cne $goodPage -or
+            $manual.filename -cne $row.offline_package.filename -or $manual.sha256 -cne $row.offline_package.sha256 -or
+            $manual.size -ne $row.offline_package.size -or $test.calls -ne 0 -or
+            (Test-Path -LiteralPath $env:SML_DISCOVERY_TEST)) {
+            throw 'Browser handoff did not display the exact offline file without starting a download or install.'
+        }
     }
     Require-SmlRefusal { Invoke-SaveMyLiverManifestBootstrap @params -Source offline -DownloadDirectory $downloads } 'offline mode does not suggest network actions'
     foreach ($badPage in @('http://sml.lanzoui.com/share1', 'https://lanzoui.com.example.org/share1',
         'https://lanzou.com:443/share1','https://sml.lanzoui.com/share1?token=unsafe',
-        'https://user@lanzou.com/share1','https://lanzoux.com/share1#code', 'https://127.0.0.1/share1')) {
+        'https://user@lanzou.com/share1','https://lanzoux.com/share1#code', 'https://127.0.0.1/share1',
+        'http://savemyliver.lanzoul.com/share1', 'https://lanzoul.com/share1', 'https://other.lanzoul.com/share1',
+        'https://not-savemyliver.lanzoul.com/share1', 'https://sub.savemyliver.lanzoul.com/share1',
+        'https://savemyliver.lanzoul.com.example.org/share1', 'https://savemyliver.lanzoul.com./share1',
+        'https://savemyliver.lanzoul.com:443/share1', 'https://savemyliver.lanzoul.com:8443/share1',
+        'https://savemyliver.lanzoul.com/share1?token=unsafe', 'https://savemyliver.lanzoul.com/share1#code',
+        'https://user@savemyliver.lanzoul.com/share1')) {
         $row.sources.lanzou.page = $badPage
         Write-SmlTestManifest
         Require-SmlRefusal { Invoke-SaveMyLiverManifestBootstrap @params -DownloadDirectory $downloads } 'invalid share URL'
+        if ($test.calls -ne 0) { throw 'An invalid share URL triggered a download.' }
     }
 
-    $row.sources.lanzou.page = 'https://sml.lanzoui.com/share1'
+    $row.sources.lanzou.page = 'https://savemyliver.lanzoul.com/share1'
     $row.sources.gitee = @{offline = "https://gitee.com/savemyliver/SaveMyLiver/releases/download/$tag/$($row.offline_package.filename)"}
     Write-SmlTestManifest
     $test.mode = 'unavailable'

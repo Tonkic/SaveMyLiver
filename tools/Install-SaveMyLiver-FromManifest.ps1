@@ -323,8 +323,9 @@ function Get-SmlLocalPackage(
     }
     $page = Get-SmlManifestField $lanzou 'page'
     # Return a reviewed public share page only. No browser launch, cookies, PIN or resolver.
+    # Only the official SaveMyLiver host is supported on lanzoul.com.
     if ($page -isnot [string] -or $page.Length -gt 512 -or
-        $page -cnotmatch '^https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*lanzou[ix]?\.com/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*/?\z') {
+        $page -cnotmatch '^https://(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*lanzou[ix]?\.com|savemyliver\.lanzoul\.com)/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*/?\z') {
         throw 'Expected a verified HTTPS Lanzou share page without credentials, port, query, or fragment.'
     }
     return @{ handoff = [ordered]@{

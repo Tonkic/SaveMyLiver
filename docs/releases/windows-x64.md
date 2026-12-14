@@ -79,7 +79,7 @@ Get-FileHash -LiteralPath $package -Algorithm SHA256
 | --- | --- |
 | `sources.gitee.offline` | 同仓 HTTPS `/releases/download/<版本>/<文件名>` 或 `/attach_files/<数字>/download/<文件名>`。 |
 | `sources.github.offline` | 仅显式选择 GitHub 时使用同一正式发行附件。不得使用 Actions 链接。 |
-| `sources.lanzou.page` | 授权的浏览器分享页，人工确认下载的是同一份 ZIP。仅允许 HTTPS `lanzou.com`、`lanzoui.com`、`lanzoux.com` 或其受支持子域；不写入查询、提取码或凭据。 |
+| `sources.lanzou.page` | 授权的浏览器分享页，人工确认下载的是同一份 ZIP。仅允许 HTTPS `lanzou.com`、`lanzoui.com`、`lanzoux.com` 或其受支持子域，以及官方的 `savemyliver.lanzoul.com`（不接受其他 `lanzoul.com` 域名或子域）。不写入端口、查询、片段、提取码或凭据。 |
 
 旧版双文件条目继续使用 `installer`、`bundle`，不要伪造 `offline` 地址。缺少任何渠道时，该渠道保留 `null`。
 
