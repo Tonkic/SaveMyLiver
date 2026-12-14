@@ -64,16 +64,22 @@ def test_gateway_privacy_retries_and_admin_status_survive_restart(tmp_path):
             record = json.loads(raw)
             assert TOKEN.encode() not in raw and IDEM.encode() not in raw
             assert record["token_hash"] == hashlib.sha256(TOKEN.encode()).hexdigest()
-            record.update(status="needs_changes", review_reason="Please remove duplicate assets", reviewed_at_ms=42)
+            record.update(status="needs_changes", review_reason_code="evidence",
+                          review_reason="not a public reviewer message", reviewed_at_ms=42)
             atomic_write(path, json.dumps(record).encode())
         assert sorted(p.name for p in (tmp_path / "archives").iterdir()) == [f"{run_id}.zip"]
         assert not list((tmp_path / "incoming").iterdir())
-    with gateway(tmp_path) as server:
-        assert request(server, idem="second-idempotency-key")[1]["submission_id"] == run_id
-        assert request(server, "GET", f"{URL}/{run_id}") == (200, {
+        expected = {
             "submission_id": run_id, "status": "needs_changes",
-            "review_reason": "Please remove duplicate assets", "reviewed_at_ms": 42,
-        })
+            "review_reason": "Please provide the requested redacted evidence for verification.",
+            "review_reason_code": "evidence", "reviewed_at_ms": 42,
+        }
+        assert request(server) == (200, {**expected, "duplicate": True})
+        assert request(server, idem="third-idempotency-key") == (200, {**expected, "duplicate": True})
+    with gateway(tmp_path) as server:
+        assert request(server, idem="second-idempotency-key") == (200, {**expected, "duplicate": True})
+        assert request(server, "GET", f"{URL}/{run_id}") == (200, expected)
+
 
 
 def test_size_encoding_validator_and_content_length_refusal(tmp_path):
