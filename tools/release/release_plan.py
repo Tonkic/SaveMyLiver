@@ -92,7 +92,15 @@ def main(mode):
         github(plan, row, create=mode == 'github')
     elif mode == 'prepare':
         if 'run_id' in plan:
-            run('gh', 'run', 'download', str(plan['run_id']), '--name', 'savemyliver-windows-x64', '--dir', 'originals')
+            from domestic_publish import candidate
+
+            run('gh', 'run', 'download', str(plan['run_id']), '--name', 'savemyliver-windows-x64-offline', '--dir', 'stage')
+            stage = ROOT / 'stage'
+            staged, package = candidate(stage, tag, plan['commit'])
+            require({p.name for p in stage.iterdir()} == {package.name, package.name + '.sha256',
+                                                         'windows-x64.candidate.json'}, 'Unexpected CI files')
+            require(staged['offline_package']['sha256'] == plan['sha256'] and
+                    all(staged[key] == row[key] for key in ('installer', 'bundle')), 'Unapproved CI package')
         else:
             run('gh', 'release', 'download', tag, '--pattern', row['bundle']['filename'],
                 '--pattern', 'Install-SaveMyLiver.ps1', '--dir', 'originals')

@@ -7,7 +7,7 @@
 1. 新正式版 `vX.Y.Z`：从本仓库 `main` 手动运行 [Windows 构建](../../.github/workflows/windows-product.yml)，指定 `offline_version`，等待成功。在 GitHub 创建指向该构建提交的受保护标签。用构建原件和[离线包指南](windows-x64.md)复核版本、文件名、大小、内外 SHA-256 和首次安装。不要用 PR 产物。
 2. 在同一个审核 PR 中将安装器和内层 ZIP 的元数据登记到[版本清单](../../releases/windows-x64.json)，并更新计划的 `version`、40 位 `commit`、外层 ZIP 的 `sha256` 和数字 `run_id`（Windows 构建运行编号，不是 artifact ID）。未核验的国内来源保持 null。在 CI 产物过期前完成发布。正式版镜像从计划取精确标签，无需逐版追加白名单。
 3. 已有 GitHub Release 的国内补发：省略 `run_id`，直接复用该版安装器和运行包。预览版仅支持 `vX.Y.Z-preview.N`，还必须逐行写入[精确标签列表](../../.github/gitee-release-tags.txt)。不支持通配符。
-4. 首次启用时关闭自动开关。合入后先手动运行 **Domestic Windows distribution → dry-run**。Windows 校验标签、主线祖先、来源及摘要，只组装一次离线包。摘要不一致时停止，不能用失败日志覆盖计划。各任务消费本次相同的 `checked-windows-*` 内容，不发布 CI 的外层容器。
+4. 首次启用时关闭自动开关。合入后先手动运行 **Domestic Windows distribution → dry-run**。Windows 校验标签、主线祖先、来源及摘要。带 `run_id` 时直接复用 `savemyliver-windows-x64-offline`，不重压。历史原件补发固定使用 uv 0.11.7 管理的 Windows Python 3.14.4（zlib-ng）；系统 Python 的压缩库可能产生不同字节。摘要不一致时停止，不能用失败日志覆盖计划。各任务消费本次相同的 `checked-windows-*` 内容，不发布 CI 的外层容器。
 
 ## 开关及权限
 

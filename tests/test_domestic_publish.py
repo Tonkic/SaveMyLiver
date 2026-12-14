@@ -210,3 +210,10 @@ def test_github_promotion_is_idempotent(tmp_path, monkeypatch, exists, create):
         gate.github(plan, row, create=create)
         assert sum(c[2] == 'download' for c in calls) == 4
     assert sum(c[2] == 'create' for c in calls) == int(create and not exists)
+
+
+def test_release_uses_ci_offline_bytes_and_pinned_legacy_compressor():
+    workflow = (ROOT / '.github/workflows/domestic-release.yml').read_text(encoding='utf8')
+    assert '--managed-python --python 3.14.4 python -I tools/release/build_windows_offline.py' in workflow
+    gate = (ROOT / 'tools/release/release_plan.py').read_text(encoding='utf8')
+    assert "'savemyliver-windows-x64-offline', '--dir', 'stage'" in gate

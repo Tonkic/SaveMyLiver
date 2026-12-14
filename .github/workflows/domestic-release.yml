@@ -30,6 +30,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          version: '0.11.7'
+          enable-cache: false
       - name: Check reviewed originals and assemble once
         id: assemble
         shell: pwsh
@@ -46,8 +50,11 @@ jobs:
           git merge-base --is-ancestor $plan.commit HEAD
           $runtime = 'SaveMyLiver-' + $tag.Substring(1).Split('-')[0] + '-' + $plan.commit.Substring(0,12) + '-windows-x64.zip'
           python -I tools/release/release_plan.py prepare
-          if ($plan.run_id) { 'promote=true' >> $env:GITHUB_OUTPUT }
-          python -I tools/release/build_windows_offline.py --runtime "originals/$runtime" --installer originals/Install-SaveMyLiver.ps1 --version $tag --commit $plan.commit --expected-manifest releases/windows-x64.json --output-dir stage
+          if ($plan.run_id) {
+            'promote=true' >> $env:GITHUB_OUTPUT
+          } else {
+            uv run --no-project --managed-python --python 3.14.4 python -I tools/release/build_windows_offline.py --runtime "originals/$runtime" --installer originals/Install-SaveMyLiver.ps1 --version $tag --commit $plan.commit --expected-manifest releases/windows-x64.json --output-dir stage
+          }
           python -I tools/release/domestic_publish.py dry-run
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
