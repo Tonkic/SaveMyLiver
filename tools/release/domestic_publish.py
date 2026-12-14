@@ -1,0 +1,212 @@
+"""Maintainer-only delivery of one reviewed Windows CI archive. No repository writes."""
+import argparse
+import hashlib
+import http.client
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlencode, urljoin, urlsplit
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[2]
+PROJECT = 'savemyliver/SaveMyLiver'
+BASE = f'https://gitee.com/{PROJECT}'
+API = f'/api/v5/repos/{PROJECT}'
+LIMIT = 100_000_000
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def check_readme(root):
+    text = (root / 'README.md').read_text(encoding='utf8')
+    require(BASE + '/releases' in text and '(INSTALL.md)' in text, 'Missing domestic install links')
+    require(not re.search(r'https://(?:raw\.)?github(?:usercontent)?\.com/tonkic/savemyliver/', text, re.I),
+            'Use relative project links or official Gitee links in README')
+
+
+def verify_file(path, asset):
+    require(path.name == asset['filename'] and path.is_file() and not path.is_symlink()
+            and 0 < path.stat().st_size == asset['size'] <= LIMIT, 'Invalid package name or size')
+    with path.open('rb') as source:
+        require(hashlib.file_digest(source, 'sha256').hexdigest() == asset['sha256'], 'ZIP SHA-256 mismatch')
+
+
+def candidate(folder, version, commit):
+    require(re.fullmatch(r'v\d+\.\d+\.\d+(?:-preview\.[1-9]\d*)?', version, re.ASCII)
+            and re.fullmatch('[0-9a-f]{40}', commit), 'Invalid version or commit')
+    row, = json.loads((folder / 'windows-x64.candidate.json').read_bytes())['releases']
+    require(row['version'] == version and row['commit'] == commit and
+            row['channel'] == ('preview' if '-preview.' in version else 'stable'), 'Wrong release identity')
+    asset = row['offline_package']
+    name = f'SaveMyLiver-{version}-offline-x64.zip'
+    path = folder / name
+    verify_file(path, asset)
+    require((folder / (name + '.sha256')).read_text().split() == [asset['sha256'], name], 'Wrong checksum file')
+    with ZipFile(path) as z:
+        expected = ['Install-SaveMyLiver.ps1', f'SaveMyLiver-{version[1:].split("-")[0]}-{commit[:12]}-windows-x64.zip']
+        require(sorted(z.namelist()) == sorted([*expected, 'INSTALL.zh-CN.txt', 'SHA256SUMS.txt']), 'Unexpected members')
+        for key, member in zip(('installer', 'bundle'), expected, strict=True):
+            item = row[key]
+            require(item['filename'] == member and 0 < z.getinfo(member).file_size == item['size'] <= LIMIT,
+                    'Invalid inner asset')
+            with z.open(member) as stream:
+                require(hashlib.file_digest(stream, 'sha256').hexdigest() == item['sha256'], 'Inner hash mismatch')
+    return row, path
+
+
+def gitee(path, *, fields=None, archive=None, missing=False):
+    # No redirects or secrets in URLs. Only POST carries an access token.
+    conn = http.client.HTTPSConnection('gitee.com', timeout=180)
+    headers = {'Accept': 'application/json'}
+    data = None
+    if fields is not None:
+        require(bool(os.getenv('GITEE_TOKEN')), 'Missing Gitee release authorization')
+        form = dict(fields, access_token=os.environ['GITEE_TOKEN'])
+        if archive is None:
+            data = urlencode(form).encode()
+            headers['Content-Type'] = 'application/x-www-form-urlencoded'
+        else:
+            boundary = secrets.token_hex(24)
+            headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
+            data = (f'--{boundary}\r\nContent-Disposition: form-data; name="access_token"\r\n\r\n'
+                    f'{form["access_token"]}\r\n--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+                    f'filename="{archive.name}"\r\nContent-Type: application/zip\r\n\r\n').encode()
+            data += archive.read_bytes() + f'\r\n--{boundary}--\r\n'.encode()
+    try:
+        conn.request('GET' if data is None else 'POST', API + path, data, headers)
+        reply = conn.getresponse()
+        if missing and reply.status == 404:
+            return None
+        require(reply.status in (200, 201), f'Gitee API HTTP {reply.status}; inspect permissions or quota')
+        return json.loads(reply.read(2_000_000))
+    finally:
+        conn.close()
+
+
+def verify_public(row):
+    asset = row['offline_package']
+    name = asset['filename']
+    start = f"{BASE}/releases/download/{row['version']}/{name}"
+    url = start
+    for _ in range(5):
+        u = urlsplit(url)
+        canonical = u.netloc == 'gitee.com' and not u.query and (
+            url == start or re.fullmatch(f'/{PROJECT}/attach_files/[0-9]+/download/' + re.escape(name), u.path))
+        cdn = u.netloc == 'foruda.gitee.com' and re.fullmatch(r'/attach_file/[0-9]+/[^/]+', u.path) and (
+            u.path.split('/')[-1] in (name, name.lower()))
+        require(u.scheme == 'https' and not u.fragment and (canonical or cdn), 'Unexpected public redirect')
+        conn = http.client.HTTPSConnection(u.netloc, timeout=90)
+        try:
+            conn.request('GET', u.path + ('?' + u.query if u.query else ''))
+            reply = conn.getresponse()
+            if reply.status in (301, 302, 303, 307, 308):
+                url = urljoin(url, reply.getheader('Location'))
+                continue
+            require(reply.status == 200, f'Anonymous download HTTP {reply.status}')
+            size, digest = 0, hashlib.sha256()
+            while chunk := reply.read(262144):
+                size += len(chunk)
+                require(size <= asset['size'], 'Oversize public response')
+                digest.update(chunk)
+            require(size == asset['size'] and digest.hexdigest() == asset['sha256'], 'Public download mismatch')
+            return start
+        finally:
+            conn.close()
+    raise ValueError('Too many redirects')
+
+
+def remote_tag(row):
+    ref = 'refs/tags/' + row['version']
+    out = subprocess.check_output(['git', 'ls-remote', BASE + '.git', ref, ref + '^{}'],
+                                  text=True, timeout=35, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+    refs = {key: sha for sha, key in (line.split() for line in out.splitlines())}
+    return refs.get(ref + '^{}', refs.get(ref))
+
+
+def check_tag(row):
+    for _ in range(13 if os.getenv('GITHUB_ACTIONS') == 'true' else 1):
+        sha = remote_tag(row)
+        if sha is not None:
+            require(sha == row['commit'], 'Gitee tag points to a different commit')
+            return
+        if os.getenv('GITHUB_ACTIONS') == 'true':
+            time.sleep(10)
+    raise ValueError('Mirror the exact reviewed tag first')
+
+
+def publish_gitee(row, path, write=False):
+    verify_file(path, row['offline_package'])
+    check_tag(row)
+    tag = row['version']
+    asset = row['offline_package']
+    release = gitee('/releases/tags/' + tag, missing=True)
+    if release is None:
+        require(write, 'Release not present')
+        release = gitee('/releases', fields={
+            'tag_name': tag, 'target_commitish': row['commit'], 'name': 'SaveMyLiver Windows x64 ' + tag,
+            'prerelease': str(row['channel'] == 'preview').lower(),
+            'body': f"Windows x64 离线包：{asset['filename']} ({asset['size']} bytes)\n\n"
+                    f"SHA-256: `{asset['sha256']}`\n\n核验后解压外层一次，阅读 INSTALL.zh-CN.txt。"
+                    f"[国内安装指南]({BASE}/blob/main/INSTALL.md)；预览版不代表实机验收。"})
+    ident = release['id']
+    require(type(ident) is int and ident > 0 and release['tag_name'] == tag
+            and release['prerelease'] == (row['channel'] == 'preview'), 'Release identity mismatch')
+    names = [a['name'].casefold() for a in release.get('assets', [])]
+    require(names.count(path.name.casefold()) <= 1, 'Ambiguous Gitee attachments')
+    if path.name.casefold() not in names:
+        require(write, 'Attachment missing')
+        verify_file(path, asset)
+        gitee(f'/releases/{ident}/attach_files', fields={}, archive=path)
+    # Never replace an existing file. A failed readback cannot produce a catalog entry.
+    check_tag(row)
+    return {'offline': verify_public(row)}
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('mode', choices=['check-links', 'dry-run', 'gitee', 'verify', 'lanzou', 'login'])
+    p.add_argument('--folder', type=Path, default=Path('stage'))
+    p.add_argument('--version')
+    p.add_argument('--commit')
+    args = p.parse_args()
+    if args.mode == 'check-links':
+        check_readme(ROOT)
+        return
+    if args.mode in ('login', 'lanzou'):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    if args.mode == 'login':
+        from lanzou_browser import login
+        login()
+        return
+    plan = json.loads((ROOT / '.github/domestic-release.json').read_bytes())
+    row, path = candidate(args.folder, args.version or plan['version'], args.commit or plan['commit'])
+    require((row['version'], row['commit'], row['offline_package']['sha256']) ==
+            (plan['version'], plan['commit'], plan['sha256']), 'Unapproved release candidate')
+    if args.mode == 'dry-run':
+        print(json.dumps(row['offline_package']))
+        return
+    if args.mode == 'lanzou':
+        from lanzou_browser import publish
+        result = publish(path, row['offline_package'])
+    else:
+        result = publish_gitee(row, path, args.mode == 'gitee')
+    report = {'version': row['version'], 'commit': row['commit'], 'offline_package': row['offline_package'],
+              'result': result, 'anonymous_verified': args.mode != 'lanzou'}
+    Path('delivery.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf8')
+    print(json.dumps(report))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        print('Delivery stopped:', str(exc) if type(exc) is ValueError else type(exc).__name__, file=sys.stderr)
+        sys.exit(1)

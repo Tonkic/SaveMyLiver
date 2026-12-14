@@ -37,6 +37,10 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
+      - name: Check domestic README entry points before every sync
+        run: |
+          python3 -I tools/release/domestic_publish.py check-links
+          python3 -I tools/release/release_plan.py mirror
       - name: Check or fast-forward the official mirror
         env:
           GITEE_USERNAME: ${{ vars.GITEE_MIRROR_USERNAME }}

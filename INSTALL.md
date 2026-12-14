@@ -10,6 +10,8 @@
 
 ## 准备安装文件
 
+先看 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)和[国内清单](https://gitee.com/savemyliver/SaveMyLiver/raw/main/releases/windows-x64.json)。若目标版本未登记国内资源，请使用已校验的本地原件；下方 GitHub 链接仅供明确选择海外源时使用。
+
 **当前预览版**：在可联网的设备上从[官方预览页](https://github.com/Tonkic/SaveMyLiver/releases/tag/v0.1.0-preview.1)取得下表两件原件，放到目标电脑同一个目录。不要解压运行 ZIP、替换成仓库中的同名 PS1 或下载 Source code。访问不了 GitHub 时，可以让可信的人转交原件，再对照下表核验。
 
 | 必需的 Release 附件 | 字节数 | SHA-256 |

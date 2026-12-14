@@ -28,6 +28,12 @@ try {
     $bootstrap = Join-Path (Split-Path -Parent $PSScriptRoot) 'Install-SaveMyLiver-FromManifest.ps1'
     $null = . $bootstrap -ManifestPath $manifest -Source offline -Directory $workspace -Version $tag -StageOnly
 
+    $cdn = 'https://foruda.gitee.com/attach_file/123/'
+    Assert-SmlAssetUri ($cdn + 'savemyliver.zip') gitee $tag 'SaveMyLiver.zip' -Redirect
+    foreach ($bad in @('saveMyLiver.zip', 'other.zip', 'savemyliver.zip.exe')) {
+        try { Assert-SmlAssetUri ($cdn + $bad) gitee $tag 'SaveMyLiver.zip' -Redirect; throw 'Unexpected match' }
+        catch { if ($_.Exception.Message -notmatch 'outside the official') { throw } }
+    }
     $script:steps = [Collections.Generic.Queue[object]]::new()
     $script:requested = [Collections.Generic.List[string]]::new()
     function Send-SmlAssetRequest([object]$Client, [uri]$Uri, [Threading.CancellationToken]$Token) {
