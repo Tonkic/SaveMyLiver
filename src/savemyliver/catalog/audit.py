@@ -188,6 +188,17 @@ def _audit_graph_structure(
             else:
                 errors.append({"node": node_name, "template": tpl_name, "error": error})
 
+    if manifest.status == "draft":
+        entry_matcher = loaded_matchers.get(graph.nodes[graph.entry].match.template)
+        if entry_matcher is not None:
+            for node_name, node in graph.nodes.items():
+                matcher = loaded_matchers.get(node.match.template)
+                if matcher is not None and matcher.source_size != entry_matcher.source_size:
+                    errors.append({
+                        "node": node_name, "template": node.match.template,
+                        "error": "draft graph templates must share the entry frame resolution",
+                    })
+
     failures: list[str] = []
     warnings: list[str] = []
     if out_of_bounds:

@@ -274,3 +274,25 @@ def test_invalid_geometry_is_not_ready_in_mcp_before_backend(tmp_path, monkeypat
     result = json.loads(blocks[0].text)
     assert result["status"] == "not_ready"
     assert reason in result["readiness"]["reason"]
+
+
+def test_draft_graph_templates_share_the_entry_frame_resolution(tmp_path):
+    from savemyliver.orchestration.event_context import inspect_event
+
+    pkg, _, done, _ = _build_complete_pack(tmp_path)
+    manifest = yaml.safe_load((pkg / "event.yaml").read_text("utf-8"))
+    manifest["status"] = "draft"
+    (pkg / "event.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+
+    larger = Image.new("RGB", (220, 140), "#232830")
+    larger.paste(done, (0, 0))
+    save_candidate(tmp_path, "hsr.clean-pack", "unmatched_size", larger,
+                   [100, 30, 20, 20], {}, in_pack=True)
+    graph_path = pkg / "graph.yaml"
+    graph = yaml.safe_load(graph_path.read_text("utf-8"))
+    graph["nodes"]["done"]["match"]["template"] = "unmatched_size"
+    graph_path.write_text(yaml.safe_dump(graph), encoding="utf-8")
+
+    readiness = inspect_event(tmp_path, "hsr.clean-pack")[3]
+    assert readiness["ready"] is False and "common graph resolution" in readiness["reason"]
+    assert audit_package(tmp_path, "hsr.clean-pack", run_adversarial=False)["verdict"] == "FAIL"

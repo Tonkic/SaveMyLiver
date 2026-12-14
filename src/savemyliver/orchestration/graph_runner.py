@@ -255,12 +255,13 @@ def prepare_graph(
     matchers = {name: load_matcher(project, event_id, name) for name in names}
     if manifest is None:
         manifest, _ = load_package(pkg)
-    expected = tuple(manifest.compatibility.resolution)
+    expected = (matchers[graph.nodes[graph.entry].match.template].source_size
+                if manifest.status == "draft" else tuple(manifest.compatibility.resolution))
     for node_name, node in graph.nodes.items():
         matcher = matchers[node.match.template]
-        if manifest.status != "draft" and matcher.source_size != expected:
+        if matcher.source_size != expected:
             raise ValueError(f"node '{node_name}': template source resolution {list(matcher.source_size)} "
-                             f"does not match compatibility resolution {list(expected)}")
+                             f"does not match the common graph resolution {list(expected)}")
         errors = node_geometry_errors(node, matcher.source_size, matcher.template_size)
         if errors:
             raise ValueError(f"node '{node_name}': {errors[0]}")
