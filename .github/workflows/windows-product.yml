@@ -68,6 +68,7 @@ jobs:
           $manifest = Join-Path $dist 'windows-x64.candidate.json'
           $package = Join-Path $dist "SaveMyLiver-$env:OFFLINE_VERSION-offline-x64.zip"
           ./tools/release/test_first_install.ps1
+          ./tools/release/test_yomori_install.ps1
           ./tools/release/test_resumable_download.ps1
           ./tools/release/test_offline_discovery.ps1
           ./tools/release/test_windows_offline.ps1 -ManifestPath $manifest -OfflinePackage $package -Version $env:OFFLINE_VERSION
