@@ -1,0 +1,200 @@
+"""Publish only reviewed refs from the canonical main workflow to Gitee."""
+
+import base64
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+MIRROR = "https://gitee.com/savemyliver/SaveMyLiver.git"
+MAIN = "refs/heads/main"
+OID = re.compile(r"[0-9a-f]{40}")
+TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?")
+
+
+class MirrorError(Exception):
+    """A safe diagnostic; never contains transport output or credentials."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def probe_https(username, token):
+    url = MIRROR + "/info/refs?service=git-receive-pack"
+    opener = urllib.request.build_opener(
+        NoRedirect(), urllib.request.ProxyHandler({})
+    )
+    request = urllib.request.Request(url)
+
+    def advertises_write(response):
+        return (
+            response.headers.get_content_type()
+            == "application/x-git-receive-pack-advertisement"
+            and response.read(31) == b"001f# service=git-receive-pack\n"
+        )
+
+    try:
+        with opener.open(request, timeout=20) as response:
+            if advertises_write(response):
+                raise MirrorError("Receive-pack is anonymous; this cannot verify the token.")
+            raise MirrorError("Unexpected response from unauthenticated receive-pack.")
+    except urllib.error.HTTPError as error:
+        if error.code not in (401, 403):
+            raise MirrorError(f"Anonymous HTTPS check returned HTTP {error.code}.") from None
+    except OSError:
+        raise MirrorError("Anonymous HTTPS check could not connect.") from None
+
+    auth = base64.b64encode(f"{username}:{token}".encode()).decode("ascii")
+    request.add_header("Authorization", f"Basic {auth}")
+    try:
+        with opener.open(request, timeout=20) as response:
+            if not advertises_write(response):
+                raise MirrorError("Authenticated response is not a Git receive-pack advertisement.")
+    except urllib.error.HTTPError as error:
+        raise MirrorError(f"Authenticated receive-pack returned HTTP {error.code}.") from None
+    except OSError:
+        raise MirrorError("Authenticated HTTPS check could not connect.") from None
+
+
+def approved_tags(path):
+    items = set()
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        tag = raw.strip()
+        if not tag or tag.startswith("#"):
+            continue
+        if not TAG.fullmatch(tag) or tag in items:
+            raise MirrorError("Invalid or duplicate release tag in the exact allowlist.")
+        items.add(tag)
+    if len(items) > 128:
+        raise MirrorError("Too many release tags in the allowlist (max 128).")
+    return sorted(items)
+
+
+def git(env, args, error):
+    options = [
+        "-c", "credential.helper=", "-c", "http.followRedirects=false",
+        "-c", "push.followTags=false", "-c", "http.sslVerify=true",
+    ]
+    try:
+        result = subprocess.run(
+            ["git", *options, *args], env=env, capture_output=True,
+            encoding="utf-8", errors="replace", timeout=240, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise MirrorError(error) from None
+    if result.returncode != 0:
+        raise MirrorError(error)
+    return result.stdout.strip()
+
+
+def ancestry(env, old, new, error):
+    git(env, ["merge-base", "--is-ancestor", old, new], error)
+
+
+def remote_refs(env, remote, refs):
+    listing = git(env, ["ls-remote", "--refs", remote, *refs], "Could not list mirror refs.")
+    found = {}
+    for line in listing.splitlines():
+        fields = line.split("\t")
+        if (
+            len(fields) != 2 or not OID.fullmatch(fields[0])
+            or fields[1] not in refs or fields[1] in found
+        ):
+            raise MirrorError("Unexpected response while reading mirror refs.")
+        found[fields[1]] = fields[0]
+    return found
+
+
+def synchronize(env, remote, tags, *, dry_run):
+    head = git(env, ["rev-parse", "--verify", "HEAD^{commit}"], "Cannot resolve reviewed main.")
+    if not OID.fullmatch(head):
+        raise MirrorError("Invalid main object ID.")
+    expected = {MAIN: head}
+    for tag in tags:
+        ref = f"refs/tags/{tag}"
+        oid = git(env, ["rev-parse", "--verify", ref], f"Missing approved GitHub tag: {tag}.")
+        if not OID.fullmatch(oid):
+            raise MirrorError(f"Invalid object ID for approved tag {tag}.")
+        ancestry(env, f"{oid}^{{commit}}", head, f"Approved tag {tag} is not on main history.")
+        expected[ref] = oid
+
+    # Never bootstrap or restore a missing main automatically.
+    observed = remote_refs(env, remote, expected)
+    if MAIN not in observed:
+        raise MirrorError("Mirror main is missing; investigate before syncing.")
+    ancestry(
+        env, observed[MAIN], head,
+        f"Mirror main is ahead, divergent or unknown: Gitee {observed[MAIN]}, GitHub {head}.",
+    )
+    for ref, oid in expected.items():
+        if ref != MAIN and ref in observed and observed[ref] != oid:
+            raise MirrorError(f"Mirror tag mismatch at {ref}: Gitee {observed[ref]}, GitHub {oid}.")
+
+    # No force, deletion, wildcard, tracking refs, or auto-follow tags.
+    args = ["push", "--porcelain", "--no-verify", "--atomic", "--no-follow-tags"]
+    if dry_run:
+        args.append("--dry-run")
+    git(
+        env, [*args, remote, *(f"{oid}:{ref}" for ref, oid in expected.items())],
+        "Git rejected the atomic push (check HTTPS permission, ref protection, divergence or atomic support).",
+    )
+    verified = remote_refs(env, remote, expected)
+    if verified != (observed if dry_run else expected):
+        raise MirrorError("Remote SHA verification failed: mirror refs changed unexpectedly.")
+    return verified
+
+
+def main():
+    try:
+        mode = os.environ.get("MIRROR_MODE")
+        if mode not in ("probe", "sync"):
+            raise MirrorError("Invalid mirror mode.")
+        username = os.environ.get("GITEE_USERNAME", "")
+        token = os.environ.get("GITEE_TOKEN", "")
+        if not re.fullmatch(r"[A-Za-z0-9_.@+-]+", username) or not token:
+            raise MirrorError("Configure mirror username and the Environment secret GITEE_TOKEN.")
+        probe_https(username, token)
+        tags = approved_tags(Path(".github/gitee-release-tags.txt"))
+        with tempfile.TemporaryDirectory(prefix="sml-gitee-") as directory:
+            askpass = Path(directory, "askpass")
+            askpass.write_text(
+                '#!/bin/sh\ncase "$1" in\n'
+                '  Username*) printf "%s\\n" "$GITEE_USERNAME";;\n'
+                '  Password*) printf "%s\\n" "$GITEE_TOKEN";;\n'
+                '  *) exit 1;;\nesac\n',
+                encoding="utf-8",
+            )
+            askpass.chmod(0o700)
+            env = {
+                "PATH": os.environ["PATH"], "HOME": directory, "LC_ALL": "C",
+                "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": str(askpass),
+                "GITEE_USERNAME": username, "GITEE_TOKEN": token,
+            }
+            verified = synchronize(env, MIRROR, tags, dry_run=(mode == "probe"))
+        summary = (
+            "HTTPS receive-pack authenticated; Git dry run passed; no refs changed. "
+            "Actual ref-write permissions and server hooks are not proven."
+            if mode == "probe" else "Gitee mirror refs match the reviewed source."
+        )
+        report = summary + "\n\n" + "\n".join(
+            f"{ref} {oid}" for ref, oid in verified.items()
+        )
+        print(report)
+        if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with Path(summary_path).open("a", encoding="utf-8") as output:
+                output.write(report + "\n")
+    except (MirrorError, OSError, KeyError) as error:
+        print(str(error) if isinstance(error, MirrorError) else "Mirror runner setup failed.")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
