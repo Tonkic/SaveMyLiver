@@ -1,0 +1,105 @@
+import hashlib
+import http.client
+import json
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+
+from savemyliver.contributions.gateway import GatewayServer, Limits, record_lock
+from savemyliver.knowledge.evidence import atomic_write
+
+TOKEN = "A" * 43
+OTHER = "B" * 43
+IDEM = "same-idempotency-request"
+URL = "/v1/submissions"
+
+
+def validate(path: Path):
+    if not path.read_bytes().startswith(b"PK"):
+        raise ValueError("bad archive")
+    return {"event_id": "demo.test"}
+
+
+@contextmanager
+def gateway(root: Path, **kwargs):
+    with GatewayServer(("127.0.0.1", 0), root, validator=validate, **kwargs) as server:
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def request(server, method="POST", path=URL, *, body=b"PKdemo", token=TOKEN, idem=IDEM, extra=None):
+    h = {"Authorization": f"Bearer {token}"}
+    if method == "POST":
+        h.update({"Content-Type": "application/zip", "Idempotency-Key": idem})
+    h.update(extra or {})
+    con = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+    try:
+        con.request(method, path, body=body if method == "POST" else None, headers=h)
+        resp = con.getresponse()
+        return resp.status, json.loads(resp.read())
+    finally:
+        con.close()
+
+
+def test_gateway_privacy_retries_and_admin_status_survive_restart(tmp_path):
+    with gateway(tmp_path) as server:
+        code, initial = request(server)
+        assert code == 201 and initial["duplicate"] is False
+        run_id = initial["submission_id"]
+        assert request(server)[1] == {**initial, "duplicate": True}
+        code, second = request(server, idem="second-idempotency-key")
+        assert code == 200 and second == {**initial, "duplicate": True}
+        assert request(server, token=OTHER, idem="other-idempotency-key") == (409, {"error": "submission_conflict"})
+        assert request(server, "GET", f"{URL}/{run_id}", token=OTHER) == (404, {"error": "not_found"})
+        assert request(server, "GET", f"{URL}/{'f' * 32}") == (404, {"error": "not_found"})
+        assert request(server, "GET", f"{URL}/{run_id}")[1] == {"submission_id": run_id, "status": "pending"}
+        path = tmp_path / "records" / f"{run_id}.json"
+        with record_lock(tmp_path):
+            raw = path.read_bytes()
+            record = json.loads(raw)
+            assert TOKEN.encode() not in raw and IDEM.encode() not in raw
+            assert record["token_hash"] == hashlib.sha256(TOKEN.encode()).hexdigest()
+            record.update(status="needs_changes", review_reason="Please remove duplicate assets", reviewed_at_ms=42)
+            atomic_write(path, json.dumps(record).encode())
+        assert sorted(p.name for p in (tmp_path / "archives").iterdir()) == [f"{run_id}.zip"]
+        assert not list((tmp_path / "incoming").iterdir())
+    with gateway(tmp_path) as server:
+        assert request(server, idem="second-idempotency-key")[1]["submission_id"] == run_id
+        assert request(server, "GET", f"{URL}/{run_id}") == (200, {
+            "submission_id": run_id, "status": "needs_changes",
+            "review_reason": "Please remove duplicate assets", "reviewed_at_ms": 42,
+        })
+
+
+def test_size_encoding_validator_and_content_length_refusal(tmp_path):
+    with gateway(tmp_path, limits=Limits(max_bytes=8)) as server:
+        assert request(server, body=b"PKabcdefg")[0] == 413
+        assert request(server, extra={"Content-Type": "text/plain"})[0] == 415
+        assert request(server, extra={"Transfer-Encoding": "chunked"})[0] == 400
+        assert request(server, body=b"notzip")[0] == 422
+        assert request(server, token="too short")[0] == 401
+        assert request(server, idem="short")[0] == 400
+        assert not list((tmp_path / "archives").iterdir())
+        assert not list((tmp_path / "incoming").iterdir())
+
+
+def test_ip_rate_and_disk_quota(tmp_path):
+    with gateway(tmp_path, limits=Limits(max_bytes=8, disk_bytes=1_100_000, rate_count=3)) as server:
+        assert request(server)[0] == 201
+        assert request(server, body=b"PKother", idem="second-idempotency-key")[0] == 507
+        assert request(server, "GET", URL)[0] == 404
+        # Spoofing a forwarded IP must not buy the client more requests.
+        assert request(server, "GET", URL, extra={"X-Forwarded-For": "192.0.2.4"})[0] == 429
+
+
+def test_large_idempotent_retry_returns_receipt(tmp_path):
+    body = b"PK" + b"x" * (4 * 1024 * 1024)
+    with gateway(tmp_path, limits=Limits(disk_bytes=108_000_000)) as server:
+        first = request(server, body=body)
+        assert first[0] == 201
+        assert request(server, body=body) == (200, {**first[1], "duplicate": True})
