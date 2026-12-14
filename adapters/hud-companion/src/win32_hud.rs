@@ -687,6 +687,7 @@ enum HitZone {
     BtnHide,
     BtnDailyLaunch,
     BtnClearCards,
+    BtnStopRun(u128),
     AgentTab(usize),
     BtnAutoTheme,
     ThemeCard(ThemeId),
@@ -4189,6 +4190,7 @@ fn sync_hud_window() {
                 && (guard.dialog_open || guard.pet == "none")
                 && !guard.collapsed
                 && guard.view == HudView::Monitor
+                && (guard.observed.is_none() || guard.selected_agent.as_deref().is_some_and(|s| s != crate::run_feed::SOURCE))
             {
                 guard.refresh_service_metrics(1400);
             }
@@ -4248,7 +4250,8 @@ fn sync_hud_window() {
     let show_dialog = snap.visible && snap.dialog_open;
     let need_anim = snap.visible && has_pet;
     let need_telemetry = show_dialog
-        && ((!snap.collapsed && snap.view == HudView::Monitor) || snap.saved_toast_active);
+        && ((!snap.collapsed && snap.view == HudView::Monitor && (snap.observed.is_none() || snap.selected_agent.as_deref().is_some_and(|s| s != crate::run_feed::SOURCE)))
+            || snap.saved_toast_active);
     sync_timer_state(need_telemetry, need_anim);
 
     let ct_changed = UI_CTX.with(|slot| {
@@ -4639,6 +4642,11 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
     let inner_w = panel_w - pad * 2.0;
 
     let hero = select_hero_card(snap);
+    let run = snap.observed.as_ref().filter(|_| {
+        hero.is_some_and(|card| card.agent == crate::run_feed::SOURCE)
+    });
+    let stop = run.filter(|r| r.can_stop).map(|r| HitZone::BtnStopRun(r.id));
+    let show_secondary = run.map_or(!snap.cards.is_empty(), |r| r.can_stop);
     let has_tabs = snap.cards.len() > 1;
     let failed_cards = snap
         .cards
@@ -4646,7 +4654,9 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
         .filter(|c| c.status == AgentStatus::Error)
         .count();
 
-    let header_title = if snap.pet == "none" {
+    let header_title = if snap.collapsed && run.is_some() {
+        hero.map(|c| c.title.clone()).unwrap_or_default()
+    } else if snap.pet == "none" {
         "护肝酱".to_string()
     } else {
         snap.pet_display_name.clone()
@@ -4685,7 +4695,10 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
     };
 
     let cta_h = sf(38.0, dpi);
+    // Give the activity priority over hardware charts. Keep the same tab and card layout.
+    let hw_count = if run.is_some() { 0 } else { 3 };
     let hw_h = sf(74.0, dpi);
+    let hw_space = if hw_count == 0 { 0.0 } else { hw_h + gap };
     let tab_bar_h = if has_tabs { sf(28.0, dpi) } else { 0.0 };
     let task_h = if hero.is_some() {
         sf(54.0, dpi)
@@ -4703,8 +4716,7 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
             + sf(12.0, dpi)
             + cta_h
             + gap
-            + hw_h
-            + gap
+            + hw_space
             + if has_tabs { tab_bar_h + sf(8.0, dpi) } else { 0.0 }
             + task_h
             + pad
@@ -4886,6 +4898,7 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
     } else {
         panel.x + pad + sf(20.0, dpi)
     };
+    let badge_label = run.map(|r| r.label.to_owned()).unwrap_or(badge_label);
     let pill_w = sf(54.0, dpi);
     let pill_h = sf(21.0, dpi);
     let max_title_w = (b_settings.x - sf(10.0, dpi) - pill_w - sf(8.0, dpi) - title_x).max(sf(64.0, dpi));
@@ -4929,8 +4942,7 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
 
     if !snap.collapsed {
         // Zone 1: Luminous Accent Glass CTA ("一键启动") + Optional "清空"
-        let show_clear = !snap.cards.is_empty();
-        if show_clear {
+        if show_secondary {
             let fgap = sf(8.0, dpi);
             let launch_w = (inner_w - fgap) * 0.74;
             let stop_w = inner_w - fgap - launch_w;
@@ -4965,18 +4977,21 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
             sf(1.0, dpi),
             Rgba::new(255, 255, 255, 110),
         );
-        let play_cx = launch_btn_rc.x + launch_btn_rc.w * 0.5 - sf(42.0, dpi);
-        let play_cy = launch_btn_rc.y + launch_btn_rc.h * 0.5;
-        canvas.fill_triangle(
-            (play_cx - sf(4.0, dpi), play_cy - sf(5.2, dpi)),
-            (play_cx + sf(5.4, dpi), play_cy),
-            (play_cx - sf(4.0, dpi), play_cy + sf(5.2, dpi)),
-            pal.on_primary_container,
-        );
-        hit_map.push(HitZone::BtnDailyLaunch, launch_btn_rc);
+        if !run.is_some_and(|r| r.live) {
+            let play_cx = launch_btn_rc.x + launch_btn_rc.w * 0.5 - sf(42.0, dpi);
+            let play_cy = launch_btn_rc.y + launch_btn_rc.h * 0.5;
+            canvas.fill_triangle(
+                (play_cx - sf(4.0, dpi), play_cy - sf(5.2, dpi)),
+                (play_cx + sf(5.4, dpi), play_cy),
+                (play_cx - sf(4.0, dpi), play_cy + sf(5.2, dpi)),
+                pal.on_primary_container,
+            );
+            hit_map.push(HitZone::BtnDailyLaunch, launch_btn_rc);
+        }
 
-        if show_clear {
-            let stop_bg = if hovered == HitZone::BtnClearCards {
+        if show_secondary {
+            let action = stop.unwrap_or(HitZone::BtnClearCards);
+            let stop_bg = if hovered == action {
                 Rgba::new(239, 68, 68, 210)
             } else {
                 Rgba::new(239, 68, 68, 48)
@@ -4996,7 +5011,7 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
                 sf(9.0, dpi),
                 stop_fg,
             );
-            hit_map.push(HitZone::BtnClearCards, stop_btn_rc);
+            hit_map.push(action, stop_btn_rc);
         }
 
         y += cta_h + gap;
@@ -5009,7 +5024,7 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
             (sys.mem_pct, mem_tone, sys.mem_total_gb > 0.0),
             (sys.vram_pct, vram_tone, sys.vram_available),
         ];
-        for (i, (pct_val, tone, avail)) in tile_specs.iter().enumerate() {
+        for (i, (pct_val, tone, avail)) in tile_specs.iter().take(hw_count).enumerate() {
             let rc = RectF::new(panel.x + pad + (i as f32) * (tile_w + hgap), y, tile_w, hw_h);
             hw_tiles[i] = rc;
             canvas.fill_round_rect(rc, sf(10.0, dpi), frost_tile);
@@ -5035,7 +5050,7 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
                 canvas.fill_round_rect(RectF::new(bx, by_bar, fw, bh), bh * 0.5, *tone);
             }
         }
-        y += hw_h + gap;
+        y += hw_space;
 
         // Zone 3: Live Task & Failure Status
         if has_tabs {
@@ -5127,12 +5142,10 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
             let content_w = task_rc.w - sf(32.0, dpi);
             let bar_y = task_rc.y + sf(38.0, dpi);
             let bar_h = sf(5.0, dpi);
-            canvas.fill_round_rect(RectF::new(content_x, bar_y, content_w, bar_h), bar_h * 0.5, frost_track);
-            let pct_val = card.progress.unwrap_or(if matches!(card.status, AgentStatus::Done | AgentStatus::Error) {
-                100
-            } else {
-                0
-            });
+            if card.progress.is_some() {
+                canvas.fill_round_rect(RectF::new(content_x, bar_y, content_w, bar_h), bar_h * 0.5, frost_track);
+            }
+            let pct_val = card.progress.unwrap_or(0);
             if pct_val > 0 {
                 let fill_w = (content_w * (f32::from(pct_val.min(100)) / 100.0)).max(bar_h);
                 if is_err {
@@ -5208,7 +5221,11 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
                 fonts.title_md,
                 fonts.fmt_single_center,
                 pal.on_primary_container,
-                "一键启动",
+                match run {
+                    Some(r) if r.can_stop => "本机活动正在执行",
+                    Some(r) if r.live => "等待执行器确认",
+                    _ => "一键启动",
+                },
                 RectF::new(
                     launch_btn_rc.x + sf(14.0, dpi),
                     launch_btn_rc.y,
@@ -5216,12 +5233,12 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
                     launch_btn_rc.h,
                 ),
             );
-            if !snap.cards.is_empty() {
+            if show_secondary {
                 surf.draw_text(
                     fonts.label_lg,
                     fonts.fmt_single_center,
                     Rgba::new(255, 232, 230, 255),
-                    "清空",
+                    if stop.is_some() { "停止" } else { "清空" },
                     RectF::new(
                         stop_btn_rc.x + sf(18.0, dpi),
                         stop_btn_rc.y,
@@ -5266,7 +5283,7 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
                     sys.vram_available && sys.vram_pct >= 80.0,
                 ),
             ];
-            for (i, (lbl, big, sub, tone, hot)) in tile_texts.iter().enumerate() {
+            for (i, (lbl, big, sub, tone, hot)) in tile_texts.iter().take(hw_count).enumerate() {
                 let rc = hw_tiles[i];
                 let tx = rc.x + sf(10.0, dpi);
                 let tw = rc.w - sf(20.0, dpi);
@@ -5330,7 +5347,9 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
                 } else {
                     card.agent.as_str()
                 };
-                let elapsed_ms = if matches!(
+                let elapsed_ms = if run.is_some_and(|r| !r.live) {
+                    card.updated_at_ms.saturating_sub(card.started_at_ms)
+                } else if matches!(
                     card.status,
                     AgentStatus::Running | AgentStatus::Thinking | AgentStatus::Waiting
                 ) {
@@ -5340,7 +5359,9 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
                 };
                 let elapsed_str = format_elapsed_mmss(elapsed_ms);
 
-                let right_val = if is_err {
+                let right_val = if let Some(r) = run {
+                    card.progress.filter(|_| r.live).map(|p| format!("{p}%")).unwrap_or_else(|| r.label.into())
+                } else if is_err {
                     "失败".to_string()
                 } else if let Some(p) = card.progress {
                     format!("{p}%")
@@ -5414,7 +5435,9 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
                     RectF::new(content_x, meta_y, content_w * 0.56, sf(16.0, dpi)),
                 );
 
-                let (right_meta, right_meta_col) = if failed_cards > 0 && !is_err {
+                let (right_meta, right_meta_col) = if let Some(r) = run {
+                    (format!("#{:08x}", r.id >> 96), pal.on_surface_variant)
+                } else if failed_cards > 0 && !is_err {
                     (format!("另有 {failed_cards} 项失败"), pal.error)
                 } else if snap.session_failed_count > 0 {
                     (
@@ -6834,6 +6857,14 @@ fn handle_zone_click(zone: HitZone) {
         }
         HitZone::BtnDailyLaunch => handle_command(ID_MENU_DAILY_LAUNCH),
         HitZone::BtnClearCards => handle_command(ID_MENU_CLEAR_CARDS),
+        HitZone::BtnStopRun(id) => {
+            // WM_LBUTTONUP must match the exact run captured on WM_LBUTTONDOWN.
+            // Never send this through a generic agent command or stop a whole queue.
+            let Some(dir) = crate::run_feed::directory() else { return };
+            if let Err(err) = crate::run_feed::request_stop(&dir, id, now_epoch_ms()) {
+                show_error_dialog(&format!("不能提交停止请求，请检查活动状态。\n{err}"));
+            }
+        }
         HitZone::AgentTab(idx) => {
             UI_CTX.with(|slot| {
                 if let Some(ctx) = slot.borrow().as_ref() {

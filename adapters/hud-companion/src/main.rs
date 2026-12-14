@@ -3,6 +3,7 @@
 mod canvas;
 mod mcp;
 mod pet;
+mod run_feed;
 mod state;
 mod telemetry;
 mod theme;
@@ -23,6 +24,7 @@ struct CliOptions {
     start_click_through: bool,
     open_dialog: bool,
     headless: bool,
+    watch_runs: bool,
 }
 
 fn parse_cli() -> Result<CliOptions, String> {
@@ -35,6 +37,7 @@ fn parse_cli() -> Result<CliOptions, String> {
     let mut start_click_through = false;
     let mut open_dialog = false;
     let mut headless = false;
+    let mut watch_runs = true;
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -62,13 +65,14 @@ fn parse_cli() -> Result<CliOptions, String> {
             "--open-dialog" => {
                 open_dialog = true;
             }
+            "--no-run-feed" => watch_runs = false,
             "--headless" => {
                 headless = true;
             }
             "--help" | "-h" => {
                 eprintln!(
                     "savemyliver-hud {}\n\
-                     Usage: savemyliver-hud [--port 23150] [--config path/to/companion.json] [--hidden] [--click-through] [--open-dialog] [--headless]",
+                     Usage: savemyliver-hud [--port 23150] [--config path/to/companion.json] [--hidden] [--click-through] [--open-dialog] [--no-run-feed] [--headless]",
                     env!("CARGO_PKG_VERSION")
                 );
                 std::process::exit(0);
@@ -86,6 +90,7 @@ fn parse_cli() -> Result<CliOptions, String> {
         start_click_through,
         open_dialog,
         headless,
+        watch_runs,
     })
 }
 
@@ -137,7 +142,7 @@ fn main() {
         }
     };
 
-    let server = match mcp::start_mcp_server(opts.port, Arc::clone(&state), notifier) {
+    let server = match mcp::start_mcp_server(opts.port, Arc::clone(&state), Arc::clone(&notifier)) {
         Ok(handle) => handle,
         Err(err) => {
             eprintln!("savemyliver-hud: {err}");
@@ -150,6 +155,14 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    if opts.watch_runs {
+        if let Some(dir) = run_feed::directory() {
+            if let Err(err) = run_feed::watch(dir, Arc::clone(&state), notifier) {
+                eprintln!("savemyliver-hud: run feed unavailable: {err}");
+            }
+        }
+    }
 
     #[cfg(windows)]
     if !opts.headless {

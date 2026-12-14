@@ -305,6 +305,8 @@ pub struct HudSnapshot {
     pub listen_url: String,
     pub selected_agent: Option<String>,
     pub cards: Vec<AgentCard>,
+    #[serde(skip)]
+    pub observed: Option<crate::run_feed::Observed>,
     pub logs: Vec<ActionLogEntry>,
     pub bubble_speaker: String,
     pub bubble_text: String,
@@ -351,6 +353,7 @@ pub struct HudState {
     pub listen_url: String,
     pub selected_agent: Option<String>,
     pub cards: BTreeMap<String, AgentCard>,
+    pub observed: Option<crate::run_feed::Observed>,
     pub logs: Vec<ActionLogEntry>,
     pub bubble_speaker: String,
     pub bubble_text: String,
@@ -398,6 +401,7 @@ impl HudState {
             listen_url,
             selected_agent: None,
             cards: BTreeMap::new(),
+            observed: None,
             logs: Vec::new(),
             bubble_speaker: String::new(),
             bubble_text: String::new(),
@@ -539,6 +543,7 @@ impl HudState {
             && self.speech_enabled
             && !self.dialog_open
             && self.cards.is_empty()
+            && self.observed.is_none()
             && self.bubble_text.is_empty()
             && now_ms >= self.next_idle_chatter_ms
         {
@@ -584,6 +589,10 @@ impl HudState {
     ) -> Result<AgentCard, String> {
         let key = normalize_agent_key(agent.unwrap_or("default"))
             .unwrap_or_else(|| "default".to_string());
+
+        if key == crate::run_feed::SOURCE {
+            return Err("reserved agent name for the local executor".into());
+        }
 
         let parsed_status = match status {
             Some(raw) if !raw.trim().is_empty() => Some(AgentStatus::parse(raw)?),
@@ -662,7 +671,9 @@ impl HudState {
         };
 
         self.cards.insert(key.clone(), card.clone());
-        self.selected_agent = Some(key);
+        if !self.observed.as_ref().is_some_and(|r| r.live) {
+            self.selected_agent = Some(key);
+        }
 
         let (tag, tone) = match card.status {
             AgentStatus::Running => ("执行", LogTone::Success),
@@ -914,6 +925,12 @@ impl HudState {
                 return dir.join("hud_prefs.json");
             }
         }
+        if let Some(root) = data_home() {
+            let prefs = root.join("local/hud_prefs.json");
+            if env::var_os("SAVEMYLIVER_HOME").is_some() || prefs.is_file() {
+                return prefs;
+            }
+        }
         if let Ok(cwd) = env::current_dir() {
             let local_dir = cwd.join("local");
             if local_dir.is_dir() {
@@ -928,10 +945,14 @@ impl HudState {
                 }
             }
             if let Some(dir) = exe.parent() {
-                return dir.join("hud_prefs.json");
+                let prefs = dir.join("hud_prefs.json");
+                if prefs.is_file() {
+                    return prefs;
+                }
             }
         }
-        PathBuf::from("hud_prefs.json")
+        data_home().map(|root| root.join("local/hud_prefs.json"))
+            .unwrap_or_else(|| PathBuf::from("hud_prefs.json"))
     }
 
     fn discover_available_pets(&self) -> Vec<PetOption> {
@@ -940,6 +961,9 @@ impl HudState {
             if let Some(dir) = cfg.parent() {
                 roots.push(dir.join("pets"));
             }
+        }
+        if let Some(root) = data_home() {
+            roots.push(root.join("local/pets"));
         }
         if let Ok(cwd) = env::current_dir() {
             roots.push(cwd.join("local").join("pets"));
@@ -1047,6 +1071,10 @@ impl HudState {
                 .then_with(|| a.agent.cmp(&b.agent))
         });
 
+        if let Some(run) = &self.observed {
+            cards.insert(0, run.card.clone());
+        }
+
         let presets = self
             .presets
             .iter()
@@ -1093,6 +1121,7 @@ impl HudState {
             capture_excluded: self.capture_excluded,
             listen_url: self.listen_url.clone(),
             selected_agent: self.selected_agent.clone(),
+            observed: self.observed.clone(),
             cards,
             logs: self.logs.clone(),
             bubble_speaker: if bubble_active {
@@ -1450,6 +1479,20 @@ fn launch_elevated_via_shell(prepared: &PreparedLaunch) -> Result<LaunchOutcome,
     })
 }
 
+pub fn data_home() -> Option<PathBuf> {
+    let home = if let Some(root) = env::var_os("SAVEMYLIVER_HOME") {
+        PathBuf::from(root)
+    } else if cfg!(windows) {
+        PathBuf::from(env::var_os("LOCALAPPDATA")?).join("SaveMyLiver")
+    } else {
+        PathBuf::from(env::var_os("HOME")?).join(".local/share/SaveMyLiver")
+    };
+    if !home.is_absolute() || home.to_string_lossy().starts_with(r"\\") {
+        return None;
+    }
+    Some(home)
+}
+
 pub fn resolve_config_path(explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = explicit {
         return Some(path.to_path_buf());
@@ -1458,6 +1501,16 @@ pub fn resolve_config_path(explicit: Option<&Path>) -> Option<PathBuf> {
         let trimmed = env_path.trim();
         if !trimmed.is_empty() {
             return Some(PathBuf::from(trimmed));
+        }
+    }
+    if let Some(root) = data_home() {
+        let config = root.join("local/companion.json");
+        if config.is_file() {
+            return Some(config);
+        }
+        // An explicit data root must not inherit an unrelated launch allowlist from CWD.
+        if env::var_os("SAVEMYLIVER_HOME").is_some() {
+            return None;
         }
     }
     if let Ok(exe) = env::current_exe() {
@@ -1548,7 +1601,7 @@ fn normalize_agent_key(raw: &str) -> Option<String> {
     }
 }
 
-fn sanitize_single_line(raw: &str, max_chars: usize) -> String {
+pub(crate) fn sanitize_single_line(raw: &str, max_chars: usize) -> String {
     let collapsed = raw
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
