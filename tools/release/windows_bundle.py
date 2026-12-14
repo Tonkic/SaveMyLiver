@@ -16,9 +16,13 @@ import tomllib
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from default_pet_layout import BUILTIN_PET_FILES, BUILTIN_PET_ID
-
 MANIFEST = "bundle-manifest.json"
+# The embedded interpreter does not add this script's directory to sys.path.
+# Keep the file contract local and synchronized with default_pet.py.
+BUILTIN_PET_ID = "sml-mascot"
+BUILTIN_PET_FILES = frozenset({
+    "pet.json", "idle.gif", "running.gif", "waiting.gif", "thinking.gif", "done.gif", "error.gif",
+})
 EPOCH = (1980, 1, 1, 0, 0, 0)
 TEXT = {".json", ".jsonl", ".md", ".py", ".toml", ".txt", ".yaml", ".yml"}
 IMAGE = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}

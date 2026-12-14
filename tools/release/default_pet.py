@@ -5,11 +5,16 @@ import argparse
 import json
 from pathlib import Path
 
-from default_pet_layout import BUILTIN_PET_MOODS
 from PIL import Image, ImageDraw
 
-MOODS = dict(zip(BUILTIN_PET_MOODS, ("#8af4df", "#81d7ff", "#ffda94", "#c3b2ff", "#a4f596", "#ff969e"),
-                 strict=True))
+MOODS = {
+    "idle": "#8af4df",
+    "running": "#81d7ff",
+    "waiting": "#ffda94",
+    "thinking": "#c3b2ff",
+    "done": "#a4f596",
+    "error": "#ff969e",
+}
 
 
 def frame(mood: str, lift: int) -> Image.Image:

@@ -10,12 +10,11 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
-from default_pet_layout import BUILTIN_PET_FILES, BUILTIN_PET_ID
-
 
 def main() -> None:
     root = Path(__file__).resolve().parents[2]
     tool = root / "tools/release/windows_bundle.py"
+    names = ("pet.json", "idle.gif", "running.gif", "waiting.gif", "thinking.gif", "done.gif", "error.gif")
     with tempfile.TemporaryDirectory(prefix="sml archive 中文 ") as work:
         work_path = Path(work)
         stage = work_path / "stage"
@@ -23,7 +22,7 @@ def main() -> None:
         (stage / "runtime").mkdir(parents=True)
         (stage / "runtime" / "python.exe").write_bytes(b"fixture: not executable")
         (stage / "savemyliver-hud.exe").write_bytes(b"fixture: not executable")
-        command = [sys.executable, "-X", "utf8", "-B", str(tool)]
+        command = [sys.executable, "-I", "-X", "utf8", "-B", str(tool)]
         build = [*command, "build", "--source", str(root), "--payload", str(stage),
                  "--output", str(out), "--python-version", "3.14.11"]
         stale = stage / "resources" / "local" / "stray-user-config.json"
@@ -39,9 +38,9 @@ def main() -> None:
         result = subprocess.run(overlap, capture_output=True, cwd=work)
         assert result.returncode != 0 and b"must not overlap" in result.stderr
         assert not (stage / "output").exists()
-        pet = stage / "pets" / BUILTIN_PET_ID
+        pet = stage / "pets" / "sml-mascot"
         pet.mkdir(parents=True)
-        for name in BUILTIN_PET_FILES:
+        for name in names:
             (pet / name).write_bytes(b"built-in pet bytes")
         stale_pet = pet / "personal.json"
         stale_pet.write_bytes(b"private pet config fixture")
@@ -76,7 +75,7 @@ def main() -> None:
         assert any(name.startswith("resources/skills/") for name in files)
         assert any(name.startswith("resources/game_packs/") for name in files)
         assert "resources/event_packs/hsr/example-event/event.yaml" in files
-        assert f"pets/{BUILTIN_PET_ID}/pet.json" in files
+        assert "pets/sml-mascot/pet.json" in files
         # The embedded runtime loads this .pth via site. Check the policy's
         # execution in a clean child without suppressing bytecode on the CLI.
         policy = "runtime/Lib/site-packages/000-savemyliver-runtime.pth"
