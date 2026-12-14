@@ -27,6 +27,7 @@ TRANSITIONS = {
     "stopping": frozenset({"failed", "cancelled"}),
 }
 _MAX_SNAPSHOT_BYTES = 4096
+_ACTIVE_SCAN_LIMIT = 1024
 _HEARTBEAT_SECONDS = 1
 _MIN_STEP_SECONDS = 0.2
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
@@ -119,13 +120,18 @@ def get_task(root: Path, run_id: str) -> dict[str, Any] | None:
 
 
 def list_tasks(root: Path, *, limit: int = 20, active_only: bool = False) -> list[dict[str, Any]]:
-    """Return bounded recent local tasks. Active runs heartbeat and naturally appear first."""
+    """Return bounded recent snapshots or a filtered list of active runs."""
+    return scan_tasks(root, limit=limit, active_only=active_only)["tasks"]
+
+
+def scan_tasks(root: Path, *, limit: int = 20, active_only: bool = False) -> dict[str, Any]:
+    """Return snapshots and whether the active-search record budget was exhausted."""
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be an integer in [1, 50]")
     try:
         directory = _status_dir(root)
         if not directory.exists():
-            return []
+            return {"tasks": [], "scan_truncated": False}
 
         def records():
             with os.scandir(directory) as iterator:
@@ -138,18 +144,21 @@ def list_tasks(root: Path, *, limit: int = 20, active_only: bool = False) -> lis
                     except OSError:
                         continue
 
-        ids = heapq.nlargest(limit * 4, records())
+        # Terminal records can temporarily outnumber active heartbeats by far.
+        # Decouple the active-search I/O budget from the caller's result limit.
+        budget = _ACTIVE_SCAN_LIMIT if active_only else limit * 4
+        ids = heapq.nlargest(budget + int(active_only), records())
     except OSError:
-        return []
+        return {"tasks": [], "scan_truncated": False}
     current = now_ms()
     result = []
-    for _, run_id in ids:
+    for _, run_id in ids[:budget]:
         val = _read_snapshot(root, run_id, current)
         if val is not None and (not active_only or val["status"] in ACTIVE):
             result.append(val)
             if len(result) >= limit:
                 break
-    return result
+    return {"tasks": result, "scan_truncated": active_only and len(ids) > budget}
 
 
 def request_stop(root: Path, run_id: str) -> dict[str, Any]:

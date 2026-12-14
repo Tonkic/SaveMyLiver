@@ -222,3 +222,29 @@ def test_wall_clock_rollback_rebases_live_heartbeat_without_losing_elapsed_time(
     assert (observed["started_at_ms"], observed["updated_at_ms"]) == (65_000, 70_000)
     run.update("cancelled")
     assert task_status.get_task(tmp_path, run.run_id)["finished_at_ms"] == 70_000
+
+
+def test_active_filter_is_not_hidden_by_recent_completed_runs(tmp_path, monkeypatch):
+    import os
+
+    from savemyliver.interfaces.game_mcp import create_server
+
+    run = task_status.TaskRun(tmp_path, "hsr.active")
+    run.update("running")
+    os.utime(run.path, (1, 1))
+    for _ in range(12):
+        done = task_status.TaskRun(tmp_path, "zzz.finished")
+        done.update("succeeded")
+    assert task_status.list_tasks(tmp_path, limit=1)[0]["status"] == "succeeded"
+    assert task_status.list_tasks(tmp_path, active_only=True, limit=1)[0]["run_id"] == run.run_id
+
+    server = create_server(tmp_path)
+    reply = asyncio.run(server.call_tool("task_status", {"active_only": True, "limit": 1}))
+    payload = reply[1] if isinstance(reply, tuple) else json.loads(reply[0].text)
+    assert payload["tasks"][0]["run_id"] == run.run_id
+    assert payload["scan_truncated"] is False
+
+    monkeypatch.setattr(task_status, "_ACTIVE_SCAN_LIMIT", 4)
+    reply = asyncio.run(server.call_tool("task_status", {"active_only": True, "limit": 1}))
+    payload = reply[1] if isinstance(reply, tuple) else json.loads(reply[0].text)
+    assert payload == {"tasks": [], "scan_truncated": True}
