@@ -2,6 +2,8 @@
 
 预览面向 **Windows x64 + 本机 Pi**。它包含同一套 SaveMyLiver 活动执行核心、打包的 Python 运行时、游戏知识、示例活动和可选的 Rust 桌面伴侣。不需要全局 Python、Git、uv 或 Rust。它**不包含 Yomori、游戏、第三方日常脚本，或未经授权可再分发的活动素材**。其他 AI 宿主可手动使用相同的 stdio MCP；本机回环不能直接作为云端 AI 的 URL。
 
+**标准安装**：按[一句话安装指南](../INSTALL.md)使用清单引导脚本的 `-WithYomori`。它优先复用已安装的主控，缺少时校验本地官方包，或在明确允许 `-AllowYomoriGitHub` 后下载固定版本。官方安装向导、UAC 和 MCP 控制授权由本人确认。下方原版 `Install-SaveMyLiver.ps1` 命令仅安装护肝酱，不负责安装或卸载 Yomori。
+
 ## 安装并接入
 
 首次安装请从[固定版本安装说明](../INSTALL.md)开始。先核对来源、版本、两个文件的字节数和 SHA-256。使用仓库的引导脚本选择来源，或在审阅过的原版安装脚本所在目录使用下方离线命令。不要将源码 ZIP 当成 Windows 发行包。

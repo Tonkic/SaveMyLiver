@@ -11,6 +11,9 @@ param(
     [switch]$ConfigurePi,
     [switch]$LaunchHud,
     [string]$PiAgentDir,
+    [switch]$WithYomori,
+    [ValidateNotNullOrEmpty()][string]$YomoriInstaller,
+    [switch]$AllowYomoriGitHub,
     [switch]$StageOnly
 )
 
@@ -79,6 +82,10 @@ function Assert-SmlAssetUri(
                 '|/attach_files/[0-9]+/download/' + $filenamePattern + ')\z')) -or
         ($Redirect -and $Uri.IdnHost -eq 'foruda.gitee.com' -and
             $Uri.AbsolutePath -cmatch ('^/attach_file/[0-9]+/(?:' + $filenamePattern + '|' + [Regex]::Escape($Filename.ToLowerInvariant()) + ')\z'))
+    } elseif ($Source -eq 'yomori') {
+        ($Uri.AbsoluteUri -ceq (Get-SmlYomoriAsset).url) -or
+            ($Redirect -and $Uri.IdnHost -in @('release-assets.githubusercontent.com', 'objects.githubusercontent.com') -and
+             $Uri.AbsolutePath -cmatch '^/github-production-release-asset(?:-[0-9a-f]+)?/1479570241/[0-9a-f-]+\z')
     } elseif ($Source -eq 'github') {
         ($Uri.IdnHost -eq 'github.com' -and -not $Uri.Query -and
             $Uri.AbsolutePath -cmatch ('^/Tonkic/SaveMyLiver' + $releaseSuffix + '\z')) -or
@@ -289,7 +296,7 @@ function Open-SmlVerifiedAsset([string]$Path, [object]$Asset) {
 }
 
 function Get-SmlManifestField([object]$Row, [string]$Name) {
-    # Preview 1 and previously pinned manifests have no offline_package field.
+    # Older manifests can omit offline_package.
     if ($null -ne $Row -and $Row.PSObject.Properties[$Name]) {
         return ,$Row.$Name
     }
@@ -409,6 +416,108 @@ function Expand-SmlOfflinePackage([string]$Path, [object]$Release, [string]$Stag
     } finally { $outer.Dispose() }
 }
 
+function Get-SmlYomoriAsset {
+    # Independent upstream pin. Never execute a URL or hash supplied by a release catalog.
+    return [pscustomobject]@{
+        filename = 'Yomori-2.6.4-setup.exe'
+        size = 59527185
+        sha256 = '019ecdca0ad4e68bf54f620bfb5de97f580278412ba5efea8b746db572790abc'
+        url = 'https://github.com/AITNR/Yomori/releases/download/v2.6.4/Yomori-2.6.4-setup.exe'
+    }
+}
+
+function Get-SmlYomoriInstallState {
+    if (Get-Process -Name Yomori -ErrorAction SilentlyContinue) { return 'running' }
+    $key = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{D7A2C45E-9F3B-4A61-8C2D-1E5B7F0A93C6}_is1'
+    $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+    try {
+        $entry = $machine.OpenSubKey($key)
+        if ($entry) {
+            try {
+                foreach ($field in 'Inno Setup: App Path', 'InstallLocation') {
+                    $root = [string]$entry.GetValue($field)
+                    if ($root -match '^[A-Za-z]:\\' -and [IO.File]::Exists((Join-Path $root 'Yomori.exe'))) {
+                        return 'installed'
+                    }
+                }
+                return 'incomplete'
+            } finally { $entry.Dispose() }
+        }
+    } finally { $machine.Dispose() }
+    foreach ($base in @($env:ProgramW6432, $env:ProgramFiles, $env:LOCALAPPDATA)) {
+        if (-not $base) { continue }
+        foreach ($name in 'Yomori', 'YukinoChan', 'Programs\Yomori') {
+            if ([IO.File]::Exists((Join-Path $base "$name\Yomori.exe"))) { return 'installed' }
+        }
+    }
+    return 'absent'
+}
+
+function Get-SmlYomoriProbe([string]$Runtime) {
+    $json = & $Runtime -I -B -X utf8 -m savemyliver.commands.product doctor --json --probe-yomori
+    if ($LASTEXITCODE -ne 0) { throw 'Core diagnostic failed. Yomori setup was not attempted.' }
+    return ($json | ConvertFrom-Json).yomori
+}
+
+function Start-SmlYomoriWizard([string]$Setup) {
+    # No silent flags, automatic consent, account creation or service configuration.
+    $process = Start-Process -FilePath $Setup -WorkingDirectory (Split-Path -Parent $Setup) -PassThru -ErrorAction Stop
+    try {
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw "Yomori wizard cancelled or failed (exit $($process.ExitCode))." }
+    } finally { $process.Dispose() }
+}
+
+function Invoke-SmlYomoriSetup([string]$Runtime, [string]$Installer, [bool]$AllowGitHub, [string]$Cache) {
+    $probe = Get-SmlYomoriProbe $Runtime
+    $state = Get-SmlYomoriInstallState
+    $action = 'reuse'
+    if ($probe.status -eq 'not_ready' -and $state -eq 'absent') {
+        $asset = Get-SmlYomoriAsset
+        $local = if ($Installer) { Resolve-SmlLocalPath $Installer } else {
+            Resolve-SmlLocalPath (Join-Path $HOME ('Downloads\' + $asset.filename))
+        }
+        $found = Test-Path -LiteralPath $local -PathType Leaf
+        if ($Installer -and -not $found) { throw 'Specified Yomori installer not found. No network fallback.' }
+        if (-not $found -and -not $AllowGitHub) {
+            return [ordered]@{ component='yomori'; status='installer_required'; filename=$asset.filename;
+                size=$asset.size; sha256=$asset.sha256; next='Supply -YomoriInstaller or explicitly allow -AllowYomoriGitHub.' }
+        }
+        $dir = Resolve-SmlLocalPath (Join-Path ([IO.Path]::GetTempPath()) ('sml-yomori-' + [guid]::NewGuid().ToString('N')))
+        $null = [IO.Directory]::CreateDirectory($dir)
+        $setup = Join-Path $dir $asset.filename
+        try {
+            if ($found) {
+                $sourceLock = Open-SmlVerifiedAsset $local $asset
+                try { [IO.File]::Copy($local, $setup, $false) } finally { $sourceLock.Dispose() }
+            } else {
+                Receive-SmlAsset $asset.url 'yomori' 'v2.6.4' $asset $setup $Cache
+            }
+            $lock = Open-SmlVerifiedAsset $setup $asset
+            try {
+                if ((Get-SmlYomoriInstallState) -ne 'absent') { throw 'Yomori state changed; recheck before installing.' }
+                Write-Host 'Verified Yomori 2.6.4 (unsigned). Confirm UAC and any AI permissions yourself in the official wizard.'
+                Start-SmlYomoriWizard $setup
+            } finally { $lock.Dispose() }
+        } finally {
+            Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
+            try { [IO.Directory]::Delete($dir) } catch [IO.IOException] {}
+        }
+        $action = 'wizard_completed'
+        $state = Get-SmlYomoriInstallState
+        $probe = Get-SmlYomoriProbe $Runtime
+    }
+    $status = if ($probe.status -eq 'connected') {
+        if (-not $probe.activity_input_tools_ready) { 'incompatible_tools' }
+        elseif (-not $probe.control_allowed) { 'authorization_required' }
+        elseif ($probe.online -lt 1) { 'channel_required' }
+        else { 'online_channel_detected' }
+    } elseif ($probe.status -ne 'not_ready') { 'unexpected_reply' }
+    elseif ($state -in 'absent','incomplete') { 'installation_unconfirmed' }
+    else { 'start_or_enable_mcp' }
+    return [ordered]@{component='yomori'; action=$action; installation=$state; status=$status; probe=$probe}
+}
+
 function Invoke-SaveMyLiverManifestBootstrap {
     [CmdletBinding()]
     param(
@@ -422,11 +531,16 @@ function Invoke-SaveMyLiverManifestBootstrap {
         [switch]$ConfigurePi,
         [switch]$LaunchHud,
         [string]$PiAgentDir,
+        [switch]$WithYomori,
+        [ValidateNotNullOrEmpty()][string]$YomoriInstaller,
+        [switch]$AllowYomoriGitHub,
         [switch]$StageOnly
     )
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
     if ($Version -cnotmatch '^v[0-9][a-zA-Z0-9._-]{0,79}\z') { throw 'Specify an exact release tag, for example v0.1.0-preview.' }
+    if (($YomoriInstaller -or $AllowYomoriGitHub) -and -not $WithYomori) { throw 'Specify -WithYomori first.' }
+    if ($WithYomori -and $StageOnly) { throw 'StageOnly never runs dependency setup. Use -WithYomori at the install step.' }
     $manifest = Read-SmlManifest $ManifestPath
     $matching = @($manifest.releases | Where-Object { $_.version -ceq $Version })
     if ($matching.Count -ne 1) { throw 'The requested version must appear exactly once in the manifest.' }
@@ -540,6 +654,12 @@ function Invoke-SaveMyLiverManifestBootstrap {
         }
         if ($PiAgentDir) { $installArgs.PiAgentDir = $PiAgentDir }
         & $installerPath @installArgs
+        if ($WithYomori) {
+            $package = 'package-' + $release.bundle.sha256.Substring(0,16).ToLowerInvariant()
+            $runtime = Resolve-SmlLocalPath (Join-Path $env:LOCALAPPDATA "Programs\SaveMyLiver\packages\$package\runtime\python.exe")
+            if (-not [IO.File]::Exists($runtime)) { throw 'Expected installed SaveMyLiver runtime not found.' }
+            Invoke-SmlYomoriSetup $runtime $YomoriInstaller $AllowYomoriGitHub.IsPresent $CacheDirectory | ConvertTo-Json -Depth 6 -Compress
+        }
         $keepStaging = [bool]$Directory
     } finally {
         if ($bundleLock) { $bundleLock.Dispose() }

@@ -14,7 +14,9 @@
 
 **[安装 Windows x64 预览版](INSTALL.md)**：默认从 [Gitee 下载单个离线包](https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.1/SaveMyLiver-v0.1.0-preview.1-offline-x64.zip)，无需注册或访问 GitHub。把下面一句话发给能操作本机的 AI：
 
-> 请按 https://gitee.com/savemyliver/SaveMyLiver/raw/main/INSTALL.md 从 Gitee 安装护肝酱 Windows x64 v0.1.0-preview.1，核验清单和安装脚本，确认 Pi 目录后接入并启动桌宠，只做无输入演示，不访问 GitHub、不操作游戏。
+> 请按 https://gitee.com/savemyliver/SaveMyLiver/raw/main/INSTALL.md 从 Gitee 安装护肝酱 Windows x64 v0.1.0-preview.1，接入 Pi、启动桌宠并一并检查 Yomori；已有就复用，缺失时优先用本地官方包，联网下载前问我，安装和权限由我确认，只做无输入演示。
+
+标准安装通过 `-WithYomori` 调用上游可见向导，不把 Yomori 打进护肝酱 ZIP。无法访问 GitHub 时，可提前把官方 `Yomori-2.6.4-setup.exe` 放到用户的 `Downloads` 目录。只体验桌宠和模拟演示可跳过 Yomori。
 
 [Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。预览附原创轻量桌宠，暂不支持 Cubism 模型。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/domestic-publish.md)。
 
