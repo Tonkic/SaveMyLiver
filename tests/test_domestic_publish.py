@@ -122,7 +122,8 @@ def test_project_browser_fixture(tmp_path):
             <div id="f_sha1"></div>"""
             def respond(route):
                 if route.request.url == cloud.HOME:
-                    body = '<iframe id="mainframe" name="mainframe" src="/files"></iframe>'
+                    # A stable element ID does not guarantee a matching Playwright frame name.
+                    body = '<iframe id="mainframe" name="pending" src="/files"></iframe>'
                 else:
                     body = html.replace('</span>\n            <div', 'TEST.ZIP</span>\n            <div')
                 route.fulfill(content_type='text/html', body=body)
