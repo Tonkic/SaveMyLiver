@@ -16,6 +16,7 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 from savemyliver.catalog.limits import DEFAULT_TRANSFER_BYTES
+from savemyliver.contributions.review_status import REASONS as _REASONS
 from savemyliver.knowledge.evidence import atomic_write, json_bytes
 from savemyliver.knowledge.storage import safe_path
 
@@ -24,23 +25,6 @@ _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _EVENT_ID = re.compile(r"(?:zzz|ww|ef|hsr)\.[a-z0-9][a-z0-9-]{0,79}\Z")
 _MAX_RECORD = 16 * 1024
 _MAX_ARCHIVE = DEFAULT_TRANSFER_BYTES
-# Public replies are selected, not typed: there is no channel for private reviewer notes.
-_REASONS = {
-    "approved": {
-        "reviewed": "Reviewed and approved for a maintainer draft pull request.",
-    },
-    "needs_changes": {
-        "compatibility": "Please show which game version and window settings were verified.",
-        "evidence": "Please provide the requested redacted evidence for verification.",
-        "privacy": "Please remove personal information before submitting a new copy.",
-        "structure": "Please fix the package structure and submit a new copy.",
-    },
-    "rejected": {
-        "duplicate": "This contribution duplicates an existing submission.",
-        "out_of_scope": "This contribution is outside the supported submission scope.",
-        "safety": "This contribution did not pass the review checks.",
-    },
-}
 _STATES = frozenset({"pending", *_REASONS})
 _META_KEYS = ("schema_version", "kind", "activity_id", "file_count", "evidence_count", "has_code")
 _KINDS = frozenset({"new_activity", "activity_fix", "blocker_feedback"})
@@ -89,7 +73,7 @@ def _metadata(raw: object) -> dict:
     return result
 
 
-def _read_record(path: Path, submission_id: str) -> dict:
+def _read_record(path: Path, submission_id: str, *, accept_published: bool = False) -> dict:
     try:
         if not path.is_file():
             raise ValueError("Submission record not found.")
@@ -104,13 +88,14 @@ def _read_record(path: Path, submission_id: str) -> dict:
         not isinstance(row, dict) or type(row.get("schema_version")) is not int
         or row["schema_version"] != 1 or row.get("submission_id") != submission_id
         or not isinstance(row.get("digest"), str) or not _DIGEST.fullmatch(row["digest"])
-        or not isinstance(row.get("status"), str) or row["status"] not in _STATES
+        or not isinstance(row.get("status"), str)
+        or (row["status"] not in _STATES and not (accept_published and row["status"] == "published"))
         or type(row.get("size_bytes")) is not int or not 1 <= row["size_bytes"] <= _MAX_ARCHIVE
         or type(row.get("created_at_ms")) is not int or row["created_at_ms"] < 0
     ):
         raise ValueError("Invalid stored submission record.")
     _metadata(row.get("metadata"))
-    if row["status"] != "pending":
+    if row["status"] in _REASONS:
         stamp = row.get("reviewed_at_ms")
         if type(stamp) is not int or stamp < row["created_at_ms"]:
             raise ValueError("Invalid stored review.")

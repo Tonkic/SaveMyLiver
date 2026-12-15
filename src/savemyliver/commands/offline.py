@@ -3,15 +3,6 @@
 import uuid
 from pathlib import Path
 
-from savemyliver.knowledge.evidence import (
-    EvidenceStore,
-    atomic_write,
-    json_bytes,
-)
-from savemyliver.knowledge.memory import EventMemory
-from savemyliver.knowledge.records import EvidenceContext
-from savemyliver.knowledge.storage import read_json, safe_path
-
 
 def add_commands(sub):
     evidence = sub.add_parser("evidence", help="离线原图回看；不能授权实时输入")
@@ -61,6 +52,9 @@ def add_commands(sub):
 
 def dispatch_offline(args, root):
     if args.command == "evidence":
+        from savemyliver.knowledge.evidence import EvidenceStore
+        from savemyliver.knowledge.records import EvidenceContext
+
         store = EvidenceStore(root, args.capacity_bytes)
         command = args.evidence_command
         if command == "import":
@@ -81,13 +75,18 @@ def dispatch_offline(args, root):
             return store.compare(args.ref, args.second, args.roi)
         return getattr(store, command)(args.ref, args.roi)
     if args.command == "memory":
+        from savemyliver.knowledge.memory import EventMemory
+        from savemyliver.knowledge.storage import read_json, safe_path
+
         memory = EventMemory(root, args.event_id, args.game_version, args.resolution)
         if args.memory_command in {"show", "export"}:
             return getattr(memory, args.memory_command)(args.digest)
         payload = read_json(safe_path(root, args.file))
         return memory.change(payload, args.expected_revision, getattr(args, "entry_id", None))
     if args.command == "model":
+        from savemyliver.knowledge.evidence import EvidenceStore, atomic_write, json_bytes
         from savemyliver.knowledge.rule_validation import validate_grid
+        from savemyliver.knowledge.storage import read_json, safe_path
 
         result = validate_grid(read_json(safe_path(root, args.file)), EvidenceStore(root))
         if args.report:

@@ -2,13 +2,19 @@
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
 from pathlib import Path
 
 from savemyliver.catalog.limits import DEFAULT_TRANSFER_BYTES
-from savemyliver.contributions.gateway import _MAX_RECORD_BYTES, Limits
+from savemyliver.contributions.gateway import (
+    _LEGACY_ENTRY_LIMIT,
+    _MAX_RECORD_BYTES,
+    Limits,
+    check_http_layout,
+)
 from savemyliver.contributions.mail_ingest import (
     DEFAULT_DISK_LIMIT,
     DEFAULT_RECORD_LIMIT,
@@ -16,12 +22,12 @@ from savemyliver.contributions.mail_ingest import (
     RECORD_CHARGE,
 )
 from savemyliver.contributions.maintainer import _STATES, _read_record
+from savemyliver.contributions.review_status import STATUSES
 from savemyliver.knowledge.storage import safe_path
 
 # Charges include reserved metadata headroom, not merely the JSON file length.
 _RECORD_ID = re.compile(r"[a-f0-9]{32}")
 _HASH = re.compile(r"[a-f0-9]{64}")
-_HTTP_MARKER = b"SaveMyLiver HTTP quarantine v1\n"
 _SCAN_CAP = 40_000
 
 
@@ -37,13 +43,15 @@ def _entries(directory: Path, suffix: str, *, legacy_http: bool):
         return
     if not directory.is_dir():
         raise ValueError("invalid_queue_layout")
-    for index, entry in enumerate(directory.iterdir(), 1):
-        if index > _SCAN_CAP:
-            raise ValueError("scan_limit_reached")
-        if entry.suffix == suffix and _RECORD_ID.fullmatch(entry.stem):
-            yield entry
-        elif legacy_http:
-            raise ValueError("invalid_queue_layout")
+    with os.scandir(directory) as entries:
+        for index, item in enumerate(entries, 1):
+            if index > (_LEGACY_ENTRY_LIMIT if legacy_http else _SCAN_CAP):
+                raise ValueError("scan_limit_reached")
+            entry = directory / item.name
+            if entry.suffix == suffix and _RECORD_ID.fullmatch(entry.stem):
+                yield entry
+            elif legacy_http:
+                raise ValueError("invalid_queue_layout")
 
 
 def inspect_queue(root: Path, channel: str, *, quota_bytes: int | None = None,
@@ -58,29 +66,25 @@ def inspect_queue(root: Path, channel: str, *, quota_bytes: int | None = None,
         raise ValueError("invalid_limits")
     charge = RECORD_CHARGE if mail else _MAX_RECORD_BYTES
     root = safe_path(root)
-    mail_marker = safe_path(root, "mail-quarantine")
-    http_marker = safe_path(root, "http-quarantine")
-    if not root.is_dir() or mail != mail_marker.is_file() or (mail and http_marker.exists()):
-        raise ValueError("wrong_queue_channel_or_layout")
+    legacy_http = False
     if mail:
+        mail_marker = safe_path(root, "mail-quarantine")
+        if not mail_marker.is_file() or safe_path(root, "http-quarantine").exists():
+            raise ValueError("wrong_queue_channel_or_layout")
         with mail_marker.open("rb") as stream:
             if stream.read(len(MARKER) + 1) != MARKER:
                 raise ValueError("wrong_queue_channel_or_layout")
-    elif http_marker.exists():
-        if not http_marker.is_file():
-            raise ValueError("invalid_queue_layout")
-        with http_marker.open("rb") as stream:
-            if stream.read(len(_HTTP_MARKER) + 1) != _HTTP_MARKER:
-                raise ValueError("invalid_queue_layout")
-    legacy_http = not mail and not http_marker.exists()
-    if legacy_http and any(entry.name not in {"records", "archives", "incoming", ".locks"} for entry in root.iterdir()):
-        raise ValueError("invalid_queue_layout")
+    else:
+        try:
+            root, legacy_http = check_http_layout(root)
+        except ValueError:
+            raise ValueError("invalid_queue_layout") from None
     records = safe_path(root, "records")
     archives = safe_path(root, "archives")
     if not mail and not (records.is_dir() and archives.is_dir() and safe_path(root, "incoming").is_dir()):
         raise ValueError("wrong_queue_channel_or_layout")
     before = (_stamp(records), _stamp(archives))
-    counts = dict.fromkeys(sorted(_STATES), 0)
+    counts = dict.fromkeys(sorted(_STATES if mail else STATUSES), 0)
     known = set()
     problems = dict.fromkeys(("invalid_records", "missing_archives", "size_mismatches", "orphan_archives"), 0)
     oldest = None
@@ -88,7 +92,7 @@ def inspect_queue(root: Path, channel: str, *, quota_bytes: int | None = None,
     for entry in _entries(records, ".json", legacy_http=legacy_http):
         known.add(entry.stem)
         try:
-            row = _read_record(safe_path(records, entry.name), entry.stem)
+            row = _read_record(safe_path(records, entry.name), entry.stem, accept_published=not mail)
             status, size, created = row["status"], row["size_bytes"], row["created_at_ms"]
             if (row.get("source") == "email") != mail:
                 raise ValueError("wrong record channel")

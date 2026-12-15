@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from savemyliver.contributions.gateway import Limits, Store
+from savemyliver.contributions.gateway import GatewayServer, Limits, Store
 from savemyliver.contributions.mail_ingest import init_root
 from savemyliver.contributions.queue_health import inspect_queue
 
@@ -88,3 +88,51 @@ def test_rejects_mixed_or_foreign_legacy_queue(tmp_path):
     (http / "records/catalog.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="invalid_queue_layout"):
         inspect_queue(http, "http")
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_diagnostics_and_gateway_reject_same_invalid_http_layout_without_changes(tmp_path, marked):
+    root = tmp_path / "invalid-http"
+    for folder in ("records", "archives", "incoming"):
+        (root / folder).mkdir(parents=True)
+    if marked:
+        (root / "http-quarantine").write_bytes(b"SaveMyLiver HTTP quarantine v1\n")
+        (root / "foreign.txt").write_bytes(b"private file")
+    else:
+        (root / "incoming" / ("a" * 32 + ".part")).write_bytes(b"private partial")
+
+    def snapshot():
+        return {
+            path.relative_to(root): None if path.is_dir() else path.read_bytes()
+            for path in root.rglob("*")
+        }
+
+    before = snapshot()
+    with pytest.raises(ValueError, match="invalid_queue_layout"):
+        inspect_queue(root, "http")
+    with pytest.raises(ValueError, match="dedicated quarantine|unrecognized legacy"):
+        GatewayServer(("127.0.0.1", 0), root)
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_counts_published_http_receipt_without_requiring_review_timestamp(tmp_path, marked):
+    root = tmp_path / "http"
+    with GatewayServer(("127.0.0.1", 0), root) as gateway:
+        staged = root / "incoming" / "fixture.part"
+        staged.write_bytes(b"12345")
+        ident, _ = gateway.store.commit(
+            staging=staged, length=5, digest="a" * 64, metadata=META,
+            token_hash="b" * 64, idempotency_hash="c" * 64,
+        )
+    if not marked:
+        (root / "http-quarantine").unlink()
+    path = root / "records" / f"{ident}.json"
+    row = json.loads(path.read_bytes())
+    row["status"] = "published"
+    row.pop("reviewed_at_ms", None)
+    path.write_text(json.dumps(row), encoding="utf-8")
+    before = path.read_bytes()
+    result = inspect_queue(root, "http")
+    assert result["status"] == "ok" and result["counts"]["published"] == 1 and result["counts"]["pending"] == 0
+    assert path.read_bytes() == before and (root / "http-quarantine").exists() is marked
