@@ -28,4 +28,11 @@ and estimated space after reserving metadata for another upload. It does not acc
 in flight or verify archive contents. Exit code 0 means the snapshot is consistent; 1 means it changed or
 has missing/mismatched files; 2 means it could not be read. No identifying data is emitted or repairs performed.
 
-HTTP diagnostics apply the same read-only layout checks as gateway startup, including for unmarked legacy roots. Historical `published` receipts are counted separately; this does not change their review status or publish anything.
+HTTP diagnostics use the gateway's read-only layout checks for marked and unmarked roots. A valid marked root with
+`records` and `archives` but no `incoming` reports `layout_warning: incoming_missing_recreated_on_startup`.
+If the records and archives are otherwise consistent, the command still exits 0. It does not create that directory;
+the gateway creates it on startup. A legacy unmarked root missing required directories is still refused.
+
+Historical HTTP `published` receipts count as published even if the `metadata` field is absent, provided the receipt
+and its matching archive are valid. A present but invalid `metadata` field still fails validation. This compatibility
+rule applies only to HTTP diagnostics; it does not change the receipt, the review process, or the mail queue.

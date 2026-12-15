@@ -81,8 +81,14 @@ def inspect_queue(root: Path, channel: str, *, quota_bytes: int | None = None,
             raise ValueError("invalid_queue_layout") from None
     records = safe_path(root, "records")
     archives = safe_path(root, "archives")
-    if not mail and not (records.is_dir() and archives.is_dir() and safe_path(root, "incoming").is_dir()):
-        raise ValueError("wrong_queue_channel_or_layout")
+    layout_warning = None
+    if not mail:
+        if not (records.is_dir() and archives.is_dir()):
+            raise ValueError("wrong_queue_channel_or_layout")
+        # Shared validation already rejects missing directories in a nonempty
+        # unmarked root, and rejects links and wrong types in every root.
+        if not safe_path(root, "incoming").is_dir():
+            layout_warning = "incoming_missing_recreated_on_startup"
     before = (_stamp(records), _stamp(archives))
     counts = dict.fromkeys(sorted(_STATES if mail else STATUSES), 0)
     known = set()
@@ -131,6 +137,7 @@ def inspect_queue(root: Path, channel: str, *, quota_bytes: int | None = None,
     return {
         "status": "changed_during_scan" if changed else ("ok" if clean else "inconsistent"),
         "channel": channel,
+        **({"layout_warning": layout_warning} if layout_warning else {}),
         "counts": counts,
         "oldest_pending_seconds": max(0, (now - oldest) // 1000) if oldest is not None else None,
         "problems": problems,

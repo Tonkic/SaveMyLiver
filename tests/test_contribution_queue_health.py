@@ -116,7 +116,8 @@ def test_diagnostics_and_gateway_reject_same_invalid_http_layout_without_changes
 
 
 @pytest.mark.parametrize("marked", [True, False])
-def test_counts_published_http_receipt_without_requiring_review_timestamp(tmp_path, marked):
+@pytest.mark.parametrize("metadata_present", [True, False])
+def test_counts_published_http_receipt_without_requiring_review_timestamp(tmp_path, marked, metadata_present):
     root = tmp_path / "http"
     with GatewayServer(("127.0.0.1", 0), root) as gateway:
         staged = root / "incoming" / "fixture.part"
@@ -131,8 +132,42 @@ def test_counts_published_http_receipt_without_requiring_review_timestamp(tmp_pa
     row = json.loads(path.read_bytes())
     row["status"] = "published"
     row.pop("reviewed_at_ms", None)
+    if not metadata_present:
+        row.pop("metadata")
     path.write_text(json.dumps(row), encoding="utf-8")
     before = path.read_bytes()
     result = inspect_queue(root, "http")
     assert result["status"] == "ok" and result["counts"]["published"] == 1 and result["counts"]["pending"] == 0
+    assert result["committed_charge_bytes"] == 5 + 1_048_576
+    assert ident not in json.dumps(result)
     assert path.read_bytes() == before and (root / "http-quarantine").exists() is marked
+    if not metadata_present:
+        with GatewayServer(("127.0.0.1", 0), root) as gateway:
+            assert gateway.store.read(ident)["status"] == "published"
+        row["metadata"] = None
+        path.write_text(json.dumps(row), encoding="utf-8")
+        bad = inspect_queue(root, "http")
+        assert bad["status"] == "inconsistent" and bad["counts"]["published"] == 0
+
+
+def test_missing_http_incoming_is_readonly_warning_only_for_marked_root(tmp_path):
+    with GatewayServer(("127.0.0.1", 0), tmp_path):
+        pass
+    incoming = tmp_path / "incoming"
+    incoming.rmdir()
+    result = subprocess.run(
+        [sys.executable, "-I", "-m", "savemyliver.contributions.queue_health",
+         "--root", str(tmp_path), "--channel", "http"],
+        check=False, capture_output=True, encoding="utf-8", timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    state = json.loads(result.stdout)
+    assert state["status"] == "ok" and state["layout_warning"] == "incoming_missing_recreated_on_startup"
+    assert not incoming.exists()
+    with GatewayServer(("127.0.0.1", 0), tmp_path):
+        assert incoming.is_dir()
+    incoming.rmdir()
+    (tmp_path / "http-quarantine").unlink()
+    with pytest.raises(ValueError, match="invalid_queue_layout"):
+        inspect_queue(tmp_path, "http")
+    assert not incoming.exists()
