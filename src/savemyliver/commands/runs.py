@@ -27,15 +27,22 @@ def dispatch_runs(args, root: Path) -> dict:
         if not math.isfinite(args.timeout) or not 0 < args.timeout <= 3600:
             raise ValueError("timeout must be in (0, 3600]")
         deadline = time.monotonic() + args.timeout
+    last_snapshot = None
     while True:
+        if waiting and time.monotonic() >= deadline:
+            break
         snapshot = get_task(root, args.run_id)
+        if waiting and time.monotonic() >= deadline:
+            break
         if snapshot is None:
             return {"status": "not_found", "run_id": args.run_id, "success": False}
         if not waiting:
             return {"status": "found", "task": snapshot}
         if snapshot["status"] not in ACTIVE:
             return {"status": snapshot["status"], "task": snapshot, "success": snapshot["status"] == "succeeded"}
+        last_snapshot = snapshot
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return {"status": "wait_timed_out", "task": snapshot, "success": False}
+            break
         time.sleep(min(remaining, 0.25))
+    return {"status": "wait_timed_out", "run_id": args.run_id, "task": last_snapshot, "success": False}

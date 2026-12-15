@@ -7,6 +7,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from savemyliver.orchestration.task_status import TaskRun
 
@@ -68,3 +71,66 @@ def test_wait_timeout_is_read_only(tmp_path):
     assert run.path.read_bytes() == before and not run.stop_requested()
     code, result = cli(tmp_path, "show", "0" * 32, check=False)
     assert code == 1 and result["status"] == "not_found"
+
+
+@pytest.mark.parametrize("delay", [1, 2])
+def test_wait_rejects_success_at_or_after_deadline(tmp_path, monkeypatch, delay):
+    from savemyliver.commands import runs
+    from savemyliver.orchestration import task_status
+
+    tick = 0
+
+    def late_result(root, run_id):
+        nonlocal tick
+        tick += delay
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: tick))
+    monkeypatch.setattr(task_status, "get_task", late_result)
+    args = SimpleNamespace(runs_action="wait", timeout=1, run_id="a" * 32)
+    assert runs.dispatch_runs(args, tmp_path) == {
+        "status": "wait_timed_out", "run_id": args.run_id, "task": None, "success": False,
+    }
+    assert not list(tmp_path.iterdir())
+
+
+def test_wait_does_not_start_a_read_after_sleep_overshoots(tmp_path, monkeypatch):
+    from savemyliver.commands import runs
+    from savemyliver.orchestration import task_status
+
+    tick, reads = 0, 0
+    snapshot = {"status": "running"}
+
+    def oversleep(duration):
+        nonlocal tick
+        assert duration <= 0.25
+        tick += 2
+
+    def read(root, run_id):
+        nonlocal reads
+        reads += 1
+        return snapshot
+
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: tick, sleep=oversleep))
+    monkeypatch.setattr(task_status, "get_task", read)
+    args = SimpleNamespace(runs_action="wait", timeout=1, run_id="a" * 32)
+    result = runs.dispatch_runs(args, tmp_path)
+    assert reads == 1 and result["status"] == "wait_timed_out" and result["task"] == snapshot
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled", "waiting_user", "interrupted"])
+def test_wait_non_success_terminal_exits_one(tmp_path, status):
+    from savemyliver.orchestration.task_status import STALE_AFTER_MS, now_ms
+
+    run = TaskRun(tmp_path, "hsr.example-event")
+    if status == "interrupted":
+        row = run.snapshot
+        stamp = now_ms() - STALE_AFTER_MS - 2000
+        run.path.write_text(json.dumps({**row, "started_at_ms": stamp, "updated_at_ms": stamp}), encoding="utf8")
+    else:
+        run.update(status)
+    before = run.path.read_bytes()
+    code, result = cli(tmp_path, "wait", run.run_id, "--timeout", "1", check=False)
+    assert code == 1 and result["status"] == status and result["success"] is False
+    assert before == run.path.read_bytes() and not run.stop_requested()

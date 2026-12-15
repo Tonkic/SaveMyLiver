@@ -33,6 +33,7 @@ from savemyliver.backends.yomori.observe import (
     stop_control,
 )
 from savemyliver.backends.yomori.region import RegionFrame, observe_pixels, verify_channel_identity
+from savemyliver.catalog.discovery import discover_events
 from savemyliver.catalog.distribution import runtime_pack_lease
 from savemyliver.catalog.layout import pack_for_event, resolve_root
 from savemyliver.catalog.profile import (
@@ -1004,8 +1005,17 @@ def create_server(
         raise ValueError("use list without a run_id, or get/stop with the exact run_id")
 
     @server.tool()
-    def event_context(event_id: str, query: str = "", node: str = "", detail: str = "full") -> dict[str, Any]:
-        """Inspect readiness (summary), graph and two reflections (normal), or all context (full)."""
+    def event_context(
+        event_id: str = "", query: str = "", node: str = "", detail: str = "full",
+        game: str = "", limit: int = 10, after: str = "",
+    ) -> dict[str, Any]:
+        """Discover activities (catalog), or inspect one event (summary, normal, full)."""
+        if detail == "catalog":
+            if event_id or node:
+                raise ValueError("omit event_id and node for catalog")
+            return discover_events(root, game=game, query=query, limit=limit, after=after)
+        if not event_id or game or after or limit != 10:
+            raise ValueError("pass event_id for one activity; game, limit and after are catalog-only")
         return event_details(root, event_id, query, node, detail)
 
 

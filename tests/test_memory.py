@@ -9,7 +9,7 @@ from test_evidence import observation
 
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.registry import Registry
-from savemyliver.commands.main import scaffold
+from savemyliver.catalog.scaffold import scaffold
 from savemyliver.knowledge.evidence import EvidenceStore, store_lock
 from savemyliver.knowledge.memory import EventMemory
 
