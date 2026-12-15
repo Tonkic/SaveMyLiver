@@ -542,7 +542,37 @@ async def run_event_graph(
 
         history.append({"step": steps, "node": matched_name, "action": act.kind, "xywh": matched_box})
         if node.terminal:
+            # The trigger frame only makes this node eligible. The observation
+            # handed back to the caller must independently prove completion.
+            trigger_size = (frame_rgb.shape[1], frame_rgb.shape[0])
             last_img, last_png = await capture_fn()
+            diagnostics = []
+            confirmed = None
+            if last_img.size != trigger_size:
+                reason = "terminal_frame_size_changed"
+            elif deadline is not None and time.monotonic() >= deadline:
+                reason = "terminal_verification_timeout"
+            else:
+                confirmed, _, diagnostics = await asyncio.to_thread(
+                    _match_candidates, _to_rgb_array(last_img), [matched_name], graph, template_matchers,
+                )
+                if deadline is not None and time.monotonic() >= deadline:
+                    confirmed = None
+                    reason = "terminal_verification_timeout"
+                else:
+                    reason = "terminal_not_confirmed"
+            if confirmed is None:
+                return ({
+                    "status": "handoff",
+                    "reason": reason,
+                    "event_id": event_id,
+                    "stuck_after_node": matched_name,
+                    "candidates_checked": [matched_name],
+                    "candidate_diagnostics": diagnostics,
+                    "steps": steps,
+                    "actions": action_count,
+                    "history": history[-10:],
+                }, last_img, last_png)
             return (
                 {
                     "status": "completed",
