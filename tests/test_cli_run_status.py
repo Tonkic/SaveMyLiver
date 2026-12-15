@@ -134,3 +134,55 @@ def test_wait_non_success_terminal_exits_one(tmp_path, status):
     code, result = cli(tmp_path, "wait", run.run_id, "--timeout", "1", check=False)
     assert code == 1 and result["status"] == status and result["success"] is False
     assert before == run.path.read_bytes() and not run.stop_requested()
+
+
+def test_cli_list_empty_is_successful_and_complete(tmp_path):
+    code, result = cli(tmp_path, "list")
+    assert code == 0
+    assert result == {"tasks": [], "scan_truncated": False}
+
+
+@pytest.mark.parametrize("directory_error", [True, False])
+def test_cli_list_preserves_scan_failures_and_partial_results(tmp_path, directory_error):
+    run = TaskRun(tmp_path, "hsr.example-event")
+    script = """
+import sys
+from pathlib import Path
+from savemyliver.commands.main import main
+from savemyliver.orchestration import task_status
+
+root, status = Path(sys.argv[1]), sys.argv[2]
+if status == "directory":
+    original = task_status.os.scandir
+
+    def denied(path):
+        if path == root / "runs/status":
+            raise PermissionError("private path or diagnostic")
+        return original(path)
+
+    task_status.os.scandir = denied
+else:
+    original = Path.open
+
+    def denied(path, *args, **kwargs):
+        if path.parent == root / "runs/status" and path.suffix == ".json":
+            raise PermissionError("private path or diagnostic")
+        return original(path, *args, **kwargs)
+
+    Path.open = denied
+raise SystemExit(main(["--root", str(root), "runs", "list"]))
+"""
+    before = run.path.read_bytes()
+    proc = subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", "-c", script, str(tmp_path),
+         "directory" if directory_error else "record"],
+        capture_output=True, encoding="utf-8", timeout=15, check=False,
+    )
+    value = json.loads(proc.stdout)
+    assert value["tasks"] == [] and value["scan_truncated"] is True
+    if directory_error:
+        assert proc.returncode == 1 and value["scan_error"] == "status_directory_unreadable"
+    else:
+        assert proc.returncode == 0 and "scan_error" not in value
+    assert "private path" not in proc.stdout + proc.stderr
+    assert run.path.read_bytes() == before and not run.stop_requested()

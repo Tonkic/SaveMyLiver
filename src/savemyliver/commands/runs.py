@@ -18,10 +18,13 @@ def add_commands(subparsers) -> None:
 
 
 def dispatch_runs(args, root: Path) -> dict:
-    from savemyliver.orchestration.task_status import ACTIVE, get_task, list_tasks
+    from savemyliver.orchestration.task_status import ACTIVE, get_task, scan_tasks
 
     if args.runs_action == "list":
-        return {"tasks": list_tasks(root, limit=args.limit)}
+        result = scan_tasks(root, limit=args.limit)
+        if "scan_error" in result:
+            result["success"] = False
+        return result
     waiting = args.runs_action == "wait"
     if waiting:
         if not math.isfinite(args.timeout) or not 0 < args.timeout <= 3600:
