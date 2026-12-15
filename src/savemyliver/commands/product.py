@@ -20,6 +20,7 @@ from savemyliver.backends.yomori.observe import (
     describe_endpoint,
     validate_yomori_url,
 )
+from savemyliver.catalog.layout import default_installed_home
 from savemyliver.knowledge.storage import safe_path
 
 SKILLS = ("savemyliver-event", "savemyliver-skill-author", "savemyliver-contribute")
@@ -33,11 +34,6 @@ def _absolute(raw: Path | str) -> Path:
     if not path.is_absolute():
         raise ValueError("需要绝对目录路径。")
     return path.resolve()
-
-
-def _default_home() -> Path:
-    local = os.environ.get("LOCALAPPDATA")
-    return Path(local) / "SaveMyLiver" if local else Path.home() / ".local" / "share" / "SaveMyLiver"
 
 
 def _default_pi_dir() -> Path:
@@ -365,7 +361,7 @@ def demo(home: Path, pause: float) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="SaveMyLiver Windows 发行版准备工具")
-    parser.add_argument("--home", type=Path, default=os.environ.get("SAVEMYLIVER_HOME") or _default_home())
+    parser.add_argument("--home", type=Path)
     parser.add_argument("--resources", type=Path, default=os.environ.get("SAVEMYLIVER_RESOURCE_ROOT"))
     parser.add_argument("--pi-dir", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -384,7 +380,7 @@ def main(argv: list[str] | None = None) -> int:
     demo_cmd.add_argument("--step-delay", type=float, default=1.0, choices=(0.0, 0.5, 1.0, 2.0))
     args = parser.parse_args(argv)
     try:
-        home = _absolute(args.home)
+        home = _absolute(args.home or os.environ.get("SAVEMYLIVER_HOME") or default_installed_home())
         pi_dir = _absolute(args.pi_dir) if args.pi_dir else None
         python = Path(sys.executable).resolve()
         resources = _absolute(args.resources) if args.resources else python.parent.parent / "resources"
