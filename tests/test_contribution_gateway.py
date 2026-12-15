@@ -5,6 +5,8 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
+
 from savemyliver.contributions.gateway import GatewayServer, Limits, record_lock
 from savemyliver.knowledge.evidence import atomic_write
 
@@ -109,3 +111,51 @@ def test_large_idempotent_retry_returns_receipt(tmp_path):
         first = request(server, body=body)
         assert first[0] == 201
         assert request(server, body=body) == (200, {**first[1], "duplicate": True})
+
+def test_mail_or_shared_directory_is_rejected_without_mutation(tmp_path):
+    from savemyliver.contributions.mail_ingest import init_root
+
+    mail = init_root(tmp_path / "mail")
+    before = {path.relative_to(mail): path.read_bytes() for path in mail.rglob("*") if path.is_file()}
+    with pytest.raises(ValueError, match="dedicated quarantine"):
+        GatewayServer(("127.0.0.1", 0), mail)
+    assert before == {path.relative_to(mail): path.read_bytes() for path in mail.rglob("*") if path.is_file()}
+    assert not (mail / "incoming").exists()
+
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "unrelated.txt").write_text("ordinary private workspace", encoding="utf-8")
+    with pytest.raises(ValueError, match="dedicated quarantine"):
+        GatewayServer(("127.0.0.1", 0), shared)
+    assert [path.name for path in shared.iterdir()] == ["unrelated.txt"]
+
+
+def test_upgrades_legacy_root_and_rejects_invalid_marker(tmp_path):
+    for name in ("archives", "records", "incoming"):
+        (tmp_path / name).mkdir()
+    with gateway(tmp_path) as server:
+        code, row = request(server)
+        assert code == 201
+    marker = tmp_path / "http-quarantine"
+    assert marker.is_file()
+    marker.unlink()  # Simulate a populated queue created before the marker existed.
+    with gateway(tmp_path) as server:
+        assert request(server, "GET", f"{URL}/{row['submission_id']}")[0] == 200
+    assert marker.is_file()
+    marker.write_text("invalid marker", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid HTTP quarantine marker"):
+        GatewayServer(("127.0.0.1", 0), tmp_path)
+    assert len(list((tmp_path / "archives").iterdir())) == 1
+
+def test_unknown_legacy_contents_are_not_claimed_or_cleaned(tmp_path):
+    for name in ("archives", "records", "incoming"):
+        (tmp_path / name).mkdir()
+    unrelated = tmp_path / "records" / "catalog.json"
+    unrelated.write_text("workspace fixture", encoding="utf-8")
+    archive = tmp_path / "archives" / ("a" * 32 + ".zip")
+    archive.write_bytes(b"ordinary unpaired archive")
+    with pytest.raises(ValueError, match="unrecognized legacy"):
+        GatewayServer(("127.0.0.1", 0), tmp_path)
+    assert not (tmp_path / "http-quarantine").exists()
+    assert archive.read_bytes() == b"ordinary unpaired archive" and unrelated.is_file()
+    assert not (tmp_path / ".locks").exists()

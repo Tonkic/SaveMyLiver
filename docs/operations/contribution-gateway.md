@@ -15,3 +15,7 @@ Clients must use the HTTPS URL for any nonlocal connection. Do not log Authoriza
 - Only SHA-256 hashes of the high-entropy bearer and the idempotency identifier are stored. Do not display, persist, or share the original bearer outside the submitting client's private storage.
 - The gateway stages uploads under `incoming/`, atomically promotes validated bytes to `archives/`, and commits an atomic record in `records/`. Interrupted orphan writes are cleaned at startup. Bounds apply to concurrent connections, per-IP request rates, total disk reservations, stored records, inactivity and upload duration. The default data quota is 2 GB; manage retention outside the gateway under controlled maintenance and restart it after manual maintenance.
 - This command is a deployable local service, not a hosted endpoint. No release, public URL, or automated production deployment is implied.
+
+HTTP 网关与邮件接收使用不同的隔离根。首次启动请指定专用空目录；网关会创建 `http-quarantine` 标记。
+旧 HTTP 根仅在三个子目录齐全、HTTP 记录和归档一一匹配、没有遗留暂存文件时自动登记。无法识别时先备份并人工检查，不会自动清理旧根。
+邮件隔离根、混合目录或无法识别的布局会被拒绝。不要通过删除标记让两个服务共用目录。
