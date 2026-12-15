@@ -27,6 +27,7 @@ from savemyliver.catalog.manifest import (
 from savemyliver.catalog.preflight import (
     check_skill_symbol,
     graph_entry_path,
+    node_geometry_errors,
     reject_redirect_chain,
 )
 from savemyliver.knowledge.evidence import identifier
@@ -134,7 +135,6 @@ def _audit_graph_structure(
     errors: list[dict[str, str]] = []
     missing_templates: list[str] = []
     loaded_matchers: dict[str, Any] = {}
-    template_sizes: dict[str, tuple[int, int]] = {}
 
     tpl_dir = pkg / "templates"
     templates_dir_invalid = (tpl_dir.exists() or tpl_dir.is_symlink()) and is_redirect(tpl_dir)
@@ -145,25 +145,14 @@ def _audit_graph_structure(
         has_pack_templates = tpl_dir.is_dir() and any(tpl_dir.glob("*.png"))
 
     for node_name, node in graph.nodes.items():
-        x, y, w, h = node.match.search_xywh
-        if x + w > expected_w or y + h > expected_h:
-            out_of_bounds.append({
-                "node": node_name,
-                "search_xywh": node.match.search_xywh,
-                "resolution": [expected_w, expected_h],
-            })
-
         if node.action.kind == "skill":
             try:
                 check_skill_symbol(pkg, node.action.call)
             except Exception as exc:  # noqa: BLE001
                 errors.append({"node": node_name, "call": node.action.call, "error": str(exc)})
 
-        if templates_dir_invalid:
-            continue
-
         tpl_name = node.match.template
-        if tpl_name not in loaded_matchers and tpl_name not in missing_templates:
+        if not templates_dir_invalid and tpl_name not in loaded_matchers and tpl_name not in missing_templates:
             try:
                 tpl_path = _pkg_template_file(pkg, tpl_name)
             except ValueError as exc:
@@ -177,18 +166,38 @@ def _audit_graph_structure(
             else:
                 try:
                     loaded_matchers[tpl_name] = load_matcher_from_path(tpl_path, manifest.id, tpl_name)
-                    with Image.open(tpl_path) as im:
-                        template_sizes[tpl_name] = im.size
                 except Exception as exc:  # noqa: BLE001
                     errors.append({"node": node_name, "template": tpl_name, "error": str(exc)})
-        if tpl_name in template_sizes:
-            tpl_w, tpl_h = template_sizes[tpl_name]
-            if w < tpl_w or h < tpl_h:
+        matcher = loaded_matchers.get(tpl_name)
+        resolution = (expected_w, expected_h)
+        if matcher is not None:
+            if manifest.status == "draft":
+                resolution = matcher.source_size
+            elif matcher.source_size != resolution:
                 errors.append({
-                    "node": node_name,
-                    "template": tpl_name,
-                    "error": f"search_xywh size {[w, h]} smaller than template size {[tpl_w, tpl_h]}",
+                    "node": node_name, "template": tpl_name,
+                    "error": f"template source resolution {list(matcher.source_size)} "
+                             f"does not match compatibility resolution {list(resolution)}",
                 })
+        for error in node_geometry_errors(node, resolution, matcher.template_size if matcher else None):
+            if error.startswith("search_xywh exceeds"):
+                out_of_bounds.append({
+                    "node": node_name, "search_xywh": node.match.search_xywh,
+                    "resolution": list(resolution),
+                })
+            else:
+                errors.append({"node": node_name, "template": tpl_name, "error": error})
+
+    if manifest.status == "draft":
+        entry_matcher = loaded_matchers.get(graph.nodes[graph.entry].match.template)
+        if entry_matcher is not None:
+            for node_name, node in graph.nodes.items():
+                matcher = loaded_matchers.get(node.match.template)
+                if matcher is not None and matcher.source_size != entry_matcher.source_size:
+                    errors.append({
+                        "node": node_name, "template": node.match.template,
+                        "error": "draft graph templates must share the entry frame resolution",
+                    })
 
     failures: list[str] = []
     warnings: list[str] = []

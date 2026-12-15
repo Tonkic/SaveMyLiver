@@ -179,6 +179,7 @@ def test_precedence_and_fail_closed(installed, monkeypatch):
     with pytest.raises(ValueError, match="overlap"):
         resolve_root(resources.parent)
     monkeypatch.delenv("SAVEMYLIVER_HOME")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(home.parent / "本地 数据"))
     assert resolve_root() == home.parent / "本地 数据/SaveMyLiver"
     monkeypatch.setenv("SAVEMYLIVER_RESOURCE_ROOT", "relative/path")
@@ -195,6 +196,34 @@ def test_precedence_and_fail_closed(installed, monkeypatch):
         resolve_root()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX installed data home")
+def test_linux_installed_entrypoints_agree_on_xdg_without_moving_data(installed, monkeypatch):
+    home, resources, cwd = installed
+    xdg = home.parent / "自选 XDG 路径"
+    legacy = home.parent / "原有位置"
+    monkeypatch.delenv("SAVEMYLIVER_HOME")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg))
+    monkeypatch.setenv("LOCALAPPDATA", str(legacy))
+
+    def product(*args):
+        result = subprocess.run(
+            [sys.executable, "-m", "savemyliver.commands.product", *args],
+            check=True, capture_output=True, encoding="utf-8", timeout=20,
+        )
+        return json.loads(result.stdout)
+
+    expected = xdg / "SaveMyLiver"
+    assert Path(cli("doctor")["root"]) == expected
+    assert Path(product("--resources", str(resources), "doctor")["home"]) == expected
+    assert not expected.exists() and not legacy.exists()
+
+    monkeypatch.setenv("XDG_DATA_HOME", "ignore-this-relative-path")
+    assert Path(cli("doctor")["root"]) == legacy / "SaveMyLiver"
+    assert Path(product("--home", str(home), "--resources", str(resources), "doctor")["home"]) == home
+    assert not list(cwd.iterdir())
+
+
 def test_linked_draft_cannot_write_into_bundle(installed):
     home, resources, _ = installed
     (home / "local").mkdir(parents=True)
@@ -205,3 +234,63 @@ def test_linked_draft_cannot_write_into_bundle(installed):
     with pytest.raises(ValueError, match="linked"):
         record_reflection(home, EVENT, "禁止", "跨目录写入")
     assert not (resources / EXAMPLE / "references/reflections.jsonl").exists()
+
+
+def test_fresh_stdio_catalog_lists_reference_packs_without_indexing(installed):
+    home, resources, cwd = installed
+    author = home / EXAMPLE
+    shutil.copytree(resources / EXAMPLE, author)
+    malformed = resources / "event_packs/hsr/bad"
+    malformed.mkdir()
+    (malformed / "event.yaml").write_text("[", encoding="utf-8")
+    next_pack = resources / "event_packs/hsr/second-example"
+    shutil.copytree(resources / EXAMPLE, next_pack)
+    manifest = next_pack / "event.yaml"
+    manifest.write_text(manifest.read_text("utf-8").replace(EVENT, "hsr.second-example"), encoding="utf-8")
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "savemyliver", "mcp"], cwd=cwd,
+        env={k: os.environ[k] for k in ("SAVEMYLIVER_HOME", "SAVEMYLIVER_RESOURCE_ROOT", "PYTHONPATH")},
+    )
+
+    async def scenario():
+        async with asyncio.timeout(30):
+            async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
+                await client.initialize()
+
+                async def catalog(**kwargs):
+                    result = await client.call_tool("event_context", {"detail": "catalog", **kwargs})
+                    assert not result.isError, result.content
+                    return json.loads(result.content[0].text)
+
+                first = await catalog(game="hsr", limit=1)
+                row, = first["entries"]
+                assert row["event_id"] == EVENT and row["source"] == "user"
+                assert row["availability"] == "reference_only" and first["unavailable"] == 1
+                assert first["next_cursor"] == EVENT
+                last = await catalog(game="hsr", limit=1, after=first["next_cursor"])
+                row, = last["entries"]
+                assert row["event_id"] == "hsr.second-example" and row["source"] == "bundled"
+                assert last["next_cursor"] is None
+                assert (await catalog(query="SECOND-example"))["entries"] == [row]
+                assert (await catalog(game="ww"))["entries"] == []
+
+    asyncio.run(scenario())
+    assert not (home / "data").exists() and not (home / "runs").exists() and not list(cwd.iterdir())
+
+def test_catalog_ignores_other_games_invalid_paths_and_does_not_reveal_shadowed_pack(installed):
+    from savemyliver.catalog.discovery import discover_events
+
+    home, _, _ = installed
+    bad = home / "event_packs/zzz/broken"
+    bad.parent.mkdir(parents=True)
+    try:
+        bad.symlink_to(home / "nonexistent", target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable")
+    assert discover_events(home, game="hsr")["entries"][0]["event_id"] == EVENT
+    assert discover_events(home, game="zzz")["unavailable"] == 1
+    masked = home / EXAMPLE
+    masked.parent.mkdir(parents=True)
+    masked.symlink_to(home / "missing pack", target_is_directory=True)
+    result = discover_events(home, game="hsr")
+    assert result["unavailable"] == 1 and result["entries"] == []

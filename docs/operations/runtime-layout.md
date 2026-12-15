@@ -5,7 +5,7 @@
 ## 选择数据目录
 
 - 安装版启动器向 CLI 和 stdio MCP 传入绝对路径 `SAVEMYLIVER_RESOURCE_ROOT`，指向程序目录下的 `resources`。可用绝对路径 `SAVEMYLIVER_HOME` 指定个人数据目录。两个目录不能相同或互相包含。支持中文和带空格的路径。
-- 数据目录按以下顺序选择：显式 `mcp --root`、顶层 `--root`、`SAVEMYLIVER_HOME`、安装环境的 `%LOCALAPPDATA%\SaveMyLiver`。未提供 `LOCALAPPDATA` 时，安装模式使用用户主目录下的 `.local/share/SaveMyLiver`。显式指定数据目录不会关闭已配置的内置资源。
+- 数据目录按以下顺序选择：显式 `mcp --root`、顶层 `--root`、`SAVEMYLIVER_HOME`、安装环境的每用户数据目录。Linux 优先使用绝对的 `$XDG_DATA_HOME/SaveMyLiver`；未设置或使用相对路径时回退（如提供 `LOCALAPPDATA` 则保留兼容，否则使用 `~/.local/share/SaveMyLiver`）。Windows 保持 `%LOCALAPPDATA%\SaveMyLiver` 优先。更改目录不会自动迁移旧数据，可用 `SAVEMYLIVER_HOME` 指回原目录。显式指定数据目录不会关闭已配置的内置资源。
 - 从源码开发时，不设置这两个环境变量。在项目根目录运行 `uv run savemyliver doctor`，或使用 `--root` 指定工作区。切换环境后重启 MCP。环境变量只应传给目标进程，不要写成全局配置。
 - 仅安装 Python wheel 不会下载活动包。不要把数据目录指向程序目录，也不要把本机私有配置打进安装包。
 
@@ -33,3 +33,9 @@
 卸载时默认保留整个数据目录。需要清除个人数据时，先关闭伴侣和 MCP，核对 `doctor` 中的 `root`，确认已备份需要保留的配置、模型、活动草稿、记忆和历史，再单独移除数据目录。不要把这个步骤用于源码工作区。
 
 参阅[证据和记忆](../evidence-memory.md)与[模板操作](ui-templates.md)。
+
+Linux 的独立无头 HUD 尚未切换到 XDG 查找。如果在 Linux 单独运行 HUD，请为 HUD 和 Python/MCP 两边显式设置相同的绝对 `SAVEMYLIVER_HOME`；这不代表已完成 Linux 桌宠验收。
+
+更换发行资源目录、添加或移除同名用户包后，运行 `savemyliver index` 刷新本地索引。
+若已索引的包不是当前优先级所选的包，`show` 与 `search` 会显示 `package_location_changed`，普通
+`savemyliver demo` 会提示重新索引，不会从旧目录执行。索引刷新不会提升活动验证等级。

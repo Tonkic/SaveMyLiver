@@ -125,40 +125,46 @@ def list_tasks(root: Path, *, limit: int = 20, active_only: bool = False) -> lis
 
 
 def scan_tasks(root: Path, *, limit: int = 20, active_only: bool = False) -> dict[str, Any]:
-    """Return snapshots and whether the active-search record budget was exhausted."""
+    """Return snapshots, scan completeness, and any redacted directory-level error."""
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be an integer in [1, 50]")
+    incomplete = False
+
+    def records(iterator):
+        nonlocal incomplete
+        for entry in iterator:
+            if not entry.name.endswith(".json") or not _RUN_ID.fullmatch(entry.name[:-5]):
+                continue
+            try:
+                if entry.is_file(follow_symlinks=False):
+                    yield entry.stat(follow_symlinks=False).st_mtime_ns, entry.name[:-5]
+            except OSError:
+                incomplete = True
+
+    # Terminal records can temporarily outnumber active heartbeats by far.
+    budget = _ACTIVE_SCAN_LIMIT if active_only else limit * 4
     try:
         directory = _status_dir(root)
-        if not directory.exists():
+        try:
+            iterator = os.scandir(directory)
+        except FileNotFoundError:
             return {"tasks": [], "scan_truncated": False}
+        with iterator as entries:
+            ids = heapq.nlargest(budget + int(active_only), records(entries))
+    except (OSError, ValueError):
+        return {"tasks": [], "scan_truncated": True, "scan_error": "status_directory_unreadable"}
 
-        def records():
-            with os.scandir(directory) as iterator:
-                for entry in iterator:
-                    if not entry.name.endswith(".json") or not _RUN_ID.fullmatch(entry.name[:-5]):
-                        continue
-                    try:
-                        if entry.is_file(follow_symlinks=False):
-                            yield entry.stat(follow_symlinks=False).st_mtime_ns, entry.name[:-5]
-                    except OSError:
-                        continue
-
-        # Terminal records can temporarily outnumber active heartbeats by far.
-        # Decouple the active-search I/O budget from the caller's result limit.
-        budget = _ACTIVE_SCAN_LIMIT if active_only else limit * 4
-        ids = heapq.nlargest(budget + int(active_only), records())
-    except OSError:
-        return {"tasks": [], "scan_truncated": False}
     current = now_ms()
     result = []
     for _, run_id in ids[:budget]:
         val = _read_snapshot(root, run_id, current)
-        if val is not None and (not active_only or val["status"] in ACTIVE):
+        if val is None:
+            incomplete = True
+        elif not active_only or val["status"] in ACTIVE:
             result.append(val)
             if len(result) >= limit:
                 break
-    return {"tasks": result, "scan_truncated": active_only and len(ids) > budget}
+    return {"tasks": result, "scan_truncated": incomplete or (active_only and len(ids) > budget)}
 
 
 def request_stop(root: Path, run_id: str) -> dict[str, Any]:

@@ -17,14 +17,23 @@ def _environment_path(key: str) -> Path | None:
     return path.resolve()
 
 
+def default_installed_home() -> Path:
+    """Choose the per-user data directory without creating or migrating it."""
+    if os.name != "nt":
+        xdg = os.environ.get("XDG_DATA_HOME")
+        if xdg and Path(xdg).is_absolute():
+            return Path(xdg) / "SaveMyLiver"
+    base = _environment_path("LOCALAPPDATA") or (Path.home() / ".local" / "share")
+    return base / "SaveMyLiver"
+
+
 def resolve_root(root: Path | str | None = None) -> Path:
     """--root > configured data home > installed per-user home > source workspace."""
     home = Path(root).resolve() if root is not None else _environment_path("SAVEMYLIVER_HOME")
     if home is None:
         if not os.environ.get("SAVEMYLIVER_RESOURCE_ROOT"):
             return Path.cwd().resolve()
-        base = _environment_path("LOCALAPPDATA") or (Path.home() / ".local" / "share")
-        home = (base / "SaveMyLiver").resolve()
+        home = default_installed_home().resolve()
     if resource_root(home) is not None:
         # Reject junctions into the bundle before dispatching any write-capable command.
         for directory in ("local", "data", "runs", "event_packs"):

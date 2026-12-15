@@ -4,7 +4,7 @@ import ast
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
-from savemyliver.catalog.manifest import EventManifest, is_redirect, package_file
+from savemyliver.catalog.manifest import EventManifest, NodeSpec, is_redirect, package_file
 
 
 def reject_redirect_chain(base: Path, target: Path, label: str) -> None:
@@ -82,3 +82,38 @@ def _symbols(mod_rel: str, source: str) -> frozenset[str]:
                 if isinstance(tgt, ast.Name):
                     defined.discard(tgt.id)
     return frozenset(defined)
+
+
+def node_geometry_errors(
+    node: NodeSpec,
+    resolution: tuple[int, int],
+    template_size: tuple[int, int] | None,
+) -> list[str]:
+    """Validate declarative pixel geometry without connecting to a session."""
+    x, y, width, height = node.match.search_xywh
+    full_width, full_height = resolution
+    errors = []
+    if x + width > full_width or y + height > full_height:
+        errors.append(f"search_xywh exceeds frame resolution {list(resolution)}")
+    if template_size is not None:
+        tpl_width, tpl_height = template_size
+        if width < tpl_width or height < tpl_height:
+            errors.append(f"search_xywh size {[width, height]} smaller than template size {list(template_size)}")
+        elif node.action.kind == "click_match":
+            off_x, off_y = node.action.offset_xy
+            left = x + tpl_width // 2 + off_x
+            top = y + tpl_height // 2 + off_y
+            right = left + width - tpl_width
+            bottom = top + height - tpl_height
+            if left < 0 or top < 0 or right >= full_width or bottom >= full_height:
+                errors.append("click_match offset can place the click outside the frame")
+    action = node.action
+    points = []
+    if action.kind in {"click", "double_click", "drag", "wheel"}:
+        points.append((action.x, action.y))
+    if action.kind == "drag":
+        points.append((action.end_x, action.end_y))
+    for px, py in points:
+        if px is None or py is None or not (0 <= px < full_width and 0 <= py < full_height):
+            errors.append(f"{action.kind} point ({px}, {py}) is outside frame resolution {list(resolution)}")
+    return errors

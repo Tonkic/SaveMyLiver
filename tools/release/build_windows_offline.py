@@ -40,7 +40,16 @@ def write_info(name):
     return info
 
 
-def _native_metadata(path, commit):
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate field in Windows bundle manifest: {key!r}")
+        result[key] = value
+    return result
+
+
+def _native_metadata(path, commit, base_version):
     with ZipFile(path) as archive:
         files = archive.infolist()
         if len({member.filename for member in files}) != len(files):
@@ -52,7 +61,12 @@ def _native_metadata(path, commit):
         entry = archive.getinfo("bundle-manifest.json")
         if entry.file_size > 2_000_000:
             raise ValueError("Windows bundle manifest is oversized")
-        metadata = json.loads(archive.read(entry))
+        metadata = json.loads(archive.read(entry), object_pairs_hook=_unique_json_object)
+    if (not isinstance(metadata, dict) or metadata.get("product") != "SaveMyLiver"
+            or type(metadata.get("schema_version")) is not int or metadata["schema_version"] != 1):
+        raise ValueError("unsupported SaveMyLiver Windows bundle manifest")
+    if metadata.get("version") != base_version:
+        raise ValueError("Windows runtime version does not match the requested release")
     if metadata.get("source_revision") != commit or metadata.get("platform") != "windows-x64":
         raise ValueError("Windows runtime platform or build commit does not match")
 
@@ -94,7 +108,7 @@ def build(runtime, installer, version, commit, output, expected=None):
     if runtime.name != f"SaveMyLiver-{base_version}-{commit[:12]}-windows-x64.zip":
         raise ValueError("runtime filename must match the staged version and its build commit")
     script, bundle = describe(installer, 2_000_000), describe(runtime, LIMIT)
-    _native_metadata(runtime, commit)
+    _native_metadata(runtime, commit, base_version)
     if expected:
         _same_as_expected(expected, version, commit, script, bundle)
     dest = f"SaveMyLiver-{version}-offline-x64.zip"
