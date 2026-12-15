@@ -78,7 +78,13 @@ def test_player_to_maintainer_to_draft_export_and_private_status(tmp_path):
             assert "人工接管" in str(reported)
             call("maintainer", "--root", gateway_root, "review", ticket["submission_id"],
                  "--digest", second["sha256"], "--decision", "needs_changes", "--reason", "evidence")
-            assert call("client", "status", *other_flags)["status"] == "needs_changes"
+            state = call("client", "status", *other_flags)
+            assert state["submission_id"] == ticket["submission_id"]
+            assert state["status"] == "needs_changes" and state["review_reason_code"] == "evidence"
+            assert "redacted evidence" in state["review_reason"] and state["reviewed_at_ms"] > 0
+            retry = call("client", "submit", blocker_zip, "--confirm-consent",
+                         second["consent"]["consent_code"], *other_flags)
+            assert retry == {**state, "duplicate": True}
         finally:
             server.shutdown()
             thread.join(timeout=5)

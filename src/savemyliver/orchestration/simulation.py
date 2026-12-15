@@ -21,6 +21,8 @@ async def start_challenge(ctx):
 
 async def run_demo(root: Path, registry):
     row = registry.get("hsr.example-event")
+    if reasons := row.get("rejection_reasons"):
+        raise ValueError(f"indexed package is not current ({', '.join(reasons)}); run index before demo")
     manifest, digest = load_package(Path(row["path"]))
     if digest != row["digest"]:
         raise ValueError("package changed; re-index before running demo")

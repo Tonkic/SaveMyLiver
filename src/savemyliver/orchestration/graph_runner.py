@@ -21,12 +21,18 @@ from PIL import Image
 from savemyliver.catalog.layout import pack_for_event
 from savemyliver.catalog.manifest import (
     ActionSpec,
+    EventManifest,
     GraphSpec,
     MatchSpec,
     NodeSpec,
+    load_package,
     validate_graph_file,
 )
-from savemyliver.catalog.preflight import check_skill_symbol, resolve_skill_script_path
+from savemyliver.catalog.preflight import (
+    check_skill_symbol,
+    node_geometry_errors,
+    resolve_skill_script_path,
+)
 from savemyliver.knowledge.ui_templates import compute_frame_diff, load_matcher
 
 __all__ = [
@@ -238,13 +244,28 @@ class GraphPlan:
     matchers: dict[str, Any]
 
 
-def prepare_graph(project: Path, event_id: str, relative: str = "graph.yaml") -> GraphPlan:
+def prepare_graph(
+    project: Path, event_id: str, relative: str = "graph.yaml", *, manifest: EventManifest | None = None,
+) -> GraphPlan:
     pkg, graph = load_graph(project, event_id, relative)
     _check_skill_optional_deps(pkg, graph, event_id)
     for call in dict.fromkeys(n.action.call for n in graph.nodes.values() if n.action.kind == "skill"):
         check_skill_symbol(pkg, call)
     names = dict.fromkeys(n.match.template for n in graph.nodes.values())
-    return GraphPlan(pkg, graph, {name: load_matcher(project, event_id, name) for name in names})
+    matchers = {name: load_matcher(project, event_id, name) for name in names}
+    if manifest is None:
+        manifest, _ = load_package(pkg)
+    expected = (matchers[graph.nodes[graph.entry].match.template].source_size
+                if manifest.status == "draft" else tuple(manifest.compatibility.resolution))
+    for node_name, node in graph.nodes.items():
+        matcher = matchers[node.match.template]
+        if matcher.source_size != expected:
+            raise ValueError(f"node '{node_name}': template source resolution {list(matcher.source_size)} "
+                             f"does not match the common graph resolution {list(expected)}")
+        errors = node_geometry_errors(node, matcher.source_size, matcher.template_size)
+        if errors:
+            raise ValueError(f"node '{node_name}': {errors[0]}")
+    return GraphPlan(pkg, graph, matchers)
 
 
 async def run_event_graph(
@@ -542,7 +563,37 @@ async def run_event_graph(
 
         history.append({"step": steps, "node": matched_name, "action": act.kind, "xywh": matched_box})
         if node.terminal:
+            # The trigger frame only makes this node eligible. The observation
+            # handed back to the caller must independently prove completion.
+            trigger_size = (frame_rgb.shape[1], frame_rgb.shape[0])
             last_img, last_png = await capture_fn()
+            diagnostics = []
+            confirmed = None
+            if last_img.size != trigger_size:
+                reason = "terminal_frame_size_changed"
+            elif deadline is not None and time.monotonic() >= deadline:
+                reason = "terminal_verification_timeout"
+            else:
+                confirmed, _, diagnostics = await asyncio.to_thread(
+                    _match_candidates, _to_rgb_array(last_img), [matched_name], graph, template_matchers,
+                )
+                if deadline is not None and time.monotonic() >= deadline:
+                    confirmed = None
+                    reason = "terminal_verification_timeout"
+                else:
+                    reason = "terminal_not_confirmed"
+            if confirmed is None:
+                return ({
+                    "status": "handoff",
+                    "reason": reason,
+                    "event_id": event_id,
+                    "stuck_after_node": matched_name,
+                    "candidates_checked": [matched_name],
+                    "candidate_diagnostics": diagnostics,
+                    "steps": steps,
+                    "actions": action_count,
+                    "history": history[-10:],
+                }, last_img, last_png)
             return (
                 {
                     "status": "completed",

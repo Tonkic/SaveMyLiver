@@ -242,7 +242,7 @@ def dispatch(args):
         }
     from savemyliver.catalog.registry import Registry
 
-    with Registry(root / "data" / "events.sqlite") as registry:
+    with Registry(root / "data" / "events.sqlite", home=root) as registry:
         if args.command == "index":
             from savemyliver.catalog.layout import catalog_roots
 

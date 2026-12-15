@@ -180,3 +180,43 @@ def test_cli_json_is_utf8_on_windows(workspace):
         check=True,
     )
     assert "示例活动（仅模拟）" in child.stdout.decode("utf-8")
+
+
+def test_cli_refuses_to_demo_with_old_catalog_location(tmp_path, monkeypatch, capsys):
+    import json
+
+    home = tmp_path / "data-home"
+    first = tmp_path / "release-one"
+    second = tmp_path / "release-two"
+    logical = Path("event_packs/hsr/example-event")
+    shutil.copytree(EXAMPLE, first / logical)
+    shutil.copytree(EXAMPLE, second / logical)
+    update_manifest(second / logical, lambda data: data.update(name="新的资源目录"))
+    monkeypatch.setenv("SAVEMYLIVER_RESOURCE_ROOT", str(first))
+    prefix = ["--root", str(home)]
+    assert main([*prefix, "index"]) == 0
+    capsys.readouterr()
+    monkeypatch.setenv("SAVEMYLIVER_RESOURCE_ROOT", str(second))
+    assert main([*prefix, "show", "hsr.example-event"]) == 0
+    show = json.loads(capsys.readouterr().out)
+    assert show["status"] == "stale"
+    assert show["rejection_reasons"] == ["package_location_changed"]
+    assert main([*prefix, "search"]) == 0
+    assert "package_location_changed" in json.loads(capsys.readouterr().out)[0]["rejection_reasons"]
+    assert main([*prefix, "demo"]) == 1
+    assert "run index" in capsys.readouterr().err
+    assert not (home / "runs").exists()
+    assert main([*prefix, "index"]) == 0
+    capsys.readouterr()
+    assert main([*prefix, "demo"]) == 0
+    capsys.readouterr()
+
+    # Identical bytes at a user override still represent a different effective source.
+    shutil.copytree(second / logical, home / logical)
+    assert main([*prefix, "show", "hsr.example-event"]) == 0
+    assert json.loads(capsys.readouterr().out)["rejection_reasons"] == ["package_location_changed"]
+    assert main([*prefix, "index"]) == 0
+    capsys.readouterr()
+    shutil.rmtree(home / logical)
+    assert main([*prefix, "show", "hsr.example-event"]) == 0
+    assert json.loads(capsys.readouterr().out)["rejection_reasons"] == ["package_location_changed"]

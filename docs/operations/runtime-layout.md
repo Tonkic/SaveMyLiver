@@ -33,3 +33,7 @@
 卸载时默认保留整个数据目录。需要清除个人数据时，先关闭伴侣和 MCP，核对 `doctor` 中的 `root`，确认已备份需要保留的配置、模型、活动草稿、记忆和历史，再单独移除数据目录。不要把这个步骤用于源码工作区。
 
 参阅[证据和记忆](../evidence-memory.md)与[模板操作](ui-templates.md)。
+
+更换发行资源目录、添加或移除同名用户包后，运行 `savemyliver index` 刷新本地索引。
+若已索引的包不是当前优先级所选的包，`show` 与 `search` 会显示 `package_location_changed`，普通
+`savemyliver demo` 会提示重新索引，不会从旧目录执行。索引刷新不会提升活动验证等级。

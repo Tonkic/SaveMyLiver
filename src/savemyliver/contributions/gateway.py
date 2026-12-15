@@ -22,15 +22,20 @@ from pathlib import Path
 from typing import Any
 
 from savemyliver.catalog.limits import DEFAULT_TRANSFER_BYTES
+from savemyliver.contributions.review_status import STATUSES, review_details
 from savemyliver.knowledge.evidence import atomic_write
 from savemyliver.knowledge.storage import FileLock, safe_path
 
 MAX_UPLOAD_BYTES = DEFAULT_TRANSFER_BYTES
 _ID = re.compile(r"[a-f0-9]{32}")
+_HASH = re.compile(r"[a-f0-9]{64}")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _IDEM = re.compile(r"[A-Za-z0-9_.~-]{16,128}")
 _COLLECTION = "/v1/submissions"
 _MAX_RECORD_BYTES = 1_048_576
+_ROOT_MARKER = "http-quarantine"
+_ROOT_MARKER_BYTES = b"SaveMyLiver HTTP quarantine v1\n"
+_ROOT_DIRS = frozenset({"records", "archives", "incoming"})
 
 
 @contextmanager
@@ -38,6 +43,75 @@ def record_lock(root: Path) -> Iterator[None]:
     """Cross-process lock shared by the review CLI and gateway commits."""
     with FileLock(safe_path(root, ".locks"), "contribution-records"):
         yield
+
+
+def _check_root_layout(root: Path) -> Path:
+    """Reject a foreign root before creating locks, files, or cleaning anything."""
+    root = safe_path(root)
+    if not root.exists():
+        return root
+    if not root.is_dir():
+        raise ValueError("HTTP gateway root must be a directory")
+    names = {entry.name for entry in root.iterdir()}
+    if not names <= _ROOT_DIRS | {".locks", _ROOT_MARKER}:
+        raise ValueError("HTTP gateway requires a dedicated quarantine, not a mail or shared root")
+    for directory in (_ROOT_DIRS | {".locks"}) & names:
+        if not safe_path(root, directory).is_dir():
+            raise ValueError("invalid HTTP quarantine directory layout")
+    if _ROOT_MARKER in names:
+        marker = safe_path(root, _ROOT_MARKER)
+        if not marker.is_file():
+            raise ValueError("invalid HTTP quarantine marker")
+        with marker.open("rb") as stream:
+            if stream.read(len(_ROOT_MARKER_BYTES) + 1) != _ROOT_MARKER_BYTES:
+                raise ValueError("invalid HTTP quarantine marker")
+    elif names & _ROOT_DIRS:
+        if not _ROOT_DIRS <= names:
+            raise ValueError("incomplete legacy HTTP quarantine; use a dedicated empty directory")
+        _check_legacy_records(root)
+    return root
+
+
+def _check_legacy_records(root: Path) -> None:
+    """Never allow startup cleanup on untyped, unpaired files."""
+    refusal = "unrecognized legacy HTTP quarantine; inspect and back up the directory before migration"
+    records = safe_path(root, "records")
+    archives = safe_path(root, "archives")
+    if any(safe_path(root, "incoming").iterdir()):
+        raise ValueError(refusal)
+    ids = set()
+    for index, entry in enumerate(records.iterdir(), 1):
+        if index > 20_000 or entry.suffix != ".json" or not _ID.fullmatch(entry.stem):
+            raise ValueError(refusal)
+        try:
+            record = safe_path(records, entry.name)
+            if not record.is_file():
+                raise ValueError(refusal)
+            with record.open("rb") as stream:
+                raw = stream.read(_MAX_RECORD_BYTES + 1)
+            if len(raw) > _MAX_RECORD_BYTES:
+                raise ValueError(refusal)
+            row = json.loads(raw)
+            if (not isinstance(row, dict) or type(row.get("schema_version")) is not int
+                    or row["schema_version"] != 1 or row.get("submission_id") != entry.stem
+                    or row.get("source") == "email"
+                    or not all(isinstance(row.get(key), str) and _HASH.fullmatch(row[key])
+                               for key in ("digest", "token_hash", "idempotency_hash"))
+                    or type(row.get("size_bytes")) is not int or not 1 <= row["size_bytes"] <= MAX_UPLOAD_BYTES):
+                raise ValueError(refusal)
+            aliases = row.get("retry_aliases", [])
+            if (not isinstance(aliases, list) or len(aliases) > 64
+                    or any(not isinstance(alias, str) or not _HASH.fullmatch(alias) for alias in aliases)):
+                raise ValueError(refusal)
+            archive = safe_path(archives, f"{entry.stem}.zip")
+            if not archive.is_file() or archive.stat().st_size != row["size_bytes"]:
+                raise ValueError(refusal)
+        except (OSError, ValueError):
+            raise ValueError(refusal) from None
+        ids.add(entry.stem)
+    for index, entry in enumerate(archives.iterdir(), 1):
+        if index > 20_000 or entry.suffix != ".zip" or entry.stem not in ids:
+            raise ValueError(refusal)
 
 
 @dataclass(frozen=True)
@@ -208,11 +282,17 @@ class GatewayServer(ThreadingHTTPServer):
             validator = validate_archive
         self.validator = validator
         self.limits = limits
-        root = Path(root).absolute()
+        root = _check_root_layout(root)
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._instance = FileLock(safe_path(root, ".locks"), "contribution-gateway-instance")
         self._instance.__enter__()
         try:
+            # The mail initializer uses the same cross-process record lock.
+            with record_lock(root):
+                _check_root_layout(root)
+                marker = safe_path(root, _ROOT_MARKER)
+                if not marker.exists():
+                    atomic_write(marker, _ROOT_MARKER_BYTES)
             self.store = Store(root, limits)
             self._slots = threading.BoundedSemaphore(limits.concurrency)
             self._rate_lock = threading.Lock()
@@ -369,7 +449,8 @@ class Handler(BaseHTTPRequestHandler):
             # Drain the bounded retry body before replying. Otherwise a streaming
             # HTTP client can see a connection reset instead of our prior receipt.
             self._stream(length, lambda _: None)
-            self._json(200, {"submission_id": previous, "status": "pending", "duplicate": True})
+            row = self._receipt(previous, token_hash, missing_code=503)
+            self._json(200, {**row, "duplicate": True})
             return
 
         with store.reserve(length):
@@ -395,7 +476,8 @@ class Handler(BaseHTTPRequestHandler):
                                                          idempotency_hash=idem_hash)
             finally:
                 staging.unlink(missing_ok=True)
-        self._json(200 if duplicate else 201, {"submission_id": submission_id, "status": "pending", "duplicate": duplicate})
+        row = self._receipt(submission_id, token_hash, missing_code=503)
+        self._json(200 if duplicate else 201, {**row, "duplicate": duplicate})
 
     def _stream(self, remaining: int, accept: Callable[[bytes], Any]):
         deadline = time.monotonic() + self.server.limits.upload_timeout
@@ -417,23 +499,20 @@ class Handler(BaseHTTPRequestHandler):
         place, _, submission_id = self.path.rpartition("/")
         if place != _COLLECTION or not _ID.fullmatch(submission_id):
             raise RequestError(404, "not_found")
-        token_hash = self._token_hash()
+        self._json(200, self._receipt(submission_id, self._token_hash()))
+
+    def _receipt(self, submission_id: str, token_hash: str, *, missing_code: int = 404) -> dict:
+        # Reviews are written atomically by another process. Never project the POST cache.
         row = self.server.store.read(submission_id)
         saved = row.get("token_hash") if row else None
         if not isinstance(saved, str) or not hmac.compare_digest(saved, token_hash):
-            raise RequestError(404, "not_found")
+            error = "not_found" if missing_code == 404 else "submission_unavailable"
+            raise RequestError(missing_code, error)
         status = row.get("status")
-        if status not in {"pending", "approved", "rejected", "needs_changes", "published"}:
+        if not isinstance(status, str) or status not in STATUSES:
             raise RequestError(503, "submission_unavailable")
-        response = {"submission_id": submission_id, "status": status}
-        if status != "pending":
-            reviewed_at = row.get("reviewed_at_ms")
-            if type(reviewed_at) is int and reviewed_at >= 0:
-                response["reviewed_at_ms"] = reviewed_at
-            reason = row.get("review_reason")
-            if isinstance(reason, str) and reason:
-                response["review_reason"] = reason[:1_000]
-        self._json(200, response)
+        return {"submission_id": submission_id, "status": status, **review_details(row, status)}
+
 
 
 def main(argv: list[str] | None = None) -> int:
