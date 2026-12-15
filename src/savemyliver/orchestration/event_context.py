@@ -60,7 +60,7 @@ def inspect_event(root: Path, event_id: str):
     else:
         try:
             ensure_execution_trusted(root, event_id, pkg, digest)
-            plan = prepare_graph(root, event_id, relative)
+            plan = prepare_graph(root, event_id, relative, manifest=manifest)
         except (ValueError, OSError, RuntimeError, SyntaxError, KeyError, TypeError) as exc:
             readiness = {"ready": False, "reason": str(exc)}
         else:

@@ -347,7 +347,7 @@ def demo(home: Path, pause: float) -> dict:
         task.update("cancelled", step="用户停止演示")
         return {"status": "cancelled", "run_id": task.run_id, "mode": "simulation", "input_sent": False}
     try:
-        with Registry(home / "data" / "events.sqlite") as registry:
+        with Registry(home / "data" / "events.sqlite", home=home) as registry:
             registry.index(home / "event_packs")
             outcome = asyncio.run(run_demo(home, registry))
     except (OSError, RuntimeError, ValueError, KeyError):

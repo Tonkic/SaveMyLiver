@@ -230,7 +230,7 @@ def dispatch(args):
             "live_input_enabled": False,
             "next_check": "savemyliver policy (live backends: Yomori channels, or savemyliver sra probe)",
         }
-    with Registry(root / "data" / "events.sqlite") as registry:
+    with Registry(root / "data" / "events.sqlite", home=root) as registry:
         if args.command == "index":
             packs = root / "event_packs"
             if not any((base / "event_packs").is_dir() for base in catalog_roots(root)):

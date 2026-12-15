@@ -20,7 +20,7 @@
    - `script_mcp_tools(game)`：动态拉取该游戏的高层脚本工具清单；未配置脚本 MCP 的游戏（如 `ef`、`ww`）直接返回空列表（`configured: false, tools: []`）。默认按启发式规则自动过滤上游脚本的底层截屏/点击/按键原语（如 `sra_screenshot`、`sra_click_point`、`sra_operator_call`、`capture_game_screen`、`click_game`、`key_tap`、`drag`、`input_text`），避免与 SaveMyLiver 画面/输入控制冲突（如需显式放开，可在 `local/profile.yaml` 为对应游戏设置 `script_mcp_allow_raw_input: true`）。注意：工具名过滤为启发式规则且只读标记 `readOnlyHint` 由上游脚本声明，因此仅应接入可信的本机回环脚本 MCP 服务。
    - `script_mcp_call(game, tool, arguments)`：调用该游戏脚本的高层工具（如单任务执行、OCR、状态查询、队伍/配置读取）。强制回环地址、禁止 HTTP 重定向与压缩 `Content-Encoding`、限制 8 MiB 响应体，并略过 MCP 顶层 `content` 中的图片/音频及嵌入式二进制资源块（`structuredContent` 等 JSON 字段仍受 8 MiB 响应上限约束）；非只读工具要求该游戏具备可核验的目标窗口（由 `yomori_status` 解析、显式配置 `channel_id`），调用期间持有对应 `WindowLease`、对 Yomori 目标核验日常队列空闲（`queue.isRunning == false`）并清空旧 `frame_id`（若上游脚本工具为异步后台任务，恢复 `game_act` / `event_run` 前仍须先查询状态确认脚本已结束）。
 4. `event_context(event_id, detail="summary")` 只查名称、状态和运行就绪；`normal` 加状态图和至多两条反思；默认 `full` 保留清单、模板、游戏索引和反思预算。本机候选可使运行预检通过，但不能替代包内交付审计。无图或缺资源时 `event_run` 返回 `not_ready`，不连接游戏。
-5. `event_run(event_id, target, include_final_frame=False)` 仅正常完成时省略传图和授权；异常移交仍返回现场和相关反思。未知画面或连续无变化时停止核查。
+5. `event_run(event_id, target, include_final_frame=False)` 仅正常完成时省略传图和授权；异常移交仍返回现场和相关反思。未知画面或连续无变化时停止核查。终点模板必须在最后一帧再次唯一命中，否则停止并交回现场；即使指定不回传成功画面，移交仍附现场。
 
 ## 画面与输入
 
@@ -31,3 +31,6 @@
 ## 共用安全规则
 
 每个窗口只允许一个主动输入方。只读观察或模板唯一命中不自动触发点击，收到派发回执也不代表游戏目标达成。目标不唯一、连接或窗口变化、无法确认输入结果时停止，不自动补点。不要把设备 ID、通道、分辨率、按钮坐标或历史实测结论用作其他游戏的默认值。
+
+运行预检会核对节点搜索框、模板尺寸和声明式操作坐标；无效时不连接游戏，返回节点和原因。
+候选与非草稿活动还要求模板源分辨率匹配活动清单。草稿可用不同于清单的尺寸试验，但同一张图的模板必须来自同一种帧分辨率；这不代表已通过兼容验证。

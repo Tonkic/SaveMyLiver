@@ -35,3 +35,7 @@
 参阅[证据和记忆](../evidence-memory.md)与[模板操作](ui-templates.md)。
 
 Linux 的独立无头 HUD 尚未切换到 XDG 查找。如果在 Linux 单独运行 HUD，请为 HUD 和 Python/MCP 两边显式设置相同的绝对 `SAVEMYLIVER_HOME`；这不代表已完成 Linux 桌宠验收。
+
+更换发行资源目录、添加或移除同名用户包后，运行 `savemyliver index` 刷新本地索引。
+若已索引的包不是当前优先级所选的包，`show` 与 `search` 会显示 `package_location_changed`，普通
+`savemyliver demo` 会提示重新索引，不会从旧目录执行。索引刷新不会提升活动验证等级。
