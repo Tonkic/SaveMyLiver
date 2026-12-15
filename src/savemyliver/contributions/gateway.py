@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from savemyliver.catalog.limits import DEFAULT_TRANSFER_BYTES
+from savemyliver.contributions.review_status import STATUSES, review_details
 from savemyliver.knowledge.evidence import atomic_write
 from savemyliver.knowledge.storage import FileLock, safe_path
 
@@ -369,7 +370,8 @@ class Handler(BaseHTTPRequestHandler):
             # Drain the bounded retry body before replying. Otherwise a streaming
             # HTTP client can see a connection reset instead of our prior receipt.
             self._stream(length, lambda _: None)
-            self._json(200, {"submission_id": previous, "status": "pending", "duplicate": True})
+            row = self._receipt(previous, token_hash, missing_code=503)
+            self._json(200, {**row, "duplicate": True})
             return
 
         with store.reserve(length):
@@ -395,7 +397,8 @@ class Handler(BaseHTTPRequestHandler):
                                                          idempotency_hash=idem_hash)
             finally:
                 staging.unlink(missing_ok=True)
-        self._json(200 if duplicate else 201, {"submission_id": submission_id, "status": "pending", "duplicate": duplicate})
+        row = self._receipt(submission_id, token_hash, missing_code=503)
+        self._json(200 if duplicate else 201, {**row, "duplicate": duplicate})
 
     def _stream(self, remaining: int, accept: Callable[[bytes], Any]):
         deadline = time.monotonic() + self.server.limits.upload_timeout
@@ -417,23 +420,20 @@ class Handler(BaseHTTPRequestHandler):
         place, _, submission_id = self.path.rpartition("/")
         if place != _COLLECTION or not _ID.fullmatch(submission_id):
             raise RequestError(404, "not_found")
-        token_hash = self._token_hash()
+        self._json(200, self._receipt(submission_id, self._token_hash()))
+
+    def _receipt(self, submission_id: str, token_hash: str, *, missing_code: int = 404) -> dict:
+        # Reviews are written atomically by another process. Never project the POST cache.
         row = self.server.store.read(submission_id)
         saved = row.get("token_hash") if row else None
         if not isinstance(saved, str) or not hmac.compare_digest(saved, token_hash):
-            raise RequestError(404, "not_found")
+            error = "not_found" if missing_code == 404 else "submission_unavailable"
+            raise RequestError(missing_code, error)
         status = row.get("status")
-        if status not in {"pending", "approved", "rejected", "needs_changes", "published"}:
+        if not isinstance(status, str) or status not in STATUSES:
             raise RequestError(503, "submission_unavailable")
-        response = {"submission_id": submission_id, "status": status}
-        if status != "pending":
-            reviewed_at = row.get("reviewed_at_ms")
-            if type(reviewed_at) is int and reviewed_at >= 0:
-                response["reviewed_at_ms"] = reviewed_at
-            reason = row.get("review_reason")
-            if isinstance(reason, str) and reason:
-                response["review_reason"] = reason[:1_000]
-        self._json(200, response)
+        return {"submission_id": submission_id, "status": status, **review_details(row, status)}
+
 
 
 def main(argv: list[str] | None = None) -> int:
