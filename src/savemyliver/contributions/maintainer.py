@@ -7,6 +7,7 @@ import hashlib
 import heapq
 import io
 import json
+import os
 import re
 import shutil
 import sys
@@ -25,6 +26,9 @@ _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _EVENT_ID = re.compile(r"(?:zzz|ww|ef|hsr)\.[a-z0-9][a-z0-9-]{0,79}\Z")
 _MAX_RECORD = 16 * 1024
 _MAX_ARCHIVE = DEFAULT_TRANSFER_BYTES
+_PAGE_RECORD_LIMIT = 20_000
+_PAGE_SCAN_LIMIT = 40_000
+_PAGE_CURSOR = re.compile(r"v1\.(newest|oldest)\.([a-z_]{1,20}|-)\.([0-9]{1,20})\.([a-f0-9]{32})")
 _STATES = frozenset({"pending", *_REASONS})
 _META_KEYS = ("schema_version", "kind", "activity_id", "file_count", "evidence_count", "has_code")
 _KINDS = frozenset({"new_activity", "activity_fix", "blocker_feedback"})
@@ -134,26 +138,65 @@ class ReviewStore:
             return _public(_read_record(self._path(submission_id), submission_id))
 
     def list(self, status: str | None = None, limit: int = 20) -> list[dict]:
+        """Keep the original array response and select from the whole queue."""
+        return self._select(status, limit, order="newest", boundary=None, paged=False)
+
+    def page(self, status: str | None = None, limit: int = 20, *,
+             order: str = "newest", after: str | None = None) -> dict:
+        """Page by immutable insertion timestamp and exact ID, not by mutable review state."""
+        if order not in {"newest", "oldest"}:
+            raise ValueError("Invalid queue order.")
+        boundary = None
+        if after is not None:
+            match = _PAGE_CURSOR.fullmatch(after)
+            if match is None or match.group(1, 2) != (order, status or "-"):
+                raise ValueError("Invalid cursor or queue filter changed.")
+            boundary = (int(match[3]), match[4])
+        rows = self._select(status, limit, order=order, boundary=boundary, paged=True)
+        next_cursor = None
+        if len(rows) > limit:
+            last = rows[limit - 1]
+            next_cursor = f"v1.{order}.{status or '-'}.{last['created_at_ms']}.{last['submission_id']}"
+        return {"entries": rows[:limit], "next_cursor": next_cursor}
+
+    def _select(self, status, limit, *, order, boundary, paged) -> list[dict]:
         if status is not None and status not in _STATES:
             raise ValueError("Invalid status filter.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Limit must be an integer in [1, 100].")
+
+        def key(row):
+            return row["created_at_ms"], row["submission_id"]
+
         with _record_lock(self.root):
             records = safe_path(self.root, "records")
             if not records.is_dir():
                 return []
 
-            def selected():
-                for entry in records.iterdir():
-                    if entry.suffix != ".json" or not _SUBMISSION_ID.fullmatch(entry.stem):
+            def selected(entries):
+                candidates = 0
+                for index, entry in enumerate(entries, 1):
+                    if paged and index > _PAGE_SCAN_LIMIT:
+                        raise ValueError("Review queue exceeds the page directory scan limit.")
+                    ident, _, suffix = entry.name.rpartition(".")
+                    if suffix != "json" or not _SUBMISSION_ID.fullmatch(ident):
                         continue
-                    row = _read_record(self._path(entry.stem), entry.stem)
-                    if status is None or row["status"] == status:
-                        yield _public(row)
+                    candidates += 1
+                    if paged and candidates > _PAGE_RECORD_LIMIT:
+                        raise ValueError("Review queue exceeds the page record limit.")
+                    row = _read_record(self._path(ident), ident)
+                    if status is not None and row["status"] != status:
+                        continue
+                    if boundary is not None:
+                        ahead = key(row) < boundary if order == "newest" else key(row) > boundary
+                        if not ahead:
+                            continue
+                    yield row
 
-            return heapq.nlargest(
-                limit, selected(), key=lambda row: (row["created_at_ms"], row["submission_id"])
-            )
+            choose = heapq.nlargest if order == "newest" else heapq.nsmallest
+            with os.scandir(records) as entries:
+                rows = choose(limit + int(paged), selected(entries), key=key)
+            return [_public(row) for row in rows]
 
     def find_digest(self, digest: str) -> dict:
         """Find the review state in a private queue, without publishing a lookup API."""
@@ -331,6 +374,9 @@ def main(argv: list[str] | None = None) -> int:
     listing = commands.add_parser("list", help="show redacted submission records")
     listing.add_argument("--status", choices=sorted(_STATES))
     listing.add_argument("--limit", type=int, default=20)
+    listing.add_argument("--page", action="store_true", help="return entries and next_cursor")
+    listing.add_argument("--order", choices=("newest", "oldest"), default="newest")
+    listing.add_argument("--after", help="resume using next_cursor with the same order and filter")
     get = commands.add_parser("get", help="show one redacted submission record")
     get.add_argument("submission_id")
     lookup = commands.add_parser("lookup", help="find a review record by exact ZIP SHA-256 in this private queue")
@@ -352,7 +398,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         store = ReviewStore(args.root)
         if args.command == "list":
-            result = store.list(args.status, args.limit)
+            if args.page or args.after is not None or args.order != "newest":
+                result = store.page(args.status, args.limit, order=args.order, after=args.after)
+            else:
+                result = store.list(args.status, args.limit)
         elif args.command == "get":
             result = store.get(args.submission_id)
         elif args.command == "lookup":
