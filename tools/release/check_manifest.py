@@ -14,6 +14,7 @@ from zipfile import ZipFile
 def main() -> None:
     root = Path(__file__).resolve().parents[2]
     tool = root / "tools/release/windows_bundle.py"
+    names = ("pet.json", "idle.gif", "running.gif", "waiting.gif", "thinking.gif", "done.gif", "error.gif")
     with tempfile.TemporaryDirectory(prefix="sml archive 中文 ") as work:
         work_path = Path(work)
         stage = work_path / "stage"
@@ -21,15 +22,51 @@ def main() -> None:
         (stage / "runtime").mkdir(parents=True)
         (stage / "runtime" / "python.exe").write_bytes(b"fixture: not executable")
         (stage / "savemyliver-hud.exe").write_bytes(b"fixture: not executable")
-        command = [sys.executable, "-X", "utf8", "-B", str(tool)]
+        command = [sys.executable, "-I", "-X", "utf8", "-B", str(tool)]
+        build = [*command, "build", "--source", str(root), "--payload", str(stage),
+                 "--output", str(out), "--python-version", "3.14.11"]
+        stale = stage / "resources" / "local" / "stray-user-config.json"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("private staging fixture", encoding="utf-8")
+        result = subprocess.run(build, capture_output=True, cwd=work)
+        assert result.returncode != 0 and b"fresh payload" in result.stderr
+        assert not out.exists() and stale.is_file()
+        shutil.rmtree(stage / "resources")
+
+        overlap = build.copy()
+        overlap[overlap.index("--output") + 1] = str(stage / "output")
+        result = subprocess.run(overlap, capture_output=True, cwd=work)
+        assert result.returncode != 0 and b"must not overlap" in result.stderr
+        assert not (stage / "output").exists()
+        pet = stage / "pets" / "sml-mascot"
+        pet.mkdir(parents=True)
+        for name in names:
+            (pet / name).write_bytes(b"built-in pet bytes")
+        stale_pet = pet / "personal.json"
+        stale_pet.write_bytes(b"private pet config fixture")
+        result = subprocess.run(build, capture_output=True, cwd=work)
+        assert result.returncode != 0 and b"generated built-in pet files" in result.stderr
+        assert not out.exists()
+        stale_pet.unlink()
+        clean_stage = work_path / "pristine"
+        shutil.copytree(stage, clean_stage)
+        intermediate = work_path / "parent alias"
+        intermediate.mkdir()
+        aliased_stage = intermediate / ".." / stage.name
         subprocess.run(
-            [*command, "build", "--source", str(root), "--payload", str(stage),
+            [*command, "build", "--source", str(root), "--payload", str(aliased_stage),
              "--output", str(out), "--python-version", "3.14.11"],
             check=True, cwd=work,
         )
         archive = next(out.glob("*.zip"))
         expected = hashlib.sha256(archive.read_bytes()).hexdigest()
         assert archive.with_suffix(".zip.sha256").read_text().split()[0] == expected
+        again = build.copy()
+        again[again.index("--payload") + 1] = str(clean_stage)
+        result = subprocess.run(again, capture_output=True, cwd=work)
+        assert result.returncode != 0 and b"refusing to replace" in result.stderr
+        assert hashlib.sha256(archive.read_bytes()).hexdigest() == expected
+        assert not (clean_stage / "resources").exists()
         extracted = work_path / "提取"
         with ZipFile(archive) as zipped:
             zipped.extractall(extracted)
@@ -38,6 +75,7 @@ def main() -> None:
         assert any(name.startswith("resources/skills/") for name in files)
         assert any(name.startswith("resources/game_packs/") for name in files)
         assert "resources/event_packs/hsr/example-event/event.yaml" in files
+        assert "pets/sml-mascot/pet.json" in files
         # The embedded runtime loads this .pth via site. Check the policy's
         # execution in a clean child without suppressing bytecode on the CLI.
         policy = "runtime/Lib/site-packages/000-savemyliver-runtime.pth"

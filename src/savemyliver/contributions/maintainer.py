@@ -7,6 +7,7 @@ import hashlib
 import heapq
 import io
 import json
+import os
 import re
 import shutil
 import sys
@@ -16,6 +17,7 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 from savemyliver.catalog.limits import DEFAULT_TRANSFER_BYTES
+from savemyliver.contributions.review_status import REASONS as _REASONS
 from savemyliver.knowledge.evidence import atomic_write, json_bytes
 from savemyliver.knowledge.storage import safe_path
 
@@ -24,25 +26,9 @@ _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _EVENT_ID = re.compile(r"(?:zzz|ww|ef|hsr)\.[a-z0-9][a-z0-9-]{0,79}\Z")
 _MAX_RECORD = 16 * 1024
 _MAX_ARCHIVE = DEFAULT_TRANSFER_BYTES
-_QUEUE_SCAN_LIMIT = 20_000
+_PAGE_RECORD_LIMIT = 20_000
+_PAGE_SCAN_LIMIT = 40_000
 _PAGE_CURSOR = re.compile(r"v1\.(newest|oldest)\.([a-z_]{1,20}|-)\.([0-9]{1,20})\.([a-f0-9]{32})")
-# Public replies are selected, not typed: there is no channel for private reviewer notes.
-_REASONS = {
-    "approved": {
-        "reviewed": "Reviewed and approved for a maintainer draft pull request.",
-    },
-    "needs_changes": {
-        "compatibility": "Please show which game version and window settings were verified.",
-        "evidence": "Please provide the requested redacted evidence for verification.",
-        "privacy": "Please remove personal information before submitting a new copy.",
-        "structure": "Please fix the package structure and submit a new copy.",
-    },
-    "rejected": {
-        "duplicate": "This contribution duplicates an existing submission.",
-        "out_of_scope": "This contribution is outside the supported submission scope.",
-        "safety": "This contribution did not pass the review checks.",
-    },
-}
 _STATES = frozenset({"pending", *_REASONS})
 _META_KEYS = ("schema_version", "kind", "activity_id", "file_count", "evidence_count", "has_code")
 _KINDS = frozenset({"new_activity", "activity_fix", "blocker_feedback"})
@@ -152,15 +138,12 @@ class ReviewStore:
             return _public(_read_record(self._path(submission_id), submission_id))
 
     def list(self, status: str | None = None, limit: int = 20) -> list[dict]:
-        return self.page(status, limit)["entries"]
+        """Keep the original array response and select from the whole queue."""
+        return self._select(status, limit, order="newest", boundary=None, paged=False)
 
     def page(self, status: str | None = None, limit: int = 20, *,
              order: str = "newest", after: str | None = None) -> dict:
         """Page by immutable insertion timestamp and exact ID, not by mutable review state."""
-        if status is not None and status not in _STATES:
-            raise ValueError("Invalid status filter.")
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError("Limit must be an integer in [1, 100].")
         if order not in {"newest", "oldest"}:
             raise ValueError("Invalid queue order.")
         boundary = None
@@ -169,22 +152,39 @@ class ReviewStore:
             if match is None or match.group(1, 2) != (order, status or "-"):
                 raise ValueError("Invalid cursor or queue filter changed.")
             boundary = (int(match[3]), match[4])
+        rows = self._select(status, limit, order=order, boundary=boundary, paged=True)
+        next_cursor = None
+        if len(rows) > limit:
+            last = rows[limit - 1]
+            next_cursor = f"v1.{order}.{status or '-'}.{last['created_at_ms']}.{last['submission_id']}"
+        return {"entries": rows[:limit], "next_cursor": next_cursor}
+
+    def _select(self, status, limit, *, order, boundary, paged) -> list[dict]:
+        if status is not None and status not in _STATES:
+            raise ValueError("Invalid status filter.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Limit must be an integer in [1, 100].")
 
         def key(row):
             return row["created_at_ms"], row["submission_id"]
 
         with _record_lock(self.root):
             records = safe_path(self.root, "records")
+            if not records.is_dir():
+                return []
 
-            def selected():
-                if not records.is_dir():
-                    return
-                for index, entry in enumerate(records.iterdir(), 1):
-                    if index > _QUEUE_SCAN_LIMIT:
-                        raise ValueError("Review queue exceeds the listing limit.")
-                    if entry.suffix != ".json" or not _SUBMISSION_ID.fullmatch(entry.stem):
+            def selected(entries):
+                candidates = 0
+                for index, entry in enumerate(entries, 1):
+                    if paged and index > _PAGE_SCAN_LIMIT:
+                        raise ValueError("Review queue exceeds the page directory scan limit.")
+                    ident, _, suffix = entry.name.rpartition(".")
+                    if suffix != "json" or not _SUBMISSION_ID.fullmatch(ident):
                         continue
-                    row = _read_record(self._path(entry.stem), entry.stem)
+                    candidates += 1
+                    if paged and candidates > _PAGE_RECORD_LIMIT:
+                        raise ValueError("Review queue exceeds the page record limit.")
+                    row = _read_record(self._path(ident), ident)
                     if status is not None and row["status"] != status:
                         continue
                     if boundary is not None:
@@ -194,12 +194,9 @@ class ReviewStore:
                     yield row
 
             choose = heapq.nlargest if order == "newest" else heapq.nsmallest
-            rows = choose(limit + 1, selected(), key=key)
-        next_cursor = None
-        if len(rows) > limit:
-            stamp, ident = key(rows[limit - 1])
-            next_cursor = f"v1.{order}.{status or '-'}.{stamp}.{ident}"
-        return {"entries": [_public(row) for row in rows[:limit]], "next_cursor": next_cursor}
+            with os.scandir(records) as entries:
+                rows = choose(limit + int(paged), selected(entries), key=key)
+            return [_public(row) for row in rows]
 
     def find_digest(self, digest: str) -> dict:
         """Find the review state in a private queue, without publishing a lookup API."""

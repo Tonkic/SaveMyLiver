@@ -261,3 +261,40 @@ def test_newest_cursor_crosses_equal_timestamps_after_review(submission):
     second = store.page("pending", 1, after=first["next_cursor"])
     assert second["entries"][0]["submission_id"] == older_id
     assert second["next_cursor"] is None
+
+
+def test_page_limits_do_not_break_legacy_cli(submission, capsys, monkeypatch):
+    store, _, path, index = submission
+    index()
+    original = json.loads(path.read_text())
+    path.unlink()
+
+    def add_record(n):
+        ident = f"{n:032x}"
+        path.with_name(f"{ident}.json").write_text(
+            json.dumps({**original, "submission_id": ident, "created_at_ms": n}), encoding="utf-8",
+        )
+        return ident
+
+    for n in range(20_000):
+        add_record(n)
+    path.with_name("not-a-submission.json").write_text("not JSON", encoding="utf-8")
+    path.with_name(".concurrent-write.tmp").write_text("temporary", encoding="utf-8")
+    first = store.page("pending", 1)
+    assert first["entries"][0]["created_at_ms"] == 19_999
+    second = store.page("pending", 1, after=first["next_cursor"])
+    assert second["entries"][0]["created_at_ms"] == 19_998
+    latest = add_record(20_000)
+    with pytest.raises(ValueError, match="page record limit"):
+        store.page("pending", 1)
+    with pytest.raises(ValueError, match="page record limit"):
+        store.page("approved", 1)
+    assert maintainer.main(["--root", str(store.root), "list", "--limit", "1"]) == 0
+    entries = json.loads(capsys.readouterr().out)
+    assert entries[0]["submission_id"] == latest and "never reveal" not in json.dumps(entries)
+
+    # Use a smaller directory budget to exercise the separate limit without creating 40,001 files.
+    monkeypatch.setattr(maintainer, "_PAGE_RECORD_LIMIT", 25_000)
+    monkeypatch.setattr(maintainer, "_PAGE_SCAN_LIMIT", 20_002)
+    with pytest.raises(ValueError, match="page directory scan limit"):
+        store.page("pending", 1)

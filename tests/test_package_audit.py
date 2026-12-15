@@ -246,3 +246,53 @@ def test_audit_package_path_binds_templates_and_reflections_strictly_to_audited_
     stray_res = audit_package(tmp_path, stray_pkg)
     assert stray_res["verdict"] == "FAIL"
     assert next(c for c in stray_res["checks"] if c["name"] == "graph_structure")["status"] == "FAIL"
+
+
+@pytest.mark.parametrize(("edit", "reason"), [
+    ({"match": {"template": "start_tpl", "search_xywh": [0, 0, 8, 8]}}, "smaller than template"),
+    ({"match": {"template": "start_tpl", "search_xywh": [0, 0, 201, 140]}}, "exceeds frame resolution"),
+    ({"action": {"kind": "drag", "x": 20, "y": 20, "end_x": 200, "end_y": 40}}, "outside frame"),
+    ({"action": {"kind": "click_match", "offset_xy": [20, 0]}}, "outside the frame"),
+])
+def test_invalid_geometry_is_not_ready_in_mcp_before_backend(tmp_path, monkeypatch, edit, reason):
+    import asyncio
+
+    from savemyliver.interfaces import game_mcp
+
+    pkg, _, _, graph = _build_complete_pack(tmp_path)
+    graph["nodes"]["start"].update(edit)
+    (pkg / "graph.yaml").write_text(yaml.safe_dump(graph), encoding="utf-8")
+    assert audit_package(tmp_path, "hsr.clean-pack", run_adversarial=False)["verdict"] == "FAIL"
+
+    def no_backend(*args, **kwargs):
+        pytest.fail("invalid graph must be rejected before accessing the game backend")
+
+    monkeypatch.setattr(game_mcp, "call_mcp", no_backend)
+    monkeypatch.setattr(game_mcp, "observe_channel", no_backend)
+    server = game_mcp.create_server(tmp_path)
+    blocks = asyncio.run(server.call_tool("event_run", {"event_id": "hsr.clean-pack", "target": "demo"}))
+    result = json.loads(blocks[0].text)
+    assert result["status"] == "not_ready"
+    assert reason in result["readiness"]["reason"]
+
+
+def test_draft_graph_templates_share_the_entry_frame_resolution(tmp_path):
+    from savemyliver.orchestration.event_context import inspect_event
+
+    pkg, _, done, _ = _build_complete_pack(tmp_path)
+    manifest = yaml.safe_load((pkg / "event.yaml").read_text("utf-8"))
+    manifest["status"] = "draft"
+    (pkg / "event.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+
+    larger = Image.new("RGB", (220, 140), "#232830")
+    larger.paste(done, (0, 0))
+    save_candidate(tmp_path, "hsr.clean-pack", "unmatched_size", larger,
+                   [100, 30, 20, 20], {}, in_pack=True)
+    graph_path = pkg / "graph.yaml"
+    graph = yaml.safe_load(graph_path.read_text("utf-8"))
+    graph["nodes"]["done"]["match"]["template"] = "unmatched_size"
+    graph_path.write_text(yaml.safe_dump(graph), encoding="utf-8")
+
+    readiness = inspect_event(tmp_path, "hsr.clean-pack")[3]
+    assert readiness["ready"] is False and "common graph resolution" in readiness["reason"]
+    assert audit_package(tmp_path, "hsr.clean-pack", run_adversarial=False)["verdict"] == "FAIL"

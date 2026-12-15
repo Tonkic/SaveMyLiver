@@ -7,7 +7,7 @@ from test_evidence import observation
 
 from savemyliver.catalog.manifest import load_package
 from savemyliver.catalog.registry import Registry
-from savemyliver.commands.main import scaffold
+from savemyliver.catalog.scaffold import scaffold
 
 
 def test_complete_offline_cli_workflow(tmp_path):

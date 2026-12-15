@@ -50,3 +50,5 @@ python -m savemyliver.contributions.client status --endpoint http://127.0.0.1:87
 维护者处理较长队列时，可运行 `python -m savemyliver.contributions.maintainer --root <私有隔离区> list --status pending --order oldest --page`。
 继续用同一排序和状态筛选，添加 `--after <next_cursor>`，直到游标为 `null`。这不是冻结的队列快照，
 筛选结果会随审核更新。原来的 `list` 命令仍默认返回最近的记录数组。
+
+分页最多检查 40,000 个目录项，其中最多 20,000 个投稿记录候选。无关文件只占用目录扫描预算；任一上限超出时返回明确错误，不返回部分分页结果。不带分页参数的原有 `list` 仍从整个队列选出最近的记录。

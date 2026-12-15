@@ -6,33 +6,7 @@ import sys
 import uuid
 from pathlib import Path
 
-import yaml
-
-from savemyliver.backends.sra.client import observe_sra, sra_session, tool_inventory
-from savemyliver.catalog.audit import audit_all_packages, audit_package
-from savemyliver.catalog.layout import (
-    catalog_roots,
-    event_pack_dirs,
-    resolve_pack_path,
-    resolve_root,
-    resource_root,
-)
-from savemyliver.catalog.manifest import load_package
-from savemyliver.catalog.policy import check_project
-from savemyliver.catalog.profile import (
-    DEFAULT_YOMORI_URL,
-    active_profile_path,
-    build_profile,
-    inspect_profile_readiness,
-    load_profile,
-    parse_game_overrides,
-    save_profile,
-)
-from savemyliver.catalog.registry import Registry
-from savemyliver.catalog.scaffold import scaffold
-from savemyliver.knowledge.ui_templates import template_matching_backend
-from savemyliver.orchestration.run_history import RunHistory
-from savemyliver.orchestration.simulation import run_demo
+from savemyliver import __version__
 
 
 def emit(value):
@@ -40,6 +14,8 @@ def emit(value):
 
 
 async def sra_command(args, root):
+    from savemyliver.backends.sra.client import observe_sra, sra_session, tool_inventory
+
     async with asyncio.timeout(args.timeout):
         async with sra_session(args.url) as session:
             if args.sra_command == "probe":
@@ -50,6 +26,7 @@ async def sra_command(args, root):
 
 def parser():
     result = argparse.ArgumentParser(description="SaveMyLiver 活动知识与回放开发工具")
+    result.add_argument("--version", action="version", version=f"SaveMyLiver {__version__}")
     result.add_argument("--root", type=Path, default=None, help="用户数据目录（源码模式默认当前目录）")
     sub = result.add_subparsers(dest="command", required=True)
     sub.add_parser("index", help="校验并索引活动包；变动标记 stale")
@@ -104,30 +81,52 @@ def parser():
 
 
 def dispatch(args):
+    from savemyliver.catalog.layout import resolve_root
+
     root = resolve_root(args.root)
     if args.command in {"evidence", "memory", "model"}:
         from savemyliver.commands.offline import dispatch_offline
 
         return dispatch_offline(args, root)
     if args.command == "policy":
+        from savemyliver.catalog.policy import check_project
+
         return check_project(root)
     if args.command == "audit":
+        from savemyliver.catalog.audit import audit_all_packages, audit_package
+
         if bool(args.target) == bool(args.audit_all):
             raise ValueError("choose exactly one of <target> or --all")
         if args.audit_all:
             return audit_all_packages(root, run_adversarial=not args.no_adversarial, strict=args.strict)
         return audit_package(root, args.target, run_adversarial=not args.no_adversarial, strict=args.strict)
     if args.command == "validate":
+        from savemyliver.catalog.layout import resolve_pack_path
+        from savemyliver.catalog.manifest import load_package
+
         path = resolve_pack_path(root, args.path)
         manifest, digest = load_package(path)
         return {"manifest": manifest.model_dump(), "digest": digest}
     if args.command == "new":
+        from savemyliver.catalog.scaffold import scaffold
+
         return scaffold(root, args.game, args.slug, args.name)
     if args.command == "sra":
         if not math.isfinite(args.timeout) or not (0 < args.timeout <= 120):
             raise ValueError("timeout must be in (0,120]")
         return asyncio.run(sra_command(args, root))
     if args.command == "setup":
+        import yaml
+
+        from savemyliver.catalog.profile import (
+            DEFAULT_YOMORI_URL,
+            build_profile,
+            inspect_profile_readiness,
+            load_profile,
+            parse_game_overrides,
+            save_profile,
+        )
+
         has_mutations = bool(
             args.games
             or args.no_daily
@@ -198,6 +197,17 @@ def dispatch(args):
             "readiness": inspect_profile_readiness(root, profile),
         }
     if args.command == "doctor":
+        import yaml
+
+        from savemyliver.catalog.layout import event_pack_dirs, resource_root
+        from savemyliver.catalog.manifest import load_package
+        from savemyliver.catalog.profile import (
+            active_profile_path,
+            inspect_profile_readiness,
+            load_profile,
+        )
+        from savemyliver.knowledge.ui_templates import template_matching_backend
+
         packages = []
         package_errors = []
         for package in event_pack_dirs(root):
@@ -230,8 +240,12 @@ def dispatch(args):
             "live_input_enabled": False,
             "next_check": "savemyliver policy (live backends: Yomori channels, or savemyliver sra probe)",
         }
-    with Registry(root / "data" / "events.sqlite") as registry:
+    from savemyliver.catalog.registry import Registry
+
+    with Registry(root / "data" / "events.sqlite", home=root) as registry:
         if args.command == "index":
+            from savemyliver.catalog.layout import catalog_roots
+
             packs = root / "event_packs"
             if not any((base / "event_packs").is_dir() for base in catalog_roots(root)):
                 raise ValueError("event_packs not found; pass --root or create an event with new")
@@ -245,12 +259,16 @@ def dispatch(args):
             row["manifest"] = json.loads(row["manifest"])
             return row
         if args.command == "history":
+            from savemyliver.orchestration.run_history import RunHistory
+
             registry.get(args.event_id)
             return RunHistory(registry.db).history(args.event_id)
         if args.command == "stale":
             registry.mark_stale(args.event_id)
             return {"id": args.event_id, "status": "stale"}
         if args.command == "demo":
+            from savemyliver.orchestration.simulation import run_demo
+
             return asyncio.run(run_demo(root, registry))
     raise ValueError("unknown command")
 
@@ -263,6 +281,7 @@ def main(argv=None):
     args = parser().parse_args(argv)
     try:
         if args.command == "mcp":
+            from savemyliver.catalog.layout import resolve_root
             from savemyliver.interfaces.game_mcp import main as mcp_main
 
             mcp_root = resolve_root(args.mcp_root if args.mcp_root is not None else args.root)
