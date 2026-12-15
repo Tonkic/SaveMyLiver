@@ -196,18 +196,6 @@ def test_precedence_and_fail_closed(installed, monkeypatch):
         resolve_root()
 
 
-def test_linked_draft_cannot_write_into_bundle(installed):
-    home, resources, _ = installed
-    (home / "local").mkdir(parents=True)
-    try:
-        (home / "local/drafts").symlink_to(resources / "event_packs", target_is_directory=True)
-    except OSError:
-        pytest.skip("directory symlinks unavailable")
-    with pytest.raises(ValueError, match="linked"):
-        record_reflection(home, EVENT, "禁止", "跨目录写入")
-    assert not (resources / EXAMPLE / "references/reflections.jsonl").exists()
-
-
 @pytest.mark.skipif(os.name == "nt", reason="POSIX installed data home")
 def test_linux_installed_entrypoints_agree_on_xdg_without_moving_data(installed, monkeypatch):
     home, resources, cwd = installed
@@ -234,3 +222,15 @@ def test_linux_installed_entrypoints_agree_on_xdg_without_moving_data(installed,
     assert Path(cli("doctor")["root"]) == legacy / "SaveMyLiver"
     assert Path(product("--home", str(home), "--resources", str(resources), "doctor")["home"]) == home
     assert not list(cwd.iterdir())
+
+
+def test_linked_draft_cannot_write_into_bundle(installed):
+    home, resources, _ = installed
+    (home / "local").mkdir(parents=True)
+    try:
+        (home / "local/drafts").symlink_to(resources / "event_packs", target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable")
+    with pytest.raises(ValueError, match="linked"):
+        record_reflection(home, EVENT, "禁止", "跨目录写入")
+    assert not (resources / EXAMPLE / "references/reflections.jsonl").exists()
