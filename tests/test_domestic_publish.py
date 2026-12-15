@@ -94,7 +94,10 @@ def test_local_candidate_rejects_change(tmp_path):
     version = 'v1.0.0'
     path = tmp_path / 'SaveMyLiver-1.0.0-aaaaaaaaaaaa-windows-x64.zip'
     with ZipFile(path, 'w') as z:
-        z.writestr('bundle-manifest.json', json.dumps({'source_revision': commit, 'platform': 'windows-x64'}))
+        z.writestr('bundle-manifest.json', json.dumps({
+            'source_revision': commit, 'platform': 'windows-x64',
+            'schema_version': 1, 'product': 'SaveMyLiver', 'version': '1.0.0',
+        }))
         z.writestr('runtime/python.exe', b'fixture')
         z.writestr('savemyliver-hud.exe', b'fixture')
     script = tmp_path / 'Install-SaveMyLiver.ps1'
@@ -182,7 +185,10 @@ def test_github_promotion_is_idempotent(tmp_path, monkeypatch, exists, create):
     commit = 'a' * 40
     bundle = tmp_path / 'SaveMyLiver-1.0.0-aaaaaaaaaaaa-windows-x64.zip'
     with ZipFile(bundle, 'w') as z:
-        z.writestr('bundle-manifest.json', json.dumps({'source_revision': commit, 'platform': 'windows-x64'}))
+        z.writestr('bundle-manifest.json', json.dumps({
+            'source_revision': commit, 'platform': 'windows-x64',
+            'schema_version': 1, 'product': 'SaveMyLiver', 'version': '1.0.0',
+        }))
         z.writestr('runtime/python.exe', b'test')
         z.writestr('savemyliver-hud.exe', b'test')
     installer = tmp_path / 'Install-SaveMyLiver.ps1'

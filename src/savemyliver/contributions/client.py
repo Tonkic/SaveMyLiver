@@ -15,11 +15,11 @@ from savemyliver.contributions.client_archive import preview as _preview
 from savemyliver.contributions.client_archive import reviewed_archive
 from savemyliver.contributions.private_receipt import read_receipt, save_receipt
 from savemyliver.contributions.quarantine import ArchiveRejected
+from savemyliver.contributions.review_status import STATUSES, review_details
 from savemyliver.knowledge.storage import FileLock, safe_path
 
 _ID = r"[0-9a-f]{32}"
 _SHA = r"[0-9a-f]{64}"
-_STATUSES = {"pending", "approved", "needs_changes", "rejected", "published"}
 _PATH = "/v1/submissions"
 _MAX_RESPONSE = 16 * 1024
 
@@ -74,11 +74,12 @@ def _request(state: dict, body: bytes | None = None) -> dict:
     reply = json.loads(data)
     if (not isinstance(reply, dict) or not isinstance(reply.get("submission_id"), str)
             or not re.fullmatch(_ID, reply["submission_id"])
-            or not isinstance(reply.get("status"), str) or reply["status"] not in _STATUSES
+            or not isinstance(reply.get("status"), str) or reply["status"] not in STATUSES
             or (state["submission_id"] and state["submission_id"] != reply["submission_id"])
             or (body is not None and not isinstance(reply.get("duplicate"), bool))):
         raise ValueError("invalid submission response")
-    result = {"submission_id": reply["submission_id"], "status": reply["status"]}
+    status = reply["status"]
+    result = {"submission_id": reply["submission_id"], "status": status, **review_details(reply, status)}
     if body is not None:
         result["duplicate"] = reply["duplicate"]
     return result
