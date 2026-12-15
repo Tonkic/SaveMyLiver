@@ -72,7 +72,12 @@ from savemyliver.knowledge.ui_templates import (
 from savemyliver.orchestration.event_context import MAX_GAME_INDEX_BYTES as MAX_GAME_INDEX_BYTES
 from savemyliver.orchestration.event_context import event_details, inspect_event
 from savemyliver.orchestration.live_events import TaskStopped, run_live
-from savemyliver.orchestration.task_status import TaskRun, get_task, list_tasks, request_stop
+from savemyliver.orchestration.task_status import (
+    TaskRun,
+    get_task,
+    request_stop,
+    scan_tasks,
+)
 
 VALID_MOUSE_BUTTONS = frozenset({"left", "right", "middle"})
 DEFAULT_FRAME_TTL_SECONDS = 15.0
@@ -993,10 +998,17 @@ def create_server(
                 await pulse
 
     @server.tool()
-    async def task_status(action: str = "list", run_id: str = "", limit: int = 20) -> dict[str, Any]:
-        """List local activity runs, read an exact run_id, or request stop for that active run."""
+    async def task_status(
+        action: str = "list", run_id: str = "", limit: int = 20, active_only: bool = False,
+    ) -> dict[str, Any]:
+        """List local activity runs (optionally only active), read an exact run_id, or request stop."""
         if action == "list" and not run_id:
-            return {"tasks": await asyncio.to_thread(list_tasks, root, limit=limit)}
+            result = await asyncio.to_thread(scan_tasks, root, limit=limit, active_only=active_only)
+            if active_only or result["scan_truncated"]:
+                return result
+            return {"tasks": result["tasks"]}
+        if active_only:
+            raise ValueError("active_only is only valid for list without a run_id")
         if action == "get" and run_id:
             task = await asyncio.to_thread(get_task, root, run_id)
             return {"status": "found" if task else "not_found", "task": task}

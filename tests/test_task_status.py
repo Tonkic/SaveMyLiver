@@ -222,3 +222,95 @@ def test_wall_clock_rollback_rebases_live_heartbeat_without_losing_elapsed_time(
     assert (observed["started_at_ms"], observed["updated_at_ms"]) == (65_000, 70_000)
     run.update("cancelled")
     assert task_status.get_task(tmp_path, run.run_id)["finished_at_ms"] == 70_000
+
+
+def test_active_filter_is_not_hidden_by_recent_completed_runs(tmp_path, monkeypatch):
+    import os
+
+    from savemyliver.interfaces.game_mcp import create_server
+
+    run = task_status.TaskRun(tmp_path, "hsr.active")
+    run.update("running")
+    os.utime(run.path, (1, 1))
+    for _ in range(12):
+        done = task_status.TaskRun(tmp_path, "zzz.finished")
+        done.update("succeeded")
+    assert task_status.list_tasks(tmp_path, limit=1)[0]["status"] == "succeeded"
+    assert task_status.list_tasks(tmp_path, active_only=True, limit=1)[0]["run_id"] == run.run_id
+
+    server = create_server(tmp_path)
+    reply = asyncio.run(server.call_tool("task_status", {"active_only": True, "limit": 1}))
+    payload = reply[1] if isinstance(reply, tuple) else json.loads(reply[0].text)
+    assert payload["tasks"][0]["run_id"] == run.run_id
+    assert payload["scan_truncated"] is False
+
+    monkeypatch.setattr(task_status, "_ACTIVE_SCAN_LIMIT", 4)
+    reply = asyncio.run(server.call_tool("task_status", {"active_only": True, "limit": 1}))
+    payload = reply[1] if isinstance(reply, tuple) else json.loads(reply[0].text)
+    assert payload == {"tasks": [], "scan_truncated": True}
+
+
+@pytest.mark.parametrize("directory_exists", [False, True])
+def test_active_scan_empty_is_not_an_error(tmp_path, directory_exists):
+    if directory_exists:
+        (tmp_path / "runs/status").mkdir(parents=True)
+    assert task_status.scan_tasks(tmp_path, active_only=True) == {"tasks": [], "scan_truncated": False}
+
+
+@pytest.mark.parametrize("active_only", [True, False])
+def test_mcp_reports_directory_permission_failure(tmp_path, monkeypatch, active_only):
+    from savemyliver.interfaces.game_mcp import create_server
+
+    directory = tmp_path / "runs/status"
+    directory.mkdir(parents=True)
+    original = task_status.os.scandir
+    server = create_server(tmp_path)
+
+    def denied(path):
+        if path == directory:
+            raise PermissionError("private directory name")
+        return original(path)
+
+    monkeypatch.setattr(task_status.os, "scandir", denied)
+    reply = asyncio.run(server.call_tool("task_status", {"active_only": active_only}))
+    payload = reply[1] if isinstance(reply, tuple) else json.loads(reply[0].text)
+    assert payload == {"tasks": [], "scan_truncated": True, "scan_error": "status_directory_unreadable"}
+
+
+@pytest.mark.parametrize("failure", ["stat", "read"])
+def test_active_scan_reports_incomplete_entries(tmp_path, monkeypatch, failure):
+    broken = task_status.TaskRun(tmp_path, "zzz.broken")
+    healthy = task_status.TaskRun(tmp_path, "hsr.healthy")
+    if failure == "stat":
+        original = task_status.os.scandir
+
+        class BrokenEntry:
+            name = broken.path.name
+
+            def is_file(self, **kwargs):
+                return True
+
+            def stat(self, **kwargs):
+                raise PermissionError
+
+        class Scan:
+            def __enter__(self):
+                with original(broken.path.parent) as entries:
+                    return iter([BrokenEntry(), *(e for e in entries if e.name == healthy.path.name)])
+
+            def __exit__(self, *args):
+                pass
+
+        monkeypatch.setattr(task_status.os, "scandir", lambda path: Scan())
+    else:
+        original_open = Path.open
+
+        def denied(path, *args, **kwargs):
+            if path == broken.path:
+                raise PermissionError
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", denied)
+    result = task_status.scan_tasks(tmp_path, active_only=True)
+    assert [row["run_id"] for row in result["tasks"]] == [healthy.run_id]
+    assert result["scan_truncated"] and "scan_error" not in result
