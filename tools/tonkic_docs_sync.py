@@ -95,8 +95,11 @@ def main() -> int:
     prompt = (
         "检查本次 push 的完整文档影响。只能编辑以下白名单：" + ", ".join(ALLOWED) + "。\n"
         "禁止修改代码、测试、依赖、workflow、规则、数据或其他文件；不运行项目代码。\n"
-        "必须返回 JSON：{status, changed_files, reason, verification, limitations, edits}。"
-        "status 为 已更新、无需修改 或 受阻。changed_files 按路径排序。受阻时说明缺少的证据，edits 和 changed_files 均为空。"
+        "只返回一个 JSON 对象，以下是字段类型示例，不是预设结论：\n"
+        '{"status":"无需修改","changed_files":[],"reason":"具体理由","verification":["实际静态核对的内容"],'
+        '"limitations":["项目测试与实机未验证"],"edits":{}}\n'
+        "三种状态都必须提供 verification 和 limitations 两个非空字符串数组，不能用单个字符串或空数组。"
+        "status 为 已更新、无需修改 或 受阻。changed_files 是按路径排序的数组。受阻时说明缺少的证据，edits 和 changed_files 均为空。"
         "edits 是文件名到完整 UTF-8 文本的对象，无需修改时为空。限制中必须写项目测试与实机未验证，"
         "test_evidence 不要返回，脚本会固定写 unavailable。\n"
         f"push context:\n{json.dumps(context, ensure_ascii=False, indent=2)}\n"
