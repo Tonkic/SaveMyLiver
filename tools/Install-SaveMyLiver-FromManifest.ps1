@@ -90,7 +90,7 @@ function Assert-SmlAssetUri(
         ($Uri.IdnHost -eq 'github.com' -and -not $Uri.Query -and
             $Uri.AbsolutePath -cmatch ('^/Tonkic/SaveMyLiver' + $releaseSuffix + '\z')) -or
         ($Redirect -and $Uri.IdnHost -in @('release-assets.githubusercontent.com', 'objects.githubusercontent.com') -and
-            $Uri.AbsolutePath.StartsWith('/github-production-release-asset-'))
+            $Uri.AbsolutePath -cmatch '^/github-production-release-asset(?:-[0-9a-f]+)?/1484202573/[0-9a-f-]+\z')
     } else { $false }
     if (-not $allowed) { throw "Download URL is outside the official $Source release location." }
 }

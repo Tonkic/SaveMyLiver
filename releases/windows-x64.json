@@ -21,7 +21,11 @@
         "sha256": "3ac74674b18fb8b8b2f7c284606143db30a454a6504233910c7097afb4feb190"
       },
       "sources": {
-        "github": null,
+        "github": {
+          "installer": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.2/Install-SaveMyLiver.ps1",
+          "bundle": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.2/SaveMyLiver-0.1.0-90e2d7c01647-windows-x64.zip",
+          "offline": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.2/SaveMyLiver-v0.1.0-preview.2-offline-x64.zip"
+        },
         "gitee": null,
         "lanzou": null
       }
