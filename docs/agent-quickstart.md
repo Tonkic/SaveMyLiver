@@ -34,7 +34,7 @@
 
 如果用户只需要 **AI 调度日常任务** 与 **看游戏画面单步辅助活动**，按以下三步即可，不需要在本地安装 Python 或搭建 SaveMyLiver 虚拟环境：
 
-1. **安装 Yomori（零运行时依赖）**：从 [Yomori Releases](https://github.com/AITNR/Yomori/releases/latest) 下载最新版自包含安装包或压缩包（已内置 .NET 运行时与 Rust 会话代理，无需安装 .NET、Rust 或源码编译；需确认版本已包含主线的本机 MCP 服务与脚本目录）。
+1. **安装 Yomori**：已有主控就复用。确认缺失后，经本人同意从 [Gitee 发行版](https://gitee.com/AITNR/Yomori/releases)选择标为最新正式版的 `Yomori-X.Y.Z-setup.exe`，不要把示例版本、测试归档或源码包当作安装器。按[安装指南](../INSTALL.md#yomori-安装与授权)核对大小与可信 SHA-256，由本人完成向导。
 2. **在 Yomori 界面内直接下载并编排日常脚本**：
    - 打开 Yomori 的 **「任务编排 → 添加脚本」**，直接选择对应游戏的官方脚本包（如绝区零一条龙、终末地 OK-EF、崩铁三月七支持直接从 GitHub Release 或 Mirror 酱下载更新；崩铁 SRA 支持勾选 Mirror 酱程序内下载或打开官方发布页获取成品包并检查更新），无需手动克隆 `third_party/` 源码或搭建多套 Python `.venv`。
    - 在 **「通道」** 页完成副会话通道连接，并在 **「设置 → 开发者」** 开启 **「本机 MCP 控制服务」**（默认监听 `http://127.0.0.1:23100/mcp/`，本机免密直连）。

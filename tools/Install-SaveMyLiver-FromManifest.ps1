@@ -13,6 +13,7 @@ param(
     [string]$PiAgentDir,
     [switch]$WithYomori,
     [ValidateNotNullOrEmpty()][string]$YomoriInstaller,
+    [switch]$AllowYomoriGitee,
     [switch]$AllowYomoriGitHub,
     [switch]$StageOnly
 )
@@ -82,10 +83,21 @@ function Assert-SmlAssetUri(
                 '|/attach_files/[0-9]+/download/' + $filenamePattern + ')\z')) -or
         ($Redirect -and $Uri.IdnHost -eq 'foruda.gitee.com' -and
             $Uri.AbsolutePath -cmatch ('^/attach_file/[0-9]+/(?:' + $filenamePattern + '|' + [Regex]::Escape($Filename.ToLowerInvariant()) + ')\z'))
-    } elseif ($Source -eq 'yomori') {
-        ($Uri.AbsoluteUri -ceq (Get-SmlYomoriAsset).url) -or
+    } elseif ($Source -in 'yomori-gitee','yomori-github') {
+        if ($Version -cnotmatch '^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\z' -or
+            $Filename -cne "Yomori-$($Version.Substring(1))-setup.exe") { throw 'Invalid official Yomori installer.' }
+        if ($Source -eq 'yomori-gitee') {
+            ($Uri.IdnHost -eq 'gitee.com' -and -not $Uri.Query -and (
+                $Uri.AbsolutePath -ceq "/AITNR/Yomori/releases/download/$Version/$Filename" -or
+                ($Redirect -and $Uri.AbsolutePath -cmatch ('^/AITNR/Yomori/attach_files/[0-9]+/download/' + $filenamePattern + '\z')))) -or
+            ($Redirect -and $Uri.IdnHost -eq 'foruda.gitee.com' -and
+                $Uri.AbsolutePath -match ('^/attach_file/[0-9]+/' + $filenamePattern + '\z'))
+        } else {
+            ($Uri.IdnHost -eq 'github.com' -and -not $Uri.Query -and
+                $Uri.AbsolutePath -ceq "/AITNR/Yomori/releases/download/$Version/$Filename") -or
             ($Redirect -and $Uri.IdnHost -in @('release-assets.githubusercontent.com', 'objects.githubusercontent.com') -and
-             $Uri.AbsolutePath -cmatch '^/github-production-release-asset(?:-[0-9a-f]+)?/1479570241/[0-9a-f-]+\z')
+                $Uri.AbsolutePath -cmatch '^/github-production-release-asset(?:-[0-9a-f]+)?/1479570241/[0-9a-f-]+\z')
+        }
     } elseif ($Source -eq 'github') {
         ($Uri.IdnHost -eq 'github.com' -and -not $Uri.Query -and
             $Uri.AbsolutePath -cmatch ('^/Tonkic/SaveMyLiver' + $releaseSuffix + '\z')) -or
@@ -416,14 +428,104 @@ function Expand-SmlOfflinePackage([string]$Path, [object]$Release, [string]$Stag
     } finally { $outer.Dispose() }
 }
 
-function Get-SmlYomoriAsset {
-    # Independent upstream pin. Never execute a URL or hash supplied by a release catalog.
-    return [pscustomobject]@{
-        filename = 'Yomori-2.6.4-setup.exe'
-        size = 59527185
-        sha256 = '019ecdca0ad4e68bf54f620bfb5de97f580278412ba5efea8b746db572790abc'
-        url = 'https://github.com/AITNR/Yomori/releases/download/v2.6.4/Yomori-2.6.4-setup.exe'
+function Get-SmlYomoriMetadata([ValidateSet('gitee','github')][string]$Provider, [string]$Tag) {
+    # Never follow the latest redirect to a binary or accept a user-supplied host.
+    Add-Type -AssemblyName System.Net.Http
+    $url = 'https://gitee.com/AITNR/Yomori/releases/latest'
+    if ($Provider -eq 'github') {
+        if ($Tag -and $Tag -cnotmatch '^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\z') { throw 'Invalid Yomori tag.' }
+        $suffix = if ($Tag) { "tags/$Tag" } else { 'latest' }
+        $url = "https://api.github.com/repos/AITNR/Yomori/releases/$suffix"
     }
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseCookies = $false
+    $handler.UseProxy = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    $response = $null
+    try {
+        $client.Timeout = [TimeSpan]::FromSeconds(25)
+        $client.MaxResponseContentBufferSize = 1MB
+        $client.DefaultRequestHeaders.UserAgent.ParseAdd('SaveMyLiver-Installer/1.0')
+        $response = $client.GetAsync($url).GetAwaiter().GetResult()
+        if ($Provider -eq 'gitee') {
+            if ([int]$response.StatusCode -notin 301,302,303,307,308 -or -not $response.Headers.Location) {
+                throw 'Gitee did not identify the latest Yomori release.'
+            }
+            return $response.Headers.Location.OriginalString
+        }
+        if ([int]$response.StatusCode -ne 200) { throw 'Cannot obtain official Yomori release metadata.' }
+        return ($response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json)
+    } finally {
+        if ($response) { $response.Dispose() }
+        $client.Dispose()
+    }
+}
+
+function Get-SmlYomoriAsset([bool]$AllowGitee, [bool]$AllowGitHub, [string]$LocalName) {
+    # Offline verification records only. Online version selection always uses the upstream release.
+    $known = @{
+        'v2.6.4' = @(59527185, '019ecdca0ad4e68bf54f620bfb5de97f580278412ba5efea8b746db572790abc')
+        'v2.6.5' = @(59563708, '0f42b20540c5dd4517657f993dc5591697242c0c666db3b16f7540943717a1c2')
+    }
+    $tag = $null
+    $release = $null
+    if ($LocalName) {
+        if ($LocalName -cnotmatch '^Yomori-([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})-setup\.exe\z') {
+            throw 'Expected original Yomori-X.Y.Z-setup.exe filename.'
+        }
+        $tag = 'v' + $Matches[1]
+    } elseif ($AllowGitee) {
+        $location = Get-SmlYomoriMetadata gitee
+        if ($location -cnotmatch '^(?:https://gitee\.com)?/AITNR/Yomori/releases/tag/(v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})\z') {
+            throw 'Unexpected Gitee Yomori stable release redirect.'
+        }
+        $tag = $Matches[1]
+    } elseif ($AllowGitHub) {
+        $release = Get-SmlYomoriMetadata github
+        $tag = $release.tag_name
+    } else {
+        foreach ($key in ($known.Keys | Sort-Object { [version]$_.Substring(1) } -Descending)) {
+            if (Test-Path -LiteralPath (Join-Path $HOME "Downloads\Yomori-$($key.Substring(1))-setup.exe") -PathType Leaf) {
+                $tag = $key
+                break
+            }
+        }
+        if (-not $tag) { return $null }
+    }
+    if ($tag -isnot [string] -or $tag -cnotmatch '^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\z') {
+        throw 'Expected a stable Yomori release.'
+    }
+    $name = "Yomori-$($tag.Substring(1))-setup.exe"
+    $githubUrl = "https://github.com/AITNR/Yomori/releases/download/$tag/$name"
+    if ($known.ContainsKey($tag) -and -not $release) {
+        $size, $hash = $known[$tag]
+    } else {
+        if (-not $AllowGitHub) { throw "Yomori $tag needs an independent SHA-256. Ask before adding -AllowYomoriGitHub for metadata." }
+        if (-not $release) { $release = Get-SmlYomoriMetadata github $tag }
+        if ($release.tag_name -isnot [string] -or $release.tag_name -cne $tag -or $release.draft -isnot [bool] -or $release.draft -or
+            $release.prerelease -isnot [bool] -or $release.prerelease -or -not $release.published_at) {
+            throw 'Yomori release identity mismatch or not stable.'
+        }
+        $items = @($release.assets | Where-Object { $_.name -ieq $name })
+        if ($items.Count -ne 1 -or $items[0].name -cne $name -or $items[0].state -cne 'uploaded' -or
+            $items[0].browser_download_url -cne $githubUrl -or $items[0].digest -isnot [string] -or
+            $items[0].digest -cnotmatch '^sha256:([a-f0-9]{64})\z') {
+            throw 'Missing or ambiguous official Yomori installer or SHA-256.'
+        }
+        $hash = $Matches[1]
+        $size = $items[0].size
+        if ($known.ContainsKey($tag) -and ($size -ne $known[$tag][0] -or $hash -cne $known[$tag][1])) {
+            throw 'Official Yomori metadata conflicts with a verified installer.'
+        }
+    }
+    $asset = [pscustomobject]@{
+        version = $tag; filename = $name; size = $size; sha256 = $hash
+        source = if ($AllowGitee) { 'yomori-gitee' } else { 'yomori-github' }
+        url = if ($AllowGitee) { "https://gitee.com/AITNR/Yomori/releases/download/$tag/$name" } else { $githubUrl }
+    }
+    Assert-SmlAsset $asset '.exe' 100000000
+    return $asset
 }
 
 function Get-SmlYomoriInstallState {
@@ -468,21 +570,24 @@ function Start-SmlYomoriWizard([string]$Setup) {
     } finally { $process.Dispose() }
 }
 
-function Invoke-SmlYomoriSetup([string]$Runtime, [string]$Installer, [bool]$AllowGitHub, [string]$Cache) {
+function Invoke-SmlYomoriSetup([string]$Runtime, [string]$Installer, [bool]$AllowGitHub, [string]$Cache, [bool]$AllowGitee = $false) {
     $probe = Get-SmlYomoriProbe $Runtime
     $state = Get-SmlYomoriInstallState
     $action = 'reuse'
     if ($probe.status -eq 'not_ready' -and $state -eq 'absent') {
-        $asset = Get-SmlYomoriAsset
-        $local = if ($Installer) { Resolve-SmlLocalPath $Installer } else {
-            Resolve-SmlLocalPath (Join-Path $HOME ('Downloads\' + $asset.filename))
+        $local = $null
+        if ($Installer) {
+            $local = Resolve-SmlLocalPath $Installer
+            if (-not (Test-Path -LiteralPath $local -PathType Leaf)) { throw 'Specified Yomori installer not found. No network fallback.' }
         }
+        $asset = Get-SmlYomoriAsset $AllowGitee $AllowGitHub ([IO.Path]::GetFileName([string]$local))
+        if (-not $asset) {
+            return [ordered]@{ component='yomori'; status='installer_required'; page='https://gitee.com/AITNR/Yomori/releases';
+                next='Supply -YomoriInstaller or explicitly allow -AllowYomoriGitee.' }
+        }
+        if (-not $local) { $local = Resolve-SmlLocalPath (Join-Path $HOME ('Downloads\' + $asset.filename)) }
         $found = Test-Path -LiteralPath $local -PathType Leaf
-        if ($Installer -and -not $found) { throw 'Specified Yomori installer not found. No network fallback.' }
-        if (-not $found -and -not $AllowGitHub) {
-            return [ordered]@{ component='yomori'; status='installer_required'; filename=$asset.filename;
-                size=$asset.size; sha256=$asset.sha256; next='Supply -YomoriInstaller or explicitly allow -AllowYomoriGitHub.' }
-        }
+        if (-not $found -and ($Installer -or -not ($AllowGitee -or $AllowGitHub))) { throw 'Yomori installer not found. No network fallback.' }
         $dir = Resolve-SmlLocalPath (Join-Path ([IO.Path]::GetTempPath()) ('sml-yomori-' + [guid]::NewGuid().ToString('N')))
         $null = [IO.Directory]::CreateDirectory($dir)
         $setup = Join-Path $dir $asset.filename
@@ -491,12 +596,12 @@ function Invoke-SmlYomoriSetup([string]$Runtime, [string]$Installer, [bool]$Allo
                 $sourceLock = Open-SmlVerifiedAsset $local $asset
                 try { [IO.File]::Copy($local, $setup, $false) } finally { $sourceLock.Dispose() }
             } else {
-                Receive-SmlAsset $asset.url 'yomori' 'v2.6.4' $asset $setup $Cache
+                Receive-SmlAsset $asset.url $asset.source $asset.version $asset $setup $Cache
             }
             $lock = Open-SmlVerifiedAsset $setup $asset
             try {
                 if ((Get-SmlYomoriInstallState) -ne 'absent') { throw 'Yomori state changed; recheck before installing.' }
-                Write-Host 'Verified Yomori 2.6.4 (unsigned). Confirm UAC and any AI permissions yourself in the official wizard.'
+                Write-Host "Verified Yomori $($asset.version) SHA-256. Confirm UAC and any AI permissions yourself in the official wizard."
                 Start-SmlYomoriWizard $setup
             } finally { $lock.Dispose() }
         } finally {
@@ -533,13 +638,14 @@ function Invoke-SaveMyLiverManifestBootstrap {
         [string]$PiAgentDir,
         [switch]$WithYomori,
         [ValidateNotNullOrEmpty()][string]$YomoriInstaller,
+        [switch]$AllowYomoriGitee,
         [switch]$AllowYomoriGitHub,
         [switch]$StageOnly
     )
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
     if ($Version -cnotmatch '^v[0-9][a-zA-Z0-9._-]{0,79}\z') { throw 'Specify an exact release tag, for example v0.1.0-preview.' }
-    if (($YomoriInstaller -or $AllowYomoriGitHub) -and -not $WithYomori) { throw 'Specify -WithYomori first.' }
+    if (($YomoriInstaller -or $AllowYomoriGitee -or $AllowYomoriGitHub) -and -not $WithYomori) { throw 'Specify -WithYomori first.' }
     if ($WithYomori -and $StageOnly) { throw 'StageOnly never runs dependency setup. Use -WithYomori at the install step.' }
     $manifest = Read-SmlManifest $ManifestPath
     $matching = @($manifest.releases | Where-Object { $_.version -ceq $Version })
@@ -658,7 +764,7 @@ function Invoke-SaveMyLiverManifestBootstrap {
             $package = 'package-' + $release.bundle.sha256.Substring(0,16).ToLowerInvariant()
             $runtime = Resolve-SmlLocalPath (Join-Path $env:LOCALAPPDATA "Programs\SaveMyLiver\packages\$package\runtime\python.exe")
             if (-not [IO.File]::Exists($runtime)) { throw 'Expected installed SaveMyLiver runtime not found.' }
-            Invoke-SmlYomoriSetup $runtime $YomoriInstaller $AllowYomoriGitHub.IsPresent $CacheDirectory | ConvertTo-Json -Depth 6 -Compress
+            Invoke-SmlYomoriSetup $runtime $YomoriInstaller $AllowYomoriGitHub.IsPresent $CacheDirectory $AllowYomoriGitee.IsPresent | ConvertTo-Json -Depth 6 -Compress
         }
         $keepStaging = [bool]$Directory
     } finally {

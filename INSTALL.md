@@ -6,9 +6,11 @@
 
 ## 把这一段发给能操作本机的 AI
 
-> 请从 https://gitee.com/savemyliver/SaveMyLiver/releases 安装护肝酱 Windows x64 v0.1.0-preview.2 的 offline-x64.zip，按同版本发行说明核对大小和 SHA-256，只解压外层，复核包内摘要并审阅脚本后按 INSTALL.zh-CN.txt 安装，接入 Pi、启动桌宠并检查 Yomori；已有就复用，缺失先问我，安装和权限由我确认，只做无输入演示。
+> 请从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载护肝酱 Windows x64 Preview 2 的 `offline-x64.zip`，核对发行说明中的大小和 SHA-256，只解压外层，按包内说明校验并审阅脚本后安装、接入 Pi、启动桌宠；已有 Yomori 就复用，确实缺少时先问我，再从 https://gitee.com/AITNR/Yomori/releases 下载最新正式版安装器并核验，访问 GitHub 前另问我，安装和权限由我确认，最后只做无输入演示并报告结果。
 
-给 AI：确认 Pi 目录，保留现有配置。单包内的安装器不接受 `-WithYomori`；仅在使用下方清单引导脚本时先暂存，再在安装阶段传 `-WithYomori`。已有绿色版时请用户先启动它。若缺少依赖，询问本地包位置或是否允许仅为 Yomori 访问 GitHub。不得代点 UAC、授予控制权、登录或操作游戏、发邮件。分别报告核心、Pi、桌宠、Yomori 和在线通道状态，模拟成功不代表游戏就绪。
+给 AI：确认 Pi 目录，保留现有配置。单包内的安装器不接受 `-WithYomori`，该参数仅供下面的清单引导脚本使用。已有绿色版时请用户先启动它。需要查询 GitHub 摘要时另行征得同意。不得代点 UAC、授予控制权、登录或操作游戏、发邮件。分别报告核心、Pi、桌宠、Yomori 和在线通道状态，模拟成功不代表游戏就绪。
+
+单包方式也要核对 Yomori 安装器的字节数和独立 SHA-256。可使用已审阅的[引导脚本](tools/Install-SaveMyLiver-FromManifest.ps1)中的同版校验记录，或经本人同意后查询 GitHub 官方 `AITNR/Yomori` 同标签发行附件的 `size` 和 `digest`。不要用下载后自行计算的摘要代替预期值。无法核验时先完成护肝酱的无输入演示，报告 Yomori 待处理，不运行安装器。
 
 ## OnePrompt
 
@@ -69,9 +71,11 @@ if (-not $staged.installer_path -or -not $staged.bundle_path -or $staged.version
 }
 $files = Split-Path -Parent $staged.installer_path
 $dependency = @{ WithYomori = $true }
-# 若指定本地原件，取消下一行注释并改成实际路径：
-# $dependency.YomoriInstaller = 'D:\Downloads\Yomori-2.6.4-setup.exe'
-# 仅经本人同意，缺少本地原件时允许访问上游 GitHub：
+# 经本人同意后，取消下一行注释，按 Gitee 最新正式标签下载：
+# $dependency.AllowYomoriGitee = $true
+# 也可直接指定本地原件（将 X.Y.Z 换成实际版本）：
+# $dependency.YomoriInstaller = 'D:\Downloads\Yomori-X.Y.Z-setup.exe'
+# 新版缺少校验记录时，经本人同意再加这一项，允许查询 GitHub 摘要：
 # $dependency.AllowYomoriGitHub = $true
 .\Install-SaveMyLiver-FromManifest.ps1 @setup -Source offline -Directory $files -ConfigurePi -LaunchHud @dependency
 ```
@@ -81,9 +85,10 @@ $dependency = @{ WithYomori = $true }
 ## Yomori 安装与授权
 
 1. 检查本机 MCP、运行中的主控、安装记录和常见安装目录。检测到已有程序时不会覆盖升级；绿色版不在常见目录时请先启动。无响应不等于未安装。
-2. 缺失时先用 `-YomoriInstaller` 指定的文件，否则查找 `$HOME\Downloads\Yomori-2.6.4-setup.exe`。没有本地文件且未允许 GitHub 时返回 `installer_required`，核心已安装。可以从可信设备转交[上游正式安装包](https://github.com/AITNR/Yomori/releases/tag/v2.6.4)，或在用户同意后加 `-AllowYomoriGitHub` 重跑安装步骤。不要把 `-Source github` 当作依赖授权。
-3. 固定 Windows x64 安装器 2.6.4，59,527,185 字节，SHA-256 `019ecdca0ad4e68bf54f620bfb5de97f580278412ba5efea8b746db572790abc`。该版未签名；来源或摘要异常时停止，不绕过系统策略。安装器需要管理员权限，由本人确认 UAC 并完成官方向导。若取消，已安装的护肝酱保留，卸载护肝酱也不会删除 Yomori。
-4. 若希望 AI 控制副会话，由本人在向导或 Yomori「设置 → 开发者」中选择是否开启本机 MCP 和控制权限。开启后其他本机应用也可能访问该服务。启动主控后重新运行下方诊断。
+2. 缺失时可用 `-YomoriInstaller` 指定原名为 `Yomori-X.Y.Z-setup.exe` 的本地官方包。没有指定文件且不允许联网时，只检查 `$HOME\Downloads` 中有可信校验记录的安装包。找不到时返回 `installer_required`，护肝酱核心已安装。
+3. 经本人同意，使用 `-WithYomori -AllowYomoriGitee`。引导脚本从 [Gitee 最新正式版](https://gitee.com/AITNR/Yomori/releases/latest) 解析 `vX.Y.Z`，优先使用下载目录中的同版原件，否则从 [Gitee 发行版](https://gitee.com/AITNR/Yomori/releases)下载对应的 `setup.exe`。不要选择 `test-build`、开发版、预发布版或源码包。
+4. 下载前要取得独立的文件大小和 SHA-256。已核验过的版本使用脚本内记录；新版本缺少记录时，先征得同意再同时加 `-AllowYomoriGitHub`，仅查询 GitHub 同标签的发布元数据，安装器仍取自 Gitee。单独允许 GitHub 时，从 GitHub 选择最新正式版并下载。护肝酱的 `-Source` 不代表 Yomori 联网授权。无法核验、附件未就绪或校验失败时停止，不降级或自动换源。UAC、隐私选项和官方向导由本人处理。取消不会卸载护肝酱。
+5. 若希望 AI 控制副会话，由本人在向导或 Yomori「设置 → 开发者」中选择是否开启本机 MCP 和控制权限。开启后其他本机应用也可能访问该服务。启动主控后重新运行下方诊断。
 
 `start_or_enable_mcp` 表示启动主控或检查 MCP；`authorization_required` 表示控制未授权；`channel_required` 表示还需配置或连接副会话。`installation_unconfirmed`、`incompatible_tools` 或 `unexpected_reply` 需人工核对安装记录、版本和服务，不能自动覆盖。`online_channel_detected` 仅代表存在在线通道，不代表已核验目标游戏窗口。
 
