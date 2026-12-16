@@ -18,7 +18,7 @@ def require(condition, message):
 
 
 def run(*args):
-    return subprocess.check_output(args, text=True, cwd=ROOT).strip()
+    return subprocess.check_output(args, encoding='utf-8', cwd=ROOT).strip()
 
 
 def validate(plan, tags, rows):

@@ -20,6 +20,26 @@ pub = load('domestic_publish')
 cloud = load('lanzou_browser')
 
 
+def test_release_plan_reads_github_json_as_utf8_on_windows(monkeypatch):
+    import subprocess
+    import sys
+
+    gate = load('release_plan')
+    check_output = subprocess.check_output
+
+    def windows_output(*args, **kwargs):
+        if kwargs.get('text') and not kwargs.get('encoding'):
+            kwargs['encoding'] = 'cp1252'
+        return check_output(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'check_output', windows_output)
+    payload = {'head_commit': {'message': '保持错误结果拦截'}}
+    data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    # Simulate the UTF-8 JSON emitted by gh api, regardless of the runner's locale.
+    result = gate.run(sys.executable, '-I', '-c', f'import sys; sys.stdout.buffer.write({data!r})')
+    assert json.loads(result) == payload
+
+
 def test_mirror_links_and_release_plan():
     pub.check_readme(ROOT)
     plan = json.loads((ROOT / '.github/domestic-release.json').read_bytes())
