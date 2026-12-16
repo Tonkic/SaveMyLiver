@@ -55,6 +55,7 @@ pub enum HudView {
     #[default]
     Monitor,
     Settings,
+    Channels,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,6 +319,9 @@ pub struct HudSnapshot {
     pub daily_launch: Vec<String>,
     pub system_metrics: SystemMetrics,
     pub service_metrics: Vec<ServiceMetric>,
+    #[cfg(windows)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yomori_status: Option<String>,
     pub session_done_count: u32,
     pub session_failed_count: u32,
     pub started_at_ms: u64,
@@ -1145,6 +1149,8 @@ impl HudState {
             daily_launch: self.daily_launch.clone(),
             system_metrics: self.telemetry.cached_system().clone(),
             service_metrics: self.telemetry.cached().to_vec(),
+            #[cfg(windows)]
+            yomori_status: crate::desktop::status(),
             session_done_count: self.session_done_count,
             session_failed_count: self.session_failed_count,
             started_at_ms: self.started_at_ms,

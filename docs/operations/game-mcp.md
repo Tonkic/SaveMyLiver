@@ -1,5 +1,9 @@
 # 按游戏选择活动 MCP 路线
 
+用 `xywh` 查看局部区域后，点击、滚轮及拖动起止点均须位于该区域内，坐标仍以完整画面为准。目标超出区域时重新观察。后端返回窗口标识或连接代次时，单步输入前复核其摘要；活动连续取帧发现变化时停止。`event_run(max_steps=...)` 只能缩小图中原有步数上限，不能加大预算。
+
+[拍卖大亨](../../event_packs/zzz/auction-tycoon/SKILL.md)仅识别大众场标签后移交，估值、收益和限价模块用于离线分析，不自动竞拍。缺图的鸣潮和漂流画集草稿仍需采集、审阅和实测。星铁示例和赛博圣手的 `references/graph.draft.yaml` 仅供参考，不替换模拟或原生入口。
+
 四款游戏共用同一套上层 SaveMyLiver MCP 入口（[`savemyliver.json`](../../.agents/servers/savemyliver.json)，可通过 `savemyliver mcp` 启动，对应 [`src/savemyliver/interfaces/game_mcp.py`](../../src/savemyliver/interfaces/game_mcp.py)），通过 Yomori 通道取帧和输入并统一执行窗口互斥锁、`frame_id` 单次消费与后置画面确认。仅需日常队列调度与 AI 单步探索的星铁/绝区零/终末地用户，也可采用零 Python 的极简路线，直接连接 Yomori 内置 HTTP MCP（`http://127.0.0.1:23100/mcp/`），详见[快速操作手册](../agent-quickstart.md)。
 
 | 游戏 | 默认操作路线 |
@@ -23,6 +27,10 @@
 5. `event_run(event_id, target, include_final_frame=False)` 仅正常完成时省略传图和授权；异常移交仍返回现场和相关反思。未知画面或连续无变化时停止核查。终点模板必须在最后一帧再次唯一命中，否则停止并交回现场；即使指定不回传成功画面，移交仍附现场。
 
 ## 按目标执行（开发版）
+
+队列预检通过时，按 `queue_order` 的游戏顺序和 `approved_scope.tasks` 的同序任务 ID 展示确认清单，不按本机配置文件的顺序推断。桌宠与 Agent 使用相同的预检和执行接口；派发前再次核对范围，不能把回执当领奖证明。
+
+若 `daily_plan` 返回 `uu_session_fix_busy`，表示主控的 UU 会话修正尚未空闲或无法确认安全。本次没有启动计划号。等修正结束后再对原通道重新预检，不会自动重试、切设置或换队列。新版主控允许修正已开启且空闲的已在线通道；旧版返回 `unsupported_side_effect` 时仍须核对实际收尾和其他设置，不能推断一定是 UU。
 
 `game_setup(action="guide")` 返回只读接入步骤；`daily_report` 的 `review_flags` 只供复核。单游戏失败后可用 `daily_plan` 的 `defer_from` 预览隔离。运行中或状态不明时不进入终态诊断；停止或日志轮转后会保留本计划已观察到的消费风险，但不追加新周期日志。风险提示不证明消耗金额、账号归属或领奖，不能授权重试。详见[故障处理](../agent-quickstart.md#失败后保留其他游戏的执行机会)。
 

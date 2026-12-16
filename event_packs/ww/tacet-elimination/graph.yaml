@@ -1,0 +1,33 @@
+entry: select_simple_stage
+max_steps: 40
+stall_polls: 5
+step_interval_ms: 400
+nodes:
+  select_simple_stage:
+    match:
+      template: simple_stage_entry_anchor
+      search_xywh: [0, 0, 1920, 1080]
+      threshold: 0.92
+    action:
+      kind: click_match
+    next:
+      - play_match_board
+      - stage_settlement
+  play_match_board:
+    match:
+      template: match_board_anchor
+      search_xywh: [0, 0, 1920, 1080]
+      threshold: 0.92
+    action:
+      kind: skill
+      call: skills/match_board.py:play_tacet_board
+    next:
+      - stage_settlement
+  stage_settlement:
+    match:
+      template: stage_settlement_anchor
+      search_xywh: [0, 0, 1920, 1080]
+      threshold: 0.92
+    action:
+      kind: none
+    terminal: true

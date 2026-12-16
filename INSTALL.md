@@ -126,4 +126,4 @@ $python = Join-Path $base "packages\$($current.package)\runtime\python.exe"
 - 诊断应显示 `resources_ready: true` 和 `desktop_companion_present: true`。如果配置了 Pi，检查 `pi_status: registered`。自定义目录请在 `doctor` **之前**加 `--pi-dir` 和同一个绝对路径。
 - 演示应返回 `status: succeeded`、`mode: simulation`、`input_sent: false`。这不代表游戏实机验收通过。
 
-修复、卸载和真实游戏接入见 [Windows 桌面指南](docs/windows-desktop.md)。维护者请看 [Windows 发行镜像检查清单](docs/releases/windows-x64.md)。
+导入原版护肝酱和大肥鱼、修复、卸载和真实游戏接入见 [Windows 桌面指南](docs/windows-desktop.md)。维护者请看 [Windows 发行镜像检查清单](docs/releases/windows-x64.md)。

@@ -46,6 +46,7 @@
 
 ## 第六轮联调要求
 
+- 候选主控保留 UU 修正开关在 `revision` 中，但仅开启且空闲不是阻塞项。待执行、计时、运行、交接或无法确认安全时 `executable=false`，`blocker=uu_session_fix_busy`。护肝酱返回 `wait_for_uu_session_fix_then_replan`，不签发计划、不自动重试或改设置。状态恢复后只可重新预检和确认原组；已触发派发但状态不明时只查原操作回执。不得用关闭修正、切换通道、全局启动或重启绕过。
 - 两次核对快照都必须明确 executable=true、blocker=null、max_channels=1、finish_policy=keep，且版本摘要、顺序和任务绑定完全相符。正常 snapshot 和 identity 必须只读；仅当 `daily_plan` 提示缺少任务 ID 时，经本人确认后使用 `game_setup(action="prepare_queue", confirmation=本次返回的prepare_confirmation)` 调用 `prepare`。该步骤会为脚本任务补齐稳定 ID，不改启用状态。回读后重新预检。
 - 回执三个布尔字段 terminal、is_running、never_dispatched 都必须存在且类型严格。拒绝必须明确未执行、终态且不在运行；已经保留但未派发的失败或取消也不能授权取共享日志。
 - 当前报告会复核采样前后全局队列与主控身份。共享脚本日志仍无法提供运行内的确定归属，且不等于领奖；队列在采样期间有可见变化时丢弃该批证据。

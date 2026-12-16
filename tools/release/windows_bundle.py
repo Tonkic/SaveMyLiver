@@ -17,12 +17,11 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 MANIFEST = "bundle-manifest.json"
-# The embedded interpreter does not add this script's directory to sys.path.
-# Keep the file contract local and synchronized with default_pet.py.
-BUILTIN_PET_ID = "sml-mascot"
-BUILTIN_PET_FILES = frozenset({
-    "pet.json", "idle.gif", "running.gif", "waiting.gif", "thinking.gif", "done.gif", "error.gif",
-})
+# Pin relative names and bytes, not an arbitrary developer's local/pets directory.
+PET_SHA256 = {
+    "HuGanJiang": "673d8b1d7a1af0251641eac1ec78f564d1f654fe56597ab65ce2e389e5a498ef",
+    "DaFeiYu": "0d51b50139cbe1ceca14e931dc7dc417ed16a476686c5e1f986664fcc3988e50",
+}
 EPOCH = (1980, 1, 1, 0, 0, 0)
 TEXT = {".json", ".jsonl", ".md", ".py", ".toml", ".txt", ".yaml", ".yml"}
 IMAGE = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
@@ -98,23 +97,36 @@ def _linked(path: Path) -> bool:
 
 
 def check_fresh_payload(payload: Path, output: Path) -> None:
-    allowed = {"runtime", "savemyliver-hud.exe", "pets"}
+    allowed = {"runtime", "savemyliver-hud.exe"}
     if _linked(payload) or any(entry.name not in allowed for entry in payload.iterdir()):
-        raise ValueError("expected a fresh payload with only runtime, HUD and optional pets")
+        raise ValueError("expected a fresh payload with only runtime and HUD")
     resolved_payload, resolved_output = payload.resolve(), output.resolve()
     if resolved_payload.is_relative_to(resolved_output) or resolved_output.is_relative_to(resolved_payload):
         raise ValueError("payload and output directories must not overlap")
     for entry in payload.rglob("*"):
         if _linked(entry) or not (entry.is_file() or entry.is_dir()):
             raise ValueError(f"invalid staged input: {entry.relative_to(payload).as_posix()}")
-    pets = payload / "pets"
-    if pets.exists():
-        original = pets / BUILTIN_PET_ID
-        if (not pets.is_dir() or {entry.name for entry in pets.iterdir()} != {BUILTIN_PET_ID}
-                or not original.is_dir()
-                or {entry.name for entry in original.iterdir()} != BUILTIN_PET_FILES
-                or any(not entry.is_file() for entry in original.iterdir())):
-            raise ValueError("expected only the generated built-in pet files")
+
+
+def copy_companion(root: Path, payload: Path, character: str) -> None:
+    source = root / character
+    if _linked(source) or not source.resolve().is_relative_to(root.resolve()):
+        raise ValueError("unsafe companion directory")
+    fingerprint = hashlib.sha256()
+    files = {}
+    for path in sorted(source.rglob("*"), key=Path.as_posix):
+        if _linked(path) or not path.resolve().is_relative_to(source.resolve()):
+            raise ValueError("unsafe companion asset")
+        if path.is_file():
+            name = path.relative_to(source).as_posix()
+            files[name] = path.read_bytes()
+            fingerprint.update(name.encode() + b"\0" + hashlib.sha256(files[name]).digest())
+    if fingerprint.hexdigest() != PET_SHA256[character]:
+        raise ValueError(f"unexpected {character} model or textures")
+    for name, data in files.items():
+        target = payload / "pets" / character / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
 
 
 def payload_files(root: Path) -> dict[str, dict[str, str | int]]:
@@ -128,7 +140,8 @@ def payload_files(root: Path) -> dict[str, dict[str, str | int]]:
     return files
 
 
-def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[str]) -> Path:
+def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[str],
+          local_pets: Path | None = None) -> Path:
     check_fresh_payload(payload, output)
     payload = payload.resolve(strict=True)
     required = ("runtime/python.exe", "savemyliver-hud.exe")
@@ -142,6 +155,11 @@ def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[st
     sidecar = archive.with_suffix(".zip.sha256")
     if any(item.exists() or item.is_symlink() for item in (archive, sidecar)):
         raise ValueError("refusing to replace existing release artifacts")
+    if local_pets is None:
+        copy_companion(root / "assets/pets", payload, "HuGanJiang")
+    else:
+        for character in PET_SHA256:
+            copy_companion(local_pets, payload, character)
     packages = payload / "runtime" / "Lib" / "site-packages"
     # The embeddable runtime enables site yet ignores Python environment
     # overrides. Set the policy at startup even for a raw python.exe invocation.
@@ -169,6 +187,10 @@ def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[st
         destination = payload / "okww-tools/tools" / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
+    desktop = root / "tools/windows/configure.py"
+    if _linked(desktop) or not desktop.resolve().is_relative_to(root.resolve()):
+        raise ValueError("unsafe desktop worker")
+    shutil.copyfile(desktop, payload / "configure.py")
     shutil.copyfile(root / "LICENSE", payload / "LICENSE")
     shutil.copyfile(root / "tools/release/savemyliver.cmd", payload / "savemyliver.cmd")
     saved = {
@@ -178,6 +200,7 @@ def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[st
         "platform": "windows-x64",
         "python_version": python,
         "source_revision": source_revision,
+        "distribution": "local-only" if local_pets is not None else "public",
         "preview": True,
         "resource_count": resource_count,
         "files": payload_files(payload),
@@ -224,6 +247,7 @@ def main() -> int:
     stage.add_argument("--output", type=Path, required=True)
     stage.add_argument("--python-version", required=True)
     stage.add_argument("--reviewed-image-pack", action="append", default=[])
+    stage.add_argument("--local-pets", type=Path, help="Private two-character build only; do not publish")
     read = subparsers.add_parser("verify")
     read.add_argument("--payload", type=Path, required=True)
     args = parser.parse_args()
@@ -231,7 +255,7 @@ def main() -> int:
         verify(args.payload.resolve(strict=True))
     else:
         print(build(args.source.resolve(strict=True), args.payload.absolute(),
-                    args.output.resolve(), args.python_version, set(args.reviewed_image_pack)))
+                    args.output.resolve(), args.python_version, set(args.reviewed_image_pack), args.local_pets))
     return 0
 
 

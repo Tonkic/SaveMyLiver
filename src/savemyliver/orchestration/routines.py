@@ -148,9 +148,17 @@ def check_plan(root, games, status, listing, tasks, *, url="", scope_channel=Non
                 or any(sum((v.get("channelId"), v.get("name")) == key for v in tasks) != 1
                        for key in selected)):
             blockers.append("global_queue_scope_mismatch")
+    ready_for_review = not blockers and all(not row["issues"] for row in rows.values())
+    # Profile order is not execution order. Bind the review order to the same
+    # verified listing as the conditional snapshot, including on reservation.
+    order = []
+    if queue_games and ready_for_review:
+        by_task = {(rows[g]["channel_id"], rows[g]["task"]): g for g in queue_games}
+        order = [by_task[key] for key in actual]
     return {"games": rows, "blockers": blockers, "queue_games": queue_games,
+            **({"queue_order": order} if order else {}),
             "phases": (["queue"] if queue_games else []) + (["ww"] if "ww" in games else []),
-            "ready": not blockers and all(not row["issues"] for row in rows.values()),
+            "ready": ready_for_review,
             "global_queue_may_run_finish_actions": bool(queue_games),
             "finish_channel_ids": (([scope_channel] if scope_channel is not None else
                                     sorted(c["id"] for c in channels.values())) if queue_games else []),

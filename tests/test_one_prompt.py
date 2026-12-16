@@ -1,6 +1,7 @@
 """Offline MCP flow and fail-closed regression cases for first use."""
 
 import asyncio
+import importlib.util
 import random
 import subprocess
 import sys
@@ -55,8 +56,11 @@ class FakeConditional:
         if key in self.receipts:
             existing, response = self.receipts[key]
             return response if existing == request else dict(controller_id=self.controller_id, operation_id=key, status="conflict", terminal=True, is_running=False, never_dispatched=True, run_id=None)
-        current = self.snapshot()
+        channel = request.get("scope_channel")
+        current = self.snapshot_for(channel) if channel is not None else self.snapshot()
         current = {key: current[key] for key in ("controller_id", "contract", "revision", "finish_digest", "tasks")}
+        if channel is not None:
+            current["scope_channel"] = channel
         current["tasks"] = [{k: v for k, v in row.items() if k != "task_ref"} for row in current["tasks"]]
         if current == {k: v for k, v in request.items() if k != "operation_id"}:
             self.launched.extend(t["task_id"] for t in request["tasks"])
@@ -135,6 +139,42 @@ def test_binding_preserves_other_games_and_rejects_wrong_script(local):
     with pytest.raises(ValueError):
         onboarding.bind(local.root, URL, local.status, local.tasks, {"hsr": "abc"}, {"hsr": "2"*64})
     assert load_profile(local.root) == p
+
+
+@pytest.mark.parametrize("mode", ["confirm", "decline", "uu_busy", "change_before_run"])
+def test_installed_desktop_reviews_real_mcp_in_execution_order(local, monkeypatch, mode):
+    path = Path(__file__).resolve().parents[1] / "tools/windows/configure.py"
+    spec = importlib.util.spec_from_file_location("desktop_worker", path)
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    # A user can reorder tasks independently of the order of their profile.
+    local.tasks.reverse()
+    prompts, snapshots = [], []
+
+    def scoped(channel):
+        snapshots.append(channel)
+        snap = {**local.adapter.snapshot(), "scope_channel": channel}
+        if mode == "uu_busy":
+            snap.update(executable=False, blocker="uu_session_fix_busy")
+        return snap
+
+    def dialog(text, *, confirm=False):
+        prompts.append(text)
+        if confirm and mode == "change_before_run":
+            local.tasks.reverse()
+        return confirm and mode != "decline"
+
+    monkeypatch.setattr(local.adapter, "snapshot_for", scoped, raising=False)
+    monkeypatch.setattr(worker, "dialog", dialog)
+    server = game_mcp.create_server(local.root, yomori_url=URL)
+    asyncio.run(worker.daily(local.root, server))
+    if mode == "uu_busy":
+        assert snapshots == ["abc"] and len(prompts) == 1 and "等待" in prompts[0] and "UU" in prompts[0]
+    else:
+        assert "1. ef：ef（ID：ef）" in prompts[0] and "2. hsr：hsr（ID：hsr）" in prompts[0]
+        assert "Keep" in prompts[0]
+    assert local.calls == (["start"] if mode == "confirm" else [])
+    assert local.adapter.launched == (["ef", "hsr"] if mode == "confirm" else [])
 
 
 @pytest.mark.parametrize("drift", ["reorder", "delete", "same_name", "external_toggle"])
@@ -1129,6 +1169,17 @@ def test_uu_busy_does_not_trust_contradictory_or_foreign_snapshot(local, monkeyp
     plan = local.call("daily_plan", games=list(local.refs))
     assert plan["blockers"][0] == "conditional_snapshot_unavailable"
     assert not plan["ready"] and "plan_id" not in plan and not local.calls
+
+
+def test_uu_busy_does_not_suggest_switching_channels(local, monkeypatch):
+    local.status["channels"].append(dict(local.status["channels"][0], id="def", name="other"))
+    local.tasks[1]["channelId"] = "def"
+    onboarding.bind(local.root, URL, local.status, local.tasks, {"ef": "def"}, {"ef": local.refs["ef"]})
+    busy = {**local.adapter.snapshot(), "executable": False, "blocker": "uu_session_fix_busy"}
+    monkeypatch.setattr(local.adapter, "snapshot", lambda: busy)
+    plan = local.call("daily_plan", games=list(local.refs))
+    assert len(plan["channel_groups"]) == 2 and plan["next"] == "wait_for_uu_session_fix_then_replan"
+    assert not plan["execution_supported"] and "plan_id" not in plan and not local.calls
 
 
 def test_uu_fix_race_after_approval_never_starts(local, monkeypatch):

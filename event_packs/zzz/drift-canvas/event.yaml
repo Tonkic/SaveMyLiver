@@ -13,7 +13,11 @@ execution:
   preferred_backend: mock
   supported_backends:
   - mock
+  - savemyliver
 entrypoints:
+  savemyliver:
+    type: graph
+    path: graph.yaml
   mock:
     type: python
     path: scripts/policy.py

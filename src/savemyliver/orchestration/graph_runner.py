@@ -319,7 +319,7 @@ async def run_event_graph(
 
     current: str | None = None
     forced_next: str | None = start_node or None
-    budget = max_steps if max_steps > 0 else graph.max_steps
+    budget = min(max_steps, graph.max_steps) if max_steps else graph.max_steps
     stalls = 0
     steps = 0
     unchanged_streak = 0

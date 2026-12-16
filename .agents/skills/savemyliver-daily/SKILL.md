@@ -24,6 +24,8 @@ Yomori 连接失败不等于未安装。先复用已有主控；确实缺失时�
 
 ## 执行和验收
 
+- 用 `queue_order` 将每款游戏、脚本和 `approved_scope.tasks` 中的同序任务 ID 一一列出。范围不全或次序无法核实时不启动，不把请求顺序当成执行顺序。
+- `uu_session_fix_busy`：停止本轮，告诉用户等待 UU 会话修正结束后再手动请求同一组的 `daily_plan`。不轮询重试、不关修正、不改设置、不连接、不切到其他队列。原计划不可重用，重新预检通过也要另获执行确认。
 - 先查 `daily_plan(games=[...])`。不得并行启动两个阶段。前三游按 `queue_games` 重新规划，只有可执行的单阶段计划才有 `plan_id`。`preflight_ready` 不等于 `execution_supported`。不静默添加游戏。Yomori 全局队列可能有隐藏收尾动作，核对范围、上游任务设置及收尾行为后再启动。
 - 兼容主控启用原生 MCP 和允许控制后默认接入。按 `channel_groups` 每次用一个 `scope_channel` 和该组全部游戏重新 `daily_plan`。若 `task_ids_unavailable`，先说明将保存脚本任务稳定 ID，经本人同意才用 `game_setup(action="prepare_queue", confirmation=本次返回的prepare_confirmation)`，然后重新预检。本人批准范围、预算和 Keep 收尾后，才提交一次 `daily_run(plan_id=本组计划号, confirm_scope=true, confirm_finish=true)`。响应丢失只查原 `daily_report`，不重发；未确认终态及释放不得进入下一组。
 - 请求子集而有额外已启用项时，用 `daily_scope(games=[...])` 只读预览。`daily_scope(restore=true)` 仅提示是否存在旧恢复日志，不会自动恢复。保留日志并人工核对；未决期间不要开始新计划。

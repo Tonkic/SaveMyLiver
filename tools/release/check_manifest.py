@@ -14,7 +14,6 @@ from zipfile import ZipFile
 def main() -> None:
     root = Path(__file__).resolve().parents[2]
     tool = root / "tools/release/windows_bundle.py"
-    names = ("pet.json", "idle.gif", "running.gif", "waiting.gif", "thinking.gif", "done.gif", "error.gif")
     with tempfile.TemporaryDirectory(prefix="sml archive 中文 ") as work:
         work_path = Path(work)
         stage = work_path / "stage"
@@ -38,16 +37,14 @@ def main() -> None:
         result = subprocess.run(overlap, capture_output=True, cwd=work)
         assert result.returncode != 0 and b"must not overlap" in result.stderr
         assert not (stage / "output").exists()
-        pet = stage / "pets" / "sml-mascot"
+        pet = stage / "pets" / "DaFeiYu"
         pet.mkdir(parents=True)
-        for name in names:
-            (pet / name).write_bytes(b"built-in pet bytes")
         stale_pet = pet / "personal.json"
         stale_pet.write_bytes(b"private pet config fixture")
         result = subprocess.run(build, capture_output=True, cwd=work)
-        assert result.returncode != 0 and b"generated built-in pet files" in result.stderr
+        assert result.returncode != 0 and b"fresh payload" in result.stderr
         assert not out.exists()
-        stale_pet.unlink()
+        shutil.rmtree(stage / "pets")
         clean_stage = work_path / "pristine"
         shutil.copytree(stage, clean_stage)
         intermediate = work_path / "parent alias"
@@ -71,12 +68,21 @@ def main() -> None:
         with ZipFile(archive) as zipped:
             zipped.extractall(extracted)
         subprocess.run([*command, "verify", "--payload", str(extracted)], check=True, cwd=work)
-        files = json.loads((extracted / "bundle-manifest.json").read_text())["files"]
+        manifest = json.loads((extracted / "bundle-manifest.json").read_text())
+        assert manifest["distribution"] == "public"
+        files = manifest["files"]
         assert "resources/skills/savemyliver-daily/SKILL.md" in files
         assert "okww-tools/tools/okww_yomori_task.py" in files
+        assert (extracted / "configure.py").read_bytes() == (root / "tools/windows/configure.py").read_bytes()
         assert any(name.startswith("resources/game_packs/") for name in files)
         assert "resources/event_packs/hsr/example-event/event.yaml" in files
-        assert "pets/sml-mascot/pet.json" in files
+        original = root / "assets/pets/HuGanJiang"
+        expected_pet = {f"pets/HuGanJiang/{p.relative_to(original).as_posix()}": p
+                        for p in original.rglob("*") if p.is_file()}
+        assert len(expected_pet) == 27 and "pets/HuGanJiang/model.json" in expected_pet
+        assert {name for name in files if name.startswith("pets/")} == expected_pet.keys()
+        for name, source in expected_pet.items():
+            assert (extracted / name).read_bytes() == source.read_bytes()
         # The embedded runtime loads this .pth via site. Check the policy's
         # execution in a clean child without suppressing bytecode on the CLI.
         policy = "runtime/Lib/site-packages/000-savemyliver-runtime.pth"

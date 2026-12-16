@@ -47,6 +47,7 @@ from savemyliver.catalog.profile import (
     validate_launch_task_name,
 )
 from savemyliver.execution.frame_session import FrameSession, ObservedFrame
+from savemyliver.execution.live_guard import binding, check_preview
 from savemyliver.execution.window_lease import WindowLease, window_lock_dir
 from savemyliver.knowledge.evidence import EvidenceStore, atomic_write, identifier
 from savemyliver.knowledge.preview import (
@@ -169,6 +170,7 @@ def create_server(
             )
             resolved = str(meta.get("channelId") or target_id or "default")
             source = {"backend": "yomori", "channel_id": resolved, "channel_name": meta.get("channelName"), "captured_at": meta.get("capturedAt"), "frame_seq": meta.get("frameSeq")}
+            source.update(binding(meta))
             return region_frame, preview_png, source, tuple(xywh), region_frame.size, f"yomori:{resolved}"
 
         raw, meta = await asyncio.to_thread(observe_channel, target_id, url=yomori_url)
@@ -177,6 +179,7 @@ def create_server(
         full_size = rgb.size
         resolved = str(meta.get("channelId") or target_id or "default")
         source = {"backend": "yomori", "channel_id": resolved, "channel_name": meta.get("channelName"), "captured_at": meta.get("capturedAt"), "frame_seq": meta.get("frameSeq")}
+        source.update(binding(meta))
         return rgb, raw, source, (0, 0, full_size[0], full_size[1]), full_size, f"yomori:{resolved}"
 
     async def _dispatch_backend_action(
@@ -664,6 +667,8 @@ def create_server(
         if hold_ms < 0 or hold_ms > 6000:
             raise ValueError("hold_ms must be between 0 and 6000")
 
+        if obs.requested_xywh is not None:
+            check_preview(obs.preview_xywh, act, x, y, end_x, end_y)
         with WindowLease(window_lock_dir(root), obs.window_id):
             if yomori_url.strip():
                 await _assert_yomori_queue_idle("game_act")
@@ -677,12 +682,24 @@ def create_server(
                     raise ValueError(
                         "observation invalidated by a Yomori daily queue cycle; call game_observe again before acting"
                     )
+            if "binding_digest" in obs.source:
+                _, _, latest, _, size, window = await _capture_live(obs.target_id, obs.requested_xywh)
+                if (window != obs.window_id or size != obs.full_size
+                        or latest.get("binding_digest") != obs.source["binding_digest"]):
+                    raise RuntimeError("window or connection changed; observe again")
+                if yomori_url.strip():
+                    # A fresh capture can block while an external queue starts.
+                    # Its status is not necessarily reflected in our local epoch.
+                    await _assert_yomori_queue_idle("game_act")
+                    if _read_yomori_queue_epoch() != obs.yomori_queue_epoch:
+                        raise ValueError("queue changed; observe again")
             session.check_current(generation)
             if time.monotonic() - obs.captured_monotonic > frame_ttl_seconds:
                 raise ValueError("observation expired; call game_observe again before acting")
             dispatch = await _dispatch_backend_action(
                 obs.target_id, obs.full_size, act,
                 x=x, y=y, end_x=end_x, end_y=end_y, delta=delta, key=key, button=button, hold_ms=hold_ms,
+                before_input=lambda: session.check_stop(epoch),
             )
 
         session.check_stop(epoch)
@@ -718,7 +735,8 @@ def create_server(
         img_obj, after_png, source, box, full_size, win_id = await _capture_live(obs.target_id, obs.requested_xywh)
         q_epoch_after, q_idle = await asyncio.to_thread(_snapshot_yomori_queue_state_sync)
         q_idle = q_idle and (q_epoch_before >= 0) and (q_epoch_before == q_epoch_after)
-        if win_id != obs.window_id or full_size != obs.full_size:
+        if (win_id != obs.window_id or full_size != obs.full_size
+                or source.get("binding_digest") != obs.source.get("binding_digest")):
             raise RuntimeError("window identity or resolution changed after input; observe again")
         after_obs = ObservedFrame(
             image=img_obj,
@@ -899,7 +917,7 @@ def create_server(
 
         ident = channel_name(effective_target)
         resolved_target, _ = await _resolve_yomori_channel_id(ident)
-        result, final_img, final_png, final_target, final_win_id, generation, queue_epoch = await run_live(
+        result, final_img, final_png, final_target, final_win_id, generation, queue_epoch, identity = await run_live(
             root, manifest, plan, resolved_target, start_node=start_node, max_steps=max_steps,
             session=session, epoch=epoch, capture=_capture_live, dispatch=_dispatch_backend_action,
             check_idle=_assert_yomori_queue_idle, read_epoch=_read_yomori_queue_epoch,
@@ -918,7 +936,8 @@ def create_server(
             return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
         final_obs = ObservedFrame(
             image=final_img,
-            source={"backend": "yomori", "target": final_target, "event_id": event_id},
+            source={"backend": "yomori", "target": final_target, "event_id": event_id,
+                    **({"binding_digest": identity} if identity else {})},
             preview_xywh=(0, 0, final_img.width, final_img.height),
             full_size=final_img.size,
             captured_monotonic=time.monotonic(),

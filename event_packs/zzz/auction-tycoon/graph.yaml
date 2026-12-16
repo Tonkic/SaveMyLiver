@@ -1,0 +1,12 @@
+entry: review_public_lobby
+max_steps: 1
+stall_polls: 2
+nodes:
+  review_public_lobby:
+    match:
+      template: public_lobby_label
+      search_xywh: [427, 568, 133, 57]
+      threshold: 0.95
+    action:
+      kind: skill
+      call: skills/review.py:review_public_lobby

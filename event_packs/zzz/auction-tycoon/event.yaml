@@ -1,0 +1,23 @@
+id: zzz.auction-tycoon
+game: zzz
+name: 迷宫诡域：拍卖大亨
+gameplay: auction.warehouse-valuation
+version: 0.1.0
+status: draft
+compatibility:
+  resolution: [1920, 1080]
+  game_version: 3.4.0
+execution:
+  preferred_backend: savemyliver
+  supported_backends: [savemyliver]
+entrypoints:
+  savemyliver:
+    type: graph
+    path: graph.yaml
+verification:
+  required_scene: auction_limited_rewards_and_season_tasks_claimed
+  fresh_screenshot: true
+limits:
+  max_retries: 0
+  timeout_seconds: 30
+  max_actions: 1

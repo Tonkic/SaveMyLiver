@@ -121,6 +121,7 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
                     )
                 run_state["size"] = cur_size
                 run_state["win_id"] = cur_win_id
+                run_state["binding"] = src.get("binding_digest")
                 if src.get("channel_id"):
                     run_state["target"] = str(src["channel_id"])
             else:
@@ -129,6 +130,8 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
                         f"target window identity or resolution changed mid-run "
                         f"({run_state['win_id']} {run_state['size']} -> {cur_win_id} {cur_size})"
                     )
+                if run_state["binding"] != src.get("binding_digest"):
+                    raise RuntimeError("target window or connection changed mid-run")
             _check_stop()
             return frame_to_pil(img_obj), png_bytes
 
@@ -170,7 +173,10 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
             async def _watch_stop() -> None:
                 nonlocal requested_stop
                 while not graph_task.done():
-                    if task.stop_requested() and session.stop_epoch == epoch:
+                    if session.stop_epoch != epoch:
+                        graph_task.cancel()
+                        return
+                    if task.stop_requested():
                         requested_stop = True
                         with contextlib.suppress(OSError):
                             task.update("stopping", reason="Waiting for in-flight input to finish.")
@@ -191,6 +197,7 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
                 released = await _release_scoped_input()
                 if requested_stop:
                     raise TaskStopped(release_failed=not released) from None
+                session.check_stop(epoch)
                 raise
             finally:
                 watcher.cancel()
@@ -200,4 +207,4 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
     final_target = run_state["target"]
     final_win_id = run_state["win_id"] or lease_window_id
     session.check_stop(epoch)
-    return result, final_img, final_png, final_target, final_win_id, generation, queue_epoch
+    return result, final_img, final_png, final_target, final_win_id, generation, queue_epoch, run_state.get("binding")

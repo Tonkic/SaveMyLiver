@@ -8,10 +8,12 @@ import queue
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 
@@ -59,6 +61,43 @@ def assert_mcp(python: str, registration: dict | None = None) -> None:
             process.terminate()
 
 
+def assert_desktop_worker(python: str, payload: Path) -> None:
+    """Exercise the real entry point with no access to a live user profile or controller."""
+    requests = []
+
+    class Status(BaseHTTPRequestHandler):
+        def do_POST(self):
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((self.path, data["method"], data["params"], self.headers.get("Authorization")))
+            status = {"channels": [{"id": "qa-a", "name": "测试通道"}],
+                      "queue": {"isRunning": False}, "controlAllowed": False}
+            body = json.dumps({"jsonrpc": "2.0", "id": data["id"], "result": {"structuredContent": status}})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *args):
+            pass
+
+    with tempfile.TemporaryDirectory() as home, HTTPServer(("127.0.0.1", 0), Status) as local:
+        env = {**os.environ, "SAVEMYLIVER_HOME": home, "YOMORI_MCP_TOKEN": "",
+               "SAVEMYLIVER_YOMORI_URL": f"http://127.0.0.1:{local.server_port}/mcp/"}
+        thread = threading.Thread(target=local.serve_forever, daemon=True)
+        thread.start()
+        try:
+            output = subprocess.run(
+                [python, "-B", "-X", "utf8", "configure.py", "startup"], cwd=payload, env=env,
+                check=True, timeout=30, capture_output=True, encoding="utf-8",
+            )
+            assert json.loads(output.stdout) == {"channels": {"qa-a": "测试通道"}, "current": {}}
+            assert requests == [("/mcp/", "tools/call", {"name": "yomori_status", "arguments": {"log_lines": 0}}, None)]
+            assert not (Path(home) / "local/profile.yaml").exists()
+        finally:
+            local.shutdown()
+            thread.join(timeout=5)
+
+
 def assert_hud(payload: Path) -> None:
     with socket.socket() as reserved:
         reserved.bind(("127.0.0.1", 0))
@@ -66,8 +105,10 @@ def assert_hud(payload: Path) -> None:
     executable = payload / "savemyliver-hud.exe"
     endpoint = f"http://127.0.0.1:{port}/health"
     # No game, script or user process is launched; the HUD runs headless.
-    with subprocess.Popen(
-        [str(executable), "--headless", "--port", str(port)],
+    with tempfile.TemporaryDirectory() as home, subprocess.Popen(
+        [str(executable.resolve()), "--headless", "--no-run-feed", "--port", str(port)],
+        cwd=home,
+        env={**os.environ, "SAVEMYLIVER_HOME": home},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ) as process:
@@ -79,6 +120,7 @@ def assert_hud(payload: Path) -> None:
                 try:
                     with urllib.request.urlopen(endpoint, timeout=1) as response:
                         assert response.status == 200
+                        assert json.load(response)["pet"] == "custom:HuGanJiang"
                         return
                 except urllib.error.URLError:
                     time.sleep(0.1)
@@ -102,7 +144,7 @@ def main() -> None:
         parser.error("--payload is required for relocation smoke")
     subprocess.run(
         [python, "-X", "utf8", "-B", "-c",
-         "import cv2, mcp, numpy, PIL, savemyliver, yaml; print(cv2.__version__)"],
+         "import cv2, mcp, numpy, PIL, savemyliver, win32clipboard, yaml; print(cv2.__version__)"],
         check=True, timeout=30,
     )
     subprocess.run(
@@ -116,8 +158,9 @@ def main() -> None:
     result = json.loads(run.stdout)
     assert result.get("mode") == "simulation", result
     assert_mcp(python)
+    assert_desktop_worker(python, args.payload)
     assert_hud(args.payload)
-    print("Relocated embedded Python, bundled resources, simulated graph, MCP and HUD passed.")
+    print("Relocated Python, bundled resources, simulated graph, MCP, read-only desktop worker and HUD passed.")
 
 
 if __name__ == "__main__":

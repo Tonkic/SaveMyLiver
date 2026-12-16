@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from savemyliver.backends.yomori import conditional_queue as cq
+from savemyliver.orchestration import routines
 
 CS = """
 using System.Reflection;
@@ -74,6 +75,9 @@ var snapshot = new { contract = "conditional-queue-v1", controller_id = c, revis
     finish_policy = "keep", max_channels = 1, scope_channel = "qa" };
 foreach (var pair in new Dictionary<string, object> {
     ["snapshot"] = snapshot,
+    ["busy"] = new { snapshot.contract, snapshot.controller_id, snapshot.revision, snapshot.finish_digest,
+        snapshot.tasks, executable = false, blocker = "uu_session_fix_busy", snapshot.finish_policy,
+        snapshot.max_channels, snapshot.scope_channel },
     ["receipt"] = Public(Reserve("rejected-scope", false)),
     ["cancel"] = Public(Call("Cancel", c, "cancel-first", null, "owner")),
     ["accepted"] = Public(Reserve("accepted-op", true)),
@@ -106,7 +110,7 @@ def serialized_packets(dll, baseline):
         subprocess.run(["dotnet", "run", "--project", "Probe.csproj", "--", str(dll),
                         "baseline" if baseline else "candidate"], cwd=root, check=True, timeout=90)
         return {name: (root / f"{name}.json").read_bytes()
-                for name in ("snapshot", "receipt", "cancel", "accepted", "ordinary")}
+                for name in ("snapshot", "busy", "receipt", "cancel", "accepted", "ordinary")}
 
 
 def validate(packets):
@@ -119,6 +123,7 @@ def validate(packets):
     controller = objects["snapshot"]["result"]["structuredContent"]["controller_id"]
     key = secrets.token_hex(24)
     mode = {"case": "", "text_only": False}
+    calls = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -130,6 +135,7 @@ def validate(packets):
                 return
             args = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["params"]
             action = args["arguments"]["action"]
+            calls.append(action)
             if args["name"] == "yomori_conditional_queue" and action == "identity":
                 self.send_response(200)
                 self.end_headers()
@@ -141,8 +147,10 @@ def validate(packets):
                 return
             if action == "receipt" and args["arguments"].get("operation_id") == "accepted-op":
                 action = "accepted"
+            if action == "snapshot" and mode["case"] == "busy":
+                action = "busy"
             body = packets[action]  # receive the real serialized bytes by default
-            if mode["text_only"] or mode["case"]:
+            if mode["text_only"] or mode["case"] not in ("", "busy"):
                 packet = json.loads(body)
                 result = packet["result"]
                 value = result["structuredContent"]
@@ -193,6 +201,24 @@ def validate(packets):
 
             mode.update(text_only=False, case="")
             assert approve()["scope_channel"] == "qa"
+            mode["case"] = "busy"
+            snapshot = client.snapshot_for("qa")
+            assert snapshot["executable"] is False and snapshot["blocker"] == "uu_session_fix_busy"
+            assert blocks(approve)
+            # Keep the real SML planner, adapter, HTTP exchange and DLL bytes.
+            # Only inventory and local per-game prerequisites are synthetic.
+            calls.clear()
+            endpoint = f"http://127.0.0.1:{server.server_port}/mcp/"
+            ready = {**plan, "ready": True, "phases": ["queue"], "blockers": [], "queue_games": ["hsr"]}
+            with (tempfile.TemporaryDirectory(prefix="sml-uu-plan-") as tmp,
+                  patch.object(routines, "inventory", return_value=listing),
+                  patch.object(routines, "check_plan", return_value=ready)):
+                blocked = routines.create_plan(Path(tmp), endpoint, ["hsr"], {}, listing,
+                                               cq.reviewed_adapter(endpoint), scope_channel="qa")
+            assert calls == ["identity", "snapshot"]
+            assert blocked["next"] == "wait_for_uu_session_fix_then_replan"
+            assert not blocked["ready"] and not blocked["execution_supported"] and "plan_id" not in blocked
+            mode["case"] = ""
             assert cq.outcome(receipt(), controller, "rejected-scope") == ("conflict", None)
             assert cq.outcome(cancel(), controller, "cancel-first") == ("cancelled", None)
             accepted = client.receipt_for(controller, "accepted-op")
@@ -231,6 +257,7 @@ def main():
         parser.error("candidate DLL SHA-256 does not match the stated audit input")
     validate(serialized_packets(dll, args.baseline))
     print("PASS — production serializer and strict SML HTTP client; structured/text parity, text-only rejected")
+    print("PASS — SML create_plan: UU busy, identity + snapshot only, no approval, no retry or dispatch")
 
 
 if __name__ == "__main__":

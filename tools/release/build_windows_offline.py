@@ -52,6 +52,10 @@ def _unique_json_object(pairs):
 def _native_metadata(path, commit, base_version):
     with ZipFile(path) as archive:
         files = archive.infolist()
+        # Older trial ZIPs predate the distribution field. Check the actual
+        # contents as well so a missing marker cannot publish a private model.
+        if any("pets/dafeiyu/" in item.filename.replace("\\", "/").casefold() for item in files):
+            raise ValueError("local-only pet assets cannot enter an offline release")
         if len({member.filename for member in files}) != len(files):
             raise ValueError("duplicate members in the Windows runtime ZIP")
         for required in ("bundle-manifest.json", "runtime/python.exe", "savemyliver-hud.exe"):
@@ -65,6 +69,8 @@ def _native_metadata(path, commit, base_version):
     if (not isinstance(metadata, dict) or metadata.get("product") != "SaveMyLiver"
             or type(metadata.get("schema_version")) is not int or metadata["schema_version"] != 1):
         raise ValueError("unsupported SaveMyLiver Windows bundle manifest")
+    if metadata.get("distribution", "public") != "public":
+        raise ValueError("local-only Windows bundles cannot enter an offline release")
     if metadata.get("version") != base_version:
         raise ValueError("Windows runtime version does not match the requested release")
     if metadata.get("source_revision") != commit or metadata.get("platform") != "windows-x64":

@@ -18,7 +18,7 @@
 
 由当前 Agent 识别宿主并按其支持的方式接入。安装器仅内置 Pi 注册；其他宿主见[安装指南](INSTALL.md#把这一段发给能操作本机的-ai)。上面的提示已授权本次安装所需的下载和 GitHub 访问。单包不包含 Yomori，不会自动升级已有主控。
 
-[Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。预览附原创轻量桌宠，暂不支持 Cubism 模型。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/domestic-publish.md)。
+[Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。当前源码构建默认使用原版分层护肝酱，支持从桌宠绑定游戏通道、复制 MCP 配置和按通道预检日常，确认范围与收尾后才派发。已有大肥鱼角色包的用户可在本机导入。已发布的 Preview 2 仍内置旧 GIF。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/domestic-publish.md)。
 
 需要开发或运行源码，请转到 [Agent 快速操作手册](docs/agent-quickstart.md)和[开发指南](docs/developer-guide.md)。只连接 Yomori 可看图和单步操作，但不会获得护肝酱活动包执行器。实际游戏活动仍要通过对应版本、窗口和通道预检；演示不代表实机成功。
 在任意工作目录运行 `savemyliver --version` 即可查看当前版本，无需启动游戏、连接后端或加载工作区。
