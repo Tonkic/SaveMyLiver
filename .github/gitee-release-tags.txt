@@ -1,2 +1,3 @@
 # Exact approved tags, one per line.
 v0.1.0-preview.1
+v0.1.0-preview.2
