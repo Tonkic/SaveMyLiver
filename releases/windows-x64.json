@@ -26,7 +26,9 @@
           "bundle": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.3/SaveMyLiver-0.1.0-d90ac7729af7-windows-x64.zip",
           "offline": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.3/SaveMyLiver-v0.1.0-preview.3-offline-x64.zip"
         },
-        "gitee": null,
+        "gitee": {
+          "offline": "https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.3/SaveMyLiver-v0.1.0-preview.3-offline-x64.zip"
+        },
         "lanzou": null
       }
     },

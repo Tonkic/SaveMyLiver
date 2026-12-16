@@ -12,18 +12,18 @@
 
 护肝酱可把你已有的 AI 接到本机活动引擎。托盘小人和实时面板显示当前步骤、需要接管的问题和最终结果，不用 AI 反复刷新。Yomori 仍负责游戏窗口与会话；桌面预览不包含游戏或第三方日常脚本。
 
-**[安装 Windows x64 预览版 2](INSTALL.md)**：默认从 [Gitee 下载单个离线包](https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.2/SaveMyLiver-v0.1.0-preview.2-offline-x64.zip)，无需注册或访问 GitHub。把下面一句话发给能操作本机的 AI：
+**[安装 Windows x64 预览版 3](INSTALL.md)**：默认从 [Gitee 下载单个离线包](https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.3/SaveMyLiver-v0.1.0-preview.3-offline-x64.zip)，无需注册或访问 GitHub。把下面一句话发给能操作本机的 AI：
 
-> 请从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载安装护肝酱 Windows x64 最新可用版本，自动识别并接入当前 AI Agent 的 MCP 和技能系统，启动桌宠；同时检查 Yomori，已有则复用，没有则从 https://gitee.com/AITNR/Yomori/releases 下载安装最新正式版。优先使用 Gitee，必要时直接访问 GitHub，无需额外询问。自动完成下载、完整性校验、安装和配置，遇到 UAC、账号登录或必须本人确认的权限时提醒我，最后运行无输入演示，检查 MCP 连接并报告安装结果。
+> 请从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载安装护肝酱 Windows x64 最新可用版本，自动识别并接入当前 AI Agent 的 MCP 和技能系统，启动桌宠；同时检查 Yomori，已有则复用，没有则从 https://gitee.com/AITNR/Yomori/releases 下载安装最新正式版。全程只使用 Gitee 和其官方附件 CDN。如果某项下载或校验不可用，请报告该项，不要自动改用 GitHub。自动完成下载、完整性校验、安装和配置，遇到 UAC、账号登录或必须本人确认的权限时提醒我，最后运行无输入演示，检查 MCP 连接并报告安装结果。
 
-由当前 Agent 识别宿主并按其支持的方式接入。安装器仅内置 Pi 注册；其他宿主见[安装指南](INSTALL.md#把这一段发给能操作本机的-ai)。上面的提示已授权本次安装所需的下载和 GitHub 访问。单包不包含 Yomori，不会自动升级已有主控。
+由当前 Agent 识别宿主并按其支持的方式接入。安装器仅内置 Pi 注册；其他宿主见[安装指南](INSTALL.md#把这一段发给能操作本机的-ai)。上面的提示只授权国内安装所需的 Gitee 下载。单包不包含 Yomori，不会自动升级已有主控。
 
-[Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。当前源码构建默认使用原版分层护肝酱，支持从桌宠绑定游戏通道、复制 MCP 配置和按通道预检日常，确认范围与收尾后才派发。已有大肥鱼角色包的用户可在本机导入。已发布的 Preview 2 仍内置旧 GIF。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/domestic-publish.md)。
+[Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。Preview 3 默认使用原版分层护肝酱，支持从桌宠绑定游戏通道、复制 MCP 配置和按通道预检日常，确认范围与收尾后才派发。已有大肥鱼角色包的用户可在本机导入。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/domestic-publish.md)。
 
 需要开发或运行源码，请转到 [Agent 快速操作手册](docs/agent-quickstart.md)和[开发指南](docs/developer-guide.md)。只连接 Yomori 可看图和单步操作，但不会获得护肝酱活动包执行器。实际游戏活动仍要通过对应版本、窗口和通道预检；演示不代表实机成功。
 在任意工作目录运行 `savemyliver --version` 即可查看当前版本，无需启动游戏、连接后端或加载工作区。
 
-**Preview 2（OnePrompt）** 支持[单包安装](INSTALL.md#oneprompt)。旧主控或启用 UU 会话修正的部分主控可能只能预检。
+**Preview 3（OnePrompt）** 支持[单包安装](INSTALL.md#oneprompt)。旧主控或启用 UU 会话修正的部分主控可能只能预检。
 
 ## 一句话使用（OnePrompt）
 
