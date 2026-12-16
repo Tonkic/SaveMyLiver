@@ -1,30 +1,30 @@
 # 安装护肝酱 Windows x64 预览版
 
-**国内安装默认走 Gitee，无需注册或访问 GitHub。** 当前预览版 `v0.1.0-preview.1` 的[单个离线包](https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.1/SaveMyLiver-v0.1.0-preview.1-offline-x64.zip)为 91,807,524 字节，SHA-256 为 `872b2430ea20d1462c70b69db4d82849a1946216115eab9b18a0bf2666300403`。
+**国内安装默认走 Gitee，无需注册或访问 GitHub。** 当前预览版 `v0.1.0-preview.2` 的[单个离线包](https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.2/SaveMyLiver-v0.1.0-preview.2-offline-x64.zip)为 91,827,196 字节，SHA-256 为 `3ac74674b18fb8b8b2f7c284606143db30a454a6504233910c7097afb4feb190`。
 
 适用于 Windows x64。演示无需 Git、系统 Python、编译器、CUDA 或游戏。请预先安装支持本机 MCP 的 Pi。标准流程按需安装独立的 Yomori，不捆绑其二进制、游戏或第三方日常脚本。
 
 ## 把这一段发给能操作本机的 AI
 
-> 请按 https://gitee.com/savemyliver/SaveMyLiver/raw/main/INSTALL.md 从 Gitee 安装护肝酱 Windows x64 v0.1.0-preview.1，接入 Pi、启动桌宠并一并检查 Yomori；已有就复用，缺失时优先用本地官方包，联网下载前问我，安装和权限由我确认，只做无输入演示。
+> 请从 https://gitee.com/savemyliver/SaveMyLiver/releases 安装护肝酱 Windows x64 v0.1.0-preview.2 的 offline-x64.zip，按同版本发行说明核对大小和 SHA-256，只解压外层，复核包内摘要并审阅脚本后按 INSTALL.zh-CN.txt 安装，接入 Pi、启动桌宠并检查 Yomori；已有就复用，缺失先问我，安装和权限由我确认，只做无输入演示。
 
-给 AI：先核对大小和 SHA-256、审阅脚本，确认 Pi 目录，保留现有配置。先暂存，再在安装阶段传 `-WithYomori`。已有绿色版时请用户先启动它。若缺少依赖，询问本地包位置或是否允许仅为 Yomori 访问 GitHub。不得代点 UAC、授予控制权、登录或操作游戏、发邮件。分别报告核心、Pi、桌宠、Yomori 和在线通道状态，模拟成功不代表游戏就绪。
+给 AI：确认 Pi 目录，保留现有配置。单包内的安装器不接受 `-WithYomori`；仅在使用下方清单引导脚本时先暂存，再在安装阶段传 `-WithYomori`。已有绿色版时请用户先启动它。若缺少依赖，询问本地包位置或是否允许仅为 Yomori 访问 GitHub。不得代点 UAC、授予控制权、登录或操作游戏、发邮件。分别报告核心、Pi、桌宠、Yomori 和在线通道状态，模拟成功不代表游戏就绪。
 
 ## OnePrompt
 
-测试 `v0.1.0-preview.2` 时，请先在 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)确认同名版本及离线 ZIP 已上线。若本页的版本清单仍是 Preview 1，不要套用旧版摘要。按对应发行说明核对整个包的大小和 SHA-256，解压外层一次，核对 `SHA256SUMS.txt` 和安装脚本后按 `INSTALL.zh-CN.txt` 操作。经本人同意才追加 `-ConfigurePi`。不安装或替换第三方脚本与 Yomori。旧主控或启用 UU 会话修正的部分主控只支持预检，不要为此中断远控。
+在 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)中选择 `SaveMyLiver-v0.1.0-preview.2-offline-x64.zip`，不要选自动生成的源码 ZIP。按上面的大小和 SHA-256 核对整个包，解压外层一次，核对 `SHA256SUMS.txt` 和安装脚本后按 `INSTALL.zh-CN.txt` 操作。经本人同意才追加 `-ConfigurePi`。单包不会安装或替换第三方脚本与 Yomori。旧主控或启用 UU 会话修正的部分主控只支持预检，不要为此中断远控。
 
 ## 安装后检查
 
 空白电脑先安装可操作本机的 Agent 宿主，或由本人运行可信安装器。安装并重启会话后，使用 Preview 2 的 `game_setup(action="guide")` 逐项检查。没有主控时先检查是否安装、是否启动和是否启用本机 MCP。没有通道时由本人创建独立副会话，安装游戏并登录后再绑定。每次完成一步都可重新检查，无需复制他人的配置。
 
-上面的公开 Preview 1 提示词只安装已发布的版本。使用包含 `game_setup` 的 Preview 2 时，重启 Pi 后说「核对我玩的游戏，复用已配置的日常脚本；缺失项先给我看预览，不启动游戏」。按[首次配置说明](docs/agent-quickstart.md#一句话任务开发版)绑定已核实的通道与任务，再分别检查日常和活动。在 Yomori「设置 → 开发者」开启 MCP 和「允许控制」，护肝酱默认连接本机 `23100` 端口。仅主控已配置令牌时，才需在护肝酱进程提供相同的 `YOMORI_MCP_TOKEN`。旧版 Yomori 只支持队列预检；本人在 Yomori 核对日常范围与收尾后选择是否手动启动。系统安装和无输入演示不代表四游已经就绪。不要为了获得新工具替换发行清单或绕过校验。
+重启 Pi 后说「核对我玩的游戏，复用已配置的日常脚本；缺失项先给我看预览，不启动游戏」。按[首次配置说明](docs/agent-quickstart.md#一句话任务开发版)绑定已核实的通道与任务，再分别检查日常和活动。在 Yomori「设置 → 开发者」开启 MCP 和「允许控制」，护肝酱默认连接本机 `23100` 端口。仅主控已配置令牌时，才需在护肝酱进程提供相同的 `YOMORI_MCP_TOKEN`。旧版 Yomori 只支持队列预检；本人在 Yomori 核对日常范围与收尾后选择是否手动启动。系统安装和无输入演示不代表四游已经就绪。不要为了获得新工具替换发行清单或绕过校验。
 
 需要独立复测时，使用[一次性 Windows x64 验收清单](docs/operations/cold-windows-acceptance.md)，不要把已有电脑上的隔离烟测当成空白系统。
 
 ## 准备安装文件
 
-在空目录中取得 [Gitee 引导脚本](https://gitee.com/savemyliver/SaveMyLiver/raw/main/tools/Install-SaveMyLiver-FromManifest.ps1) 和 [Gitee 发行清单](https://gitee.com/savemyliver/SaveMyLiver/raw/main/releases/windows-x64.json)，保留原始文件名。按下文暂存时会自动下载 ZIP。不要下载仓库源码，也不要把网页直接交给 PowerShell 执行。
+Gitee 源码镜像停在发布提交，随附的清单可能只列出 Preview 1。**只访问 Gitee 时，请直接使用上面的 Preview 2 单包方式**，不要套用旧清单的摘要。若要用脚本暂存，请从已登记该版本的官方主线提交取得下列两个文件，保留原始文件名。不要把网页直接交给 PowerShell 执行。
 
 如已通过可信渠道取得同一份离线包，可选择以下方式：
 
@@ -38,7 +38,7 @@
 ```powershell
 $setup = @{
     ManifestPath = '.\windows-x64.json'
-    Version = 'v0.1.0-preview.1'
+    Version = 'v0.1.0-preview.2'
 }
 ```
 
@@ -102,8 +102,8 @@ $base = Join-Path $env:LOCALAPPDATA 'Programs\SaveMyLiver'
 $current = Get-Content -LiteralPath (Join-Path $base 'current.json') -Raw | ConvertFrom-Json
 if ($current.sha256 -notmatch '^[0-9a-f]{64}$' -or
     $current.package -ne ('package-' + $current.sha256.Substring(0,16))) { throw 'Unexpected installed package' }
-if ($setup -and $setup.Version -ceq 'v0.1.0-preview.1' -and
-    $current.sha256 -ne '3550cb3d421c4f8bf7d904bbfe62bdf94363343c6a051345fa5b3f633286ea4b') {
+if ($setup -and $setup.Version -ceq 'v0.1.0-preview.2' -and
+    $current.sha256 -ne '54d04903139592437b5c541545bc637fa132eda07b49ce9b61fb4af38a4d9500') {
     throw 'Unexpected preview runtime'
 }
 $current.sha256

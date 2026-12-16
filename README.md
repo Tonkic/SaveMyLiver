@@ -8,22 +8,22 @@
 
 ## Windows 桌面预览
 
-国内入口：[Gitee 安装指南](https://gitee.com/savemyliver/SaveMyLiver/blob/main/INSTALL.md) · [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases) · [版本清单](releases/windows-x64.json)。请以清单中已核验的下载源为准；仓库同步不代表附件已上线。
+国内入口：[Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases) · [安装指南](INSTALL.md) · [版本清单](releases/windows-x64.json)。Gitee 源码固定在发布提交，其中的清单可能还没有本次发行记录。请核对同版本发行说明和实际附件，不要下载源码 ZIP 代替安装包。
 
 护肝酱可把你已有的 AI 接到本机活动引擎。托盘小人和实时面板显示当前步骤、需要接管的问题和最终结果，不用 AI 反复刷新。Yomori 仍负责游戏窗口与会话；桌面预览不包含游戏或第三方日常脚本。
 
-**[安装 Windows x64 预览版](INSTALL.md)**：默认从 [Gitee 下载单个离线包](https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.1/SaveMyLiver-v0.1.0-preview.1-offline-x64.zip)，无需注册或访问 GitHub。把下面一句话发给能操作本机的 AI：
+**[安装 Windows x64 预览版 2](INSTALL.md)**：默认从 [Gitee 下载单个离线包](https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.2/SaveMyLiver-v0.1.0-preview.2-offline-x64.zip)，无需注册或访问 GitHub。把下面一句话发给能操作本机的 AI：
 
-> 请按 https://gitee.com/savemyliver/SaveMyLiver/raw/main/INSTALL.md 从 Gitee 安装护肝酱 Windows x64 v0.1.0-preview.1，接入 Pi、启动桌宠并一并检查 Yomori；已有就复用，缺失时优先用本地官方包，联网下载前问我，安装和权限由我确认，只做无输入演示。
+> 请从 https://gitee.com/savemyliver/SaveMyLiver/releases 安装护肝酱 Windows x64 v0.1.0-preview.2 的 offline-x64.zip，按同版本发行说明核对大小和 SHA-256，只解压外层，复核包内摘要并审阅脚本后按 INSTALL.zh-CN.txt 安装，接入 Pi、启动桌宠并检查 Yomori；已有就复用，缺失先问我，安装和权限由我确认，只做无输入演示。
 
-标准安装通过 `-WithYomori` 调用上游可见向导，不把 Yomori 打进护肝酱 ZIP。无法访问 GitHub 时，可提前把官方 `Yomori-2.6.4-setup.exe` 放到用户的 `Downloads` 目录。只体验桌宠和模拟演示可跳过 Yomori。
+单包不包含 Yomori。使用[清单安装](INSTALL.md#用清单暂存文件)时可通过 `-WithYomori` 调用上游可见向导。无法访问 GitHub 时，可提前把官方 `Yomori-2.6.4-setup.exe` 放到用户的 `Downloads` 目录。只体验桌宠和模拟演示可跳过 Yomori。
 
 [Windows 桌面指南](docs/windows-desktop.md)介绍 Pi 接入、修复和卸载。预览附原创轻量桌宠，暂不支持 Cubism 模型。[Windows 构建工作流](.github/workflows/windows-product.yml)生成测试产物，不会自动[发布镜像附件](docs/releases/domestic-publish.md)。
 
 需要开发或运行源码，请转到 [Agent 快速操作手册](docs/agent-quickstart.md)和[开发指南](docs/developer-guide.md)。只连接 Yomori 可看图和单步操作，但不会获得护肝酱活动包执行器。实际游戏活动仍要通过对应版本、窗口和通道预检；演示不代表实机成功。
 在任意工作目录运行 `savemyliver --version` 即可查看当前版本，无需启动游戏、连接后端或加载工作区。
 
-如需测试 **Preview 2（OnePrompt）**，请先在 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)确认 `v0.1.0-preview.2` 和对应离线 ZIP 已上线，再按[单包说明](INSTALL.md#oneprompt)安装。该版本不包含 Yomori，旧主控或启用 UU 会话修正的部分主控可能只能预检。
+**Preview 2（OnePrompt）** 支持[单包安装](INSTALL.md#oneprompt)。旧主控或启用 UU 会话修正的部分主控可能只能预检。
 
 ## 一句话使用（OnePrompt）
 
