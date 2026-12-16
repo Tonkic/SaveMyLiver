@@ -15,3 +15,4 @@ GitHub 的 `Tonkic/SaveMyLiver` 是唯一主线。Gitee 的 `savemyliver/SaveMyL
 - 镜像只把 Gitee `main` 快进到本次发布的**确切提交**，一并同步本次标签，不把 GitHub 上较新的未发布提交带过去。不强推，不删除，不覆盖分叉历史。镜像领先、分叉、缺失、标签变更或推送拒绝时停止并报告。写入后再次读回分支和标签 SHA。
 - 如果这次发布的同步失败，Tonkic 可手动运行 **Gitee one-way mirror → main → sync**，填写已发布的标签和原发布提交完整 SHA。此入口不能发布新版本或同步未发布的主线。历史[标签清单](../../.github/gitee-release-tags.txt)用于只读探测与附件发布旧流程，不自动同步其中的历史标签。不要用 `--mirror` 或 `--force` 修复分叉。
 - 启用 `SML_GITEE_RELEASE_ENABLED` 后，仅 `sync` 成功且负责人发布的版本匹配审核计划时，才会[自动分发附件](../releases/domestic-publish.md)。`probe` 不分发。
+- 使用新版主线工作流恢复分发时，先确认上次任务已结束，检查发行版是否已有同名附件。重跑该版本原始的 **Queue Gitee mirror on owner release** 运行，再查看它新派发的 **Gitee one-way mirror**。前者成功只表示已排队；后者的 `distribute` 必须完成匿名回读，才能认定附件已发布。已有同名附件只校验，不覆盖。

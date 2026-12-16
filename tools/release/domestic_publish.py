@@ -18,6 +18,15 @@ PROJECT = 'savemyliver/SaveMyLiver'
 BASE = f'https://gitee.com/{PROJECT}'
 API = f'/api/v5/repos/{PROJECT}'
 LIMIT = 100_000_000
+UPLOAD_SECONDS = 30 * 60
+
+
+def progress(phase, started, size=0, status=None):
+    # Do not log request bodies, authenticated URLs, response text or redirect destinations.
+    elapsed = time.monotonic() - started
+    http = '' if status is None else f' http={status}'
+    print(f'Gitee {phase} elapsed={elapsed:.1f}s bytes={size} '
+          f'KiB/s={size / 1024 / max(elapsed, 0.001):.1f}{http}', file=sys.stderr, flush=True)
 
 
 def require(ok, message):
@@ -64,7 +73,10 @@ def candidate(folder, version, commit):
 
 def gitee(path, *, fields=None, archive=None, missing=False):
     # No redirects or secrets in URLs. Only POST carries an access token.
-    conn = http.client.HTTPSConnection('gitee.com', timeout=180)
+    started = time.monotonic()
+    phase = 'upload' if archive is not None else ('create' if fields is not None else 'lookup')
+    sent = 0
+    conn = http.client.HTTPSConnection('gitee.com', timeout=90)
     headers = {'Accept': 'application/json'}
     data = None
     if fields is not None:
@@ -84,25 +96,44 @@ def gitee(path, *, fields=None, archive=None, missing=False):
 
             # One multipart POST, but bound each socket write instead of timing the entire ZIP.
             def multipart():
+                nonlocal sent
+                last = time.monotonic()
                 yield prefix
                 with archive.open('rb') as stream:
                     while chunk := stream.read(256 * 1024):
                         yield chunk
+                        sent += len(chunk)
+                        now = time.monotonic()
+                        if now - started >= UPLOAD_SECONDS:
+                            raise TimeoutError('Upload budget exhausted')
+                        if now - last >= 30:
+                            progress('sending', started, sent)
+                            last = now
                 yield suffix
 
             data = multipart()
     try:
+        progress(phase + ' connecting', started)
+        conn.connect()
+        progress(phase + ' connected', started)
         conn.request('GET' if data is None else 'POST', API + path, data, headers)
+        progress(phase + ' waiting', started, sent)
         reply = conn.getresponse()
+        progress(phase + ' response', started, sent, reply.status)
         if missing and reply.status == 404:
             return None
         require(reply.status in (200, 201), f'Gitee API HTTP {reply.status}; inspect permissions or quota')
         return json.loads(reply.read(2_000_000))
+    except TimeoutError:
+        progress(phase + ' timeout', started, sent)
+        raise
     finally:
         conn.close()
 
 
 def verify_public(row):
+    started = last = time.monotonic()
+    progress('anonymous download', started)
     asset = row['offline_package']
     name = asset['filename']
     start = f"{BASE}/releases/download/{row['version']}/{name}"
@@ -118,6 +149,7 @@ def verify_public(row):
         try:
             conn.request('GET', u.path + ('?' + u.query if u.query else ''))
             reply = conn.getresponse()
+            progress('anonymous response', started, status=reply.status)
             if reply.status in (301, 302, 303, 307, 308):
                 url = urljoin(url, reply.getheader('Location'))
                 continue
@@ -127,7 +159,11 @@ def verify_public(row):
                 size += len(chunk)
                 require(size <= asset['size'], 'Oversize public response')
                 digest.update(chunk)
+                if time.monotonic() - last >= 30:
+                    progress('downloading', started, size)
+                    last = time.monotonic()
             require(size == asset['size'] and digest.hexdigest() == asset['sha256'], 'Public download mismatch')
+            progress('verified', started, size)
             return start
         finally:
             conn.close()
@@ -177,7 +213,8 @@ def publish_gitee(row, path, write=False):
         verify_file(path, asset)
         try:
             gitee(f'/releases/{ident}/attach_files', fields={}, archive=path)
-        except (TimeoutError, ConnectionError, http.client.IncompleteRead):
+        except (TimeoutError, ConnectionError, http.client.IncompleteRead) as exc:
+            print(f'Gitee {type(exc).__name__}; checking existing attachment only', file=sys.stderr, flush=True)
             # A lost reply is not proof of a failed upload. Never blindly repeat the POST.
             current = gitee('/releases/tags/' + tag)
             require(current.get('id') == ident and current.get('tag_name') == tag

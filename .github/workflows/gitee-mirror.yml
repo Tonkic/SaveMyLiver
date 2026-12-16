@@ -81,13 +81,20 @@ jobs:
       group: sml-domestic-publish
       cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Prefer BBR for long-distance transfers on this disposable runner
+        if: ${{ runner.environment == 'github-hosted' }}
+        run: |
+          if ! sudo -n modprobe tcp_bbr || ! sudo -n sysctl -w net.ipv4.tcp_congestion_control=bbr; then
+            echo 'BBR unavailable; keeping the runner default.'
+          fi
+          sysctl net.ipv4.tcp_congestion_control
       - name: Check owner release, reviewed plan, Windows build and GitHub assets
         env:
           GH_TOKEN: ${{ github.token }}

@@ -58,7 +58,7 @@ def test_create_retry_and_anonymous_readback(monkeypatch, package):
     assert api.call_count == 4
 
 
-def test_gitee_upload_streams_one_fixed_length_request(monkeypatch, tmp_path):
+def test_gitee_upload_streams_one_fixed_length_request(monkeypatch, tmp_path, capsys):
     archive = tmp_path / 'offline.zip'
     original = b'x' * (2 * 1024 * 1024 + 1)
     archive.write_bytes(original)
@@ -80,6 +80,34 @@ def test_gitee_upload_streams_one_fixed_length_request(monkeypatch, tmp_path):
     client.return_value.request.side_effect = receive
     assert pub.gitee('/releases/18/attach_files', fields={}, archive=archive) == {}
     client.return_value.request.assert_called_once()
+    log = capsys.readouterr().err
+    assert 'fixture-only' not in log and 'access_token' not in log
+    assert 'connected' in log and f'bytes={len(original)}' in log
+    assert 'waiting' in log and 'http=201' in log
+
+
+def test_gitee_slow_upload_stops_before_sending_whole_file(monkeypatch, tmp_path, capsys):
+    archive = tmp_path / 'offline.zip'
+    archive.write_bytes(b'x' * 1024 * 1024)
+    client = MagicMock()
+    monkeypatch.setattr(pub.http.client, 'HTTPSConnection', client)
+    monkeypatch.setenv('GITEE_TOKEN', 'never-log-this')
+    clock = [0]
+    monkeypatch.setattr(pub, 'time', MagicMock(monotonic=lambda: clock[0]))
+
+    def slow(method, url, data, headers):
+        next(data)  # multipart prefix
+        next(data)  # first ZIP block
+        clock[0] += 3600
+        next(data)
+
+    client.return_value.request.side_effect = slow
+    with pytest.raises(TimeoutError):
+        pub.gitee('/releases/18/attach_files', fields={}, archive=archive)
+    client.return_value.close.assert_called_once()
+    client.return_value.getresponse.assert_not_called()
+    log = capsys.readouterr().err
+    assert 'never-log-this' not in log and 'bytes=262144' in log and 'timeout' in log
 
 
 @pytest.mark.parametrize('visible', [False, True])
@@ -106,7 +134,7 @@ def test_uncertain_upload_is_reconciled_without_second_post(monkeypatch, package
     ('https://foruda.gitee.com/attach_file/12/SaveMyLiver.zip', b'wrong!!', False),
     ('https://other.invalid/attach_file/12/SaveMyLiver.zip', b'fixture', False),
 ])
-def test_cdn_check(monkeypatch, package, dest, body, ok):
+def test_cdn_check(monkeypatch, package, dest, body, ok, capsys):
     row, _ = package
     conn = MagicMock()
     redirect, response = MagicMock(status=302), MagicMock(status=200)
@@ -120,6 +148,10 @@ def test_cdn_check(monkeypatch, package, dest, body, ok):
         with pytest.raises(ValueError):
             pub.verify_public(row)
     assert all(len(c.args) == 2 for c in conn.return_value.request.call_args_list)
+    log = capsys.readouterr().err
+    assert 'temporary' not in log and 'foruda' not in log
+    if ok:
+        assert 'verified' in log and 'bytes=7' in log
 
 
 def test_project_share_only():
