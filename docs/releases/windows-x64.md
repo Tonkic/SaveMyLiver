@@ -4,7 +4,8 @@
 
 ## 分清已发布版本与候选包
 
-- **`v0.1.0-preview.2`（OnePrompt）**：Windows 构建 `49770448520`，提交 `90e2d7c016477ca7ccddbd0f3bd02841f76e3506`。GitHub Release 提供安装脚本、运行 ZIP、离线 ZIP（91,827,196 字节）和外层校验文件。以[官方清单](../../releases/windows-x64.json)登记的来源为准。使用主线引导脚本从 GitHub 暂存时，CDN 重定向限于本仓库 ID `1484202573`，不接受清单直接指定临时 CDN 链接。
+- **[`v0.1.0-preview.3`](https://github.com/Tonkic/SaveMyLiver/releases/tag/v0.1.0-preview.3)**：Windows [构建 49819829003](https://github.com/Tonkic/SaveMyLiver/actions/runs/49819829003)，提交 `d90ac7729af750eccd4ff797c8f077f82bd9812c`。GitHub 上的离线 ZIP（95,331,291 字节）、校验文件、安装脚本和运行 ZIP 已匿名下载并校验。
+- **历史 `v0.1.0-preview.2`（OnePrompt）**：Windows 构建 `49770448520`，提交 `90e2d7c016477ca7ccddbd0f3bd02841f76e3506`。GitHub Release 提供安装脚本、运行 ZIP、离线 ZIP（91,827,196 字节）和外层校验文件。以[官方清单](../../releases/windows-x64.json)登记的来源为准。使用主线引导脚本从 GitHub 暂存时，CDN 重定向限于本仓库 ID `1484202573`，不接受清单直接指定临时 CDN 链接。
   [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)提供同一离线 ZIP。原始发布事件重跑后，[正式镜像作业](https://github.com/Tonkic/SaveMyLiver/actions/runs/49783546154)完成上传和匿名回读。独立下载与 CI 原件逐字节一致，空缓存 `-Source gitee -StageOnly` 验证通过。Gitee 发布提交中的清单只有 Preview 1，国内安装请按对应发行说明使用单包。
 - **历史 `v0.1.0-preview.1`** 的 Gitee 单包（91,807,524 字节）和 GitHub 双附件保持不变。历史版本补发使用[固定压缩环境](domestic-publish.md)，不改变已发布文件和哈希。
 - **新版本**：从通过验收的同一次 Windows 构建中取得单个离线 ZIP（工作流产物 `savemyliver-windows-x64-offline` 中的实际文件）。每个渠道都分发这个文件的原始字节。打包工具另生成 `.zip.sha256` 和 `windows-x64.candidate.json`，供复核，不代表任何渠道已上线。Actions 下载时套的外层归档、源码压缩包都不能作为离线 ZIP 分发。
