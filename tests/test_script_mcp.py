@@ -24,6 +24,7 @@ from mcp.types import (
 
 from savemyliver.backends import script_mcp
 from savemyliver.catalog.profile import (
+    UserProfile,
     build_profile,
     configured_targets_summary,
     inspect_profile_readiness,
@@ -483,130 +484,41 @@ def test_script_mcp_transport_blocks_redirects_and_oversized_responses(monkeypat
         thread.join(timeout=2.0)
 
 
-def test_daily_tasks_tool_guards_leases_and_forwards_yomori_tasks(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    calls: list[tuple[str, str, str]] = []
+@pytest.mark.parametrize("profile", ["missing", "empty", "channel_only"])
+def test_daily_tasks_forwards_only_list_and_stop(monkeypatch, tmp_path, profile):
+    if profile != "missing":
+        games = ["hsr"] if profile == "channel_only" else []
+        save_profile(tmp_path, build_profile(games) if games else UserProfile())
+    calls = []
 
-    def fake_manage_tasks(action: str = "list", *, channel: str = "", task: str = "", url: str = ""):
-        calls.append((action, channel, task))
+    def manage(action, **kwargs):
+        calls.append((action, kwargs["channel"]))
         if action == "list":
-            return {
-                "isRunning": False,
-                "tasks": [
-                    {"index": 1, "name": "SRA每日", "enabled": True, "channelId": "c-hsr", "channel": "ChannelB"},
-                    {"index": 2, "name": "禁用任务", "enabled": False, "channelId": "c-disabled", "channel": "Other"},
-                ],
-            }
-        if action == "start":
-            # Queue lease + ALL known Yomori channel leases (including channels with hidden Finish tasks)
-            # must be held inside the worker thread during start.
-            ld = window_lock_dir(tmp_path)
-            for expected_wid in ("yomori:daily-queue", "yomori:c-hsr", "yomori:c-other"):
-                with pytest.raises(RuntimeError, match="active input owner"):
-                    with WindowLease(ld, expected_wid):
-                        pass
-            return {"started": True, "isRunning": True, "statusText": "运行中"}
-        return {"ok": True, "action": action}
+            return {"tasks": [{"name": "unapproved global task"}]}
+        assert action == "stop"
+        return {"stopped": True, "isRunning": False}
 
-    monkeypatch.setattr(game_mcp, "manage_tasks", fake_manage_tasks)
-    monkeypatch.setattr(
-        game_mcp,
-        "call_mcp",
-        lambda name, _args, **_kw: (
-            {
-                "structuredContent": {
-                    "queue": {"isRunning": False},
-                    "channels": [
-                        {"id": "c-hsr", "name": "ChannelB"},
-                        {"id": "c-other", "name": "Other"},
-                    ],
-                }
-            }
-            if name == "yomori_status"
-            else {"structuredContent": {}}
-        ),
-    )
+    monkeypatch.setattr(game_mcp, "manage_tasks", manage)
+    monkeypatch.setattr(game_mcp, "call_mcp", lambda *a, **kw: pytest.fail("refusal never reads the controller"))
     srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
-    srv_disabled = game_mcp.create_server(tmp_path, yomori_url="")
+    disabled = game_mcp.create_server(tmp_path, yomori_url="")
 
-    async def scenario() -> None:
-        disabled = _unpack(await srv_disabled.call_tool("daily_tasks", {"action": "list"}))
-        assert disabled["status"] == "not_enabled"
-
-        listed = _unpack(await srv.call_tool("daily_tasks", {"action": "list", "channel": "ChannelB"}))
-        assert len(listed["tasks"]) == 2
-
-        with pytest.raises(Exception, match="does not filter by channel/task"):
-            await srv.call_tool("daily_tasks", {"action": "start", "task": "SRA每日"})
-
-        # Active WindowLease on enabled task channel blocks starting the daily queue
-        lock_dir = window_lock_dir(tmp_path)
-        with WindowLease(lock_dir, "yomori:c-hsr"):
-            with pytest.raises(Exception, match="active input owner"):
-                await srv.call_tool("daily_tasks", {"action": "start"})
-
-        # Active WindowLease on another Yomori channel (even without visible enabled tasks) ALSO blocks start
-        # because Yomori can dispatch hidden TaskKinds.Finish ("收尾") tasks onto other channels
-        with WindowLease(lock_dir, "yomori:c-other"):
-            with pytest.raises(Exception, match="active input owner"):
-                await srv.call_tool("daily_tasks", {"action": "start"})
-
-        # When all known Yomori channels are free, start succeeds and reports all locked channel leases
-        started = _unpack(await srv.call_tool("daily_tasks", {"action": "start"}))
-        assert started["async_queue_started"] is True
-        assert started["checked_window_leases"] == ["yomori:c-hsr", "yomori:c-other"]
-
-        # Queue serialization lease blocks concurrent start/enable
-        with WindowLease(lock_dir, "yomori:daily-queue"):
-            with pytest.raises(Exception, match="active input owner"):
-                await srv.call_tool("daily_tasks", {"action": "enable", "task": "SRA每日"})
-
-        stopped = _unpack(await srv.call_tool("daily_tasks", {"action": "stop"}))
-        assert stopped["action"] == "stop"
+    async def scenario():
+        assert _unpack(await disabled.call_tool("daily_tasks", {"action": "list"}))["status"] == "not_enabled"
+        assert _unpack(await srv.call_tool("daily_tasks", {"action": "list", "channel": "ChannelB"}))["tasks"]
+        for act in ("start", " StArT "):
+            with pytest.raises(Exception, match="use daily_plan and daily_run"):
+                await srv.call_tool("daily_tasks", {"action": act, "task": "SRA每日"})
+        for act in ("enable", "disable"):
+            with pytest.raises(Exception, match="atomic conditional writes"):
+                await srv.call_tool("daily_tasks", {"action": act, "task": "1"})
+        with WindowLease(window_lock_dir(tmp_path), "yomori:daily-queue"):
+            assert _unpack(await srv.call_tool("daily_tasks", {"action": "stop"}))["stopped"]
 
     asyncio.run(scenario())
-    assert ("list", "ChannelB", "") in calls
-    assert ("start", "", "") in calls
-    assert ("stop", "", "") in calls
-
-    # Enabled task missing a verifiable channel MUST be rejected fail-closed
-    monkeypatch.setattr(
-        game_mcp,
-        "manage_tasks",
-        lambda action="list", **_kw: {
-            "tasks": [{"index": 1, "name": "孤儿任务", "enabled": True, "channelId": "", "channel": ""}]
-        },
-    )
-    with pytest.raises(Exception, match="has no verifiable canonical Yomori channelId"):
-        asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
-
-    # Malformed list response lacking 'tasks' list MUST also be rejected fail-closed
-    monkeypatch.setattr(game_mcp, "manage_tasks", lambda action="list", **_kw: {"unexpected": True})
-    with pytest.raises(Exception, match="valid tasks list"):
-        asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
-
-    # Non-object task entries inside 'tasks' list MUST also be rejected fail-closed
-    monkeypatch.setattr(game_mcp, "manage_tasks", lambda action="list", **_kw: {"tasks": ["corrupt"]})
-    with pytest.raises(Exception, match="non-object task entry"):
-        asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
-
-    # Enabled task with alias only, when yomori_status cannot resolve canonical channelId, MUST be rejected
-    monkeypatch.setattr(
-        game_mcp,
-        "manage_tasks",
-        lambda action="list", **_kw: {
-            "tasks": [{"index": 1, "name": "别名任务", "enabled": True, "channelId": "", "channel": "UnresolvableAlias"}]
-        },
-    )
-    with pytest.raises(Exception, match="has no verifiable canonical Yomori channelId"):
-        asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
-
-    # yomori_status unavailable during daily_tasks(start) MUST fail closed
-    monkeypatch.setattr(game_mcp, "call_mcp", lambda *_a, **_kw: (_ for _ in ()).throw(ConnectionRefusedError("down")))
-    with pytest.raises(Exception, match="yomori_status unavailable"):
-        asyncio.run(srv.call_tool("daily_tasks", {"action": "start"}))
+    assert calls == [("list", "ChannelB"), ("stop", "")]
+    assert not list(tmp_path.rglob("receipt.json"))
+    assert not list(tmp_path.rglob("yomori_queue_handoff.json"))
 
 
 def _queue_test_pack(tmp_path: Path) -> None:
@@ -712,65 +624,11 @@ def test_event_run_fails_closed_when_yomori_status_unavailable_or_missing_queue(
     assert observed["count"] == 0
 
 
-def test_daily_tasks_start_holds_leases_across_async_isrunning_handoff(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_TIMEOUT_SECONDS", 1.0)
-    lock_dir = window_lock_dir(tmp_path)
-    poll_state = {"calls": 0, "leases_held_during_false_polls": []}
-
-    def fake_manage_tasks(action: str = "list", *, channel: str = "", task: str = "", url: str = ""):
-        if action == "list":
-            return {"isRunning": False, "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "c-hsr"}]}
-        if action == "start":
-            # Simulates live Yomori returning started=True before WPF flips isRunning=True
-            return {"started": True, "isRunning": False, "statusText": "空闲"}
-        return {"ok": True}
-
-    def fake_call_mcp(name: str, _args: dict[str, Any], **_kw: Any) -> dict[str, Any]:
-        if name == "yomori_status":
-            poll_state["calls"] += 1
-            # Call 1 is pre-start channel enumeration; calls 2-3 still report isRunning=False; call 4 flips to True
-            if poll_state["calls"] in (2, 3):
-                held_both = True
-                for wid in ("yomori:daily-queue", "yomori:c-hsr"):
-                    try:
-                        with WindowLease(lock_dir, wid):
-                            held_both = False
-                    except RuntimeError:
-                        pass
-                poll_state["leases_held_during_false_polls"].append(held_both)
-            return {
-                "structuredContent": {
-                    "queue": {"isRunning": poll_state["calls"] >= 4},
-                    "channels": [{"id": "c-hsr", "name": "ChannelB"}],
-                }
-            }
-        return {"structuredContent": {}}
-
-    monkeypatch.setattr(game_mcp, "manage_tasks", fake_manage_tasks)
-    monkeypatch.setattr(game_mcp, "call_mcp", fake_call_mcp)
-    srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
-
-    started = _unpack(asyncio.run(srv.call_tool("daily_tasks", {"action": "start"})))
-    assert started["async_queue_started"] is True
-    assert started["handoff_confirmed"] is True
-    assert poll_state["calls"] == 4
-    assert poll_state["leases_held_during_false_polls"] == [True, True]
-    assert not (lock_dir / "yomori_queue_handoff.json").exists()
-
-
-def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until_stop(
+def test_pending_conditional_handoff_survives_unbound_stop_and_blocks_inputs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     _queue_test_pack(tmp_path)
-
-    monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_TIMEOUT_SECONDS", 0.04)
-    monkeypatch.setattr(game_mcp, "YOMORI_START_HANDOFF_GRACE_SECONDS", 10.0)
 
     script_calls: list[str] = []
     mock_script = FastMCP("mock-handoff-sra", stateless_http=True, json_response=True)
@@ -827,78 +685,42 @@ def test_daily_tasks_start_handoff_timeout_blocks_event_run_and_script_mcp_until
         srv = game_mcp.create_server(tmp_path, yomori_url="http://127.0.0.1:23100/mcp/")
 
         async def scenario() -> None:
-            started = _unpack(await srv.call_tool("daily_tasks", {"action": "start"}))
-            assert started["async_queue_started"] is True
-            assert started["handoff_confirmed"] is False
+            sentinel = window_lock_dir(tmp_path) / "yomori_queue_handoff.json"
+            sentinel.parent.mkdir(parents=True, exist_ok=True)
+            sentinel.write_text('{"operation_id":"pending"}', encoding="utf8")
 
-            # Even while yomori_status still reports isRunning=False, BOTH event_run and mutating script_mcp_call
-            # MUST fail closed because the cross-process start-handoff guard is active.
-            with pytest.raises(Exception, match="start handoff is still pending"):
-                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"})
-            with pytest.raises(Exception, match="start handoff is still pending"):
-                await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "mail"}})
-            assert observed["count"] == 0
-            assert script_calls == []
+            async def blocked():
+                with pytest.raises(Exception, match="start handoff is still pending"):
+                    await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"})
+                with pytest.raises(Exception, match="start handoff is still pending"):
+                    await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single",
+                                                           "arguments": {"task": "mail"}})
 
-            # Duplicate daily_tasks(start) during pending handoff MUST be rejected without calling upstream
-            # or clearing the first start's guard (even if a second start would return started=False).
-            dup_start_called = {"n": 0}
-
-            def reject_dup_start(action: str = "list", **_kw: Any) -> dict[str, Any]:
-                if action == "start":
-                    dup_start_called["n"] += 1
-                    return {"started": False, "isRunning": False}
-                if action == "list":
-                    return {"isRunning": False, "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "c-hsr"}]}
-                return {"stopped": True, "isRunning": False}
-
-            monkeypatch.setattr(game_mcp, "manage_tasks", reject_dup_start)
-            with pytest.raises(Exception, match="start handoff is still pending"):
+            await blocked()
+            assert observed["count"] == 0 and not script_calls
+            with pytest.raises(Exception, match="use daily_plan and daily_run"):
                 await srv.call_tool("daily_tasks", {"action": "start"})
-            assert dup_start_called["n"] == 0
-            # Guard MUST still be intact after the rejected duplicate start
-            with pytest.raises(Exception, match="start handoff is still pending"):
-                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"})
+            assert sentinel.is_file()
 
-            # daily_tasks(stop) clears the pending handoff sentinel -> mutating script_mcp_call succeeds again
-            await srv.call_tool("daily_tasks", {"action": "stop"})
-            ok = _unpack(await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "mail"}}))
-            assert ok["structured"] == {"started": True, "task": "mail"}
-            assert script_calls == ["mail"]
-
-            # Slow start RPC that exceeds the initial grace TTL and then times out MUST refresh the
-            # handoff sentinel BEFORE releasing WindowLeases so subsequent inputs stay blocked!
-            sentinel_path = window_lock_dir(tmp_path) / "yomori_queue_handoff.json"
-            seen_pre_start = {"pending_until": 0.0}
-
-            def slow_failing_start(action: str = "list", **_kw: Any) -> dict[str, Any]:
-                if action == "list":
-                    return {"isRunning": False, "tasks": [{"index": 1, "name": "SRA", "enabled": True, "channelId": "c-hsr"}]}
-                if action == "start":
-                    assert sentinel_path.is_file(), "pre-start handoff sentinel must exist before start RPC"
-                    seen_pre_start["pending_until"] = float(json.loads(sentinel_path.read_text(encoding="utf-8"))["pending_until"])
-                    # Simulate a slow start RPC (>10s) where the initial sentinel already expired before timeout
-                    sentinel_path.write_text(json.dumps({"pending_until": time.time() - 1.0}), encoding="utf-8")
-                    time.sleep(0.05)
-                    raise TimeoutError("yomori start response timed out after server accepted request")
-                # Unconfirmed stop (Yomori reports stopped=False because IsRunning hadn't flipped yet!)
+            def stop_not_confirmed(action, **kwargs):
+                assert action == "stop"
                 return {"stopped": False, "isRunning": False}
 
-            monkeypatch.setattr(game_mcp, "manage_tasks", slow_failing_start)
-            with pytest.raises(Exception, match="timed out"):
-                await srv.call_tool("daily_tasks", {"action": "start"})
-            refreshed = float(json.loads(sentinel_path.read_text(encoding="utf-8"))["pending_until"])
-            assert refreshed > seen_pre_start["pending_until"]
-            assert refreshed > time.time() + 5.0
-            # Unconfirmed stop (stopped=False) MUST NOT clear the pending start-handoff sentinel!
-            unconfirmed_stop = _unpack(await srv.call_tool("daily_tasks", {"action": "stop"}))
-            assert unconfirmed_stop["stopped"] is False
-            assert sentinel_path.is_file()
-            # Even after unconfirmed stop, refreshed sentinel MUST still block event_run & mutating script_mcp_call
-            with pytest.raises(Exception, match="start handoff is still pending"):
-                await srv.call_tool("event_run", {"event_id": "hsr.example-event", "target": "ChannelB"})
-            with pytest.raises(Exception, match="start handoff is still pending"):
-                await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single", "arguments": {"task": "dispatch"}})
+            monkeypatch.setattr(game_mcp, "manage_tasks", stop_not_confirmed)
+            assert not _unpack(await srv.call_tool("daily_tasks", {"action": "stop"}))["stopped"]
+            assert sentinel.is_file()
+            await blocked()
+            monkeypatch.setattr(game_mcp, "manage_tasks",
+                                lambda action, **kw: {"stopped": action == "stop", "isRunning": False})
+            assert _unpack(await srv.call_tool("daily_tasks", {"action": "stop"}))["stopped"]
+            assert sentinel.exists()
+            await blocked()
+            assert not script_calls
+            # Simulate an operator resolving the old, identity-less journal outside the tool.
+            sentinel.unlink()
+            ok = _unpack(await srv.call_tool("script_mcp_call", {"game": "hsr", "tool": "sra_task_single",
+                                                                "arguments": {"task": "mail"}}))
+            assert ok["structured"] == {"started": True, "task": "mail"}
             assert script_calls == ["mail"]
 
         asyncio.run(scenario())
@@ -1025,7 +847,7 @@ def test_game_act_rejects_frames_captured_during_queue_or_across_process_queue_c
         queue_state["running"] = False
         obs_idle = await srv_a.call_tool("game_observe", {"target": "ChannelA"})
         fid_old = json.loads((obs_idle[0] if isinstance(obs_idle, tuple) else obs_idle)[0].text)["frame_id"]
-        await srv_b.call_tool("daily_tasks", {"action": "start"})
+        queue_state["running"] = True  # External manual queue, never a legacy MCP launch.
         await srv_b.call_tool("daily_tasks", {"action": "stop"})
         with pytest.raises(Exception, match="invalidated by a Yomori daily queue cycle"):
             await srv_a.call_tool("game_act", {"frame_id": fid_old, "action": "click", "x": 40, "y": 20, "observe_after_ms": 0})

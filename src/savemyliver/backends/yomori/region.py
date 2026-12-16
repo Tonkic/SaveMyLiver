@@ -5,7 +5,8 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from savemyliver.backends.yomori.observe import DEFAULT_YOMORI_MCP_URL, CropRegion, observe_channel
+from savemyliver.backends.yomori.observe import DEFAULT_YOMORI_MCP_URL, observe_channel
+from savemyliver.knowledge.geometry import CropRegion
 
 MAX_OBSERVATION_PNG_BYTES = 16 * 1024 * 1024
 

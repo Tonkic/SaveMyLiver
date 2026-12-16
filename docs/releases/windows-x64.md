@@ -66,7 +66,7 @@ Get-FileHash -LiteralPath $package -Algorithm SHA256
 
 ## 获准后在 Gitee 上传
 
-1. **先取得发布授权。** [Git 单向镜像](../operations/gitee-mirror.md)只同步主线和获准的标签，不复制 Release 或附件。核对两端标签和提交。标签缺失、提交不同或无授权时停止，不临时改用主线头部。
+1. **先取得发布授权。** 优先走[负责人发布后的自动分发](domestic-publish.md)，以下手动方式仅作故障恢复。 [Git 单向镜像](../operations/gitee-mirror.md)只同步主线和获准的标签，不复制 Release 或附件。核对两端标签和提交。标签缺失、提交不同或无授权时停止，不临时改用主线头部。
 2. 检查[官方发行版限制](https://help.gitee.com/repository/release/create)。普通仓库单附件上限 100M，仓库与发行附件总计 1G；本项目打包工具的内外两份 ZIP 各自上限为 100,000,000 字节。以实际可用配额和允许的扩展名为准。如不接受原文件，保留 `null`，不拆包、不改后缀、不重压。
 3. 使用获准的维护者账号打开 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)，选择“创建发行版”。使用已核对的同名标签，填写版本、完整提交、文件名、字节数、SHA-256 和安装说明。预览版勾选预览标记。上传审阅过的**同一份离线 ZIP**，确认内容与授权范围再发布。不要覆盖现有版本。
 4. 在未登录、无 Cookie 的环境中完整下载附件，不只检查响应头。要求精确的文件名、长度和摘要；若返回登录页、匿名 401、错误内容、证书错误或异常跳转，停止登记。不要保存临时 CDN 地址、令牌、提取码或私有链接。
@@ -92,3 +92,5 @@ Get-FileHash -LiteralPath $package -Algorithm SHA256
 - Gitee 验收必须得到 `source: gitee` 和正确版本。再分别用隔离目录测试显式 `-Source github` 与 `-Source offline`。对中断下载，确认续传或从头下载后仍检查完整摘要。遇到 TLS、来源或校验错误必须停止。
 - 若已批准蓝奏云，在 Gitee 不可用且本地缺文件时确认返回 `manual_download_required`。浏览器按原名保存后，执行 `-Source offline -DownloadDirectory` 配合实际路径再次验证。无需第三方解析服务。
 - 所有声明的路径通过后，才将已审阅的版本条目合入[正式清单](../../releases/windows-x64.json)，保留旧条目。同步更新 [INSTALL.md](../../INSTALL.md) 和 [README](../../README.md) 的实际来源状态。仅本机构建、模拟请求或登录态下的下载均不能证明公开镜像可用。
+
+Windows 构建支持 PATH 中有多个 uv 或 cargo：使用按 PATH 顺序找到的第一个可执行文件，避免将多个路径拼成一条命令。发布环境仍应固定审核过的工具版本。

@@ -51,7 +51,10 @@ def assert_mcp(python: str, registration: dict | None = None) -> None:
             )
             process.stdin.flush()
             tools = json.loads(messages.get(timeout=30))["result"]["tools"]
-            assert {"event_run", "game_stop", "task_status"} <= {tool["name"] for tool in tools}
+            assert {"event_run", "game_stop", "task_status", "event_journey", "daily_plan",
+                    "daily_scope", "daily_run", "daily_report", "game_setup"} <= {tool["name"] for tool in tools}
+            args = {t["name"]: t["inputSchema"]["properties"] for t in tools if t["name"].startswith("daily_")}
+            assert "defer_from" in args["daily_plan"] and {"defer_from", "preview"} <= args["daily_scope"].keys()
         finally:
             process.terminate()
 

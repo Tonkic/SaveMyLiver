@@ -4,6 +4,19 @@
 
 普通使用者先看 [Windows 桌面预览](windows-desktop.md)。以下两条路线用于手动接入、开发和排障。
 
+## 一句话任务（开发版）
+
+仅新构建或本分支源码支持。源码建议 `uv sync --locked --extra vision`，MCP 用 `uv run --locked --extra vision savemyliver mcp --root .`。`uv run savemyliver demo` 会在空索引首次建立索引；旧索引失效时显式 `index` 后检查。安装版不要把数据写入运行包。
+
+1. 读[日常技能](../.agents/skills/savemyliver-daily/SKILL.md)，`game_setup(action="guide")` 只读检查首次接入，按 `next` 处理并重查；队列或通道响应损坏时先检查主控/连接，不当成未安装。完成安装或登录须由本人核实；通道在线不能证明游戏已安装。用 `game_setup()` 扫描；缺包用 `download → inspect`，缺任务 `create`，先预览再经授权确认。复用脚本也要检查实际任务和游戏路径。`bind` 只更新选择的绑定，不用 `setup --games` 覆盖已有配置。若旧版 Yomori 缺脚本目录接口，先升级或使用原有专用脚本，不能凭显示名自动授权。
+2. `daily_plan(games=["hsr","zzz","ef","ww"])` 是总览。依次规划队列和鸣潮，可执行的单阶段计划 180 秒有效且只能提交一次。兼容主控默认提供条件队列。按 `channel_groups` 逐组调用 `daily_plan(games=[...], scope_channel="实际通道ID")`。若提示 `task_ids_unavailable`，经本人确认后调用 `game_setup(action="prepare_queue", confirmation="本次 prepare_confirmation 的值")`，仅为脚本任务保存稳定 ID，再重新预检。确认本组全部已启用任务、预算及 Keep 收尾后才调用 `daily_run(plan_id="本组计划号", confirm_scope=true, confirm_finish=true)`。先查原回执并确认释放，再规划下一组。前三游当 `preflight_ready=true` 而 `execution_supported=false` 时只有预检，不会生成启动计划。本人在 Yomori 核对任务、资源预算和全部收尾后才能手动启动；手动任务没有护肝酱受管回执。`daily_scope` 仅预览范围，不会更改任务。需要缩小范围时，在 Yomori 空闲且脚本释放后，经本人授权在界面核对并修改；有旧恢复日志必须先人工核对，不能自动重放。`daily_report` 读取本次日志信号和运行状态，不能证明游戏目标达成。开发者可在宿主进程设置 `SAVEMYLIVER_SCRIPT_ROOT` 指向含 `SRA`、`OneDragon`、`OK-EF` 的本机目录，默认 `third_party`。也可在本机 `local/script-root.json` 保存 `{"third_party":"D:/Games/third_party"}`，作为日志和默认工坊的共同根；只能指定可信本机目录，不从活动包或对话参数执行任意程序。脚本商店的其他布局需核对其独立报告。
+3. 鸣潮在本机主会话安装工坊，宿主进程的 `SAVEMYLIVER_OKWW_ENGINE` 可指定可信的本机 `workshop-engine` 绝对路径；默认使用数据根下 `third_party/OKWW-DualPC-beta175/workshop-engine`。不要在 MCP 传任意进程路径。确认游戏已在大世界、Qt 等客户端已退出，才监督执行。详情见[专用适配器](../adapters/okww-dualpc/README.md)。
+4. 仅活动用 `event_journey`，按[活动技能](../.agents/skills/savemyliver-event/SKILL.md)执行。`plan` 不连接游戏，`draft` 在可写活动目录创建新包，`checkpoint` 消费新鲜帧并将遮罩截图和最近 50 条本轮备注存入 `runs/activity-progress`，`resume` 仅供对照。只记录当前范围内的关卡和奖励，不声称已全部通关。安装版新增模板保存在 `local/drafts`，需审阅后纳入本地包再审计和批准，不能直接共享或覆盖受管包。
+
+### 失败后保留其他游戏的执行机会
+
+查看 `daily_report` 的 `review_flags` 和脚本汇总。未处理、已消耗、执行器退出与领奖分别记录。对最近一次单游戏失败，先核实本轮曾观察到的消耗风险，并确认队列空闲且脚本已释放。运行中或状态不明时不做终态诊断。若已启用星铁和终末地，且仅终末地刚失败、星铁尚未执行，可用 `daily_plan(games=["hsr","ef"], defer_from=原计划号)` 查看建议。核对 `deferred` 和 `remaining`；这只是建议，不能用于自动隔离或恢复。本人在 Yomori 界面核对调整后可重新规划，确认收尾。隔离项不算完成。若跨队列周期、超过 24 小时、已急停或缺少完整终态，停止并人工核对。不要修改脚本设置或补跑已消耗的任务。
+
 ## 0. 先选最轻量路线（按需安装）
 
 | 路线 | 适用场景 | 需要安装什么 | 能力边界 |

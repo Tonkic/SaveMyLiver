@@ -53,7 +53,9 @@ class BoundedIMAP(imaplib.IMAP4_SSL):
         self._set_timeout()
         if self._remaining < 1:
             raise PollError("imap_protocol_limit")
-        raw = self.file.read1(min(limit, self._remaining))
+        # read() and readline() share our own bounded buffer. Read directly
+        # from the TLS socket rather than imaplib's deprecated file property.
+        raw = self.sock.recv(min(limit, self._remaining))
         if not raw:
             raise PollError("imap_incomplete_reply")
         self._remaining -= len(raw)

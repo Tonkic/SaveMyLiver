@@ -59,6 +59,14 @@ MCP、原生后端和 Maa 是执行接入方式，不是必须串联的处理流
 
 游戏映射、队列交接和窗口身份校验属于 SaveMyLiver。`execution/frame_session.py` 负责单次授权与取消排空；`knowledge/preview.py` 处理图片；`orchestration/event_context.py` 和 `catalog/preflight.py` 共享静态检查。只复用内容相同的解析和模板编译结果，不缓存匹配结论。Yomori 不接收游戏规则或活动包参数。详见[操作指南](operations/game-mcp.md)。
 
+## 一句话任务边界
+
+旧 Yomori 的任务开关、隔离和恢复在本项目仅可预览；自动写入依赖[稳定任务和条件更新契约](operations/yomori-task-contract.md)。
+
+`daily_guidance.py` 根据主控现状推导首次接入步骤，不用本地路径证明安装或登录。故障隔离只读历史单游终态，绑定端点、计划、队列周期、当前任务快照和证据摘要；预览不签发改动许可，旧恢复记录仅供人工核对。共享日志不授权重试，不能推导对第三方配置的写权限。
+
+`orchestration/onboarding.py` 通过 Yomori 公开脚本目录核对通道与任务引用；`routines.py` 在队列锁下复检计划，用一次性回执防重发，`daily_evidence.py` 仅处理本次脚本日志增量。停止不等日志采集；中断后只展示该计划此前已观察到的消耗风险，不把其他周期的日志当成本次证据。鸣潮由本机工坊解释器加载专用适配器，并与活动共用窗口锁目录。`journey.py` 使用活动包摘要、通道、版本和分辨率隔离现场进度；阶段性结算不授予活动完成或无人值守重放权限。
+
 ## 组件职责
 
 每个组件只负责一类信息，避免把“记住了”“预测正确”和“允许执行”混为一谈。
@@ -173,7 +181,7 @@ SaveMyLiver 采用**快慢双系统协作**与**本地自动运行、共享 PR �
 - **高速脚本执行（`orchestration/graph_runner.py`）**：`event_run` 在同一窗口互斥锁下直接加载 `event_packs/<game>/<slug>/graph.yaml` 状态图与 `skills/*.py` 微技能算子，在本地毫秒级循环匹配模板并派发动作；
   - 命中 `terminal: true` 节点后，另采一帧并使用同一模板、区域与阈值复核；仅唯一命中才标记 `completed`。未确认时移交现场，不重发输入。若动作会切换画面，请将动作与无输入的终点验证拆成两个节点；
   - 连续未命中候选节点、触发可选的连续无变化动作上限（`max_unchanged_actions`，默认 `0` 表示禁用，执行 `skill` 节点会重置计数）、超出触发上限或算子主动调用 `ctx.handoff(...)` 时，立即停机返回 `status="handoff"`、当前现场 `frame_id` 及按字符预算召回的相关历史反思，由在线 Agent 当场解围并增量修补脚本。
-- **跨进程 Yomori 日常队列与交互输入互斥**：因 Yomori 的 `yomori_tasks(list)` 会隐藏各通道的 `Finish`/收尾任务、且 `Start()` 可能向已配置通道派发收尾指令，`daily_tasks(action="start")` 不接受单任务筛选参数，会在持有 `yomori_status` 报告的全部 Yomori 通道及已启用任务通道 `WindowLease` 后、发送启动 RPC 前递增跨进程队列版本（epoch）并写入启动交接守卫，持续轮询至 `queue.isRunning == true` 才清除守卫并释锁（若启动超时/报错则按 fail-closed 续期守卫，仅在确认运行、交接过期或 `daily_tasks(action="stop")` 明确返回 `stopped=true` 且 `isRunning=false` 时清除）。`game_observe` 采样帧绑定采样时的队列版本与空闲状态；`game_act`、`event_run` 与 Yomori 目标的非只读 `script_mcp_call` 在持有规范窗口租约后均须核对 `queue.isRunning == false`、无待交接守卫且未跨队列周期，任一不满足或状态不可查时拒绝输入。
+- **跨进程 Yomori 日常队列与交互输入互斥**：旧 Yomori 无法原子核对范围和隐藏收尾，本项目禁止通过无条件 RPC 启动。客户端默认通过本机 MCP 查询身份、读取同一主控的 `conditional-queue-v1` 快照，不按版本号或工具名放行。任务 ID 迁移是单独授权的 `prepare`，不在预检中进行。按通道核对完整有序任务及 Keep 收尾并通过条件启动契约后，预留全部 Yomori 通道租约并持久化计划操作号、队列周期和待交接守卫；响应丢失只查原回执，不重发。即使回执报告运行，仍保留输入保护，以防全局队列短暂空闲。只有原主控、原操作和已知运行号匹配的持久终态或明确拒绝才能解除；通用急停不解除未决保护。输入仍须在目标租约内验证队列明确空闲、未跨周期且无待交接守卫。
 - **跨用户隐私、记忆提纯与离线审计门禁**：`event_reflect` 导出回归切片（`fixtures/*.png`）时自动调用 `mask_uid` 遮罩画面角落的账号 UID 水印且不覆盖已有同名切片，并支持通过 `supersedes_id` 就地合并压缩历史反思避免流水账膨胀；`savemyliver audit` 对指定活动包目录执行离线契约、微技能静态语法与符号、模板隐私、切片匹配与合成对抗帧零误报审计（始终返回 `replay_allowed=false`、`live_verification_required=true`）；跨用户脚本合入仓库通过 Git PR Review 与 `pytest` 回归测试把关。
 - **离线模拟（`savemyliver demo`）**：`GameContext` 与 `MockAdapter` 仍保留用于无需游戏的快速安装自检。
 

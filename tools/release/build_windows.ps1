@@ -11,8 +11,8 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $pythonVersion = "3.14.11"
 $pythonHash = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 $archiveName = "python-$pythonVersion-embed-amd64.zip"
-$uv = (Get-Command uv -CommandType Application).Source
-$cargo = (Get-Command cargo -CommandType Application).Source
+$uv = (Get-Command uv -CommandType Application -TotalCount 1).Source
+$cargo = (Get-Command cargo -CommandType Application -TotalCount 1).Source
 $out = [System.IO.Path]::GetFullPath($OutputDirectory)
 $work = Join-Path ([System.IO.Path]::GetTempPath()) "SaveMyLiver-build-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $work -Force | Out-Null

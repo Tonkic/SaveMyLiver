@@ -72,7 +72,8 @@ def main() -> None:
             zipped.extractall(extracted)
         subprocess.run([*command, "verify", "--payload", str(extracted)], check=True, cwd=work)
         files = json.loads((extracted / "bundle-manifest.json").read_text())["files"]
-        assert any(name.startswith("resources/skills/") for name in files)
+        assert "resources/skills/savemyliver-daily/SKILL.md" in files
+        assert "okww-tools/tools/okww_yomori_task.py" in files
         assert any(name.startswith("resources/game_packs/") for name in files)
         assert "resources/event_packs/hsr/example-event/event.yaml" in files
         assert "pets/sml-mascot/pet.json" in files

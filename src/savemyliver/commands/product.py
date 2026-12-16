@@ -23,7 +23,7 @@ from savemyliver.backends.yomori.observe import (
 from savemyliver.catalog.layout import default_installed_home
 from savemyliver.knowledge.storage import safe_path
 
-SKILLS = ("savemyliver-event", "savemyliver-skill-author", "savemyliver-contribute")
+SKILLS = ("savemyliver-event", "savemyliver-skill-author", "savemyliver-contribute", "savemyliver-daily")
 PI_SERVER = "savemyliver"
 PI_OWNER = "Tonkic/SaveMyLiver"
 MAX_CONFIG = 1024 * 1024

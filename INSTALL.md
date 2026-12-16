@@ -10,6 +10,18 @@
 
 给 AI：先核对大小和 SHA-256、审阅脚本，确认 Pi 目录，保留现有配置。先暂存，再在安装阶段传 `-WithYomori`。已有绿色版时请用户先启动它。若缺少依赖，询问本地包位置或是否允许仅为 Yomori 访问 GitHub。不得代点 UAC、授予控制权、登录或操作游戏、发邮件。分别报告核心、Pi、桌宠、Yomori 和在线通道状态，模拟成功不代表游戏就绪。
 
+## OnePrompt
+
+测试 `v0.1.0-preview.2` 时，请先在 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)确认同名版本及离线 ZIP 已上线。若本页的版本清单仍是 Preview 1，不要套用旧版摘要。按对应发行说明核对整个包的大小和 SHA-256，解压外层一次，核对 `SHA256SUMS.txt` 和安装脚本后按 `INSTALL.zh-CN.txt` 操作。经本人同意才追加 `-ConfigurePi`。不安装或替换第三方脚本与 Yomori。旧主控或启用 UU 会话修正的部分主控只支持预检，不要为此中断远控。
+
+## 安装后检查
+
+空白电脑先安装可操作本机的 Agent 宿主，或由本人运行可信安装器。安装并重启会话后，使用 Preview 2 的 `game_setup(action="guide")` 逐项检查。没有主控时先检查是否安装、是否启动和是否启用本机 MCP。没有通道时由本人创建独立副会话，安装游戏并登录后再绑定。每次完成一步都可重新检查，无需复制他人的配置。
+
+上面的公开 Preview 1 提示词只安装已发布的版本。使用包含 `game_setup` 的 Preview 2 时，重启 Pi 后说「核对我玩的游戏，复用已配置的日常脚本；缺失项先给我看预览，不启动游戏」。按[首次配置说明](docs/agent-quickstart.md#一句话任务开发版)绑定已核实的通道与任务，再分别检查日常和活动。在 Yomori「设置 → 开发者」开启 MCP 和「允许控制」，护肝酱默认连接本机 `23100` 端口。仅主控已配置令牌时，才需在护肝酱进程提供相同的 `YOMORI_MCP_TOKEN`。旧版 Yomori 只支持队列预检；本人在 Yomori 核对日常范围与收尾后选择是否手动启动。系统安装和无输入演示不代表四游已经就绪。不要为了获得新工具替换发行清单或绕过校验。
+
+需要独立复测时，使用[一次性 Windows x64 验收清单](docs/operations/cold-windows-acceptance.md)，不要把已有电脑上的隔离烟测当成空白系统。
+
 ## 准备安装文件
 
 在空目录中取得 [Gitee 引导脚本](https://gitee.com/savemyliver/SaveMyLiver/raw/main/tools/Install-SaveMyLiver-FromManifest.ps1) 和 [Gitee 发行清单](https://gitee.com/savemyliver/SaveMyLiver/raw/main/releases/windows-x64.json)，保留原始文件名。按下文暂存时会自动下载 ZIP。不要下载仓库源码，也不要把网页直接交给 PowerShell 执行。

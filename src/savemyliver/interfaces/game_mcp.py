@@ -23,9 +23,9 @@ from savemyliver.backends.script_mcp import (
     inspect_and_call_script_tool,
     list_script_tools,
 )
+from savemyliver.backends.yomori import conditional_queue
 from savemyliver.backends.yomori.observe import (
     DEFAULT_YOMORI_MCP_URL,
-    VALID_YOMORI_TASK_ACTIONS,
     call_mcp,
     extract_structured,
     manage_tasks,
@@ -69,9 +69,11 @@ from savemyliver.knowledge.ui_templates import (
     mask_uid,
     save_candidate,
 )
+from savemyliver.orchestration import daily_guidance, journey, routines
 from savemyliver.orchestration.event_context import MAX_GAME_INDEX_BYTES as MAX_GAME_INDEX_BYTES
 from savemyliver.orchestration.event_context import event_details, inspect_event
 from savemyliver.orchestration.live_events import TaskStopped, run_live
+from savemyliver.orchestration.onboarding import controller_issue, onboard
 from savemyliver.orchestration.task_status import (
     TaskRun,
     get_task,
@@ -83,7 +85,6 @@ VALID_MOUSE_BUTTONS = frozenset({"left", "right", "middle"})
 DEFAULT_FRAME_TTL_SECONDS = 15.0
 YOMORI_START_HANDOFF_TIMEOUT_SECONDS = 2.0
 YOMORI_START_HANDOFF_POLL_SECONDS = 0.05
-YOMORI_START_HANDOFF_GRACE_SECONDS = 10.0
 NO_EFFECT_ADVISORY_THRESHOLD = 2
 MANUAL_ACT_ADVISORY_THRESHOLD = 8
 MANUAL_ACT_ADVISORY_INTERVAL = 4
@@ -252,7 +253,7 @@ def create_server(
             return {}
         try:
             res = extract_structured(call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0))
-            return res if isinstance(res, dict) else {}
+            return res if isinstance(res, dict) else {"invalid_controller_response": True}
         except Exception:  # noqa: BLE001
             return {}
 
@@ -305,36 +306,55 @@ def create_server(
         except (OSError, ValueError, TypeError):
             return -1
 
-    def _bump_yomori_queue_epoch() -> int:
-        queue_epoch_path.parent.mkdir(parents=True, exist_ok=True)
-        cur = _read_yomori_queue_epoch()
-        nxt = (cur + 1) if cur >= 0 else int(time.time() * 1000)
-        atomic_write(queue_epoch_path, json.dumps({"epoch": nxt}).encode("utf-8"))
-        return nxt
+    def _bump_yomori_queue_epoch(expected=None) -> int:
+        # Serialize generation changes only; never hold this lock across controller I/O.
+        for _attempt in range(50):
+            lease = WindowLease(window_lock_dir(root), "yomori:epoch")
+            try:
+                lease.__enter__()
+            except RuntimeError:
+                time.sleep(0.002)
+                continue
+            try:
+                cur = _read_yomori_queue_epoch()
+                if expected is not None and cur != expected:
+                    raise ValueError("stop raced the launch; review a fresh plan")
+                nxt = cur + 1 if cur >= 0 else int(time.time() * 1000)
+                atomic_write(queue_epoch_path, json.dumps({"epoch": nxt}).encode("utf-8"))
+                return nxt
+            finally:
+                lease.__exit__(None, None, None)
+        raise OSError("queue epoch unavailable")
 
     def _clear_yomori_start_handoff() -> None:
         handoff_marker_path.unlink(missing_ok=True)
 
-    def _write_yomori_start_handoff(grace_seconds: float) -> None:
-        handoff_marker_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps({"pending_until": time.time() + max(0.0, float(grace_seconds))}).encode("utf-8")
-        atomic_write(handoff_marker_path, payload)
+    def _write_yomori_start_handoff(operation_id: str, controller_id: str) -> None:
+        atomic_write(handoff_marker_path, json.dumps({
+            "operation_id": operation_id, "controller_id": controller_id,
+            "endpoint": routines.fingerprint(yomori_url),
+        }).encode())
 
     def _check_yomori_start_handoff_pending(caller: str) -> None:
         if not handoff_marker_path.exists():
             return
         try:
             raw = json.loads(handoff_marker_path.read_text(encoding="utf-8"))
-            pending_until = float(raw.get("pending_until", 0.0)) if isinstance(raw, dict) else 0.0
+            if not isinstance(raw, dict):
+                raise ValueError("invalid handoff marker")
+            operation_pending = "operation_id" in raw
+            if not operation_pending and ("pending_until" not in raw or not math.isfinite(float(raw["pending_until"]))):
+                raise ValueError("missing or invalid handoff identity")
+            pending_until = float(raw.get("pending_until", 0.0))
         except (OSError, ValueError, TypeError):
             raise RuntimeError(
                 f"cannot verify Yomori daily task queue start handoff before {caller}; "
                 "call daily_tasks(action='stop') to reset"
             ) from None
-        if pending_until > time.time():
+        if operation_pending or pending_until > time.time():
             raise RuntimeError(
                 f"Yomori daily task queue start handoff is still pending; "
-                f"wait briefly or confirm stopped via daily_tasks(action='stop') before {caller}"
+                f"query the original daily_report or confirm stopped via daily_tasks(action='stop') before {caller}"
             )
         _clear_yomori_start_handoff()
 
@@ -352,7 +372,6 @@ def create_server(
         q = status.get("queue") if isinstance(status, dict) else None
         running = q.get("isRunning") if isinstance(q, dict) else None
         if running is True:
-            _clear_yomori_start_handoff()
             return epoch, False
         if running is not False:
             return epoch, False
@@ -375,7 +394,6 @@ def create_server(
         queue_info = status.get("queue") if isinstance(status, dict) else None
         running = queue_info.get("isRunning") if isinstance(queue_info, dict) else None
         if running is True:
-            _clear_yomori_start_handoff()
             _bump_yomori_queue_epoch()
             cur_task = str(queue_info.get("currentTask") or queue_info.get("statusText") or "active")
             raise RuntimeError(
@@ -888,6 +906,8 @@ def create_server(
             task=task, release_input=lambda channel: asyncio.to_thread(stop_control, channel, url=yomori_url),
         )
         result["run_id"] = task.run_id
+        result["goal_scope"] = "graph_only"
+        result["rewards_verified"] = False
         final_epoch, final_idle = await asyncio.to_thread(_snapshot_yomori_queue_state_sync)
         session.check_stop(epoch)
         final_idle = final_idle and queue_epoch >= 0 and queue_epoch == final_epoch
@@ -1017,6 +1037,39 @@ def create_server(
         raise ValueError("use list without a run_id, or get/stop with the exact run_id")
 
     @server.tool()
+    async def event_journey(
+        action: str = "plan", game: str = "", query: str = "", event_id: str = "",
+        version: str = "", after: str = "", name: str = "", frame_id: str = "",
+        step: str = "", note: str = "",
+    ) -> dict[str, Any]:
+        """Plan by name/ID, draft an observed new activity, resume, or checkpoint a reviewed frame.
+
+        No automatic input. Review game, version and entry before event_run. For checkpoint use
+        entry/stage/settlement/rewards/blocked with fresh full frame_id. Notes never grant replay.
+        """
+        if action == "plan":
+            return await asyncio.to_thread(journey.plan_activity, root, game, query, event_id, version, after)
+        gid, _ = journey.split_event(event_id)
+        if game and game != gid:
+            raise ValueError("event and game mismatch")
+        if action == "draft":
+            return await asyncio.to_thread(journey.create_draft, root, event_id, name)
+        if action == "resume":
+            return await asyncio.to_thread(journey.progress, root, event_id, version)
+        if action != "checkpoint":
+            raise ValueError("expected plan, draft, resume or checkpoint")
+        obs = session.frames.get(frame_id)
+        if not obs or obs.backend != "yomori":
+            raise ValueError("observe the live activity again")
+        with WindowLease(window_lock_dir(root), obs.window_id):
+            await _assert_yomori_queue_idle("event_journey")
+            if session.frames.get(frame_id) is not obs:
+                raise ValueError("observation superseded")
+            session.invalidate()
+            return await asyncio.to_thread(journey.checkpoint, root, event_id, version, step,
+                                           note, obs, _read_yomori_queue_epoch(), frame_ttl_seconds)
+
+    @server.tool()
     def event_context(
         event_id: str = "", query: str = "", node: str = "", detail: str = "full",
         game: str = "", limit: int = 10, after: str = "",
@@ -1102,190 +1155,332 @@ def create_server(
             raise
 
     @server.tool()
-    async def daily_tasks(
-        action: str = "list",
-        channel: str = "",
-        task: str = "",
+    async def game_setup(
+        action: str = "scan", bindings: dict[str, str] | None = None,
+        task_refs: dict[str, str] | None = None, game: str = "", channel_id: str = "",
+        entry_id: str = "", preset_id: str = "", confirmation: str = "", operation_id: str = "",
     ) -> dict[str, Any]:
-        """List, start, stop, enable, or disable Yomori's built-in daily script task queue (wraps yomori_tasks).
+        """Scan public channels and scripts. After review, bind game -> channel ID and task_refs.
 
-        - ``list``: inspect configured tasks (optional ``channel`` filter).
-        - ``enable`` / ``disable``: toggle one task by name or 1-based index (pass ``task``).
-        - ``start``: start Yomori's global task queue after locking all known Yomori channels
-          (from ``yomori_status`` plus all enabled tasks in ``yomori_tasks(list)``, because Yomori's
-          hidden ``Finish``/收尾 tasks can also dispatch to channels with no enabled script task in
-          ``list``). A cross-process start-handoff sentinel is persisted BEFORE dispatching ``start``
-          and WindowLeases stay held until ``yomori_status.queue.isRunning`` flips to ``True`` (or
-          until timeout, leaving the sentinel active fail-closed). ``game_act``, ``event_run``, and
-          mutating ``script_mcp_call`` on Yomori targets all check ``yomori_status.queue.isRunning == False``
-          and no pending handoff sentinel inside their canonical WindowLease.
-        - ``stop``: stop the running Yomori task queue.
+        connect needs an exact channel_id. download/create use Yomori previews; only resend
+        confirmation after the user approves the exact preview. inspect polls operation_id.
+        prepare_queue saves stable script IDs only after user approval; pass the exact
+        prepare_confirmation from daily_plan as confirmation. Replan after preparation.
+        guide returns read-only first-use steps. capabilities checks the reviewed settings contract
+        for a game without calling its script. No action starts a task. WW uses the local engine.
         """
+        if action == "capabilities":
+            return daily_guidance.settings_capability(root, game)
+        if action == "guide":
+            _check_yomori_start_handoff_pending("game_setup")
+            return await asyncio.to_thread(lambda: daily_guidance.guide(root, yomori_url, _fetch_yomori_status_sync()))
+        if action not in ("scan", "inspect"):
+            _check_yomori_start_handoff_pending("game_setup")
+        if action == "prepare_queue":
+            def prepare_queue():
+                with WindowLease(window_lock_dir(root), "yomori:daily-queue"):
+                    _check_yomori_start_handoff_pending("game_setup")
+                    status = _fetch_yomori_status_sync()
+                    if (controller_issue(status) or status["controlAllowed"] is not True or status["queue"]["isRunning"]
+                            or safe_path(root, "runs", "daily", "pending-scope.json").exists()):
+                        raise ValueError("check Yomori control, idle queue and pending recovery")
+                    return conditional_queue.ConditionalMcp(yomori_url).prepare(confirmation)
+
+            return await asyncio.to_thread(prepare_queue)
+        return await asyncio.to_thread(onboard, root, yomori_url, action, bindings or {},
+                                       task_refs or {}, game, channel_id, entry_id, preset_id,
+                                       confirmation, operation_id)
+
+    @server.tool()
+    async def daily_scope(games: list[str] | None = None, restore: bool = False,
+                          confirm: bool = False, defer_from: str = "", preview: str = "") -> dict[str, Any]:
+        """Preview queue exclusions or inspect the presence of a pending recovery journal.
+
+        Automatic toggles and recovery are blocked until Yomori provides conditional writes.
+        Use daily_plan(defer_from=...) to preview a previously failed game's exclusion.
+        """
+        if confirm or defer_from or preview:
+            raise ValueError(routines.SCOPE_WRITE_BLOCKED)
+        if restore:
+            if games:
+                raise ValueError("restore does not take games")
+            return routines.scope_preview(root, yomori_url, [], True, {}, {})
+        return await asyncio.to_thread(lambda: routines.scope_preview(
+            root, yomori_url, games or [], False, _fetch_yomori_status_sync(),
+            manage_tasks("list", url=yomori_url)))
+
+    @server.tool()
+    async def daily_plan(games: list[str], defer_from: str = "", scope_channel: str = "") -> dict[str, Any]:
+        """Preflight games; optionally approve one explicit channel. Never dispatches."""
+        def plan():
+            if scope_channel and (defer_from or "ww" in games or not conditional_queue.token(scope_channel)):
+                raise ValueError("scope_channel requires a valid channel for Yomori queue games only")
+            _check_yomori_start_handoff_pending("daily_plan")
+            status = _fetch_yomori_status_sync()
+            if issue := controller_issue(status):
+                return {"ready": False, "preflight_ready": False, "execution_supported": False,
+                        "blockers": [issue], "next": issue}
+            try:
+                listing = (manage_tasks("list", url=yomori_url) if games != ["ww"]
+                           else {"isRunning": status["queue"]["isRunning"]})
+                if (not isinstance(listing, dict) or type(listing.get("isRunning")) is not bool
+                        or (games != ["ww"] and (not isinstance(listing.get("tasks"), list)
+                            or any(not isinstance(t, dict) or type(t.get("enabled")) is not bool
+                                   for t in listing["tasks"])))):
+                    raise ValueError("queue listing malformed")
+            except (ValueError, OSError, RuntimeError, TypeError):
+                return {"ready": False, "preflight_ready": False, "execution_supported": False,
+                        "blockers": ["check_yomori_task_list"], "next": "check_yomori_task_list"}
+            if defer_from:
+                return daily_guidance.deferral(root, yomori_url, games, defer_from, status, listing,
+                                               _read_yomori_queue_epoch())[0]
+            try:
+                return routines.create_plan(root, yomori_url, games, status, listing,
+                                            conditional_queue.reviewed_adapter(yomori_url),
+                                            scope_channel=scope_channel or None)
+            except (OSError, RuntimeError, TypeError, routines.InventoryUnavailable):
+                return {"ready": False, "preflight_ready": False, "execution_supported": False,
+                        "blockers": ["check_script_inventory"], "next": "check_script_inventory"}
+
+        return await asyncio.to_thread(plan)
+
+    @server.tool()
+    async def daily_run(plan_id: str, *, confirm_scope: bool = False,
+                        supervised: bool = False, confirm_finish: bool = False) -> dict[str, Any]:
+        """Dispatch one approved conditional phase, or supervised WW. Never starts a legacy queue."""
+        if not confirm_scope:
+            raise ValueError("review plan and confirm scope before dispatch")
+        plan = routines.read_json(routines.plan_path(root, plan_id))["plan"]
+        if plan["phases"] == ["ww"]:
+            if not supervised:
+                raise ValueError("WW needs explicit supervision and no other client")
+            async with daily_tasks_lock:
+                return await session.dispatch(lambda: routines.launch_ww(
+                    root, yomori_url, plan_id, _fetch_yomori_status_sync,
+                    _assert_yomori_queue_idle_sync, _bump_yomori_queue_epoch,
+                ))
+        if not confirm_finish:
+            raise ValueError("confirm hidden Finish actions for all listed channels in Yomori first")
+        adapter = conditional_queue.reviewed_adapter(yomori_url)
+        if adapter is None or plan.get("execution_supported") is not True or plan["phases"] != ["queue"]:
+            raise ValueError("conditional start required; use daily_plan to preview and review/start in Yomori")
+        async with daily_tasks_lock:
+            session.invalidate()
+            try:
+                return await asyncio.to_thread(_conditional_start, plan_id, adapter)
+            finally:
+                session.invalidate()
+
+    @server.tool()
+    async def daily_report(plan_id: str, request_ww_stop: bool = False) -> dict[str, Any]:
+        """Inspect one plan. Idle/exit 0 is not reward evidence. Queue stop uses daily_tasks."""
+        path = routines.plan_path(root, plan_id)
+        if request_ww_stop:
+            stored = routines.read_json(path)
+            if (stored.get("endpoint") != routines.fingerprint(yomori_url)
+                    or stored["plan"]["phases"] != ["ww"]):
+                raise ValueError("not an OKWW plan on this endpoint")
+            atomic_write(safe_path(path.parent, "STOP"), b"stop")
+
+        def report_with_receipt():
+            adapter = conditional_queue.reviewed_adapter(yomori_url)
+            outcome = _reconcile_dispatch(plan_id, adapter) if adapter is not None else None
+            def current_controller():
+                return conditional_queue.controller_identity(adapter) if adapter is not None else None
+
+            return daily_guidance.advise(routines.report(
+                root, plan_id, yomori_url, _fetch_yomori_status_sync, _read_yomori_queue_epoch,
+                outcome, current_controller))
+
+        return await asyncio.to_thread(report_with_receipt)
+
+    def _pending_guard():
+        try:
+            return routines.read_json(handoff_marker_path)
+        except FileNotFoundError:
+            return None
+        except (ValueError, TypeError, OSError):
+            return {}  # ambiguous, not absent
+
+    def _clear_own_handoff(operation_id, controller_id):
+        guard = _pending_guard() or {}
+        if (guard.get("operation_id") == operation_id and guard.get("controller_id") == controller_id
+                and guard.get("endpoint") == routines.fingerprint(yomori_url)):
+            _clear_yomori_start_handoff()
+
+    def _apply_dispatch_proof(plan_id, info, reply):
+        controller = info["controller_id"]
+        state, run_id = conditional_queue.outcome(reply, controller, plan_id, info.get("run_id"))
+        if state in conditional_queue.TERMINAL:
+            prior = info.get("terminal_outcome")
+            if prior is not None and (prior != state or info.get("never_dispatched") != reply["never_dispatched"]):
+                return "dispatch_unknown", info.get("run_id")
+            details = {"terminal_outcome": state, "never_dispatched": reply["never_dispatched"],
+                       "dispatch_stage": "not_dispatched" if reply["never_dispatched"] else "agent_terminal"}
+            if run_id is not None:
+                details["run_id"] = run_id
+            routines.record(root, plan_id, "refused" if state in ("conflict", "rejected")
+                            else "terminal_confirmed", **details)
+            _clear_own_handoff(plan_id, controller)
+        elif state in ("running", "accepted_pending") and not info.get("terminal_outcome"):
+            # A later poll cannot roll a known running receipt back to accepted.
+            local_state = "running" if info["state"] == "running" else state
+            stages = ("reserved", "send_unconfirmed", "sent", "agent_accepted")
+            stage = reply.get("dispatch_stage", "agent_accepted" if state == "running" else "send_unconfirmed")
+            prior = info.get("dispatch_stage")
+            if prior in stages and stages.index(prior) > stages.index(stage):
+                stage = prior
+            routines.record(root, plan_id, local_state, run_id=run_id, dispatch_stage=stage)
+        return state, run_id
+
+    def _reconcile_dispatch(plan_id, adapter):
+        path = routines.plan_path(root, plan_id)
+        stored = routines.read_json(path)
+        endpoint = routines.fingerprint(yomori_url)
+        controller = stored["plan"].get("approved_scope", {}).get("controller_id")
+        if stored.get("endpoint") != endpoint or not conditional_queue.token(controller):
+            return None
+        receipt = safe_path(path.parent, "receipt.json")
+        if not receipt.is_file():
+            return None
+        try:
+            with WindowLease(window_lock_dir(root), "yomori:daily-queue"):
+                info = routines.read_json(receipt)
+                if (info.get("operation_id") != plan_id or info.get("controller_id") != controller
+                        or info.get("endpoint") != endpoint):
+                    return None
+                cancel = safe_path(path.parent, "cancel-proof.json")
+                if cancel.is_file():
+                    state, _ = _apply_dispatch_proof(plan_id, info, routines.read_json(cancel))
+                    if state in conditional_queue.TERMINAL:
+                        return state
+                if info.get("terminal_outcome") in conditional_queue.TERMINAL:
+                    return info["terminal_outcome"]  # already validated, never reclassify
+                # Read the originating receipt even after successful handoff. Global idle isn't a terminal.
+                state, _ = _apply_dispatch_proof(plan_id, info, conditional_queue.read_receipt(adapter, controller, plan_id))
+                return state
+        except (RuntimeError, OSError, ValueError, TypeError):
+            return None
+
+    def _conditional_start(plan_id, adapter):
+        lock_dir = window_lock_dir(root)
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(WindowLease(lock_dir, "yomori:daily-queue"))
+            _check_yomori_start_handoff_pending("daily_run")
+            observed_epoch = _read_yomori_queue_epoch()
+            status = _fetch_yomori_status_sync()
+            if controller_issue(status):
+                raise ValueError("Yomori controller state unknown; inspect a fresh plan")
+            channels = routines.public_channels(status)
+            for cid in sorted(channels):
+                stack.enter_context(WindowLease(lock_dir, f"yomori:{cid}"))
+
+            def begin_epoch():
+                return _bump_yomori_queue_epoch(expected=observed_epoch)
+
+            listing = manage_tasks("list", url=yomori_url)
+            actual = routines.reserve(root, yomori_url, plan_id, "queue", status, listing,
+                                      adapter=adapter, begin_epoch=begin_epoch)
+            request = {**actual["approved_scope"], "operation_id": plan_id}
+            controller = request["controller_id"]
+            _write_yomori_start_handoff(plan_id, controller)
+            path = routines.plan_path(root, plan_id).with_name("receipt.json")
+            info = routines.read_json(path)
+            if info["epoch"] != _read_yomori_queue_epoch():
+                routines.record(root, plan_id, "refused")
+                _clear_own_handoff(plan_id, controller)
+                raise ValueError("stop raced the launch; nothing dispatched")
+            try:
+                reply = adapter.start(request)  # no legacy RPC or retry
+            except (OSError, RuntimeError, ValueError, TypeError):
+                reply = None
+            cancel = path.with_name("cancel-proof.json")
+            if cancel.is_file():
+                reply = routines.read_json(cancel)
+            state, run_id = _apply_dispatch_proof(plan_id, info, reply)
+            deadline = time.monotonic() + YOMORI_START_HANDOFF_TIMEOUT_SECONDS
+            while state == "accepted_pending" and time.monotonic() < deadline:
+                try:
+                    poll = conditional_queue.read_receipt(adapter, controller, plan_id)
+                except (OSError, RuntimeError, ValueError, TypeError):
+                    break
+                next_state, _ = _apply_dispatch_proof(plan_id, routines.read_json(path), poll)
+                if next_state != "dispatch_unknown":
+                    state = next_state
+                if state == "accepted_pending":
+                    time.sleep(min(YOMORI_START_HANDOFF_POLL_SECONDS, max(0, deadline - time.monotonic())))
+            confirmed = (state == "running" or (state in ("completed", "failed", "cancelled")
+                         and routines.read_json(path).get("never_dispatched") is False))
+            return {"action": "start", "plan_id": plan_id,
+                    "state": "refused" if state in ("conflict", "rejected") else state, "run_id": run_id,
+                    "async_queue_started": confirmed,
+                    "handoff_confirmed": confirmed,
+                    "checked_window_leases": [f"yomori:{cid}" for cid in sorted(channels)], "goal": "unverified"}
+
+    def _stop_queue(channel, task):
+        # Stop is never queued behind dispatch, polling, or evidence collection.
+        epoch_saved = True
+        try:
+            _bump_yomori_queue_epoch()
+        except OSError:
+            epoch_saved = False  # still send stop
+        guard = _pending_guard()
+        operation_id = (guard or {}).get("operation_id")
+        controller = (guard or {}).get("controller_id")
+        endpoint = routines.fingerprint(yomori_url)
+        adapter = conditional_queue.reviewed_adapter(yomori_url)
+        if (guard and guard.get("endpoint") == endpoint and conditional_queue.token(controller)
+                and conditional_queue.token(operation_id) and adapter is not None):
+            try:
+                directory = routines.plan_path(root, operation_id).parent
+                info = routines.read_json(safe_path(directory, "receipt.json"))
+                if (info.get("operation_id") == operation_id and info.get("controller_id") == controller
+                        and info.get("endpoint") == endpoint):
+                    requested = {"controller_id": controller, "operation_id": operation_id, "run_id": info.get("run_id")}
+                    reply = adapter.cancel(requested)
+                    state, _ = conditional_queue.outcome(reply, controller, operation_id, info.get("run_id"))
+                    if state in ("cancelled", "completed", "failed"):
+                        # Do not race edits to receipt.json or the guard against an in-flight start.
+                        proof = {key: reply[key] for key in ("controller_id", "operation_id", "run_id", "status",
+                                                             "terminal", "is_running", "never_dispatched", "dispatch_stage") if key in reply}
+                        routines.publish_once(safe_path(directory, "cancel-proof.json"), proof)
+                        _reconcile_dispatch(operation_id, adapter)  # non-blocking lease; report can reconcile later
+                    return {"stopped": state == "cancelled", "stop_requested": True,
+                            "operation_id": operation_id, "operation_outcome": state,
+                            "pending_operation": _pending_guard() is not None, "epoch_saved": epoch_saved}
+            except (OSError, ValueError, RuntimeError, TypeError, AttributeError):
+                pass  # best-effort legacy emergency stop cannot clear the unresolved operation
+        out = manage_tasks("stop", channel=channel, task=task, url=yomori_url)
+        current = _pending_guard()
+        if (current and "operation_id" not in current and "pending_until" in current
+                and out.get("stopped") is True and out.get("isRunning") is False):
+            try:
+                with WindowLease(window_lock_dir(root), "yomori:daily-queue"):
+                    if _pending_guard() == current:
+                        _clear_yomori_start_handoff()
+            except RuntimeError:
+                pass
+        return {**out, "pending_operation": _pending_guard() is not None, "epoch_saved": epoch_saved}
+
+    @server.tool()
+    async def daily_tasks(action: str = "list", channel: str = "", task: str = "") -> dict[str, Any]:
+        """List or stop the Yomori queue. Do not use this tool to start or edit tasks."""
         act = action.strip().lower()
-        if act not in VALID_YOMORI_TASK_ACTIONS:
-            allowed = ", ".join(sorted(VALID_YOMORI_TASK_ACTIONS))
-            raise ValueError(f"unsupported daily_tasks action: {action!r} (choose from {allowed})")
+        if act == "start":
+            raise ValueError("daily_tasks cannot start a global queue; use daily_plan and daily_run")
+        if act in {"enable", "disable"}:
+            raise ValueError(routines.SCOPE_WRITE_BLOCKED)
+        if act not in {"list", "stop"}:
+            raise ValueError("unsupported daily_tasks action; choose list or stop")
         if not yomori_url.strip():
             return {"status": "not_enabled", "action": act, "error": "yomori endpoint not configured"}
 
-        if act == "start":
-            if channel.strip() or task.strip():
-                raise ValueError(
-                    "daily_tasks(action='start') runs all enabled tasks in Yomori's queue and does not "
-                    "filter by channel/task; use action='enable'/'disable' with task first"
-                )
-            lock_dir = window_lock_dir(root)
-
-            def _start_under_leases() -> tuple[dict[str, Any], list[str], bool]:
-                lease_ids: set[str] = set()
-                with contextlib.ExitStack() as stack:
-                    stack.enter_context(WindowLease(lock_dir, "yomori:daily-queue"))
-                    # Reject duplicate start while an earlier start handoff is still unconfirmed so a
-                    # rejected second start (started=False) can never overwrite or clear the first guard.
-                    _check_yomori_start_handoff_pending("daily_tasks(start)")
-                    try:
-                        status_cache = extract_structured(
-                            call_mcp("yomori_status", {}, url=yomori_url, timeout=3.0)
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        raise RuntimeError(
-                            f"cannot start daily queue: yomori_status unavailable ({exc})"
-                        ) from exc
-                    if not isinstance(status_cache, dict) or not isinstance(status_cache.get("channels"), list):
-                        raise RuntimeError(
-                            "cannot start daily queue: yomori_status did not return a valid channels list"
-                        )
-                    # Yomori's yomori_tasks(list) omits TaskKinds.Finish ("收尾") tasks, which _vm.Start()
-                    # can still dispatch onto other configured channels. Lock EVERY known Yomori channel
-                    # in addition to all enabled tasks' canonical channelIds.
-                    for ch in status_cache["channels"]:
-                        if not isinstance(ch, dict):
-                            raise RuntimeError(
-                                "cannot start daily queue: yomori_status returned a non-object channel entry"
-                            )
-                        ch_cid = str(ch.get("id") or ch.get("channelId") or "").strip()
-                        if ch_cid:
-                            lease_ids.add(f"yomori:{ch_cid}")
-                    listing = manage_tasks("list", url=yomori_url)
-                    if not isinstance(listing, dict) or not isinstance(listing.get("tasks"), list):
-                        raise RuntimeError(
-                            "cannot start daily queue: yomori_tasks(list) did not return a valid tasks list"
-                        )
-                    for item in listing["tasks"]:
-                        if not isinstance(item, dict):
-                            raise RuntimeError(
-                                "cannot start daily queue: yomori_tasks(list) returned a non-object task entry"
-                            )
-                        if not item.get("enabled", False):
-                            continue
-                        cid = str(item.get("channelId") or "").strip()
-                        if not cid and item.get("channel"):
-                            matched_cid, resolved = _match_yomori_channel_id(str(item["channel"]), status_cache)
-                            cid = matched_cid if resolved else ""
-                        if not cid:
-                            label = item.get("name") or item.get("index") or "<unnamed>"
-                            raise RuntimeError(
-                                f"cannot start daily queue: enabled task {label!r} has no verifiable canonical Yomori channelId"
-                            )
-                        lease_ids.add(f"yomori:{cid}")
-                    ordered_leases = sorted(lease_ids)
-                    for wid in ordered_leases:
-                        stack.enter_context(WindowLease(lock_dir, wid))
-                    # Persist the cross-process start-handoff sentinel and bump queue epoch BEFORE
-                    # sending the start RPC so frames captured in other MCP processes are invalidated
-                    # and other input paths remain blocked fail-closed during async startup.
-                    _bump_yomori_queue_epoch()
-                    _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
-                    try:
-                        start_res = manage_tasks("start", url=yomori_url)
-                    except Exception:
-                        # Start outcome is ambiguous (e.g. slow HTTP timeout after Yomori accepted start):
-                        # refresh the handoff sentinel BEFORE releasing WindowLeases so the full grace
-                        # window starts from lease release.
-                        _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
-                        raise
-                    started_val = start_res.get("started") if isinstance(start_res, dict) else None
-                    handoff_ok = False
-                    if started_val is False:
-                        # Yomori explicitly refused to start this fresh request (no earlier handoff was pending);
-                        # clear the pre-start sentinel. (If isRunning is already True, yomori_status itself blocks.)
-                        _clear_yomori_start_handoff()
-                    elif started_val is True:
-                        if start_res.get("isRunning") is True:
-                            handoff_ok = True
-                            _clear_yomori_start_handoff()
-                        else:
-                            # Hold all WindowLeases across Yomori's async startup handoff until
-                            # yomori_status.queue.isRunning flips to True so game_act / event_run /
-                            # script_mcp_call cannot sneak in during the ~200-300 ms transition window.
-                            deadline = time.monotonic() + max(0.0, float(YOMORI_START_HANDOFF_TIMEOUT_SECONDS))
-                            poll_interval = max(0.005, float(YOMORI_START_HANDOFF_POLL_SECONDS))
-                            while True:
-                                try:
-                                    st = extract_structured(
-                                        call_mcp("yomori_status", {}, url=yomori_url, timeout=1.0)
-                                    )
-                                except Exception:  # noqa: BLE001
-                                    st = None
-                                q = st.get("queue") if isinstance(st, dict) else None
-                                if isinstance(q, dict) and q.get("isRunning") is True:
-                                    handoff_ok = True
-                                    _clear_yomori_start_handoff()
-                                    break
-                                remaining = deadline - time.monotonic()
-                                if remaining <= 0:
-                                    break
-                                time.sleep(min(poll_interval, remaining))
-                            if not handoff_ok:
-                                # Still holding all WindowLeases: refresh the cross-process handoff sentinel
-                                # so the full grace window applies after leases are released.
-                                _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
-                    else:
-                        # Ambiguous response (non-dict or non-boolean 'started'): keep fail-closed sentinel refreshed.
-                        _write_yomori_start_handoff(YOMORI_START_HANDOFF_GRACE_SECONDS)
-                    return start_res, ordered_leases, handoff_ok
-
-            async with daily_tasks_lock:
+        if act == "stop":
+            session.invalidate()
+            try:
+                res = await asyncio.to_thread(_stop_queue, channel, task)
+            finally:
                 session.invalidate()
-                try:
-                    res, checked_leases, handoff_confirmed = await asyncio.to_thread(_start_under_leases)
-                finally:
-                    session.invalidate()
-            started = bool(res.get("started", False)) if isinstance(res, dict) else False
-            return {
-                "action": "start",
-                "async_queue_started": started,
-                "handoff_confirmed": handoff_confirmed,
-                "checked_window_leases": checked_leases,
-                "note": (
-                    "WindowLeases cover the start handshake until yomori_status.queue.isRunning flips to true "
-                    "(with a pre-start cross-process handoff sentinel kept on timeout/error), not the full background run; "
-                    "game_act, event_run, and mutating script_mcp_call all verify queue.isRunning == false and no "
-                    "pending handoff sentinel inside their canonical WindowLease."
-                ),
-                **res,
-            }
-
-        if act in {"stop", "enable", "disable"}:
-            lock_dir = window_lock_dir(root)
-
-            def _mutate_queue_under_lease() -> dict[str, Any]:
-                with WindowLease(lock_dir, "yomori:daily-queue"):
-                    out = manage_tasks(act, channel=channel, task=task, url=yomori_url)
-                    if act == "stop":
-                        _bump_yomori_queue_epoch()
-                        if isinstance(out, dict) and out.get("stopped") is True and out.get("isRunning") is False:
-                            _clear_yomori_start_handoff()
-                    return out
-
-            async with daily_tasks_lock:
-                if act == "stop":
-                    session.invalidate()
-                try:
-                    res = await asyncio.to_thread(_mutate_queue_under_lease)
-                finally:
-                    if act == "stop":
-                        session.invalidate()
             return {"action": act, **res}
 
         res = await asyncio.to_thread(

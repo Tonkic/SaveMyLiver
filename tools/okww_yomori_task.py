@@ -18,7 +18,16 @@ if __name__ == '__main__':
     os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
     # The bundled Python runs isolated from host PYTHONPATH and user site-packages.
     _root = Path(__file__).resolve().parent.parent
-    sys.path[:0] = [str(_root / 'src'), str(_root / 'tools')]
+    _modules = (_root.parent / 'runtime/Lib/site-packages' if _root.name == 'okww-tools'
+                else _root / 'src')
+    sys.path.insert(0, str(_root / 'tools'))
+    # Resolve our package without putting another Python ABI's site-packages on sys.path.
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    _spec = spec_from_file_location('savemyliver', _modules / 'savemyliver/__init__.py')
+    _package = module_from_spec(_spec)
+    sys.modules['savemyliver'] = _package
+    _spec.loader.exec_module(_package)
 
 from okww_runtime import (
     ENGINE,
@@ -44,6 +53,8 @@ TASK_TIMEOUTS = {'guide': 90, 'daily': 1800, 'daily-claim': 150, 'garden': 3600,
 
 def require_run_active(directory, stop_file, deadline):
     require_no_safety_stop(ROOT)
+    if os.environ.get('SAVEMYLIVER_OKWW_HOME'):
+        require_no_safety_stop(Path(os.environ['SAVEMYLIVER_OKWW_HOME']))
     if time.monotonic() >= deadline or (directory / 'STOP').exists() or (stop_file and stop_file.exists()):
         raise RuntimeError('STOP requested or OKWW run exceeded its deadline')
 
@@ -281,7 +292,8 @@ def run(task_name, channel_id, *, url, engine, evidence_dir, execute=False, stop
         require_run_active(directory, stop_file, deadline)
 
     try:
-        with (WindowLease(ROOT / 'runs/locks', 'yomori:' + channel_id.casefold()),
+        locks = Path(os.environ.get('SAVEMYLIVER_OKWW_HOME', ROOT)) / 'runs/locks'
+        with (WindowLease(locks, 'yomori:' + channel_id.casefold()),
               YomoriOkwwControl(channel_id, permit, url=url, execute=execute) as control):
             permit()
             status = require_ready_channel(channel_id, url, execute=execute)

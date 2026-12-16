@@ -1,4 +1,4 @@
-# Verifies the extracted, relocated portable release with no source on sys.path.
+﻿# Verifies the extracted, relocated portable release with no source on sys.path.
 [CmdletBinding()]
 param([Parameter(Mandatory = $true)][string]$Archive)
 $ErrorActionPreference = "Stop"
@@ -8,7 +8,7 @@ $expected = (Get-Content -LiteralPath "$Archive.sha256" -Raw).Trim().Split(" ")[
 if ($expected -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash $Archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
     throw "ZIP SHA-256 mismatch."
 }
-$work = Join-Path ([System.IO.Path]::GetTempPath()) "SaveMyLiver-smoke-$([guid]::NewGuid())"
+$work = Join-Path ([System.IO.Path]::GetTempPath()) "sml-$([guid]::NewGuid().ToString("N").Substring(0,8))"
 $payload = Join-Path $work "程序 中文目录"
 $data = Join-Path $work "用户 数据"
 $cwd = Join-Path $work "非源码 工作目录"
@@ -78,12 +78,12 @@ try {
         '{"mcpServers":{"other":{"command":"second"}}}' | Set-Content -Encoding ascii -LiteralPath $secondMcp
         '{"defaultModel":"second","skills":["second"]}' | Set-Content -Encoding ascii -LiteralPath $secondSettings
         & $installer -ZipPath $Archive -Sha256 $expected -ConfigurePi -PiAgentDir $secondProfile
-        $secondConfig = Get-Content -Raw -LiteralPath $secondMcp | ConvertFrom-Json
-        $secondPrefs = Get-Content -Raw -LiteralPath $secondSettings | ConvertFrom-Json
+        $secondConfig = Get-Content -Encoding UTF8 -Raw -LiteralPath $secondMcp | ConvertFrom-Json
+        $secondPrefs = Get-Content -Encoding UTF8 -Raw -LiteralPath $secondSettings | ConvertFrom-Json
         if ($secondConfig.mcpServers.savemyliver.command -ne $installedPython -or
             $secondConfig.mcpServers.other.command -ne "second" -or
             $secondPrefs.defaultModel -ne "second" -or "second" -notin $secondPrefs.skills -or
-            @($secondPrefs.skills).Count -ne 4) {
+            @($secondPrefs.skills).Count -ne 5) {
             throw "Installing another Pi profile changed unrelated configuration or did not register."
         }
 
@@ -102,12 +102,12 @@ try {
         if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne $originalHash) {
             throw "Repair did not restore the immutable installation."
         }
-        $config = Get-Content -Raw -LiteralPath $mcp | ConvertFrom-Json
-        $prefs = Get-Content -Raw -LiteralPath $settings | ConvertFrom-Json
+        $config = Get-Content -Encoding UTF8 -Raw -LiteralPath $mcp | ConvertFrom-Json
+        $prefs = Get-Content -Encoding UTF8 -Raw -LiteralPath $settings | ConvertFrom-Json
         if ($config.mcpServers.other.command -ne "untouched" -or
-            (Get-Content -Raw -LiteralPath $sentinel).Trim() -ne "keep-user-data" -or
+            (Get-Content -Encoding UTF8 -Raw -LiteralPath $sentinel).Trim() -ne "keep-user-data" -or
             $prefs.defaultModel -ne "untouched" -or "untouched" -notin $prefs.skills -or
-            @($prefs.skills).Count -ne 4) {
+            @($prefs.skills).Count -ne 5) {
             throw "Installation/repair modified unrelated Pi configuration or user data."
         }
         if ($config.mcpServers.savemyliver.command -ne $installedPython -or $selected.sha256 -ne $expected) {
@@ -115,8 +115,8 @@ try {
         }
         & $installedPython -X utf8 -B "$PSScriptRoot/smoke_runtime.py" --pi-config $mcp
         & $installer -Uninstall
-        $config = Get-Content -Raw -LiteralPath $mcp | ConvertFrom-Json
-        $prefs = Get-Content -Raw -LiteralPath $settings | ConvertFrom-Json
+        $config = Get-Content -Encoding UTF8 -Raw -LiteralPath $mcp | ConvertFrom-Json
+        $prefs = Get-Content -Encoding UTF8 -Raw -LiteralPath $settings | ConvertFrom-Json
         if ((Test-Path -LiteralPath $pointer) -or (Test-Path -LiteralPath $current) -or
             -not (Test-Path -LiteralPath $sentinel) -or
             $config.mcpServers.other.command -ne "untouched" -or $config.mcpServers.PSObject.Properties["savemyliver"] -or
@@ -124,8 +124,8 @@ try {
             $prefs.skills[0] -ne "untouched") {
             throw "Uninstall left a managed Pi entry or removed unrelated data."
         }
-        $secondConfig = Get-Content -Raw -LiteralPath $secondMcp | ConvertFrom-Json
-        $secondPrefs = Get-Content -Raw -LiteralPath $secondSettings | ConvertFrom-Json
+        $secondConfig = Get-Content -Encoding UTF8 -Raw -LiteralPath $secondMcp | ConvertFrom-Json
+        $secondPrefs = Get-Content -Encoding UTF8 -Raw -LiteralPath $secondSettings | ConvertFrom-Json
         if ($secondConfig.mcpServers.PSObject.Properties["savemyliver"] -or
             $secondConfig.mcpServers.other.command -ne "second" -or
             $secondPrefs.defaultModel -ne "second" -or @($secondPrefs.skills).Count -ne 1 -or

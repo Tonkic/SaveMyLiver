@@ -160,6 +160,15 @@ def build(root: Path, payload: Path, output: Path, python: str, reviewed: set[st
         if generated.is_dir():
             shutil.rmtree(generated)
     resource_count = copy_resources(root, payload / "resources", reviewed)
+    # Only our adapter; the workshop engine and its Python remain user-installed.
+    for name in ("okww_yomori_task.py", "okww_runtime.py", "okww_safety.py",
+                 "okww/daily.py", "okww/garden_resume.py", "okww/tacet_guard.py"):
+        source = root / "tools" / name
+        if source.is_symlink() or not source.resolve().is_relative_to(root.resolve() / "tools"):
+            raise ValueError("unsafe OKWW adapter path")
+        destination = payload / "okww-tools/tools" / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
     shutil.copyfile(root / "LICENSE", payload / "LICENSE")
     shutil.copyfile(root / "tools/release/savemyliver.cmd", payload / "savemyliver.cmd")
     saved = {

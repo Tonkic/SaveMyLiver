@@ -80,7 +80,7 @@ async def run_live(root, manifest, plan, resolved_target, *, start_node, max_ste
 
     with contextlib.ExitStack() as lease_stack:
         lease_stack.enter_context(WindowLease(lock_dir, lease_window_id))
-        # Check Yomori's daily queue AFTER acquiring the WindowLease so daily_tasks(start)
+        # Check Yomori's daily queue AFTER acquiring the WindowLease so a conditional queue start
         # cannot race between the idle check and lease acquisition.
         await check_idle("event_run")
         queue_epoch = read_epoch()

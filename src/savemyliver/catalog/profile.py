@@ -116,6 +116,7 @@ class GameProfileEntry(BaseModel):
     target: str
     channel_id: str = ""
     daily_script: str = "none"
+    daily_task_ref: str = ""
     game_exe: str = ""
     script_config: str = ""
     script_mcp_url: str = ""

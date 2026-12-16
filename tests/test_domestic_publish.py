@@ -224,3 +224,36 @@ def test_release_uses_ci_offline_bytes_and_pinned_legacy_compressor():
     assert '--managed-python --python 3.14.4 python -I tools/release/build_windows_offline.py' in workflow
     gate = (ROOT / 'tools/release/release_plan.py').read_text(encoding='utf8')
     assert "'savemyliver-windows-x64-offline', '--dir', 'stage'" in gate
+
+
+def test_owner_delivery_requires_exact_allowlisted_ci_plan():
+    gate = load('release_plan')
+    tag = 'v0.1.0-preview.2'
+    plan = dict(version=tag, commit='a' * 40, sha256='b' * 64, run_id=42)
+    row = dict(version=tag, commit=plan['commit'], channel='preview')
+    assert gate.validate(plan, [tag], [row]) == row
+    with pytest.raises(ValueError):
+        gate.validate(plan, [], [row])
+    gate.check_owner_plan(plan, tag, row['commit'])
+    for version, sha in [('v0.1.0-preview.1', row['commit']), (tag, 'f' * 40), (None, None)]:
+        with pytest.raises(ValueError):
+            gate.check_owner_plan(plan, version, sha)
+    with pytest.raises(ValueError):
+        gate.check_owner_plan(row, tag, row['commit'])
+
+
+def test_owner_delivery_follows_sync_not_probe():
+    import yaml
+
+    workflows = ROOT / '.github/workflows'
+    data = yaml.load((workflows / 'gitee-mirror.yml').read_text(), Loader=yaml.BaseLoader)
+    job = data['jobs']['distribute']
+    assert job['needs'] == 'mirror' and job['environment'] == 'sml-gitee-release'
+    assert all(check in job['if'] for check in ("inputs.mode == 'sync'", "needs.mirror.result == 'success'",
+                                                "vars.SML_GITEE_RELEASE_ENABLED == 'true'", "refs/heads/main"))
+    check, upload = job['steps'][-2:]
+    assert 'GITEE_TOKEN' not in check['env'] and 'release_plan.py owner' in check['run']
+    assert 'gitee_mirror.py select-release' in check['run']
+    assert upload['env'] == {'GITEE_TOKEN': '${{ secrets.GITEE_TOKEN }}'}
+    assert 'domestic_publish.py gitee' in upload['run']
+    assert 'lanzou' not in str(job)

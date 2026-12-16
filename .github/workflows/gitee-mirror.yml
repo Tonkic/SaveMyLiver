@@ -66,3 +66,39 @@ jobs:
         run: |
           echo '::error title=Gitee mirror failed::Inspect the failed step. Do not force-push or rewrite mirror history.'
           echo 'Gitee mirror failed. See the failed step for the reason.' >> "$GITHUB_STEP_SUMMARY"
+
+  distribute:
+    needs: mirror
+    if: >-
+      needs.mirror.result == 'success' && inputs.mode == 'sync' &&
+      github.repository == 'Tonkic/SaveMyLiver' && github.ref == 'refs/heads/main' &&
+      vars.SML_GITEE_RELEASE_ENABLED == 'true'
+    environment: sml-gitee-release
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: sml-domestic-publish
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check owner release, reviewed plan, Windows build and GitHub assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIRROR_RELEASE_TAG: ${{ inputs.release_tag }}
+          MIRROR_EVENT_COMMIT: ${{ inputs.released_commit }}
+        run: |
+          python3 -I tools/gitee_mirror.py select-release
+          python3 -I tools/release/release_plan.py owner
+      - name: Publish the same ZIP on Gitee and check anonymous download
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          python3 -I tools/release/domestic_publish.py gitee
+          cat delivery.json >> "$GITHUB_STEP_SUMMARY"

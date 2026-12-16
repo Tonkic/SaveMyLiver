@@ -23,6 +23,20 @@
 需要开发或运行源码，请转到 [Agent 快速操作手册](docs/agent-quickstart.md)和[开发指南](docs/developer-guide.md)。只连接 Yomori 可看图和单步操作，但不会获得护肝酱活动包执行器。实际游戏活动仍要通过对应版本、窗口和通道预检；演示不代表实机成功。
 在任意工作目录运行 `savemyliver --version` 即可查看当前版本，无需启动游戏、连接后端或加载工作区。
 
+如需测试 **Preview 2（OnePrompt）**，请先在 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)确认 `v0.1.0-preview.2` 和对应离线 ZIP 已上线，再按[单包说明](INSTALL.md#oneprompt)安装。该版本不包含 Yomori，旧主控或启用 UU 会话修正的部分主控可能只能预检。
+
+## 一句话使用（OnePrompt）
+
+新电脑先让 Agent 检查安装、通道、登录和脚本缺项，按提示逐步补齐。日常出现失败时可预览隔离建议，不自动修改任务开关、重跑、改变资源预算或把跳过的项目计为完成。
+
+使用本分支构建的运行时并重启 Agent 后，可直接说：
+
+- **安装配置**：「帮我配置护肝酱，核对我玩的四款游戏，复用现有脚本，缺的先给我看安装预览。」
+- **日常**：「今天只清星铁和绝区零，结束后按游戏报告领奖证据和未完成项。」
+- **活动**：「检查绝区零这个活动，先查已有包，没脚本就从入口探索，核对关卡和奖励后汇报。」
+
+[首次配置和验收](docs/agent-quickstart.md#一句话任务开发版)需要可操作本机的 Agent。OnePrompt 工具从 Preview 2 起提供，不在 Preview 1 里。兼容的 Yomori 开启本机 MCP 和「允许控制」后，护肝酱默认接入条件队列，无需另开开关。计划获准后才执行。旧 Yomori 的日常队列只支持预检、查询和停止，不由护肝酱自动启动、改动或恢复任务；鸣潮专用工坊另行预检并由本人监督。首次登录、系统权限、下载确认和鸣潮监督运行仍须本人参与；活动是否开放以游戏实际画面为准。
+
 ## 实现原理
 
 固定和已知流程直接运行沉淀好的本地脚本，响应快且不消耗模型额度；遇到没有现成脚本的新活动或意外弹窗，AI 通过已授权的截图与操作工具观察游戏、尝试下一步，并把跑通的经验继续沉淀为可复用脚本，越多人使用就越通用。进阶接入与贡献说明见 [Agent 快速操作手册](docs/agent-quickstart.md)与[开发指南](docs/developer-guide.md)。
@@ -44,3 +58,5 @@ GitHub 是上游，[Gitee](https://gitee.com/savemyliver/SaveMyLiver) 是同一�
 护肝酱（SaveMyLiver）的原创代码和文档采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，允许按其条款用于非商业目的，包括使用、修改和分发。第三方代码、工具和素材仍按[各自的许可证](third_party/README.md)使用。
 
 [Yomori 窗口 v2 验收](docs/operations/yomori-windows.md)：同名窗口选择、只读共享帧与可选 OpenCL 对照。视觉基准使用 `uv run --extra vision python benchmarks/yomori/vision.py --cpu-only`。
+
+日常诊断、设置能力核验和实机领奖的区别见[游戏 MCP 操作指南](docs/operations/game-mcp.md)；首装成功不代表已完成游戏配置或领取奖励。

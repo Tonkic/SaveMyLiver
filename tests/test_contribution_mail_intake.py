@@ -223,13 +223,18 @@ def test_imap_protocol_rejects_control_or_literal_overruns_without_network():
     from savemyliver.contributions import mail_imap
 
     class Socket:
+        def __init__(self, raw):
+            self.raw = io.BytesIO(raw)
+
         def settimeout(self, timeout):
             assert 0 < timeout <= mail_imap.SOCKET_TIMEOUT
 
+        def recv(self, maximum):
+            return self.raw.read(min(maximum, 2))
+
     def transport(raw, remaining):
         session = mail_imap.BoundedIMAP.__new__(mail_imap.BoundedIMAP)
-        session.sock = Socket()
-        session.file = io.BufferedReader(io.BytesIO(raw))
+        session.sock = Socket(raw)
         session._remaining = remaining
         session._deadline = time.monotonic() + 10
         session._buffer = bytearray()
@@ -247,6 +252,9 @@ def test_imap_protocol_rejects_control_or_literal_overruns_without_network():
         session.readline()
     session = transport(b"valid\r\n", 2)
     with pytest.raises(mail_imap.PollError, match="imap_protocol_limit"):
+        session.readline()
+    session = transport(b"partial", 100)
+    with pytest.raises(mail_imap.PollError, match="imap_incomplete_reply"):
         session.readline()
     session = transport(b"valid\r\n", 100)
     session._deadline = time.monotonic() - 1
