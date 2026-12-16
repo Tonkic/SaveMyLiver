@@ -1,9 +1,14 @@
 """Desktop integration never starts a legacy queue or chooses a channel on startup."""
 
 import asyncio
+import hashlib
 import importlib.util
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import pytest
 
@@ -79,6 +84,38 @@ def test_installer_rejects_unreviewed_zip(tmp_path):
     archive.write_bytes(b"bad")
     with pytest.raises(ValueError, match="SHA-256"):
         build.build(archive, "0" * 64, tmp_path / "ISCC.exe", tmp_path)
+
+
+@pytest.mark.skipif(os.name != "nt" or not os.environ.get("SML_TEST_ISCC"),
+                    reason="opt-in Inno Setup compiler required")
+@pytest.mark.parametrize("script_status", [0, 19])
+def test_inno_silent_exit_tracks_verified_install_script(tmp_path, script_status):
+    # Package only an inert fixture. Do not install a product or launch the HUD.
+    tools = tmp_path / "fixture tools"
+    tools.mkdir()
+    shutil.copy(Path(build.__file__).with_name("setup.iss"), tools)
+    (tmp_path / "Install-SaveMyLiver.ps1").write_text(
+        "param([string]$ZipPath, [string]$Sha256, [switch]$LaunchHud)\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        "if ($LaunchHud -or (Get-FileHash -LiteralPath $ZipPath).Hash -ne $Sha256) { exit 11 }\n"
+        "[IO.File]::WriteAllText($env:SML_TEST_MARKER, 'checked')\n"
+        f"exit {script_status}\n", encoding="ascii")
+    source = shutil.copy(Path(build.__file__), tools)
+    spec = importlib.util.spec_from_file_location("fixture_builder", source)
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    archive = tmp_path / "fixture.zip"
+    with ZipFile(archive, "w") as z:
+        z.writestr("bundle-manifest.json", '{"version":"0.1.0","product":"SaveMyLiver","platform":"windows-x64"}')
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    exe = builder.build(archive, digest, Path(os.environ["SML_TEST_ISCC"]), tmp_path / "out")
+    marker = tmp_path / "checked.txt"
+    env = {**os.environ, "SML_TEST_MARKER": str(marker), "PSModulePath": str(tools),
+           "LOCALAPPDATA": str(tmp_path / "Local"), "TEMP": str(tmp_path), "TMP": str(tmp_path)}
+    result = subprocess.run([str(exe), "/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/SP-"],
+                            env=env, cwd=tmp_path, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+    assert marker.read_text() == "checked"
+    assert (result.returncode == 0) == (script_status == 0)
 
 
 @pytest.mark.parametrize("receipt,readback,success", [

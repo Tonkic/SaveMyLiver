@@ -4,6 +4,7 @@ AppName=SaveMyLiver
 AppVersion={#ProductVersion}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 CreateAppDir=no
 Uninstallable=no
 OutputDir={#Destination}
@@ -12,20 +13,44 @@ Compression=none
 WizardStyle=modern
 
 [Files]
-Source: "{#Bundle}"; DestDir: "{tmp}"; DestName: "runtime.zip"; Flags: deleteafterinstall
-Source: "..\Install-SaveMyLiver.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
+Source: "{#Bundle}"; DestName: "runtime.zip"; Flags: dontcopy
+Source: "..\Install-SaveMyLiver.ps1"; Flags: dontcopy
 
 [Code]
-procedure CurStepChanged(Step: TSetupStep);
+function SetProcessVariable(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+// Errors in ssPostInstall can still return zero in silent mode. Fail during
+// preparation, before the wizard can report a successful installation.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
-  Args: String;
+  Args, PreviousModules: String;
 begin
-  if Step <> ssPostInstall then Exit;
+  Result := 'Unable to extract the verified installer and runtime.';
+  try
+    ExtractTemporaryFile('runtime.zip');
+    ExtractTemporaryFile('Install-SaveMyLiver.ps1');
+  except
+    Exit;
+  end;
   Args := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Install-SaveMyLiver.ps1') +
           '" -ZipPath "' + ExpandConstant('{tmp}\runtime.zip') + '" -Sha256 {#Digest}';
   if not WizardSilent then Args := Args + ' -LaunchHud';
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-    RaiseException('Unable to start the SaveMyLiver installer.');
-  if ResultCode <> 0 then RaiseException('SaveMyLiver installation failed. Check the ZIP and running applications.');
+  // A parent pwsh can export modules incompatible with Windows PowerShell.
+  // Only use system modules for this process, never write user overrides.
+  PreviousModules := GetEnv('PSModulePath');
+  Result := 'Unable to start Windows PowerShell with system modules.';
+  if not SetProcessVariable('PSModulePath', ExpandConstant('{sys}\WindowsPowerShell\v1.0\Modules')) then Exit;
+  try
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Args,
+                ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then Exit;
+    if ResultCode <> 0 then begin
+      Result := 'SaveMyLiver installation failed (exit ' + IntToStr(ResultCode) + '). Check the ZIP and running applications.';
+      Exit;
+    end;
+    Result := '';
+  finally
+    SetProcessVariable('PSModulePath', PreviousModules);
+  end;
 end;
