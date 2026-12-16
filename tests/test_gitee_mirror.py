@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -7,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+import yaml
 
 spec = importlib.util.spec_from_file_location(
     "gitee_mirror", Path(__file__).resolve().parents[1] / "tools" / "gitee_mirror.py"
@@ -146,3 +148,129 @@ def test_receive_pack_challenges_then_checks_token(monkeypatch, authenticated_st
         ("/test.git/info/refs?service=git-receive-pack", None),
         ("/test.git/info/refs?service=git-receive-pack", "Basic dTp0"),
     ]
+
+def release(tag, **overrides):
+    return {
+        "tag_name": tag,
+        "draft": False,
+        "published_at": "2026-12-16T00:00:00Z",
+        "author": {"id": mirror.OWNER_ID},
+        **overrides,
+    }
+
+
+def tag_release(tag, version="1.2.3"):
+    Path("pyproject.toml").write_text(f'[project]\nversion = "{version}"\n', encoding="utf-8")
+    git("add", "pyproject.toml")
+    git("commit", "-m", "release metadata")
+    git("tag", "-a", tag, "-m", "owner release")
+    return git("rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("tag", ["v1.2.3", "v1.2.3-preview.2"])
+def test_publish_only_release_commit_not_newer_main(repositories, tag):
+    remote, _ = repositories
+    commit = tag_release(tag)
+    git("commit", "--allow-empty", "-m", "later development")
+    git("tag", "v1.2.4-dev.1")
+    assert mirror.published_release_commit(os.environ, tag, release(tag)) == commit
+    expected = {mirror.MAIN: commit, f"refs/tags/{tag}": git("rev-parse", tag)}
+    assert mirror.synchronize(
+        os.environ, remote, [tag], dry_run=False, release_commit=commit
+    ) == expected
+    assert set(git("ls-remote", "--refs", remote).split()[1::2]) == set(expected)
+
+
+@pytest.mark.parametrize("payload", [
+    {"draft": True}, {"published_at": None}, {"author": {"id": 1}}, {"tag_name": "v1.2.4"},
+])
+def test_draft_unpublished_wrong_author_or_wrong_tag_rejected(repositories, payload):
+    tag = "v1.2.3"
+    tag_release(tag)
+    data = release(tag)
+    data.update(payload)
+    with pytest.raises(mirror.MirrorError, match="published by the repository owner"):
+        mirror.published_release_commit(os.environ, tag, data)
+
+
+@pytest.mark.parametrize("tag", ["v1.2.3.dev1", "v1.2.3-dev.2", "v01.2.3", "v1.2.3-preview.0"])
+def test_non_release_versions_rejected(tag):
+    with pytest.raises(mirror.MirrorError, match="never a development tag"):
+        mirror.release_version(tag)
+
+
+def test_published_tag_must_match_embedded_version(repositories):
+    tag = "v1.2.3"
+    tag_release(tag, version="1.2.2")
+    with pytest.raises(mirror.MirrorError, match="does not match the project version"):
+        mirror.published_release_commit(os.environ, tag, release(tag))
+
+
+def test_off_main_published_tag_cannot_sync(repositories):
+    git("switch", "-c", "unreviewed")
+    tag = "v1.2.3"
+    tag_release(tag)
+    git("switch", "main")
+    with pytest.raises(mirror.MirrorError, match="not on reviewed main"):
+        mirror.published_release_commit(os.environ, tag, release(tag))
+
+
+def test_release_cannot_rewind_mirror_main(repositories):
+    remote, _ = repositories
+    tag = "v1.2.3"
+    commit = tag_release(tag)
+    git("commit", "--allow-empty", "-m", "mirror already newer")
+    git("push", remote, "HEAD:refs/heads/main")
+    newer = git("rev-parse", "HEAD")
+    with pytest.raises(mirror.MirrorError, match="ahead, divergent or unknown"):
+        mirror.synchronize(os.environ, remote, [tag], dry_run=False, release_commit=commit)
+    assert git("ls-remote", remote, mirror.MAIN).split()[0] == newer
+    assert git("ls-remote", "--tags", remote) == ""
+
+
+def test_sync_rejects_retargeted_tag(repositories):
+    remote, first = repositories
+    tag = "v1.2.3"
+    commit = tag_release(tag)
+    git("tag", "-f", tag, first)
+    with pytest.raises(mirror.MirrorError, match="no longer matches"):
+        mirror.synchronize(os.environ, remote, [tag], dry_run=False, release_commit=commit)
+    assert git("ls-remote", remote, mirror.MAIN).split()[0] == first
+
+def test_dispatch_commit_must_match_release(monkeypatch, repositories, tmp_path):
+    tag = "v1.2.3"
+    commit = tag_release(tag)
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("MIRROR_RELEASE_TAG", tag)
+    monkeypatch.setenv("MIRROR_EVENT_COMMIT", "0" * 40)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    original = subprocess.run
+
+    def run(args, **kwargs):
+        if args[0] == "gh":
+            assert args == ["gh", "api", f"repos/Tonkic/SaveMyLiver/releases/tags/{tag}"]
+            return subprocess.CompletedProcess(args, 0, json.dumps(release(tag)).encode())
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(mirror.subprocess, "run", run)
+    with pytest.raises(mirror.MirrorError, match="differs from the commit that triggered"):
+        mirror.select_release()
+    assert not output.exists()
+    monkeypatch.setenv("MIRROR_EVENT_COMMIT", commit)
+    mirror.select_release()
+    assert output.read_text() == f"commit={commit}\n"
+
+
+def test_workflows_have_no_normal_push_trigger_or_credentials_on_release_relay():
+    workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    relay_text = (workflow / "gitee-mirror-on-release.yml").read_text(encoding="utf8")
+    receiver_text = (workflow / "gitee-mirror.yml").read_text(encoding="utf8")
+    relay = yaml.load(relay_text, Loader=yaml.BaseLoader)
+    receiver = yaml.load(receiver_text, Loader=yaml.BaseLoader)
+    assert relay["on"] == {"release": {"types": ["published"]}}
+    assert set(receiver["on"]) == {"workflow_dispatch"}
+    assert "environment" not in relay["jobs"]["queue"]
+    assert "secrets." not in relay_text
+    assert "github.event.sender.id == " + str(mirror.OWNER_ID) in relay["jobs"]["queue"]["if"]
+    assert "github.ref == 'refs/heads/main'" in receiver["jobs"]["mirror"]["if"]
+    assert receiver["jobs"]["mirror"]["environment"] == "sml-mirror"
