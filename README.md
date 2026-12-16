@@ -31,7 +31,7 @@
 
 让自己的 AI 整理、检查并预览投稿。默认可[生成官方投稿邮件草稿](docs/operations/contribution-email.md)，确认收件地址和附件后用现有邮箱发送，无需 Git、GitHub 或 Gitee 账号。开发者仍可选择 Fork 和 PR；[自托管 HTTP 网关](docs/operations/community-contributions.md)是可选渠道，不是邮件投稿的前提。真实邮箱自动收件尚未开启。
 
-GitHub 是上游，[Gitee](https://gitee.com/savemyliver/SaveMyLiver) 是同一仓库的国内镜像，不单独维护第二条主线。活动包可在这个仓库独立构建、发行和更新。
+GitHub 是上游，[Gitee](https://gitee.com/savemyliver/SaveMyLiver) 是同一仓库的国内镜像，不单独维护第二条主线。源码镜像仅随[维护者发布版本](docs/operations/gitee-mirror.md)推进，不跟随日常提交。活动包可在这个仓库独立构建、发行和更新。
 
 ## 致谢
 

@@ -1,15 +1,21 @@
 name: Gitee one-way mirror
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       mode:
-        description: "probe: test HTTPS without changes; sync: requires enabled switch"
+        description: "probe: no changes; sync: retry an owner-published release"
         type: choice
         options: [probe, sync]
         default: probe
+      release_tag:
+        description: "Published GitHub release tag (required for sync)"
+        type: string
+        default: ""
+      released_commit:
+        description: "40-character commit SHA from the published release"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -23,29 +29,37 @@ jobs:
     if: >-
       ${{ github.repository == 'Tonkic/SaveMyLiver' &&
           github.ref == 'refs/heads/main' &&
-          github.event.deleted != true &&
           github.event.repository.default_branch == 'main' &&
-          ((github.event_name == 'workflow_dispatch' && inputs.mode == 'probe') ||
-           vars.GITEE_MIRROR_ENABLED == 'true') }}
+          (inputs.mode == 'probe' ||
+           (inputs.mode == 'sync' && vars.GITEE_MIRROR_ENABLED == 'true' &&
+            (github.actor_id == '68762263' || github.actor == 'github-actions[bot]'))) }}
     environment: sml-mirror
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: refs/heads/main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-      - name: Check domestic README entry points before every sync
-        run: |
-          python3 -I tools/release/domestic_publish.py check-links
-          python3 -I tools/release/release_plan.py mirror
+      - name: Check domestic README entry points
+        run: python3 -I tools/release/domestic_publish.py check-links
+      - name: Verify published release against reviewed main
+        if: ${{ inputs.mode == 'sync' }}
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIRROR_RELEASE_TAG: ${{ inputs.release_tag }}
+          MIRROR_EVENT_COMMIT: ${{ inputs.released_commit }}
+        run: python3 -I tools/gitee_mirror.py select-release
       - name: Check or fast-forward the official mirror
         env:
           GITEE_USERNAME: ${{ vars.GITEE_MIRROR_USERNAME }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-          MIRROR_MODE: ${{ inputs.mode || 'sync' }}
+          MIRROR_MODE: ${{ inputs.mode }}
+          MIRROR_RELEASE_TAG: ${{ inputs.release_tag }}
+          MIRROR_RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
         run: python3 -I tools/gitee_mirror.py
       - name: Record failure for GitHub Actions notifications
         if: ${{ failure() }}

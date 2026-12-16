@@ -17,7 +17,7 @@
 
 Preview 1 单次生产验证例外：仅在维护者明确授权时设置临时仓库变量 `SML_PREVIEW1_AUTHORIZED_SHA` 为已审核的完整主线提交。仅手动 `both` 的首次尝试且计划文件摘要精确匹配时，Gitee 上传步骤在缺少专用令牌时可用 `GITEE_TOKEN`。验证结束删除该变量，其他版本仍需独立发行令牌。
 - `SML_GITHUB_RELEASE_ENABLED`：仅带 `run_id` 的正式版需要。`sml-github-release` 任务使用 `contents: write`，先校验 CI 身份，创建时要求标签已存在。已有版本只回读安装脚本、运行包、离线包及摘要文件，不覆盖。缺件、草稿或内容不一致需人工检查。单渠道重试 `gitee`/`lanzou` 只回读 GitHub，不创建。带 `run_id` 的计划在 GitHub 步骤未通过时禁止国内写入。
-- `GITEE_MIRROR_ENABLED`：按[镜像手册](../operations/gitee-mirror.md)先 probe，再授权单向快进。独立于附件发布。
+- `GITEE_MIRROR_ENABLED`：按[镜像手册](../operations/gitee-mirror.md)完成只读探测后常开，仅由负责人发布新版本触发源码快进。独立于附件发布。
 - `SML_GITEE_RELEASE_ENABLED`：`sml-gitee-release` 使用独立 `SML_GITEE_RELEASE_TOKEN`。Git 认证成功不代表有 API 权限。确认远端标签后创建 Gitee Release 并上传附件。同名只校验；失败可能留下无附件发行版。手动 `verify` 只检查 Gitee 匿名下载和完整摘要。镜像超时可在同步后重试。
 - `SML_LANZOU_ENABLED`：`sml-lanzou` 配置 `SML_LANZOU_YLOGIN` 和 `SML_LANZOU_PHPDISK_INFO` 两个专用会话值。托管 Ubuntu 在临时环境按哈希安装浏览器驱动，只在上传步骤注入 Cookie。失效或触发平台验证时人工更新，不保存账号密码、浏览器目录、截图或提取码。根目录需有可识别的已有条目，分页无法读完时停止。同名不重复上传；上传后重新进入列表，只有唯一同名才读取分享框。带密码或格式不符时不登记。该流程不是官方 API，平台不允许时改为人工上传同一个包。
 
