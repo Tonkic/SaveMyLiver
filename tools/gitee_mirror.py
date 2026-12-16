@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -15,6 +16,12 @@ from pathlib import Path
 MIRROR = "https://gitee.com/savemyliver/SaveMyLiver.git"
 MAIN = "refs/heads/main"
 OWNER_ID = 68762263
+GIT_COMMAND_SECONDS = 30
+REF_READ_SECONDS = 45
+PUSH_SECONDS = 420
+# The official Smart HTTP route may stall with chunked bodies. Buffer small release
+# updates only, not arbitrary remotes or attachment uploads (see git-config).
+GITEE_POST_BUFFER = 8 * 1024 * 1024
 RELEASE_TAG = re.compile(
     r"v((?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2})(?:-preview\.[1-9][0-9]{0,5})?"
 )
@@ -24,6 +31,10 @@ TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)
 
 class MirrorError(Exception):
     """A safe diagnostic; never contains transport output or credentials."""
+
+
+class GitTimeout(MirrorError):
+    """The server may have applied a write; inspect refs, never resend blindly."""
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -82,20 +93,24 @@ def approved_tags(path):
     return sorted(items)
 
 
-def git(env, args, error):
+def git(env, args, error, *, timeout=GIT_COMMAND_SECONDS, operation="Git command"):
     options = [
         "-c", "credential.helper=", "-c", "http.followRedirects=false",
         "-c", "push.followTags=false", "-c", "http.sslVerify=true",
     ]
+    started = time.monotonic()
     try:
         result = subprocess.run(
             ["git", *options, *args], env=env, capture_output=True,
-            encoding="utf-8", errors="replace", timeout=240, check=False,
+            encoding="utf-8", errors="replace", timeout=timeout, check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        raise MirrorError(error) from None
+    except subprocess.TimeoutExpired:
+        raise GitTimeout(f"{operation} timed out after {timeout}s; Git output withheld.") from None
+    except OSError:
+        raise MirrorError(f"{operation} could not start; Git output withheld.") from None
     if result.returncode != 0:
-        raise MirrorError(error)
+        elapsed = time.monotonic() - started
+        raise MirrorError(f"{error} (Git exit {result.returncode}, elapsed {elapsed:.1f}s).")
     return result.stdout.strip()
 
 
@@ -104,7 +119,10 @@ def ancestry(env, old, new, error):
 
 
 def remote_refs(env, remote, refs):
-    listing = git(env, ["ls-remote", "--refs", remote, *refs], "Could not list mirror refs.")
+    listing = git(
+        env, ["ls-remote", "--refs", remote, *refs], "Could not list mirror refs",
+        timeout=REF_READ_SECONDS, operation="Mirror ref readback",
+    )
     found = {}
     for line in listing.splitlines():
         fields = line.split("\t")
@@ -216,13 +234,28 @@ def synchronize(env, remote, tags, *, dry_run, release_commit=None):
             raise MirrorError(f"Mirror tag mismatch at {ref}: Gitee {observed[ref]}, GitHub {oid}.")
 
     # No force, deletion, wildcard, tracking refs, or auto-follow tags.
-    args = ["push", "--porcelain", "--no-verify", "--atomic", "--no-follow-tags"]
+    args = ["-c", f"http.{MIRROR}.postBuffer={GITEE_POST_BUFFER}"] if remote == MIRROR else []
+    args.extend(["push", "--porcelain", "--no-verify", "--atomic", "--no-follow-tags"])
     if dry_run:
         args.append("--dry-run")
-    git(
-        env, [*args, remote, *(f"{oid}:{ref}" for ref, oid in expected.items())],
-        "Git rejected the atomic push (check HTTPS permission, ref protection, divergence or atomic support).",
-    )
+    try:
+        git(
+            env, [*args, remote, *(f"{oid}:{ref}" for ref, oid in expected.items())],
+            "Git rejected the atomic push (check HTTPS permission, ref protection, divergence or atomic support)",
+            timeout=REF_READ_SECONDS if dry_run else PUSH_SECONDS,
+            operation="Mirror dry run" if dry_run else "Gitee atomic push",
+        )
+    except GitTimeout as error:
+        if dry_run:
+            raise
+        try:
+            verified = remote_refs(env, remote, expected)
+        except MirrorError:
+            raise GitTimeout(f"{error} Remote refs could not be verified; no retry performed.") from None
+        if verified != expected:
+            raise GitTimeout(f"{error} Remote refs did not match; no retry performed.") from None
+        print("Gitee push timed out, but the exact approved refs were verified; no retry performed.")
+        return verified
     verified = remote_refs(env, remote, expected)
     if verified != (observed if dry_run else expected):
         raise MirrorError("Remote SHA verification failed: mirror refs changed unexpectedly.")

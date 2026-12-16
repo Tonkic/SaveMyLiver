@@ -6,6 +6,7 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -53,6 +54,140 @@ def test_dry_run_and_real_sync_only_approved_refs(repositories):
     assert synced == {mirror.MAIN: head, "refs/tags/v1.0.0": git("rev-parse", "v1.0.0")}
     assert set(git("ls-remote", "--refs", remote).split()[1::2]) == set(synced)
     assert mirror.synchronize(os.environ, remote, ["v1.0.0"], dry_run=False) == synced
+
+
+def test_gitee_large_push_to_fixed_length_smart_http(repositories, monkeypatch):
+    """A real git-receive-pack behind a transport that requires Content-Length."""
+    remote, first = repositories
+    git("config", "--file", str(Path(remote) / "config"), "http.receivepack", "true")
+    Path("asset.bin").write_bytes(os.urandom(3_700_000))
+    git("add", "asset.bin")
+    git("commit", "-m", "preview with restored assets")
+    head = git("rev-parse", "HEAD")
+    git("tag", "v1.0.0")
+    posts = []
+
+    class Endpoint(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_):
+            pass
+
+        def run_backend(self, body):
+            uri = urlsplit(self.path)
+            env = {
+                **os.environ,
+                "GIT_PROJECT_ROOT": str(Path(remote).parent),
+                "GIT_HTTP_EXPORT_ALL": "1",
+                "PATH_INFO": uri.path,
+                "QUERY_STRING": uri.query,
+                "REQUEST_METHOD": self.command,
+                "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+                "CONTENT_LENGTH": str(len(body)),
+            }
+            raw = subprocess.run(
+                ["git", "http-backend"], input=body, env=env, capture_output=True, check=True,
+            ).stdout
+            headers, payload = raw.split(b"\r\n\r\n", 1)
+            fields = [line.decode("ascii").split(": ", 1) for line in headers.splitlines()]
+            status = next((int(value.split()[0]) for key, value in fields if key == "Status"), 200)
+            self.send_response(status)
+            for key, val in fields:
+                if key.casefold() not in ("status", "content-length"):
+                    self.send_header(key, val)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_GET(self):
+            self.run_backend(b"")
+
+        def do_POST(self):
+            chunked = self.headers.get("Transfer-Encoding") == "chunked"
+            length = int(self.headers.get("Content-Length", "0"))
+            posts.append((chunked, length))
+            if chunked:
+                self.send_error(411, "Content-Length required")
+                return
+            self.run_backend(self.rfile.read(length))
+
+    env = {
+        **os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.version", "GIT_CONFIG_VALUE_0": "HTTP/1.1",
+        "GIT_TERMINAL_PROMPT": "0", "NO_PROXY": "127.0.0.1",
+    }
+    with ThreadingHTTPServer(("127.0.0.1", 0), Endpoint) as server:
+        url = f"http://127.0.0.1:{server.server_port}/mirror.git"
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            # Stock policy still refuses big chunked writes. A real 411 must not move any ref.
+            with pytest.raises(mirror.MirrorError, match="rejected the atomic push"):
+                mirror.synchronize(env, url, ["v1.0.0"], dry_run=False)
+            assert (True, 0) in posts
+            assert git("ls-remote", remote, mirror.MAIN).split()[0] == first
+            assert git("ls-remote", "--tags", remote) == ""
+
+            # Exercise the configured production path with the exact same target and refs.
+            posts.clear()
+            monkeypatch.setattr(mirror, "MIRROR", url)
+            assert mirror.synchronize(env, url, ["v1.0.0"], dry_run=False) == {
+                mirror.MAIN: head, "refs/tags/v1.0.0": head,
+            }
+            assert len([size for chunked, size in posts if not chunked and size > 3_700_000]) == 1
+            assert not any(chunked for chunked, _ in posts)
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def test_git_rejection_reports_exit_code_without_transport_output(monkeypatch):
+    def fail(argv, **kwargs):
+        assert kwargs["capture_output"] is True
+        return subprocess.CompletedProcess(argv, 128, "stdout-private", "stderr-private")
+
+    monkeypatch.setattr(mirror.subprocess, "run", fail)
+    with pytest.raises(mirror.MirrorError, match="rejected.*Git exit 128") as caught:
+        mirror.git({}, ["push"], "Git rejected the atomic push", operation="Gitee atomic push")
+    assert not isinstance(caught.value, mirror.GitTimeout)
+    assert "private" not in str(caught.value)
+
+
+@pytest.mark.parametrize("committed_before_timeout", [True, False])
+def test_timed_out_atomic_push_reads_exact_refs_without_resending(
+    repositories, monkeypatch, capsys, committed_before_timeout,
+):
+    remote, first = repositories
+    head = git("rev-parse", "HEAD")
+    git("tag", "v1.0.0")
+    original = subprocess.run
+    attempts = []
+
+    def run(argv, **kwargs):
+        if "push" not in argv:
+            return original(argv, **kwargs)
+        assert "--atomic" in argv and "--force" not in argv
+        assert kwargs["timeout"] == mirror.PUSH_SECONDS
+        attempts.append(argv)
+        if committed_before_timeout:
+            assert original(argv, **kwargs).returncode == 0
+        raise subprocess.TimeoutExpired(
+            argv, kwargs["timeout"], output="NEVER-LOG-FIXTURE", stderr="NEVER-LOG-FIXTURE",
+        )
+
+    monkeypatch.setattr(mirror.subprocess, "run", run)
+    if committed_before_timeout:
+        assert mirror.synchronize(os.environ, remote, ["v1.0.0"], dry_run=False) == {
+            mirror.MAIN: head, "refs/tags/v1.0.0": head,
+        }
+        assert "exact approved refs were verified" in capsys.readouterr().out
+    else:
+        with pytest.raises(mirror.GitTimeout, match="timed out.*refs did not match.*no retry") as caught:
+            mirror.synchronize(os.environ, remote, ["v1.0.0"], dry_run=False)
+        assert "NEVER-LOG-FIXTURE" not in str(caught.value)
+        assert git("ls-remote", remote, mirror.MAIN).split()[0] == first
+        assert git("ls-remote", "--tags", remote) == ""
+    assert len(attempts) == 1
 
 
 def test_divergent_main_is_preserved(repositories):
