@@ -2,25 +2,27 @@
 
 **国内安装默认走 Gitee，无需注册或访问 GitHub。** 当前预览版 `v0.1.0-preview.2` 的[单个离线包](https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.2/SaveMyLiver-v0.1.0-preview.2-offline-x64.zip)为 91,827,196 字节，SHA-256 为 `3ac74674b18fb8b8b2f7c284606143db30a454a6504233910c7097afb4feb190`。
 
-适用于 Windows x64。演示无需 Git、系统 Python、编译器、CUDA 或游戏。请预先安装支持本机 MCP 的 Pi。标准流程按需安装独立的 Yomori，不捆绑其二进制、游戏或第三方日常脚本。
+适用于 Windows x64。演示无需 Git、系统 Python、编译器、CUDA 或游戏。一句话安装需要能操作本机的 AI Agent，不要求安装 Pi。护肝酱不捆绑 Yomori、游戏或第三方日常脚本。
 
 ## 把这一段发给能操作本机的 AI
 
-> 请从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载护肝酱 Windows x64 Preview 2 的 `offline-x64.zip`，核对发行说明中的大小和 SHA-256，只解压外层，按包内说明校验并审阅脚本后安装、接入 Pi、启动桌宠；已有 Yomori 就复用，确实缺少时先问我，再从 https://gitee.com/AITNR/Yomori/releases 下载最新正式版安装器并核验，访问 GitHub 前另问我，安装和权限由我确认，最后只做无输入演示并报告结果。
+> 请从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载安装护肝酱 Windows x64 最新可用版本，自动识别并接入当前 AI Agent 的 MCP 和技能系统，启动桌宠；同时检查 Yomori，已有则复用，没有则从 https://gitee.com/AITNR/Yomori/releases 下载安装最新正式版。优先使用 Gitee，必要时直接访问 GitHub，无需额外询问。自动完成下载、完整性校验、安装和配置，遇到 UAC、账号登录或必须本人确认的权限时提醒我，最后运行无输入演示，检查 MCP 连接并报告安装结果。
 
-给 AI：确认 Pi 目录，保留现有配置。单包内的安装器不接受 `-WithYomori`，该参数仅供下面的清单引导脚本使用。已有绿色版时请用户先启动它。需要查询 GitHub 摘要时另行征得同意。不得代点 UAC、授予控制权、登录或操作游戏、发邮件。分别报告核心、Pi、桌宠、Yomori 和在线通道状态，模拟成功不代表游戏就绪。
+给 AI：上述提示已授权本次安装所需的下载和 GitHub 访问，无需重复询问。选择有完整离线包和可信摘要的最新版本，下文的版本号仅作示例。核对大小与 SHA-256，只解压外层，复核包内摘要并审阅脚本。单包安装器不接受 `-WithYomori`，这个参数仅供清单引导脚本使用。不要代点 UAC、授予控制权、登录或操作游戏。
 
-单包方式也要核对 Yomori 安装器的字节数和独立 SHA-256。可使用已审阅的[引导脚本](tools/Install-SaveMyLiver-FromManifest.ps1)中的同版校验记录，或经本人同意后查询 GitHub 官方 `AITNR/Yomori` 同标签发行附件的 `size` 和 `digest`。不要用下载后自行计算的摘要代替预期值。无法核验时先完成护肝酱的无输入演示，报告 Yomori 待处理，不运行安装器。
+先识别当前宿主并保留已有配置。仅 Pi 使用 `-ConfigurePi`。其他支持本机 stdio MCP 的宿主按其配置格式注册 `savemyliver`：用当前安装包的 `runtime\python.exe` 启动 `-X utf8 -B -m savemyliver mcp`，设置 `SAVEMYLIVER_HOME` 为 `%LOCALAPPDATA%\SaveMyLiver`、`SAVEMYLIVER_RESOURCE_ROOT` 为包内 `resources` 的绝对路径。按宿主支持的方式加载 `resources\skills` 下的技能。无法自动接入时报告缺项，不要改写其他宿主配置或把演示成功当成接入成功。
+
+单包方式也要核对 Yomori 安装器的字节数和独立 SHA-256。可使用已审阅的[引导脚本](tools/Install-SaveMyLiver-FromManifest.ps1)中的同版校验记录，或查询 GitHub 官方 `AITNR/Yomori` 同标签发行附件的 `size` 和 `digest`。无法核验时先完成护肝酱的无输入演示，报告 Yomori 待处理，不运行安装器。
 
 ## OnePrompt
 
-在 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)中选择 `SaveMyLiver-v0.1.0-preview.2-offline-x64.zip`，不要选自动生成的源码 ZIP。按上面的大小和 SHA-256 核对整个包，解压外层一次，核对 `SHA256SUMS.txt` 和安装脚本后按 `INSTALL.zh-CN.txt` 操作。经本人同意才追加 `-ConfigurePi`。单包不会安装或替换第三方脚本与 Yomori。旧主控或启用 UU 会话修正的部分主控只支持预检，不要为此中断远控。
+以 Preview 2 为例，在 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)中选择 `SaveMyLiver-v0.1.0-preview.2-offline-x64.zip`，不要选自动生成的源码 ZIP。按同版发行说明的大小和 SHA-256 核对整个包，解压外层一次，核对 `SHA256SUMS.txt` 和安装脚本后按 `INSTALL.zh-CN.txt` 操作。仅接入 Pi 时追加 `-ConfigurePi`。单包不会安装或替换第三方脚本与 Yomori。旧主控或启用 UU 会话修正的部分主控只支持预检，不要为此中断远控。
 
 ## 安装后检查
 
 空白电脑先安装可操作本机的 Agent 宿主，或由本人运行可信安装器。安装并重启会话后，使用 Preview 2 的 `game_setup(action="guide")` 逐项检查。没有主控时先检查是否安装、是否启动和是否启用本机 MCP。没有通道时由本人创建独立副会话，安装游戏并登录后再绑定。每次完成一步都可重新检查，无需复制他人的配置。
 
-重启 Pi 后说「核对我玩的游戏，复用已配置的日常脚本；缺失项先给我看预览，不启动游戏」。按[首次配置说明](docs/agent-quickstart.md#一句话任务开发版)绑定已核实的通道与任务，再分别检查日常和活动。在 Yomori「设置 → 开发者」开启 MCP 和「允许控制」，护肝酱默认连接本机 `23100` 端口。仅主控已配置令牌时，才需在护肝酱进程提供相同的 `YOMORI_MCP_TOKEN`。旧版 Yomori 只支持队列预检；本人在 Yomori 核对日常范围与收尾后选择是否手动启动。系统安装和无输入演示不代表四游已经就绪。不要为了获得新工具替换发行清单或绕过校验。
+重新加载当前 Agent 后说「核对我玩的游戏，复用已配置的日常脚本；缺失项先给我看预览，不启动游戏」。按[首次配置说明](docs/agent-quickstart.md#一句话任务开发版)绑定已核实的通道与任务，再分别检查日常和活动。在 Yomori「设置 → 开发者」开启 MCP 和「允许控制」，护肝酱默认连接本机 `23100` 端口。仅主控已配置令牌时，才需在护肝酱进程提供相同的 `YOMORI_MCP_TOKEN`。旧版 Yomori 只支持队列预检；本人在 Yomori 核对日常范围与收尾后选择是否手动启动。系统安装和无输入演示不代表四游已经就绪。不要为了获得新工具替换发行清单或绕过校验。
 
 需要独立复测时，使用[一次性 Windows x64 验收清单](docs/operations/cold-windows-acceptance.md)，不要把已有电脑上的隔离烟测当成空白系统。
 
@@ -44,7 +46,7 @@ $setup = @{
 }
 ```
 
-**默认国内模式**：优先下载清单登记的 Gitee 附件。网络不可用时检查下载目录是否已有同名离线包，不会自动改用 GitHub。已有两件内层原件时，可改用 `-Source offline -Directory .\assets`；仅在用户明确允许时改用 `-Source github -Directory .\assets`。
+**默认国内模式**：优先下载清单登记的 Gitee 附件。网络不可用时检查下载目录是否已有同名离线包，脚本不会自动改用 GitHub。已有两件内层原件时，可改用 `-Source offline -Directory .\assets`。按上面的一句话授权，若 Gitee 不可用，Agent 可直接改用 `-Source github -Directory .\assets`。校验失败时必须停止，不得换源绕过。
 
 ```powershell
 $downloads = Join-Path $HOME 'Downloads'
@@ -63,31 +65,30 @@ $staged
 
 ## 审阅并安装
 
-`-StageOnly` 不安装。成功后检查 `version`、`source`、`installer_path` 和 `bundle_path`，审阅返回的安装脚本。**只有同意修改 Pi 的 `mcp.json` 和 `settings.json` 时才保留 `-ConfigurePi`**；只试桌宠请去掉它。非默认 Pi 目录另加 `-PiAgentDir` 和本机绝对路径。
+`-StageOnly` 不安装。成功后检查 `version`、`source`、`installer_path` 和 `bundle_path`，审阅返回的安装脚本。仅接入 Pi 时启用 `-ConfigurePi`，它会修改 Pi 的 `mcp.json` 和 `settings.json`。非默认 Pi 目录另加 `-PiAgentDir` 和本机绝对路径。
 
 ```powershell
 if (-not $staged.installer_path -or -not $staged.bundle_path -or $staged.version -cne $setup.Version) {
     throw 'No verified release staged for this version'
 }
 $files = Split-Path -Parent $staged.installer_path
-$dependency = @{ WithYomori = $true }
-# 经本人同意后，取消下一行注释，按 Gitee 最新正式标签下载：
-# $dependency.AllowYomoriGitee = $true
+# 对应上面的一句话授权：从 Gitee 下载，必要时向 GitHub 查询同版摘要。
+$dependency = @{ WithYomori = $true; AllowYomoriGitee = $true; AllowYomoriGitHub = $true }
+# 仅 Pi 宿主取消下一行注释：
+# $dependency.ConfigurePi = $true
 # 也可直接指定本地原件（将 X.Y.Z 换成实际版本）：
 # $dependency.YomoriInstaller = 'D:\Downloads\Yomori-X.Y.Z-setup.exe'
-# 新版缺少校验记录时，经本人同意再加这一项，允许查询 GitHub 摘要：
-# $dependency.AllowYomoriGitHub = $true
-.\Install-SaveMyLiver-FromManifest.ps1 @setup -Source offline -Directory $files -ConfigurePi -LaunchHud @dependency
+.\Install-SaveMyLiver-FromManifest.ps1 @setup -Source offline -Directory $files -LaunchHud @dependency
 ```
 
-`-Source offline` 仅指刚刚暂存的护肝酱原件。默认不为 Yomori 联网。只装核心时将 `$dependency` 改为 `@{}`；只试桌宠还可移除 `-ConfigurePi`。`-StageOnly` 不接受 `-WithYomori`。已有 Preview 1 的用户也可以用新版引导脚本复核同版本并补装依赖，不必先卸载；已有桌宠请勿重复传 `-LaunchHud`。
+`-Source offline` 只指已暂存的护肝酱原件。引导脚本默认不为 Yomori 联网，以上示例显式启用了两个联网参数。只装核心时将 `$dependency` 改为 `@{}`。`-StageOnly` 不接受 `-WithYomori`。已有桌宠请勿重复传 `-LaunchHud`。
 
 ## Yomori 安装与授权
 
 1. 检查本机 MCP、运行中的主控、安装记录和常见安装目录。检测到已有程序时不会覆盖升级；绿色版不在常见目录时请先启动。无响应不等于未安装。
 2. 缺失时可用 `-YomoriInstaller` 指定原名为 `Yomori-X.Y.Z-setup.exe` 的本地官方包。没有指定文件且不允许联网时，只检查 `$HOME\Downloads` 中有可信校验记录的安装包。找不到时返回 `installer_required`，护肝酱核心已安装。
-3. 经本人同意，使用 `-WithYomori -AllowYomoriGitee`。引导脚本从 [Gitee 最新正式版](https://gitee.com/AITNR/Yomori/releases/latest) 解析 `vX.Y.Z`，优先使用下载目录中的同版原件，否则从 [Gitee 发行版](https://gitee.com/AITNR/Yomori/releases)下载对应的 `setup.exe`。不要选择 `test-build`、开发版、预发布版或源码包。
-4. 下载前要取得独立的文件大小和 SHA-256。已核验过的版本使用脚本内记录；新版本缺少记录时，先征得同意再同时加 `-AllowYomoriGitHub`，仅查询 GitHub 同标签的发布元数据，安装器仍取自 Gitee。单独允许 GitHub 时，从 GitHub 选择最新正式版并下载。护肝酱的 `-Source` 不代表 Yomori 联网授权。无法核验、附件未就绪或校验失败时停止，不降级或自动换源。UAC、隐私选项和官方向导由本人处理。取消不会卸载护肝酱。
+3. `-WithYomori -AllowYomoriGitee` 从 [Gitee 最新正式版](https://gitee.com/AITNR/Yomori/releases/latest) 解析 `vX.Y.Z`，优先使用下载目录中的同版原件，否则从 [Gitee 发行版](https://gitee.com/AITNR/Yomori/releases)下载对应的 `setup.exe`。不要选择 `test-build`、开发版、预发布版或源码包。
+4. 同时加 `-AllowYomoriGitHub` 时，若缺少本地校验记录，脚本会查询 GitHub 同标签的发布元数据，安装器仍取自 Gitee。单独允许 GitHub 时，从 GitHub 选择最新正式版并下载。无法核验、附件未就绪或校验失败时停止，不降级或自动换源。UAC、隐私选项和官方向导由本人处理。取消不会卸载护肝酱。
 5. 若希望 AI 控制副会话，由本人在向导或 Yomori「设置 → 开发者」中选择是否开启本机 MCP 和控制权限。开启后其他本机应用也可能访问该服务。启动主控后重新运行下方诊断。
 
 `start_or_enable_mcp` 表示启动主控或检查 MCP；`authorization_required` 表示控制未授权；`channel_required` 表示还需配置或连接副会话。`installation_unconfirmed`、`incompatible_tools` 或 `unexpected_reply` 需人工核对安装记录、版本和服务，不能自动覆盖。`online_channel_detected` 仅代表存在在线通道，不代表已核验目标游戏窗口。
@@ -100,7 +101,7 @@ $dependency = @{ WithYomori = $true }
 
 ## 验证安装，不向游戏发送输入
 
-如果接入了 Pi，重启 Pi 会话并确认能看到 `savemyliver` 和技能。在普通用户 PowerShell 中运行：
+重新加载当前宿主，确认能列出 `savemyliver` 的 MCP 工具和已接入的技能，分别报告各项状态。在普通用户 PowerShell 中运行：
 
 ```powershell
 $base = Join-Path $env:LOCALAPPDATA 'Programs\SaveMyLiver'

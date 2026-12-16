@@ -1,24 +1,24 @@
 # 安装护肝酱 Windows 桌面预览
 
-预览面向 **Windows x64 + 本机 Pi**。它包含同一套 SaveMyLiver 活动执行核心、打包的 Python 运行时、游戏知识、示例活动和可选的 Rust 桌面伴侣。不需要全局 Python、Git、uv 或 Rust。它**不包含 Yomori、游戏、第三方日常脚本，或未经授权可再分发的活动素材**。其他 AI 宿主可手动使用相同的 stdio MCP；本机回环不能直接作为云端 AI 的 URL。
+预览面向 **Windows x64**，不要求安装 Pi。安装器内置 Pi 注册，其他 AI 宿主可按[安装指南](../INSTALL.md)接入本机 stdio MCP 和技能。请勿把本机回环地址直接交给云端 AI。安装包包含护肝酱、Python 运行时、游戏知识、脚本入口和可选桌宠，不包含 Yomori、游戏或第三方日常脚本。
 
-**标准安装**：按[一句话安装指南](../INSTALL.md)使用清单引导脚本的 `-WithYomori`。复用已有主控，缺少时可提供本地官方包，或明确允许 `-AllowYomoriGitee` 从 Gitee 查询并下载最新正式版。若缺少可信校验记录，另行同意后加 `-AllowYomoriGitHub` 查询同版摘要。官方向导、UAC 和 MCP 控制授权由本人确认。下方原版 `Install-SaveMyLiver.ps1` 命令仅安装护肝酱，不负责安装或卸载 Yomori。
+**标准安装**：使用[一句话安装指南](../INSTALL.md)时，Agent 可直接下载缺失的 Yomori 并在必要时访问 GitHub。清单引导脚本使用 `-WithYomori -AllowYomoriGitee -AllowYomoriGitHub`，优先复用主控，缺少时从 Gitee 获取最新正式版，必要时查询 GitHub 同版摘要。官方向导、UAC 和 MCP 控制授权由本人确认。下方原版 `Install-SaveMyLiver.ps1` 仅安装护肝酱。
 
 ## 安装并接入
 
 新构建会额外注册 `savemyliver-daily`。用 [首次配置向导](agent-quickstart.md#一句话任务开发版)区分已安装、已绑定和可运行；预览 1 不包含这些新增工具。游戏登录、通道和工坊引擎仍由本机用户配置。发行构建只带本项目的 OKWW 适配代码，不带上游或私人模板。
 
-首次安装请从[固定版本安装说明](../INSTALL.md)开始。先核对来源、版本、两个文件的字节数和 SHA-256。使用仓库的引导脚本选择来源，或在审阅过的原版安装脚本所在目录使用下方离线命令。不要将源码 ZIP 当成 Windows 发行包。
+首次安装请从[一句话安装指南](../INSTALL.md)开始。先核对来源、版本、两个文件的字节数和 SHA-256。使用仓库的引导脚本选择来源，或在审阅过的原版安装脚本所在目录使用下方离线命令。不要将源码 ZIP 当成 Windows 发行包。
 
 - 下方命令中的 `<官方包>` 和 `<该包的 SHA-256>` 请替换为同一版本的实际文件名和可信摘要。复用或修复时也校验已安装文件。
-- 明确允许时加 `-ConfigurePi`，只写入自己的 MCP 条目与技能路径。遇到同名但不是安装器管理的 MCP 条目时停止，不覆盖。
+- 仅当前宿主是 Pi 时追加 `-ConfigurePi`。遇到同名但不是安装器管理的 MCP 条目时停止，不覆盖。
 - 可选 `-LaunchHud`。脚本不会代你登录游戏或 Yomori、修改 Windows 权限、运行游戏或选定通道。
 
 ```powershell
-.\Install-SaveMyLiver.ps1 -ZipPath ".\<官方包>.zip" -Sha256 "<该包的 SHA-256>" -ConfigurePi -LaunchHud
+.\Install-SaveMyLiver.ps1 -ZipPath ".\<官方包>.zip" -Sha256 "<该包的 SHA-256>" -LaunchHud
 ```
 
-安装后重启 Pi 会话，确认本机 MCP 可见。默认使用 Pi 的用户配置目录；如果 Pi Desktop 使用不同的 Agent 目录，传 `-PiAgentDir`。面向[已有原生 MCP 支持的 Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md)，不自动安装或替换 Pi，也不读取它的 `auth.json`。手动接入时，安装脚本的 JSON 预览会给出实际 `command`、`args` 和环境变量。
+安装后重新加载当前 Agent，确认本机 MCP 可见。手动接入时，安装脚本的 JSON 预览会给出实际 `command`、`args` 和环境变量。使用[支持原生 MCP 的 Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md) 时，默认使用 Pi 的用户配置目录；自定义目录可传 `-PiAgentDir`。安装器不会安装或替换 Pi，也不读取它的 `auth.json`。
 
 程序在 `%LOCALAPPDATA%\Programs\SaveMyLiver\packages\` 按摘要保存，用户数据在 `%LOCALAPPDATA%\SaveMyLiver\`。使用 `-Repair` 可重新展开同一已验证版本。
 

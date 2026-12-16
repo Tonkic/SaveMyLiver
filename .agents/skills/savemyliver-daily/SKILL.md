@@ -7,7 +7,7 @@ description: 护肝酱首次接入、配置游戏、清日常、查询本次结�
 
 先查 MCP 工具。没有 `game_setup` 说明需要新版运行时，不把模拟成功当作游戏已就绪。先调用 `game_setup(action="guide")`。遇到 `check_script_inventory` 先排查库存，不把缺字段、格式错误或读取失败当作未安装；无项目 ID 的包装脚本只供人工审阅。按 `next` 区分主控缺失或未启用、控制授权、队列占用、上次待恢复范围、空通道或分游戏步骤。每次本人处理提示后重查，不复用旧授权。用 `game_setup()` 查看候选。`login_verified=false` 表示无法代替用户核对安装和登录；缺失清单不代表没安装。只处理用户指定游戏，未指定则列出已绑定游戏供确认。游戏标识：星铁 hsr、绝区零 zzz、终末地 ef、鸣潮 ww。
 
-Yomori 连接失败不等于未安装。先复用已有主控；确实缺失时，经本人同意从 https://gitee.com/AITNR/Yomori/releases 选择最新正式版 `Yomori-X.Y.Z-setup.exe`，不要固定版本或选择测试归档。清单引导脚本使用 `-WithYomori -AllowYomoriGitee`；缺可信摘要时另行确认是否加 `-AllowYomoriGitHub` 查同版元数据。没有独立的大小和 SHA-256 或校验不符就停止。安装向导、UAC、隐私和控制授权由本人处理。
+Yomori 连接失败不等于未安装。先复用已有主控；确实缺失时从 https://gitee.com/AITNR/Yomori/releases 选择最新正式版 `Yomori-X.Y.Z-setup.exe`，不要固定版本或选择测试归档。用户已通过一句话安装指令授权下载及必要的 GitHub 访问时，无需重复询问。清单引导脚本可用 `-WithYomori -AllowYomoriGitee -AllowYomoriGitHub`，缺可信摘要时查询 GitHub 同版元数据。无法核验大小和 SHA-256 就停止。安装向导、UAC、隐私和控制授权由本人处理。
 
 1. 已有通道按 ID 和名称核对。需要连接时调用 `game_setup(action="connect", channel_id=...)` 后重扫。没有通道、同名、需系统授权或首次登录时请本人操作，不猜测映射。不读凭据。
 2. 前三款分别只选 sra、zzz、okef。优先复用已审阅专用任务；无项目 ID 的 wrapper 要人工核对确实是对应脚本及日常配置，不能凭名称猜。缺少入口可用 `game_setup(action="download", game=...)` 取得预览；核对来源、版本和权限后经本人确认原样加 `confirmation` 重发。用 `inspect` 和 `operation_id` 查进度。需要安装向导或账号授权交给用户。无下载接口则到 Yomori 任务编排添加。
