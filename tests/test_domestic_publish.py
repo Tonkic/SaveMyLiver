@@ -58,6 +58,48 @@ def test_create_retry_and_anonymous_readback(monkeypatch, package):
     assert api.call_count == 4
 
 
+def test_gitee_upload_streams_one_fixed_length_request(monkeypatch, tmp_path):
+    archive = tmp_path / 'offline.zip'
+    original = b'x' * (2 * 1024 * 1024 + 1)
+    archive.write_bytes(original)
+    client = MagicMock()
+    response = client.return_value.getresponse.return_value
+    response.status = 201
+    response.read.return_value = b'{}'
+    monkeypatch.setenv('GITEE_TOKEN', 'fixture-only')
+    monkeypatch.setattr(pub.http.client, 'HTTPSConnection', client)
+
+    def receive(method, url, data, headers):
+        assert method == 'POST' and 'fixture-only' not in url and not isinstance(data, bytes)
+        chunks = list(data)
+        assert all(len(chunk) <= 1024 * 1024 for chunk in chunks)
+        body = b''.join(chunks)
+        assert len(body) == int(headers['Content-Length']) and 'Transfer-Encoding' not in headers
+        assert body.count(original) == 1 and body.count(b'fixture-only') == 1
+
+    client.return_value.request.side_effect = receive
+    assert pub.gitee('/releases/18/attach_files', fields={}, archive=archive) == {}
+    client.return_value.request.assert_called_once()
+
+
+@pytest.mark.parametrize('visible', [False, True])
+def test_uncertain_upload_is_reconciled_without_second_post(monkeypatch, package, visible):
+    row, path = package
+    release = dict(id=18, tag_name=row['version'], prerelease=True, assets=[])
+    known = {**release, 'assets': [{'name': path.name}]} if visible else release
+    api = MagicMock(side_effect=[release, TimeoutError(), known])
+    monkeypatch.setattr(pub, 'remote_tag', lambda row: row['commit'])
+    monkeypatch.setattr(pub, 'gitee', api)
+    monkeypatch.setattr(pub, 'verify_public', lambda row: 'checked')
+    if visible:
+        assert pub.publish_gitee(row, path, True) == {'offline': 'checked'}
+    else:
+        with pytest.raises(ValueError, match='not confirmed'):
+            pub.publish_gitee(row, path, True)
+    assert [c.args[0] for c in api.call_args_list] == [
+        '/releases/tags/' + row['version'], '/releases/18/attach_files', '/releases/tags/' + row['version']]
+
+
 @pytest.mark.parametrize('dest,body,ok', [
     ('https://foruda.gitee.com/attach_file/12/savemyliver.zip?temporary=1', b'fixture', True),
     ('https://foruda.gitee.com/attach_file/12/SaveMyLiver.zip', b'incorrect', False),

@@ -76,10 +76,21 @@ def gitee(path, *, fields=None, archive=None, missing=False):
         else:
             boundary = secrets.token_hex(24)
             headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
-            data = (f'--{boundary}\r\nContent-Disposition: form-data; name="access_token"\r\n\r\n'
-                    f'{form["access_token"]}\r\n--{boundary}\r\nContent-Disposition: form-data; name="file"; '
-                    f'filename="{archive.name}"\r\nContent-Type: application/zip\r\n\r\n').encode()
-            data += archive.read_bytes() + f'\r\n--{boundary}--\r\n'.encode()
+            prefix = (f'--{boundary}\r\nContent-Disposition: form-data; name="access_token"\r\n\r\n'
+                      f'{form["access_token"]}\r\n--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+                      f'filename="{archive.name}"\r\nContent-Type: application/zip\r\n\r\n').encode()
+            suffix = f'\r\n--{boundary}--\r\n'.encode()
+            headers['Content-Length'] = str(len(prefix) + archive.stat().st_size + len(suffix))
+
+            # One multipart POST, but bound each socket write instead of timing the entire ZIP.
+            def multipart():
+                yield prefix
+                with archive.open('rb') as stream:
+                    while chunk := stream.read(256 * 1024):
+                        yield chunk
+                yield suffix
+
+            data = multipart()
     try:
         conn.request('GET' if data is None else 'POST', API + path, data, headers)
         reply = conn.getresponse()
@@ -164,7 +175,15 @@ def publish_gitee(row, path, write=False):
     if path.name.casefold() not in names:
         require(write, 'Attachment missing')
         verify_file(path, asset)
-        gitee(f'/releases/{ident}/attach_files', fields={}, archive=path)
+        try:
+            gitee(f'/releases/{ident}/attach_files', fields={}, archive=path)
+        except (TimeoutError, ConnectionError, http.client.IncompleteRead):
+            # A lost reply is not proof of a failed upload. Never blindly repeat the POST.
+            current = gitee('/releases/tags/' + tag)
+            require(current.get('id') == ident and current.get('tag_name') == tag
+                    and current.get('prerelease') is release['prerelease']
+                    and sum(a['name'].casefold() == path.name.casefold() for a in current.get('assets', [])) == 1,
+                    'Gitee attachment upload not confirmed; inspect the release before retrying')
     # Never replace an existing file. A failed readback cannot produce a catalog entry.
     check_tag(row)
     return {'offline': verify_public(row)}
