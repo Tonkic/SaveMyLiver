@@ -19,3 +19,20 @@ Clients must use the HTTPS URL for any nonlocal connection. Do not log Authoriza
 HTTP 网关与邮件接收使用不同的隔离根。首次启动请指定专用空目录；网关会创建 `http-quarantine` 标记。
 旧 HTTP 根仅在三个子目录齐全、HTTP 记录和归档一一匹配、没有遗留暂存文件时自动登记。无法识别时先备份并人工检查，不会自动清理旧根。
 邮件隔离根、混合目录或无法识别的布局会被拒绝。不要通过删除标记让两个服务共用目录。
+
+To inspect a queue without starting the service or changing records, run
+`python -m savemyliver.contributions.queue_health --root /srv/private/savemyliver-quarantine --channel http`.
+Use `--channel mail` for the mail quarantine. If the service uses non-default quota or record limits, pass
+`--quota-bytes` and `--max-records`. The output contains aggregate counts, the age of the oldest pending item,
+and estimated space after reserving metadata for another upload. It does not account for uploads currently
+in flight or verify archive contents. Exit code 0 means the snapshot is consistent; 1 means it changed or
+has missing/mismatched files; 2 means it could not be read. No identifying data is emitted or repairs performed.
+
+HTTP diagnostics use the gateway's read-only layout checks for marked and unmarked roots. A valid marked root with
+`records` and `archives` but no `incoming` reports `layout_warning: incoming_missing_recreated_on_startup`.
+If the records and archives are otherwise consistent, the command still exits 0. It does not create that directory;
+the gateway creates it on startup. A legacy unmarked root missing required directories is still refused.
+
+Historical HTTP `published` receipts count as published even if the `metadata` field is absent, provided the receipt
+and its matching archive are valid. A present but invalid `metadata` field still fails validation. This compatibility
+rule applies only to HTTP diagnostics; it does not change the receipt, the review process, or the mail queue.

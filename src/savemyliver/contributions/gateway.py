@@ -36,6 +36,7 @@ _MAX_RECORD_BYTES = 1_048_576
 _ROOT_MARKER = "http-quarantine"
 _ROOT_MARKER_BYTES = b"SaveMyLiver HTTP quarantine v1\n"
 _ROOT_DIRS = frozenset({"records", "archives", "incoming"})
+_LEGACY_ENTRY_LIMIT = 20_000
 
 
 @contextmanager
@@ -45,16 +46,20 @@ def record_lock(root: Path) -> Iterator[None]:
         yield
 
 
-def _check_root_layout(root: Path) -> Path:
-    """Reject a foreign root before creating locks, files, or cleaning anything."""
+def check_http_layout(root: Path) -> tuple[Path, bool]:
+    """Read-only structural validation; return whether the root needs legacy migration."""
     root = safe_path(root)
     if not root.exists():
-        return root
+        return root, False
     if not root.is_dir():
         raise ValueError("HTTP gateway root must be a directory")
-    names = {entry.name for entry in root.iterdir()}
-    if not names <= _ROOT_DIRS | {".locks", _ROOT_MARKER}:
-        raise ValueError("HTTP gateway requires a dedicated quarantine, not a mail or shared root")
+    allowed = _ROOT_DIRS | {".locks", _ROOT_MARKER}
+    names = set()
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if entry.name not in allowed:
+                raise ValueError("HTTP gateway requires a dedicated quarantine, not a mail or shared root")
+            names.add(entry.name)
     for directory in (_ROOT_DIRS | {".locks"}) & names:
         if not safe_path(root, directory).is_dir():
             raise ValueError("invalid HTTP quarantine directory layout")
@@ -68,6 +73,16 @@ def _check_root_layout(root: Path) -> Path:
     elif names & _ROOT_DIRS:
         if not _ROOT_DIRS <= names:
             raise ValueError("incomplete legacy HTTP quarantine; use a dedicated empty directory")
+        if any(safe_path(root, "incoming").iterdir()):
+            raise ValueError("unrecognized legacy HTTP quarantine; inspect and back up the directory before migration")
+        return root, True
+    return root, False
+
+
+def _check_root_layout(root: Path) -> Path:
+    """Validate legacy ownership before any startup cleanup."""
+    root, legacy = check_http_layout(root)
+    if legacy:
         _check_legacy_records(root)
     return root
 
@@ -77,11 +92,9 @@ def _check_legacy_records(root: Path) -> None:
     refusal = "unrecognized legacy HTTP quarantine; inspect and back up the directory before migration"
     records = safe_path(root, "records")
     archives = safe_path(root, "archives")
-    if any(safe_path(root, "incoming").iterdir()):
-        raise ValueError(refusal)
     ids = set()
     for index, entry in enumerate(records.iterdir(), 1):
-        if index > 20_000 or entry.suffix != ".json" or not _ID.fullmatch(entry.stem):
+        if index > _LEGACY_ENTRY_LIMIT or entry.suffix != ".json" or not _ID.fullmatch(entry.stem):
             raise ValueError(refusal)
         try:
             record = safe_path(records, entry.name)
@@ -110,7 +123,7 @@ def _check_legacy_records(root: Path) -> None:
             raise ValueError(refusal) from None
         ids.add(entry.stem)
     for index, entry in enumerate(archives.iterdir(), 1):
-        if index > 20_000 or entry.suffix != ".zip" or entry.stem not in ids:
+        if index > _LEGACY_ENTRY_LIMIT or entry.suffix != ".zip" or entry.stem not in ids:
             raise ValueError(refusal)
 
 

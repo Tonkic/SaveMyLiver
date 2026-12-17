@@ -77,7 +77,7 @@ def _metadata(raw: object) -> dict:
     return result
 
 
-def _read_record(path: Path, submission_id: str) -> dict:
+def _read_record(path: Path, submission_id: str, *, accept_published: bool = False) -> dict:
     try:
         if not path.is_file():
             raise ValueError("Submission record not found.")
@@ -92,13 +92,17 @@ def _read_record(path: Path, submission_id: str) -> dict:
         not isinstance(row, dict) or type(row.get("schema_version")) is not int
         or row["schema_version"] != 1 or row.get("submission_id") != submission_id
         or not isinstance(row.get("digest"), str) or not _DIGEST.fullmatch(row["digest"])
-        or not isinstance(row.get("status"), str) or row["status"] not in _STATES
+        or not isinstance(row.get("status"), str)
+        or (row["status"] not in _STATES and not (accept_published and row["status"] == "published"))
         or type(row.get("size_bytes")) is not int or not 1 <= row["size_bytes"] <= _MAX_ARCHIVE
         or type(row.get("created_at_ms")) is not int or row["created_at_ms"] < 0
     ):
         raise ValueError("Invalid stored submission record.")
-    _metadata(row.get("metadata"))
-    if row["status"] != "pending":
+    # The HTTP gateway accepted historical published receipts before requiring
+    # contribution metadata. Only opt-in read-only diagnostics accept its absence.
+    if not (accept_published and row["status"] == "published" and "metadata" not in row):
+        _metadata(row.get("metadata"))
+    if row["status"] in _REASONS:
         stamp = row.get("reviewed_at_ms")
         if type(stamp) is not int or stamp < row["created_at_ms"]:
             raise ValueError("Invalid stored review.")
