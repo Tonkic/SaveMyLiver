@@ -93,7 +93,7 @@ GAME_CATALOG: dict[GameId, dict[str, str]] = {
     },
 }
 
-YOMORI_RELEASE_URL = "https://github.com/AITNR/Yomori/releases/latest"
+YOMORI_RELEASE_URL = "https://gitee.com/AITNR/Yomori/releases"
 
 
 class EndpointsConfig(BaseModel):
@@ -116,6 +116,7 @@ class GameProfileEntry(BaseModel):
     target: str
     channel_id: str = ""
     daily_script: str = "none"
+    daily_task_ref: str = ""
     game_exe: str = ""
     script_config: str = ""
     script_mcp_url: str = ""
@@ -444,7 +445,7 @@ def inspect_profile_readiness(root: Path, profile: UserProfile | None) -> dict[s
                 "endpoint": profile.endpoints.yomori_url,
                 "local_clone_present": (root / "third_party" / "Yomori").is_dir(),
                 "install_hint": (
-                    f"Download latest Yomori release ({YOMORI_RELEASE_URL}) and enable "
+                    f"Reuse Yomori or verify the latest stable setup.exe from Gitee ({YOMORI_RELEASE_URL}) and enable "
                     "Settings -> Developer -> Local MCP Server."
                 ),
             }

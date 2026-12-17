@@ -28,6 +28,17 @@ try {
     $bootstrap = Join-Path (Split-Path -Parent $PSScriptRoot) 'Install-SaveMyLiver-FromManifest.ps1'
     $null = . $bootstrap -ManifestPath $manifest -Source offline -Directory $workspace -Version $tag -StageOnly
 
+    $gh = 'https://release-assets.githubusercontent.com/github-production-release-asset'
+    foreach ($suffix in @('', '-2e65be')) {
+        Assert-SmlAssetUri ($gh + $suffix + '/1484202573/ab-cd?sig=fixture') github $tag 'bundle.zip' -Redirect
+    }
+    foreach ($bad in @('/999/ab-cd', '-2e65be/999/ab-cd', '/1484202573/ab-cd/more')) {
+        try { Assert-SmlAssetUri ($gh + $bad) github $tag 'bundle.zip' -Redirect; throw 'Unexpected match' }
+        catch { if ($_.Exception.Message -notmatch 'outside the official') { throw } }
+    }
+    try { Assert-SmlAssetUri ($gh + '/1484202573/ab-cd') github $tag 'bundle.zip'; throw 'Unexpected match' }
+    catch { if ($_.Exception.Message -notmatch 'outside the official') { throw } }
+
     $cdn = 'https://foruda.gitee.com/attach_file/123/'
     Assert-SmlAssetUri ($cdn + 'savemyliver.zip') gitee $tag 'SaveMyLiver.zip' -Redirect
     foreach ($bad in @('saveMyLiver.zip', 'other.zip', 'savemyliver.zip.exe')) {

@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod canvas;
+#[cfg(windows)]
+mod desktop;
 mod mcp;
 mod pet;
 mod run_feed;
@@ -155,6 +157,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    #[cfg(windows)]
+    if !opts.headless {
+        desktop::start(Arc::clone(&state), Arc::clone(&notifier));
+    }
 
     if opts.watch_runs {
         if let Some(dir) = run_feed::directory() {

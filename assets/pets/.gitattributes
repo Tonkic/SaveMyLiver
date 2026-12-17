@@ -1,0 +1,3 @@
+# Preserve the fingerprint of the original model, including CRLF in JSON.
+HuGanJiang/** -text
+HuGanJiang/*.json whitespace=cr-at-eol

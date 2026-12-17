@@ -11,7 +11,7 @@
   - **左键单击小人**：在小人身旁展开 / 收起 AegisHUD 对话与监控面板（面板顶部 `×` 仅收起面板，保留小人）。
   - **左键拖住小人**：不抢焦点跨屏移动小人，拖动时切为拎起动作，带动气泡或已展开面板跟随移动。
   - **左键双击小人**：戳一下互动，触发挥手/开心动作并弹出俏皮台词。
-  - **右键点击小人**：呼出快捷菜单（一键启动、展开面板、冒泡开关、个性化与换装、切换角落、重载配置、退出）。
+  - **右键点击小人**：打开设置、展开面板或退出。安装版在“设置 → 游戏通道”中绑定游戏，在“更多 → 预检并确认每日队列”中审阅本次范围。首次可复制 AI 配置提示词；[桌面指南](../../docs/windows-desktop.md)说明了通道、确认和回执的区别。
 - **自主 + AI 实时驱动的冒泡对话框**：
   - 浮在小人头顶（贴近屏幕顶部时自动翻到脚下），始终 `WS_EX_TRANSPARENT` 鼠标穿透，绝不挡点击。
   - 待机时定时自言自语（可在设置或右键关闭）；当外部 AI Agent 通过 MCP 调用 `hud_update` 推送思考或下一步动作时，小人立即切换对应动作并在头顶实时播报。
@@ -145,7 +145,8 @@ $env:SAVEMYLIVER_HOME = (Get-Location).Path
 
 `savemyliver-hud` 不在代码仓库内打包第三方版权或 AGPL 角色素材，也不使用程序简笔画占位；你可以直接把社区开源的二次元角色模型放入以下任一目录（`local/` 已被 `.gitignore` 忽略，即使直接双击 `target/release/savemyliver-hud.exe` 也会自动向上找到 `local/pets/`）：
 
-- `local/pets/<角色名>/`（推荐）
+- Windows 安装版：`%LOCALAPPDATA%\SaveMyLiver\local\pets\<角色名>\`（自定义数据根时使用 `%SAVEMYLIVER_HOME%\local\pets\<角色名>\`）。原版目录名为 `HuGanJiang` 和 `DaFeiYu`。当前构建内置护肝酱，大肥鱼由用户本机导入。
+- 源码运行：`local/pets/<角色名>/`
 - `<savemyliver-hud.exe 同目录>/pets/<角色名>/`
 
 **这不是 Live2D Cubism 运行时。** 当前不解析 `.model3.json` 或 `.moc3`，没有角色包时只显示面板。接入其他渲染器时，可从 `src/pet.rs` 的 `PetActivity::from_status` 读取动作语义，以 `src/win32_hud.rs` 的 `render_pet_window` 为绘制边界，保留现有状态与窗口生命周期。引入 Cubism 前须单独核对 SDK 和角色模型的使用、分发授权。

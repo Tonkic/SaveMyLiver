@@ -20,6 +20,26 @@ pub = load('domestic_publish')
 cloud = load('lanzou_browser')
 
 
+def test_release_plan_reads_github_json_as_utf8_on_windows(monkeypatch):
+    import subprocess
+    import sys
+
+    gate = load('release_plan')
+    check_output = subprocess.check_output
+
+    def windows_output(*args, **kwargs):
+        if kwargs.get('text') and not kwargs.get('encoding'):
+            kwargs['encoding'] = 'cp1252'
+        return check_output(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'check_output', windows_output)
+    payload = {'head_commit': {'message': '保持错误结果拦截'}}
+    data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    # Simulate the UTF-8 JSON emitted by gh api, regardless of the runner's locale.
+    result = gate.run(sys.executable, '-I', '-c', f'import sys; sys.stdout.buffer.write({data!r})')
+    assert json.loads(result) == payload
+
+
 def test_mirror_links_and_release_plan():
     pub.check_readme(ROOT)
     plan = json.loads((ROOT / '.github/domestic-release.json').read_bytes())
@@ -58,13 +78,83 @@ def test_create_retry_and_anonymous_readback(monkeypatch, package):
     assert api.call_count == 4
 
 
+def test_gitee_upload_streams_one_fixed_length_request(monkeypatch, tmp_path, capsys):
+    archive = tmp_path / 'offline.zip'
+    original = b'x' * (2 * 1024 * 1024 + 1)
+    archive.write_bytes(original)
+    client = MagicMock()
+    response = client.return_value.getresponse.return_value
+    response.status = 201
+    response.read.return_value = b'{}'
+    monkeypatch.setenv('GITEE_TOKEN', 'fixture-only')
+    monkeypatch.setattr(pub.http.client, 'HTTPSConnection', client)
+
+    def receive(method, url, data, headers):
+        assert method == 'POST' and 'fixture-only' not in url and not isinstance(data, bytes)
+        chunks = list(data)
+        assert all(len(chunk) <= 1024 * 1024 for chunk in chunks)
+        body = b''.join(chunks)
+        assert len(body) == int(headers['Content-Length']) and 'Transfer-Encoding' not in headers
+        assert body.count(original) == 1 and body.count(b'fixture-only') == 1
+
+    client.return_value.request.side_effect = receive
+    assert pub.gitee('/releases/18/attach_files', fields={}, archive=archive) == {}
+    client.return_value.request.assert_called_once()
+    log = capsys.readouterr().err
+    assert 'fixture-only' not in log and 'access_token' not in log
+    assert 'connected' in log and f'bytes={len(original)}' in log
+    assert 'waiting' in log and 'http=201' in log
+
+
+def test_gitee_slow_upload_stops_before_sending_whole_file(monkeypatch, tmp_path, capsys):
+    archive = tmp_path / 'offline.zip'
+    archive.write_bytes(b'x' * 1024 * 1024)
+    client = MagicMock()
+    monkeypatch.setattr(pub.http.client, 'HTTPSConnection', client)
+    monkeypatch.setenv('GITEE_TOKEN', 'never-log-this')
+    clock = [0]
+    monkeypatch.setattr(pub, 'time', MagicMock(monotonic=lambda: clock[0]))
+
+    def slow(method, url, data, headers):
+        next(data)  # multipart prefix
+        next(data)  # first ZIP block
+        clock[0] += 3600
+        next(data)
+
+    client.return_value.request.side_effect = slow
+    with pytest.raises(TimeoutError):
+        pub.gitee('/releases/18/attach_files', fields={}, archive=archive)
+    client.return_value.close.assert_called_once()
+    client.return_value.getresponse.assert_not_called()
+    log = capsys.readouterr().err
+    assert 'never-log-this' not in log and 'bytes=262144' in log and 'timeout' in log
+
+
+@pytest.mark.parametrize('visible', [False, True])
+def test_uncertain_upload_is_reconciled_without_second_post(monkeypatch, package, visible):
+    row, path = package
+    release = dict(id=18, tag_name=row['version'], prerelease=True, assets=[])
+    known = {**release, 'assets': [{'name': path.name}]} if visible else release
+    api = MagicMock(side_effect=[release, TimeoutError(), known])
+    monkeypatch.setattr(pub, 'remote_tag', lambda row: row['commit'])
+    monkeypatch.setattr(pub, 'gitee', api)
+    monkeypatch.setattr(pub, 'verify_public', lambda row: 'checked')
+    if visible:
+        assert pub.publish_gitee(row, path, True) == {'offline': 'checked'}
+    else:
+        with pytest.raises(ValueError, match='not confirmed'):
+            pub.publish_gitee(row, path, True)
+    assert [c.args[0] for c in api.call_args_list] == [
+        '/releases/tags/' + row['version'], '/releases/18/attach_files', '/releases/tags/' + row['version']]
+
+
 @pytest.mark.parametrize('dest,body,ok', [
     ('https://foruda.gitee.com/attach_file/12/savemyliver.zip?temporary=1', b'fixture', True),
     ('https://foruda.gitee.com/attach_file/12/SaveMyLiver.zip', b'incorrect', False),
     ('https://foruda.gitee.com/attach_file/12/SaveMyLiver.zip', b'wrong!!', False),
     ('https://other.invalid/attach_file/12/SaveMyLiver.zip', b'fixture', False),
 ])
-def test_cdn_check(monkeypatch, package, dest, body, ok):
+def test_cdn_check(monkeypatch, package, dest, body, ok, capsys):
     row, _ = package
     conn = MagicMock()
     redirect, response = MagicMock(status=302), MagicMock(status=200)
@@ -78,6 +168,10 @@ def test_cdn_check(monkeypatch, package, dest, body, ok):
         with pytest.raises(ValueError):
             pub.verify_public(row)
     assert all(len(c.args) == 2 for c in conn.return_value.request.call_args_list)
+    log = capsys.readouterr().err
+    assert 'temporary' not in log and 'foruda' not in log
+    if ok:
+        assert 'verified' in log and 'bytes=7' in log
 
 
 def test_project_share_only():
@@ -224,3 +318,36 @@ def test_release_uses_ci_offline_bytes_and_pinned_legacy_compressor():
     assert '--managed-python --python 3.14.4 python -I tools/release/build_windows_offline.py' in workflow
     gate = (ROOT / 'tools/release/release_plan.py').read_text(encoding='utf8')
     assert "'savemyliver-windows-x64-offline', '--dir', 'stage'" in gate
+
+
+def test_owner_delivery_requires_exact_allowlisted_ci_plan():
+    gate = load('release_plan')
+    tag = 'v0.1.0-preview.2'
+    plan = dict(version=tag, commit='a' * 40, sha256='b' * 64, run_id=42)
+    row = dict(version=tag, commit=plan['commit'], channel='preview')
+    assert gate.validate(plan, [tag], [row]) == row
+    with pytest.raises(ValueError):
+        gate.validate(plan, [], [row])
+    gate.check_owner_plan(plan, tag, row['commit'])
+    for version, sha in [('v0.1.0-preview.1', row['commit']), (tag, 'f' * 40), (None, None)]:
+        with pytest.raises(ValueError):
+            gate.check_owner_plan(plan, version, sha)
+    with pytest.raises(ValueError):
+        gate.check_owner_plan(row, tag, row['commit'])
+
+
+def test_owner_delivery_follows_sync_not_probe():
+    import yaml
+
+    workflows = ROOT / '.github/workflows'
+    data = yaml.load((workflows / 'gitee-mirror.yml').read_text(), Loader=yaml.BaseLoader)
+    job = data['jobs']['distribute']
+    assert job['needs'] == 'mirror' and job['environment'] == 'sml-gitee-release'
+    assert all(check in job['if'] for check in ("inputs.mode == 'sync'", "needs.mirror.result == 'success'",
+                                                "vars.SML_GITEE_RELEASE_ENABLED == 'true'", "refs/heads/main"))
+    check, upload = job['steps'][-2:]
+    assert 'GITEE_TOKEN' not in check['env'] and 'release_plan.py owner' in check['run']
+    assert 'gitee_mirror.py select-release' in check['run']
+    assert upload['env'] == {'GITEE_TOKEN': '${{ secrets.GITEE_TOKEN }}'}
+    assert 'domestic_publish.py gitee' in upload['run']
+    assert 'lanzou' not in str(job)

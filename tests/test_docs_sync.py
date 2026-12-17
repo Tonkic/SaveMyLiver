@@ -266,9 +266,22 @@ def test_blocked_review_retains_reason_and_stops_publication(repo, tmp_path, mon
         monkeypatch.setenv(var, str(tmp_path / name))
     monkeypatch.chdir(root)
     model = {**report(before, head), "status": "受阻", "edits": {}, "reason": "缺少版本记录"}
-    monkeypatch.setattr(api, "call_api", lambda prompt: model)
+    def review(prompt):
+        example = json.loads(next(line for line in prompt.splitlines() if line.startswith('{"status":')))
+        for field in ("verification", "limitations"):
+            assert isinstance(example[field], list) and example[field]
+            assert all(isinstance(item, str) and item.strip() for item in example[field])
+        return model
+
+    monkeypatch.setattr(api, "call_api", review)
     assert api.main() == 1
     actual = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert actual == {k: v for k, v in model.items() if k != "edits"}
     with pytest.raises(sync.ReviewError, match="缺少版本记录"):
         sync.validate_report(actual, context, [])
+
+    for invalid in ("已对照文档", [], [""]):
+        model.update(status="无需修改", verification=invalid)
+        assert api.main() == 1
+        rejected = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+        assert rejected["status"] == "受阻" and "verification" in rejected["reason"]

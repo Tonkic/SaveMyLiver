@@ -4,7 +4,8 @@
 
 ## 新手与 AI Agent 上手
 
-- [Windows 桌面预览安装](windows-desktop.md)：发行包、Pi 接入、状态面板和模拟验收。
+- [Windows 桌面预览安装](windows-desktop.md)：桌宠、通道绑定、每日队列确认和模拟验收。
+- [窗口接入与验收](operations/yomori-cutover.md)和[共享帧接入计划](gpu-vision-integration-plan.md)：历史基准与实机验证边界。
 - [普通用户投稿与网关部署](operations/community-contributions.md)：免账户投稿、预览确认与审核。
 - [项目首页](../README.md)：产品介绍、安装入口与适用范围。
 - [Agent 快速操作手册](agent-quickstart.md)：供 Codex、Claude Code、Antigravity、Pi 等直接读取执行的自动部署与运行指南（本机私有配置模板见 [`profile.example.yaml`](examples/profile.example.yaml)）。

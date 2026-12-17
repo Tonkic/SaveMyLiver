@@ -14,13 +14,13 @@ from urllib.parse import urlsplit
 
 from PIL import Image
 
-from savemyliver.knowledge.ui_templates import CropRegion
+from savemyliver.knowledge.geometry import CropRegion
 
 DEFAULT_YOMORI_MCP_URL = "http://127.0.0.1:23100/mcp/"
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 MAX_ERROR_BODY_BYTES = 1600
 MAX_MCP_RESPONSE_BYTES = 32 * 1024 * 1024
-VALID_YOMORI_TASK_ACTIONS = frozenset({"list", "start", "stop", "enable", "disable"})
+VALID_YOMORI_TASK_ACTIONS = frozenset({"list", "stop"})
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):

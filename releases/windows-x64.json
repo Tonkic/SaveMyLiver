@@ -2,6 +2,68 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "v0.1.0-preview.3",
+      "channel": "preview",
+      "commit": "d90ac7729af750eccd4ff797c8f077f82bd9812c",
+      "installer": {
+        "filename": "Install-SaveMyLiver.ps1",
+        "size": 13165,
+        "sha256": "9b0c97922f356d89fcc46f01767e093247ccc96f2a3aba6c3a1d44a9741bcd7c"
+      },
+      "bundle": {
+        "filename": "SaveMyLiver-0.1.0-d90ac7729af7-windows-x64.zip",
+        "size": 96014971,
+        "sha256": "dafb0c4c734813902390aa8b0a7a1050d7a2af6e819583ceac62d65c533cf172"
+      },
+      "offline_package": {
+        "filename": "SaveMyLiver-v0.1.0-preview.3-offline-x64.zip",
+        "size": 95331291,
+        "sha256": "8e4c39f45ed0f7217d981f8d661fed2b1b072f945163e94da9bdf95362abbace"
+      },
+      "sources": {
+        "github": {
+          "installer": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.3/Install-SaveMyLiver.ps1",
+          "bundle": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.3/SaveMyLiver-0.1.0-d90ac7729af7-windows-x64.zip",
+          "offline": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.3/SaveMyLiver-v0.1.0-preview.3-offline-x64.zip"
+        },
+        "gitee": {
+          "offline": "https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.3/SaveMyLiver-v0.1.0-preview.3-offline-x64.zip"
+        },
+        "lanzou": null
+      }
+    },
+    {
+      "version": "v0.1.0-preview.2",
+      "channel": "preview",
+      "commit": "90e2d7c016477ca7ccddbd0f3bd02841f76e3506",
+      "installer": {
+        "filename": "Install-SaveMyLiver.ps1",
+        "size": 13165,
+        "sha256": "9b0c97922f356d89fcc46f01767e093247ccc96f2a3aba6c3a1d44a9741bcd7c"
+      },
+      "bundle": {
+        "filename": "SaveMyLiver-0.1.0-90e2d7c01647-windows-x64.zip",
+        "size": 92507910,
+        "sha256": "54d04903139592437b5c541545bc637fa132eda07b49ce9b61fb4af38a4d9500"
+      },
+      "offline_package": {
+        "filename": "SaveMyLiver-v0.1.0-preview.2-offline-x64.zip",
+        "size": 91827196,
+        "sha256": "3ac74674b18fb8b8b2f7c284606143db30a454a6504233910c7097afb4feb190"
+      },
+      "sources": {
+        "github": {
+          "installer": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.2/Install-SaveMyLiver.ps1",
+          "bundle": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.2/SaveMyLiver-0.1.0-90e2d7c01647-windows-x64.zip",
+          "offline": "https://github.com/Tonkic/SaveMyLiver/releases/download/v0.1.0-preview.2/SaveMyLiver-v0.1.0-preview.2-offline-x64.zip"
+        },
+        "gitee": {
+          "offline": "https://gitee.com/savemyliver/SaveMyLiver/releases/download/v0.1.0-preview.2/SaveMyLiver-v0.1.0-preview.2-offline-x64.zip"
+        },
+        "lanzou": null
+      }
+    },
+    {
       "version": "v0.1.0-preview.1",
       "channel": "preview",
       "commit": "84ac85af3101eef41b1ed5597012d0a0df31d355",

@@ -1,6 +1,6 @@
 # Core product preview: build and verify a Windows x64 portable ZIP. Never publishes.
 [CmdletBinding()]
-param([string]$OutputDirectory = "dist/windows", [string[]]$ReviewedImagePacks = @())
+param([string]$OutputDirectory = "dist/windows", [string[]]$ReviewedImagePacks = @(), [string]$LocalPets)
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 if (-not $IsWindows -or [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne "X64") {
@@ -11,11 +11,15 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $pythonVersion = "3.14.11"
 $pythonHash = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 $archiveName = "python-$pythonVersion-embed-amd64.zip"
-$uv = (Get-Command uv -CommandType Application).Source
-$cargo = (Get-Command cargo -CommandType Application).Source
+$uv = (Get-Command uv -CommandType Application -TotalCount 1).Source
+$cargo = (Get-Command cargo -CommandType Application -TotalCount 1).Source
 $out = [System.IO.Path]::GetFullPath($OutputDirectory)
 $work = Join-Path ([System.IO.Path]::GetTempPath()) "SaveMyLiver-build-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $work -Force | Out-Null
+if ($LocalPets) {
+    $LocalPets = (Resolve-Path -LiteralPath $LocalPets).Path
+    Write-Warning "Private two-character build only. Do not publish this archive."
+}
 Push-Location $repo
 try {
     $root = Join-Path $work "payload"
@@ -50,10 +54,9 @@ try {
         else { $env:RUSTFLAGS = $oldRustFlags }
     }
     Copy-Item -LiteralPath (Join-Path $work "cargo/x86_64-pc-windows-msvc/release/savemyliver-hud.exe") -Destination $root
-    & $python -X utf8 -B tools/release/default_pet.py (Join-Path $root "pets/sml-mascot")
-    if ($LASTEXITCODE -ne 0) { throw "Built-in companion rendering failed." }
     # The manifest tool runs in the bundled interpreter; no build Python is used for assembly.
     $imageArgs = @()
+    if ($LocalPets) { $imageArgs += "--local-pets", $LocalPets }
     foreach ($pack in $ReviewedImagePacks) { $imageArgs += "--reviewed-image-pack", $pack }
     & $python -X utf8 tools/release/windows_bundle.py build --source $repo --payload $root --output $out --python-version $pythonVersion @imageArgs
     $zip = @(Get-ChildItem -LiteralPath $out -File -Filter "SaveMyLiver-*-windows-x64.zip")

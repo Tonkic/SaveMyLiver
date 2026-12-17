@@ -65,6 +65,8 @@ def test_build_and_save_profile_writes_local_dir_and_filters_carriers(tmp_path) 
     assert readiness["required_carriers"] == ["yomori"]
     components = {item["component"] for item in readiness["checks"]}
     assert components == {"yomori", "sra", "onedragon"}
+    carrier = next(item for item in readiness["checks"] if item["component"] == "yomori")
+    assert "https://gitee.com/AITNR/Yomori/releases)" in carrier["install_hint"]
 
     summary = configured_targets_summary(tmp_path)
     assert summary["hsr"]["target"] == "MyHsrChannel"

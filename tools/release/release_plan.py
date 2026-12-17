@@ -1,5 +1,6 @@
 """Gate stable promotion on a reviewed main plan, an exact tag and a successful Windows run."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -17,7 +18,7 @@ def require(condition, message):
 
 
 def run(*args):
-    return subprocess.check_output(args, text=True, cwd=ROOT).strip()
+    return subprocess.check_output(args, encoding='utf-8', cwd=ROOT).strip()
 
 
 def validate(plan, tags, rows):
@@ -29,8 +30,13 @@ def validate(plan, tags, rows):
     row, = [r for r in rows if r['version'] == tag]
     require(row['commit'] == commit and row['channel'] == ('stable' if stable else 'preview'), 'Catalog mismatch')
     if 'run_id' in plan:
-        require(stable and type(plan['run_id']) is int and plan['run_id'] > 0, 'Invalid promotion run')
+        require(type(plan['run_id']) is int and plan['run_id'] > 0, 'Invalid promotion run')
     return row
+
+
+def check_owner_plan(plan, tag, commit):
+    require('run_id' in plan and (plan['version'], plan['commit']) == (tag, commit),
+            'Published tag or commit does not match the reviewed Windows CI plan')
 
 
 def check_run(info, plan):
@@ -45,6 +51,8 @@ def github(plan, row, *, create):
 
     tag = plan['version']
     require('run_id' in plan, 'Only approved CI builds may create a release')
+    preview = '-preview.' in tag
+    require(not (preview and create), 'Only the owner can publish a preview on GitHub')
     staged, path = candidate(ROOT / 'stage', tag, plan['commit'])
     require(staged['offline_package']['sha256'] == plan['sha256'], 'Unexpected package')
     dest = ROOT / 'originals'
@@ -65,7 +73,7 @@ def github(plan, row, *, create):
             '--notes', 'Windows x64 offline ZIP SHA-256: ' + plan['sha256'], *files)
     else:
         existing, = matches
-        require(not existing['draft'] and not existing['prerelease'], 'Existing draft or preview; inspect manually')
+        require(existing['draft'] is False and existing['prerelease'] is preview, 'Unexpected draft or release channel')
     for filename in files:
         local = Path(filename)
         run('gh', 'release', 'download', tag, '--pattern', local.name, '--dir', 'readback')
@@ -77,6 +85,8 @@ def main(mode):
     tags = TAGS.read_text(encoding='utf8').splitlines()
     row = validate(plan, tags, json.loads((ROOT / 'releases/windows-x64.json').read_bytes())['releases'])
     tag = plan['version']
+    if mode == 'owner':
+        check_owner_plan(plan, os.environ.get('MIRROR_RELEASE_TAG'), os.environ.get('MIRROR_EVENT_COMMIT'))
     require(run('git', 'rev-parse', f'refs/tags/{tag}^{{commit}}') == plan['commit'], 'Tag mismatch')
     run('git', 'merge-base', '--is-ancestor', plan['commit'], 'HEAD')
     if mode == 'mirror':
@@ -90,7 +100,7 @@ def main(mode):
         check_run(info, plan)
     if mode in ('github', 'readback'):
         github(plan, row, create=mode == 'github')
-    elif mode == 'prepare':
+    elif mode in ('prepare', 'owner'):
         if 'run_id' in plan:
             from domestic_publish import candidate
 
@@ -101,6 +111,9 @@ def main(mode):
                                                          'windows-x64.candidate.json'}, 'Unexpected CI files')
             require(staged['offline_package']['sha256'] == plan['sha256'] and
                     all(staged[key] == row[key] for key in ('installer', 'bundle')), 'Unapproved CI package')
+            if mode == 'owner':
+                require(staged['offline_package'] == row['offline_package'], 'Wrong offline package metadata')
+                github(plan, row, create=False)
         else:
             run('gh', 'release', 'download', tag, '--pattern', row['bundle']['filename'],
                 '--pattern', 'Install-SaveMyLiver.ps1', '--dir', 'originals')

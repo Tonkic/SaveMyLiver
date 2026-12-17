@@ -99,6 +99,25 @@ def test_rejects_renamed_runtime_with_different_internal_version(files, tmp_path
     assert not output.exists()
 
 
+@pytest.mark.parametrize("marker", ["local-only", "unknown", None])
+def test_rejects_private_or_unknown_distribution(files, tmp_path, marker):
+    runtime, installer = files
+    write_runtime(runtime, metadata(distribution=marker))
+    with pytest.raises(ValueError, match="local-only"):
+        build(runtime, installer, VERSION, COMMIT, tmp_path / "wrong")
+    assert not (tmp_path / "wrong").exists()
+
+
+@pytest.mark.parametrize("path", ["pets/DaFeiYu/model.json", r"PETS\DaFeiYu\tex\sample.png"])
+def test_rejects_unmarked_local_trial_zip(files, tmp_path, path):
+    runtime, installer = files
+    with ZipFile(runtime, "a") as archive:
+        archive.writestr(path, "private fixture")
+    with pytest.raises(ValueError, match="local-only"):
+        build(runtime, installer, VERSION, COMMIT, tmp_path / "wrong")
+    assert not (tmp_path / "wrong").exists()
+
+
 @pytest.mark.parametrize("manifest", [
     [],
     metadata(product="Other"),

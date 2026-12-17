@@ -64,7 +64,7 @@ pub fn default_monitor_targets(extra_presets: &[(String, String)], custom: &[Mon
         },
         MonitorTarget {
             label: "代肝酱 HUD".to_string(),
-            patterns: vec!["savemyliver-hud".to_string()],
+            patterns: vec!["savemyliver-hud".to_string(), "savemyliver.exe".to_string()],
         },
     ];
 
@@ -217,6 +217,12 @@ impl TelemetrySampler {
 
         &self.last_metrics
     }
+}
+
+#[cfg(windows)]
+pub fn yomori_running() -> bool {
+    let target = MonitorTarget { label: "Yomori".into(), patterns: vec!["yomori".into()] };
+    enumerate_matching_processes(&[target]).iter().any(|p| p.exe_name_lower == "yomori.exe")
 }
 
 pub fn compute_system_cpu_pct(prev: (u64, u64, u64), curr: (u64, u64, u64)) -> f32 {

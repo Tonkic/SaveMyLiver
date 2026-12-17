@@ -75,8 +75,10 @@ def parser():
     sra.add_argument("--url", default="http://127.0.0.1:5000/mcp")
     sra.add_argument("--timeout", type=float, default=15)
     from savemyliver.commands.offline import add_commands
+    from savemyliver.commands.runs import add_commands as add_run_commands
 
     add_commands(sub)
+    add_run_commands(sub)
     return result
 
 
@@ -84,6 +86,10 @@ def dispatch(args):
     from savemyliver.catalog.layout import resolve_root
 
     root = resolve_root(args.root)
+    if args.command == "runs":
+        from savemyliver.commands.runs import dispatch_runs
+
+        return dispatch_runs(args, root)
     if args.command in {"evidence", "memory", "model"}:
         from savemyliver.commands.offline import dispatch_offline
 
@@ -269,6 +275,8 @@ def dispatch(args):
         if args.command == "demo":
             from savemyliver.orchestration.simulation import run_demo
 
+            if not registry.db.execute("SELECT 1 FROM events LIMIT 1").fetchone():
+                registry.index(root / "event_packs")
             return asyncio.run(run_demo(root, registry))
     raise ValueError("unknown command")
 

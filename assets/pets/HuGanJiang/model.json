@@ -1,0 +1,309 @@
+{
+  "units": {
+    "S": 0.228354,
+    "X0": 432.0,
+    "FEET": 1115.0
+  },
+  "view": [
+    28.0,
+    2.0,
+    200.0,
+    258.0
+  ],
+  "mask_slide_max": 36.99,
+  "walk_frames": [
+    "tex/walk_34_01_stride_r.png",
+    "tex/walk_34_02_pass.png",
+    "tex/walk_34_03_stride_l.png",
+    "tex/walk_34_02_pass.png"
+  ],
+  "walk_rect": [
+    58.12,
+    14.86,
+    131.08,
+    240.0
+  ],
+  "pivots": {
+    "body": [
+      128.0,
+      256.0
+    ],
+    "neck": [
+      128.0,
+      114.42
+    ],
+    "head": [
+      128.0,
+      74.92
+    ],
+    "tail": [
+      149.47,
+      190.92
+    ],
+    "twintailL": [
+      94.43,
+      111.0
+    ],
+    "twintailR": [
+      164.08,
+      109.85
+    ],
+    "finNear": [
+      99.68,
+      51.17
+    ],
+    "finFar": [
+      153.8,
+      49.8
+    ],
+    "ahoge": [
+      123.89,
+      36.1
+    ],
+    "armNear": [
+      105.16,
+      128.81
+    ],
+    "armFar": [
+      152.66,
+      138.85
+    ],
+    "legBack": [
+      116.13,
+      189.09
+    ],
+    "legFront": [
+      140.79,
+      189.09
+    ]
+  },
+  "parts": [
+    {
+      "id": "tail",
+      "tex": "tail",
+      "z": 1.0,
+      "parent": "tailBend",
+      "box": [
+        145.58,
+        182.93,
+        49.1,
+        31.74
+      ]
+    },
+    {
+      "id": "twintail_left",
+      "tex": "twintail_left",
+      "z": 2.0,
+      "parent": "twintailL",
+      "box": [
+        69.77,
+        103.23,
+        32.43,
+        46.58
+      ]
+    },
+    {
+      "id": "twintail_right",
+      "tex": "twintail_right",
+      "z": 2.1,
+      "parent": "twintailR",
+      "box": [
+        158.83,
+        101.4,
+        31.06,
+        45.44
+      ]
+    },
+    {
+      "id": "leg_left",
+      "tex": "leg_left",
+      "z": 3.0,
+      "parent": "legBack",
+      "box": [
+        104.94,
+        183.16,
+        21.24,
+        73.3
+      ]
+    },
+    {
+      "id": "leg_right",
+      "tex": "leg_right",
+      "z": 3.5,
+      "parent": "legFront",
+      "box": [
+        129.14,
+        183.16,
+        21.24,
+        73.3
+      ]
+    },
+    {
+      "id": "sweater_full",
+      "tex": "sweater_full",
+      "z": 5.0,
+      "parent": "body",
+      "box": [
+        95.8,
+        113.05,
+        62.11,
+        89.97
+      ]
+    },
+    {
+      "id": "arm_left_down",
+      "tex": "arm_left_down",
+      "z": 6.0,
+      "parent": "armNear",
+      "box": [
+        73.2,
+        120.36,
+        41.1,
+        71.02
+      ]
+    },
+    {
+      "id": "arm_right_down",
+      "tex": "arm_right_down",
+      "z": 6.2,
+      "parent": "armFar",
+      "box": [
+        146.04,
+        132.23,
+        36.54,
+        58.69
+      ]
+    },
+    {
+      "id": "ear_left",
+      "tex": "ear_left",
+      "z": 7.0,
+      "parent": "finNear",
+      "box": [
+        77.08,
+        29.47,
+        42.7,
+        44.07
+      ]
+    },
+    {
+      "id": "ear_right",
+      "tex": "ear_right",
+      "z": 7.1,
+      "parent": "finFar",
+      "box": [
+        135.54,
+        23.54,
+        37.22,
+        48.41
+      ]
+    },
+    {
+      "id": "ahoge",
+      "tex": "ahoge",
+      "z": 7.5,
+      "parent": "ahoge",
+      "box": [
+        114.3,
+        15.54,
+        23.52,
+        23.98
+      ]
+    },
+    {
+      "id": "head_base",
+      "tex": "head_base",
+      "z": 8.0,
+      "parent": "headMid",
+      "box": [
+        76.39,
+        31.07,
+        103.22,
+        93.4
+      ]
+    },
+    {
+      "id": "eyemask_blank",
+      "tex": "eyemask_blank",
+      "z": 11.0,
+      "parent": "eyemask",
+      "box": [
+        84.16,
+        42.03,
+        86.32,
+        37.68
+      ]
+    },
+    {
+      "id": "arm_left_mask_up",
+      "tex": "arm_left_mask_up",
+      "z": 14.0,
+      "parent": "armMaskUp",
+      "box": [
+        71.14,
+        66.92,
+        41.33,
+        83.12
+      ]
+    },
+    {
+      "id": "arm_left_mask_down",
+      "tex": "arm_left_mask_down",
+      "z": 14.1,
+      "parent": "armMaskDown",
+      "box": [
+        82.1,
+        98.44,
+        30.83,
+        57.09
+      ]
+    }
+  ],
+  "feat": {
+    "eyes": {},
+    "sprites": {
+      "eyemask_cat": [
+        316.0,
+        203.0,
+        551.0,
+        280.0
+      ],
+      "eyemask_sleep_eyes": [
+        316.0,
+        213.0,
+        548.0,
+        284.0
+      ],
+      "eyemask_zzz": [
+        315.0,
+        199.0,
+        536.0,
+        296.0
+      ],
+      "eyemask_happy": [
+        325.0,
+        204.0,
+        540.0,
+        282.0
+      ],
+      "eyemask_shock": [
+        316.0,
+        196.0,
+        549.0,
+        294.0
+      ],
+      "eyemask_star": [
+        318.0,
+        194.0,
+        547.0,
+        296.0
+      ],
+      "eyemask_auto": [
+        310.0,
+        202.0,
+        545.0,
+        284.0
+      ]
+    }
+  }
+}

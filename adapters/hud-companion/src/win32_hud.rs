@@ -112,7 +112,6 @@ const NIM_ADD: u32 = 0x0000_0000;
 const NIM_DELETE: u32 = 0x0000_0002;
 
 const MF_STRING: u32 = 0x0000_0000;
-const MF_GRAYED: u32 = 0x0000_0001;
 const MF_CHECKED: u32 = 0x0000_0008;
 const MF_SEPARATOR: u32 = 0x0000_0800;
 const TPM_RIGHTBUTTON: u32 = 0x0002;
@@ -160,6 +159,8 @@ const ID_MENU_RELOAD_CONFIG: usize = 1008;
 const ID_MENU_EXIT: usize = 1009;
 const ID_MENU_TOGGLE_DIALOG: usize = 1010;
 const ID_MENU_TOGGLE_SPEECH: usize = 1011;
+const ID_MENU_RESTORE_PET: usize = 1012;
+const ID_MENU_SETUP_DAILY: usize = 1013;
 const ID_MENU_PRESET_BASE: usize = 2000;
 
 const FRAME_DIMENSION_TIME: GUID = GUID {
@@ -683,6 +684,12 @@ enum HitZone {
     HeaderDrag,
     BtnSettings,
     BtnBack,
+    Page(HudView),
+    Channel(&'static str),
+    RefreshChannels,
+    CopyConfig,
+    CopyGuide,
+    OpenFolder,
     BtnClickThrough,
     BtnHide,
     BtnDailyLaunch,
@@ -2136,7 +2143,7 @@ struct UiContext {
     dpi: i32,
     hud_canvas: Option<Canvas>,
     hud_click_through_applied: bool,
-    last_glass_sig: Option<(u32, u32)>,
+    last_glass_sig: Option<(u32, u32, u8)>,
     hit_map: HitMap,
     dock_hit_map: HitMap,
     dock_offset: (i32, i32),
@@ -2390,9 +2397,9 @@ pub fn run_tray_and_hud(state: SharedState) -> Result<(), String> {
         }
 
         let start_click_through = state.lock().map(|s| s.click_through).unwrap_or(false);
-        let mut hud_ex_style = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        let mut hud_ex_style = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         if start_click_through {
-            hud_ex_style |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
+            hud_ex_style |= WS_EX_TRANSPARENT;
         }
         let hud_hwnd = CreateWindowExW(
             hud_ex_style,
@@ -2413,9 +2420,6 @@ pub fn run_tray_and_hud(state: SharedState) -> Result<(), String> {
             DestroyWindow(pet_hwnd);
             DestroyWindow(tray_hwnd);
             return Err("CreateWindowExW failed for HUD overlay window".into());
-        }
-        if start_click_through {
-            SetLayeredWindowAttributes(hud_hwnd, 0, 255, LWA_ALPHA);
         }
         init_dwm_glass_window(hud_hwnd);
 
@@ -2723,6 +2727,7 @@ fn remove_tray_icon(tray_hwnd: HWND) {
 }
 
 mod menu;
+mod channels;
 use menu::show_tray_menu;
 
 unsafe fn cursor_position() -> POINT {
@@ -2898,6 +2903,20 @@ fn handle_command(cmd_id: usize) {
             return;
         };
         match cmd_id {
+            ID_MENU_RESTORE_PET => {
+                if let Ok(mut guard) = ctx.state.lock() {
+                    guard.pet.clear();
+                    guard.reload_pets();
+                    if guard.pet != "none" {
+                        guard.visible = true;
+                        guard.dialog_open = false;
+                        if guard.auto_theme {
+                            guard.sync_theme_to_active_pet();
+                        }
+                        let _ = guard.save_prefs();
+                    }
+                }
+            }
             ID_MENU_TOGGLE_VISIBLE => {
                 if let Ok(mut guard) = ctx.state.lock() {
                     guard.visible = !guard.visible;
@@ -2960,15 +2979,15 @@ fn handle_command(cmd_id: usize) {
                     }
                 }
             }
-            ID_MENU_OPEN_SETTINGS => {
+            ID_MENU_OPEN_SETTINGS | ID_MENU_SETUP_DAILY => {
                 if let Ok(mut guard) = ctx.state.lock() {
                     guard.visible = true;
                     guard.dialog_open = true;
                     guard.collapsed = false;
                     guard.click_through = false;
                     guard.reload_pets();
-                    guard.view = if guard.view == HudView::Settings {
-                        HudView::Monitor
+                    guard.view = if cmd_id == ID_MENU_SETUP_DAILY {
+                        HudView::Channels
                     } else {
                         HudView::Settings
                     };
@@ -4052,7 +4071,7 @@ fn apply_glass_backdrop(hwnd: HWND, pal: &ThemePalette, opacity: u8, has_error: 
         )
     };
     let border_colorref: u32 = (u32::from(bb) << 16) | (u32::from(bg) << 8) | u32::from(br);
-    let sig = (gradient_color, border_colorref);
+    let sig = (gradient_color, border_colorref, opacity);
 
     let unchanged = UI_CTX.with(|slot| {
         slot.borrow()
@@ -4096,6 +4115,9 @@ fn apply_glass_backdrop(hwnd: HWND, pal: &ThemePalette, opacity: u8, has_error: 
         }
     }
 
+    if unsafe { SetLayeredWindowAttributes(hwnd, 0, opacity, LWA_ALPHA) } == 0 {
+        return;
+    }
     UI_CTX.with(|slot| {
         if let Some(ctx) = slot.borrow_mut().as_mut() {
             ctx.last_glass_sig = Some(sig);
@@ -4275,12 +4297,9 @@ fn sync_hud_window() {
             if snap.click_through {
                 ex_style |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
             } else {
-                ex_style &= !(WS_EX_LAYERED | WS_EX_TRANSPARENT);
+                ex_style &= !WS_EX_TRANSPARENT;
             }
             SetWindowLongPtrW(hud_hwnd, GWL_EXSTYLE, ex_style as isize);
-            if snap.click_through {
-                SetLayeredWindowAttributes(hud_hwnd, 0, 255, LWA_ALPHA);
-            }
             SetWindowPos(
                 hud_hwnd,
                 HWND_TOPMOST,
@@ -4604,7 +4623,7 @@ fn render_dock_canvas(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> (Canvas
 fn render_hud_canvas(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option<(Canvas, HitMap)> {
     match snap.view {
         HudView::Monitor => render_monitor_view(snap, dpi, hovered),
-        HudView::Settings => render_settings_view(snap, dpi, hovered),
+        HudView::Settings | HudView::Channels => render_settings_view(snap, dpi, hovered),
     }
 }
 
@@ -5224,6 +5243,7 @@ fn render_monitor_view(snap: &HudSnapshot, dpi: i32, hovered: HitZone) -> Option
                 match run {
                     Some(r) if r.can_stop => "本机活动正在执行",
                     Some(r) if r.live => "等待执行器确认",
+                    _ if menu::needs_setup(snap) => "配置每日",
                     _ => "一键启动",
                 },
                 RectF::new(
@@ -5612,6 +5632,12 @@ fn render_settings_view(
 
     let mut y = panel.y + header_h + sf(12.0, dpi);
 
+    channels::tabs(&mut canvas, &mut hit_map, snap, dpi, hovered, &fonts)?;
+    if snap.view == HudView::Channels {
+        channels::draw(&mut canvas, &mut hit_map, dpi, hovered, &fonts, &pal)?;
+        return Some((canvas, hit_map));
+    }
+
     // Section 1: 4 Theme Presets (2x2 Grid) + Clickable "随角色自动" Pill
     let sec1 = RectF::new(panel.x + pad, y, inner_w, sec_theme_h);
     canvas.fill_round_rect(sec1, sf(10.0, dpi), frost_elev);
@@ -5847,19 +5873,6 @@ fn render_settings_view(
     // GDI+ Typography for Settings View
     {
         let surf = GpSurface::attach(&mut canvas)?;
-        let tx = back_rc.x + back_rc.w + sf(10.0, dpi);
-        surf.draw_text(
-            fonts.headline_sm,
-            fonts.fmt_single_left,
-            pal.on_surface,
-            "个性化与透明度",
-            RectF::new(
-                tx,
-                panel.y + (header_h - sf(24.0, dpi)) * 0.5,
-                sf(210.0, dpi),
-                sf(24.0, dpi),
-            ),
-        );
         if snap.saved_toast_active {
             surf.draw_text(
                 fonts.label_sm,
@@ -6822,6 +6835,22 @@ unsafe extern "system" fn hud_wnd_proc(
 fn handle_zone_click(zone: HitZone) {
     match zone {
         HitZone::BtnSettings => handle_command(ID_MENU_OPEN_SETTINGS),
+        HitZone::Page(view) => {
+            UI_CTX.with(|slot| {
+                if let Some(ctx) = slot.borrow_mut().as_mut() {
+                    if let Ok(mut guard) = ctx.state.lock() {
+                        guard.view = view;
+                    }
+                    ctx.hovered_zone = HitZone::None;
+                }
+            });
+            sync_hud_window();
+        }
+        HitZone::Channel(game) => menu::choose_channel(game),
+        HitZone::RefreshChannels => crate::desktop::request(crate::desktop::Action::Refresh),
+        HitZone::CopyConfig => crate::desktop::request(crate::desktop::Action::Copy),
+        HitZone::CopyGuide => crate::desktop::request(crate::desktop::Action::Guide),
+        HitZone::OpenFolder => crate::desktop::request(crate::desktop::Action::Folder),
         HitZone::BtnBack => {
             UI_CTX.with(|slot| {
                 if let Some(ctx) = slot.borrow_mut().as_mut() {
@@ -6855,7 +6884,19 @@ fn handle_zone_click(zone: HitZone) {
             });
             sync_hud_window();
         }
-        HitZone::BtnDailyLaunch => handle_command(ID_MENU_DAILY_LAUNCH),
+        HitZone::BtnDailyLaunch => {
+            let unconfigured = UI_CTX.with(|slot| {
+                let borrow = slot.borrow();
+                let ctx = borrow.as_ref()?;
+                let state = ctx.state.lock().ok()?;
+                Some(state.presets.is_empty())
+            });
+            if unconfigured == Some(true) && crate::desktop::status().is_some() {
+                handle_command(ID_MENU_SETUP_DAILY);
+            } else {
+                handle_command(ID_MENU_DAILY_LAUNCH);
+            }
+        }
         HitZone::BtnClearCards => handle_command(ID_MENU_CLEAR_CARDS),
         HitZone::BtnStopRun(id) => {
             // WM_LBUTTONUP must match the exact run captured on WM_LBUTTONDOWN.
@@ -7222,6 +7263,35 @@ mod tests {
         assert!(owned);
         unsafe {
             DestroyIcon(hicon);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the private trial model directory"]
+    fn trial_models_render_layers() {
+        let _session = GdiplusSession::start().unwrap();
+        let root = std::env::var_os("SML_TEST_PETS").unwrap();
+        for name in ["HuGanJiang", "DaFeiYu"] {
+            let dir = Path::new(&root).join(name);
+            let mut model = crate::pet::load_pet_pack(&dir, name).unwrap().puppet.unwrap();
+            let cache = CachedPuppet::load(&dir, &model);
+            let render = |model: &PuppetModel, tick| {
+                let mut frame = Canvas::new(176, 176);
+                assert!(GpSurface::attach(&mut frame).unwrap().draw_coopanion_puppet(
+                    model, &cache, 176.0, 176.0, PetActivity::Running, tick, tick,
+                    false, (0.0, 0.0), 1.0, &mut PuppetPose::default(),
+                ));
+                frame.pixels
+            };
+            let full = render(&model, 5);
+            assert!(full.iter().filter(|&&pixel| pixel != 0).count() > 1000);
+            assert!(full != render(&model, 18), "{name}: motion");
+            model.feat.sprites.clear();
+            model.feat.eyes.clear();
+            let base = render(&model, 5);
+            assert!(full != base, "{name}: facial features");
+            model.parts.retain(|part| part.id != "tail");
+            assert!(base != render(&model, 5), "{name}: tail");
         }
     }
 }

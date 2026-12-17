@@ -33,7 +33,8 @@ jobs:
           EVENT_TYPE: ${{ github.event_name }}
           PYTHONUTF8: '1'
         run: |
-          $scope = if ($env:EVENT_TYPE -eq 'pull_request' -and $env:PR_BASE_SHA -match '^[0-9a-f]{40}$') {
+          # A scalar '--full' splats as six separate characters in PowerShell.
+          [string[]]$scope = if ($env:EVENT_TYPE -eq 'pull_request' -and $env:PR_BASE_SHA -match '^[0-9a-f]{40}$') {
             @('--base', $env:PR_BASE_SHA)
           } else {
             @('--full')
