@@ -1,5 +1,12 @@
 # 安装护肝酱
 
+## 使用 Windows x64 安装包（推荐）
+
+1. 从可信 Release 下载 `SaveMyLiver-windows-x64-installer.zip`，同时下载 `.zip.sha256`，先核对 SHA-256，再解压整个安装包。安装包不要求 Rust、Cargo、Python、Git 或管理员权限。
+2. 双击 `Install-SaveMyLiver.cmd`。默认安装到 `%LOCALAPPDATA%\SaveMyLiver`，可在 PowerShell 中通过 `-InstallDir` 指定用户可写目录。安装器只替换受管程序文件，先写临时目录；失败时恢复受管文件和 PI 配置备份。
+3. 安装器会默认询问“同时安装 Yomori”。当前发行包只有在清单同时提供固定版本、HTTPS 来源和 SHA-256 时才会安装 Yomori；没有经过核验的附件时，选项会明确提示并安全跳过，不会自动下载未知文件。安装 Yomori 不会连接副会话、登记游戏窗口或授予输入权限。
+4. 安装完成后重启 PI。开始菜单和安装目录提供 SaveMyLiver 与卸载入口。卸载只删除安装器管理的程序文件，保留活动包、插件、游戏资料、运行日志、用户配置、授权和 PI 中的其他 MCP 服务。
+
 ## 使用 Windows x64 便携包
 
 1. 从可信来源获取 Rust 便携包，核对随包提供的 SHA-256，解压整个目录。不要直接运行 ZIP 内的程序。历史 Preview 安装器不包含此版本。
@@ -23,7 +30,7 @@ cargo run --locked -- demo
 cargo run --locked -- call event_catalog
 ```
 
-在 Windows x64 MSVC 构建机上，运行 `powershell -NoProfile -File .\tools\package-windows.ps1`。脚本会在 `dist` 下生成 `SaveMyLiver-windows-x64-portable.zip` 和 `.zip.sha256`，包含三个示例插件和离线目录，不发布到远端。
+在 Windows x64 MSVC 构建机上，运行 `powershell -NoProfile -File .\tools\package-windows.ps1`。脚本会在 `dist` 下生成 `SaveMyLiver-windows-x64-portable.zip`、`SaveMyLiver-windows-x64-installer.zip` 及各自 `.sha256`。安装包包含用户级安装、升级、回滚和卸载脚本；当前清单不包含未经核验的 Yomori 二进制。脚本不发布到远端。
 
 要将命令安装到当前用户的 Cargo 工具目录，运行 `cargo install --locked --path .`。工具名为 `savemyliver`。若已安装同名程序，先核对其来源，不要混用不同运行时。
 

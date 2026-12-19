@@ -50,6 +50,39 @@ try {
     $hash=(Get-FileHash $output -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $(Split-Path $output -Leaf)" | Set-Content -Encoding ascii -LiteralPath "$output.sha256"
     Write-Output "$output $hash"
+    $installerStage=Join-Path $tmp 'SaveMyLiver-windows-x64-installer'
+    New-Item -ItemType Directory -Force -Path (Join-Path $installerStage 'tools') | Out-Null
+    Copy-Item -LiteralPath $zip -Destination (Join-Path $installerStage 'SaveMyLiver-windows-x64-portable.zip')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-SaveMyLiver.cmd') -Destination $installerStage
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall-SaveMyLiver.cmd') -Destination $installerStage
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'install-windows.ps1') -Destination (Join-Path $installerStage 'tools')
+    $managed=@()
+    $defaults=@()
+    foreach($item in Get-ChildItem -LiteralPath $stage -Recurse -File){
+        $relative=$item.FullName.Substring($stage.Length+1).Replace('\','/')
+        if($relative -like 'event_packs/*'){$defaults += $relative}else{$managed += $relative}
+    }
+    $portableName=Split-Path $zip -Leaf
+    $versionLine=Get-Content Cargo.toml | Where-Object {$_ -match '^version\s*=\s*"'} | Select-Object -First 1
+    $version=[regex]::Match($versionLine,'"([^"]+)"').Groups[1].Value
+    $manifest=[ordered]@{
+        format=1
+        product='SaveMyLiver'
+        version=$version
+        portable=$portableName
+        portableSha256=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        managedFiles=@($managed | Sort-Object)
+        defaultFiles=@($defaults | Sort-Object)
+        yomori=[ordered]@{available=$false; version=$null; source=$null; sha256=$null; note='No verified Yomori Windows attachment is bundled. Supply a fixed-version ZIP and SHA-256 explicitly.'}
+    }
+    $manifest | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $installerStage 'installer-manifest.json')
+    $installerZip=Join-Path $tmp 'SaveMyLiver-windows-x64-installer.zip'
+    [IO.Compression.ZipFile]::CreateFromDirectory($installerStage,$installerZip,[IO.Compression.CompressionLevel]::Optimal,$true)
+    $installerOutput=Join-Path $PWD ('dist\'+(Split-Path $installerZip -Leaf))
+    Copy-Item -LiteralPath $installerZip -Destination $installerOutput -Force
+    $installerHash=(Get-FileHash $installerOutput -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$installerHash  $(Split-Path $installerOutput -Leaf)" | Set-Content -Encoding ascii -LiteralPath "$installerOutput.sha256"
+    Write-Output "$installerOutput $installerHash"
 } finally {
     $env:SML_HOME=$oldHome
     $env:SML_PACKS=$oldPacks
