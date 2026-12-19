@@ -12,7 +12,7 @@
 | [检查程序](../tools/docs_sync.py) | push 范围、白名单、报告和本地链接检查 |
 | [文档同步调用脚本](../tools/tonkic_docs_sync.py) | OpenAI 兼容 API 请求和文档返回校验 |
 | [PR 审阅调用脚本](../tools/tonkic_pr_review.py) | PR diff 自动审阅与 `AUTO_MERGE_ALLOWLIST` 门禁 |
-| [项目结构政策](../src/savemyliver/catalog/policy.py) | 通过 `uv run savemyliver policy` 与 `tests/test_project_policy.py` 检查活动包归属、必需文件、状态契约和本地链接 |
+| [活动包检查](../src/packs.rs) | 通过 `cargo run --locked -- call event_catalog` 与 `cargo test --locked` 校验目录、数据契约和本机配置隔离 |
 | [离线回归测试](../tests/test_docs_sync.py) | 临时 Git 仓库中的范围和越界检查 |
 | [PR 审阅测试](../tests/test_pr_review.py) | PR 审阅解析与白名单自动合并单元测试 |
 
@@ -61,11 +61,9 @@ docs/agent-quickstart.md
 
 ```powershell
 python -m py_compile tools/tonkic_docs_sync.py tools/docs_sync.py
-uv run --no-sync pytest tests/test_docs_sync.py -q
-uv run --no-sync pytest -q
-uv run --no-sync ruff check tools/tonkic_docs_sync.py tools/docs_sync.py tests/test_docs_sync.py
-uv run --no-sync python tools/docs_sync.py links --root .
-uv run --no-sync savemyliver policy
+python -m pytest tests/test_docs_sync.py tests/test_pr_review.py -q
+python tools/docs_sync.py links --root .
+cargo test --locked
 ```
 
 本地检查不能证明 TonKic API 可用、GitHub Secret 正确、Actions 网络可达或草稿 PR 创建成功。完成代码和文档检查后，推送至 `main`（或开启 PR 验证 `pr-review-tonkic.yml`）并查看 Actions 日志；日志不得输出 Token。成功运行后，再记录实际模型、响应格式、范围守卫和草稿 PR 结果。

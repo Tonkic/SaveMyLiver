@@ -1,10 +1,10 @@
 {
   "mcpServers": {
     "savemyliver": {
-      "command": "uv",
-      "args": ["run", "--project", ".", "--locked", "savemyliver", "mcp", "--root", "."],
+      "command": "cargo",
+      "args": ["run", "--quiet", "--locked", "--", "mcp"],
       "exposure": "eager",
-      "description": "SaveMyLiver unified MCP for HSR/ZZZ/EF/WW (Yomori): observe, act, event_run, templates, and memory."
+      "description": "SaveMyLiver Rust: portable event packs, local targets and scoped queues."
     }
   }
 }

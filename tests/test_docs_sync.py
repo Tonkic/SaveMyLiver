@@ -110,8 +110,8 @@ def test_force_push_compares_explicit_trees(repo):
     "src/example.py", "tests/extra.py", "AGENTS.md", "uv.lock", "pyproject.toml",
     "tools/docs_sync.py", ".github/workflows/docs-sync.md",
     "docs/documentation-standard.md", "docs/documentation-workflow.md",
-    "docs/live-ww.md", "event_packs/zzz/demo/event.yaml", "runs/evidence/frame.json",
-    "data/event_memory/memory.json", "game_packs/zzz/knowledge.md",
+    "docs/live.md", "event_packs/demo/graph.json", "runs/evidence/frame.json",
+    "data/event_memory/memory.json", "local/reviewed-daily.json", "Cargo.toml", "Cargo.lock",
 ])
 def test_forbidden_proposals_are_rejected(repo, name):
     root, _, head = repo

@@ -1,0 +1,220 @@
+use crate::{daily::Journal, event, packs, queue, yomori::Local};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::io::{self, BufRead, Read, Write};
+
+pub fn tools() -> Vec<Value> {
+    let text = json!({"type":"string"});
+    let yes = json!({"type":"boolean","const":true});
+    let ids = json!({"controller_id":text,"operation_id":text,"run_id":text});
+    let mut cancel = ids.clone();
+    cancel["confirm_cancel"] = yes.clone();
+    let mut list = vec![];
+    let mut add = |name: &str, description: &str, props: Value, required: &[&str], read: bool| {
+        list.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read,"destructiveHint":!read}}))
+    };
+    add(
+        "game_targets",
+        "检查本机主控能力和副会话，不返回用户名或日志。",
+        json!({}),
+        &[],
+        true,
+    );
+    add(
+        "daily_plan",
+        "预检一或两个通道全部已审阅任务；不启动。",
+        json!({"channels":{"type":"array","items":text,"minItems":1,"maxItems":2,"uniqueItems":true}}),
+        &["channels"],
+        false,
+    );
+    add(
+        "daily_run",
+        "一次提交 180 秒内的计划，须确认完整任务范围、预算与 Keep 收尾。不得自动重试。",
+        json!({"plan_id":text,"confirm_scope":yes,"confirm_finish":yes}),
+        &["plan_id", "confirm_scope", "confirm_finish"],
+        false,
+    );
+    add(
+        "daily_pending",
+        "按持久操作号核对未决运行，全部终态才关闭记录。",
+        json!({}),
+        &[],
+        false,
+    );
+    add(
+        "daily_report",
+        "按原始身份读取回执，不能证明领奖。",
+        ids,
+        &["controller_id", "operation_id"],
+        true,
+    );
+    add(
+        "daily_cancel",
+        "按原操作号请求取消；必须得到授权。",
+        cancel,
+        &["controller_id", "operation_id", "confirm_cancel"],
+        false,
+    );
+    add(
+        "game_observe",
+        "对本机已绑定的目标双帧采样，返回区域摘要，不返回原始图片。",
+        json!({"target":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4}}),
+        &["target", "region"],
+        true,
+    );
+    add(
+        "event_execute",
+        "仅按本地用户批准的活动摘要在已绑定窗口执行。未知画面停止。",
+        json!({"target":text,"pack":text,"digest":text,"confirm_input":yes}),
+        &["target", "pack", "digest", "confirm_input"],
+        false,
+    );
+    add(
+        "event_catalog",
+        "列出可移植活动包与摘要，不读取本机绑定。",
+        json!({}),
+        &[],
+        true,
+    );
+    add(
+        "event_context",
+        "读取并验证活动包，不执行代码。",
+        json!({"pack":text}),
+        &["pack"],
+        true,
+    );
+    add(
+        "event_run",
+        "根据活动包和提供的识别帧进行离线推演，不派发输入。",
+        json!({"pack":text,"frames":{"type":"array"}}),
+        &["pack", "frames"],
+        true,
+    );
+    add(
+        "event_replay",
+        "离线回放识别结果。不会操作游戏。",
+        json!({"graph":{"type":"object"},"frames":{"type":"array"}}),
+        &["graph", "frames"],
+        true,
+    );
+    list
+}
+
+pub fn dispatch(name: &str, args: Value) -> Result<Value> {
+    let spec = tools()
+        .into_iter()
+        .find(|t| t["name"] == name)
+        .context("unknown tool")?;
+    let schema = &spec["inputSchema"];
+    let fields = args.as_object().context("expected arguments object")?;
+    for (k, v) in fields {
+        let rule = &schema["properties"][k];
+        ensure!(
+            match rule["type"].as_str() {
+                Some("boolean") => v == true,
+                Some("string") => v.is_string(),
+                Some("array") => v.is_array(),
+                Some("object") => v.is_object(),
+                _ => false,
+            },
+            "invalid or unknown argument"
+        );
+    }
+    ensure!(
+        schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|k| fields.contains_key(k.as_str().unwrap())),
+        "missing arguments"
+    );
+    if name == "event_replay" {
+        return event::replay(args);
+    }
+    if matches!(name, "event_execute" | "game_observe") {
+        return crate::window::run(name, &args);
+    }
+    if name.starts_with("event_") {
+        return packs::call(name, &args);
+    }
+    let api = Local::new()?;
+    let journal = Journal {
+        root: packs::home()?,
+        port: api.port,
+    };
+    match name {
+        "game_targets" => api.targets(),
+        "daily_plan" => journal.plan(&api, &args["channels"]),
+        "daily_run" => journal.run(&api, &args),
+        "daily_pending" => journal.pending(&api),
+        "daily_report" | "daily_cancel" => queue::report(&api, args, name == "daily_cancel"),
+        _ => anyhow::bail!("unknown tool"),
+    }
+}
+
+fn error(id: &Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+pub fn handle(req: &Value) -> Option<Value> {
+    let id = &req["id"];
+    let params = &req["params"];
+    if req["jsonrpc"] != "2.0" || !req["method"].is_string() {
+        return Some(error(&Value::Null, -32600, "Invalid request"));
+    }
+    req.get("id")?;
+    if !(id.is_string() || id.is_i64() || id.is_u64()) {
+        return Some(error(&Value::Null, -32600, "Invalid id"));
+    }
+    let result = match req["method"].as_str()? {
+        "initialize" => {
+            let supported = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+            let version = params["protocolVersion"]
+                .as_str()
+                .filter(|v| supported.contains(v))
+                .unwrap_or("2025-06-18");
+            json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"savemyliver","version":env!("CARGO_PKG_VERSION")}})
+        }
+        "ping" => json!({}),
+        "tools/list" => json!({"tools":tools()}),
+        "tools/call" => {
+            let Some(name) = params["name"].as_str() else {
+                return Some(error(id, -32602, "Missing tool name"));
+            };
+            match dispatch(
+                name,
+                params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({})),
+            ) {
+                Ok(v) => {
+                    json!({"content":[{"type":"text","text":v.to_string()}],"structuredContent":v})
+                }
+                Err(e) => json!({"isError":true,"content":[{"type":"text","text":e.to_string()}]}),
+            }
+        }
+        _ => return Some(error(id, -32601, "Method not found")),
+    };
+    Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+}
+pub fn serve() -> Result<()> {
+    let mut src = io::stdin().lock();
+    let mut dst = io::stdout().lock();
+    loop {
+        let mut line = Vec::new();
+        let n = src.by_ref().take(1_048_577).read_until(b'\n', &mut line)?;
+        if n == 0 {
+            break;
+        }
+        ensure!(n <= 1_048_576, "oversized MCP request");
+        let reply = match serde_json::from_slice(&line) {
+            Ok(v) => handle(&v),
+            Err(_) => Some(error(&Value::Null, -32700, "Parse error")),
+        };
+        if let Some(r) = reply {
+            writeln!(dst, "{r}")?;
+            dst.flush()?;
+        }
+    }
+    Ok(())
+}

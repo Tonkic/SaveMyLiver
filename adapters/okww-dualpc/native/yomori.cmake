@@ -1,8 +1,0 @@
-if(OKWW_WINDOWS7 OR NOT OKWW_FULL_NATIVE OR OKWW_BUILD_COMPAT)
-    message(FATAL_ERROR "Yomori trial requires the modern native-only build")
-endif()
-target_sources(okww_native PRIVATE platform/yomori.cpp platform/yomori_rpc.cpp)
-set_target_properties(OKWWNativeDev PROPERTIES OUTPUT_NAME OKWW-DualPC-Yomori)
-add_executable(yomori_tests platform/yomori_tests.cpp)
-target_link_libraries(yomori_tests PRIVATE okww_native Qt6::Test)
-add_test(NAME yomori_device COMMAND yomori_tests)

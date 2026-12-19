@@ -1,0 +1,7 @@
+{
+  "graph": {"entry":"lobby","budget":2,"nodes":[
+    {"id":"lobby","skill":"inspect","next":["summary"]},
+    {"id":"summary","next":[]}
+  ]},
+  "frames":[{"id":"a","hits":["lobby"]},{"id":"b","hits":["summary"]},{"id":"c","hits":["summary"]}]
+}

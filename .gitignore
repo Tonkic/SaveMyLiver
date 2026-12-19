@@ -12,5 +12,6 @@ log/
 dist/
 third_party/*/
 adapters/hud-companion/target/
+/target/
 .locks/
 

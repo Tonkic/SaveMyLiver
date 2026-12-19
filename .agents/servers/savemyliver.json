@@ -1,9 +1,9 @@
 {
   "id": "savemyliver",
-  "label": "护肝酱 (SaveMyLiver) 游戏与活动控制",
-  "description": "四款游戏统一观察、受控输入、状态图快跑与记忆演进服务（内部路由 Yomori）。",
+  "label": "SaveMyLiver",
+  "description": "通用活动包、窗口观察与经授权的本地队列。",
   "transport": "stdio",
-  "command": "uv",
-  "args": ["run", "--project", ".", "--locked", "savemyliver", "mcp", "--root", "."],
+  "command": "cargo",
+  "args": ["run", "--quiet", "--locked", "--", "mcp"],
   "env": {}
 }

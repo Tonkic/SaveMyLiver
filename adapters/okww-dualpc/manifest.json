@@ -1,9 +1,0 @@
-{
-  "upstream": "https://github.com/xueyuannnn/okww-dualpc.git",
-  "tag": "v0.2.0-beta.175",
-  "commit": "f1503e53568b37941d33664bb5f65dc38eb8ed0d",
-  "officialExeSha256": "4585dea2a63c20cfd3819cd7bac6ea6602ac459e7f7ab118154d3d6fcd8c0b4b",
-  "qtbase683Sha256": "41688269fac0565db956c66d9eecae777d16197e0c02cd81b88640c1f5d73d3f",
-  "opencv4120Sha256": "b753b14d880b9bc8d89d6acd3b665c040baec0211078435432fcae117db707af",
-  "openvino": "2026.4.1"
-}
