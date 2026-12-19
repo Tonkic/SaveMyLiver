@@ -64,7 +64,7 @@ impl Bundle {
     pub fn info(&self) -> Result<Value> {
         let p = self.program()?;
         Ok(
-            json!({"pack":p.name,"activity_name":p.graphs[&p.name].activity_name,"version":self.meta.version,"digest":p.digest,"dependencies":p.dependencies,"visual":p.graphs[&p.name].size.is_some()}),
+            json!({"pack":p.name,"activity_name":p.graphs[&p.name].activity_name,"game_name":p.graphs[&p.name].game_name,"start_date":p.graphs[&p.name].start_date,"version":self.meta.version,"digest":p.digest,"dependencies":p.dependencies,"visual":p.graphs[&p.name].size.is_some()}),
         )
     }
     pub fn legacy(root: &Path, id: &str, version: Version) -> Result<Self> {

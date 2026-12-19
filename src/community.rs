@@ -17,6 +17,10 @@ struct Entry {
     file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     activity_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    game_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_date: Option<String>,
 }
 fn bytes(src: &str, file: Option<&str>) -> Result<Vec<u8>> {
     let max = if file.is_some() {
@@ -62,6 +66,7 @@ fn validate(items: &[Entry]) -> Result<()> {
     ensure!(items.len() <= 1024, "catalog too large");
     for e in items {
         bundle::valid(&e.id)?;
+        crate::event::validate_schedule(e.game_name.as_deref(), e.start_date.as_deref())?;
         if let Some(name) = &e.activity_name {
             crate::event::validate_name(name)?;
         }
@@ -87,6 +92,12 @@ pub fn index(dir: &Path) -> Result<Value> {
         if path.extension().is_some_and(|s| s == "smlpack") {
             let b = Bundle::import(&path)?;
             rows.push(Entry {
+                game_name: b.graphs[&b.meta.id]["game_name"]
+                    .as_str()
+                    .map(str::to_owned),
+                start_date: b.graphs[&b.meta.id]["start_date"]
+                    .as_str()
+                    .map(str::to_owned),
                 activity_name: b.graphs[&b.meta.id]["activity_name"]
                     .as_str()
                     .map(str::to_owned),
@@ -121,6 +132,11 @@ pub fn fetch(src: &str, id: &str, pin: &str) -> Result<Value> {
     let data = bytes(src, Some(&e.file))?;
     ensure!(plugins::hash(&data) == pin, "download digest mismatch");
     let b = Bundle::decode(&data)?;
+    ensure!(
+        e.game_name.as_deref() == b.graphs[&b.meta.id]["game_name"].as_str()
+            && e.start_date.as_deref() == b.graphs[&b.meta.id]["start_date"].as_str(),
+        "activity schedule mismatch"
+    );
     ensure!(
         e.activity_name.as_deref() == b.graphs[&b.meta.id]["activity_name"].as_str(),
         "activity name mismatch"

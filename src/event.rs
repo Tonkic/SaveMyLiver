@@ -13,6 +13,8 @@ use std::collections::{HashMap, HashSet};
 #[serde(deny_unknown_fields)]
 pub struct Graph {
     pub activity_name: Option<String>,
+    pub game_name: Option<String>,
+    pub start_date: Option<String>,
     pub entry: String,
     pub budget: usize,
     pub nodes: Vec<Node>,
@@ -46,6 +48,7 @@ struct Frame {
 pub fn validate(raw: &Value) -> Result<(Graph, String)> {
     let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(raw)?));
     let graph: Graph = serde_json::from_value(raw.clone())?;
+    validate_schedule(graph.game_name.as_deref(), graph.start_date.as_deref())?;
     if let Some(name) = &graph.activity_name {
         validate_name(name)?;
     }
@@ -226,9 +229,53 @@ pub fn simulate(program: &Program, raw: &Value) -> Result<Value> {
 }
 
 pub fn validate_name(name: &str) -> Result<()> {
-    ensure!(name.trim()==name && name.chars().count()<=48
-        && name.chars().any(|c| matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{20000}'..='\u{2fa1f}'))
+    validate_label(name)?;
+    ensure!(name.chars().any(|c| matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{20000}'..='\u{2fa1f}')), "expected a Chinese activity name");
+    Ok(())
+}
+fn validate_label(name: &str) -> Result<()> {
+    ensure!(!name.is_empty() && name.trim()==name && name.chars().count()<=48
         && !name.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')),
-        "expected a single Chinese activity name (1-48 characters)");
+        "expected a single label (1-48 characters)");
+    Ok(())
+}
+
+pub fn validate_schedule(game: Option<&str>, date: Option<&str>) -> Result<()> {
+    if let Some(game) = game {
+        validate_label(game)?;
+    }
+    let Some(date) = date else { return Ok(()) };
+    ensure!(
+        date.len() == 10
+            && date.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }),
+        "expected YYYY-MM-DD"
+    );
+    let year = date[..4].parse::<u32>()?;
+    let month = date[5..7].parse::<usize>()?;
+    let day = date[8..].parse::<u32>()?;
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = [
+        0,
+        31,
+        28 + u32::from(leap),
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    ensure!(
+        year > 0 && day > 0 && month <= 12 && day <= days[month],
+        "invalid activity date"
+    );
     Ok(())
 }

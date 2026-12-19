@@ -12,10 +12,12 @@ use std::{
     },
     time::{Duration, Instant},
 };
+mod controls;
+use controls::{BLUE, activities, empty, game, section};
 mod pet;
 const INK: Color32 = Color32::from_gray(19);
 const MUTED: Color32 = Color32::from_gray(101);
-const SURFACE: Color32 = Color32::from_gray(242);
+const SURFACE: Color32 = Color32::from_rgb(244, 245, 247);
 const ICONS: [&str; 3] = [icon::PULSE, icon::COMPASS, icon::FADERS_HORIZONTAL];
 const SHORT: [&str; 3] = ["监控", "社区", "设置"];
 const TITLES: [&str; 3] = ["运行监控", "社区", "设置"];
@@ -81,7 +83,7 @@ fn theme(ctx: &egui::Context) {
         state.bg_fill = state.weak_bg_fill;
         state.bg_stroke = egui::Stroke::NONE;
         state.fg_stroke = egui::Stroke::new(1.4, INK);
-        state.corner_radius = 10.into();
+        state.corner_radius = 16.into();
         state.expansion = 0.;
     }
     w.noninteractive.bg_stroke = egui::Stroke::new(1., Color32::from_gray(233));
@@ -89,9 +91,10 @@ fn theme(ctx: &egui::Context) {
     style.spacing.button_padding = vec2(12., 8.);
     style.spacing.interact_size.y = 32.;
     for f in style.text_styles.values_mut() {
-        f.size += 2.;
+        f.size += 3.;
     }
-    ctx.set_style(style);
+    ctx.set_theme(egui::Theme::Light);
+    ctx.set_style_of(egui::Theme::Light, style);
 }
 pub fn open(companion: bool) -> Result<()> {
     // Detach only the GUI process's own console, not a calling shell.
@@ -132,7 +135,8 @@ pub fn open(companion: bool) -> Result<()> {
 fn primary(text: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.into()).color(Color32::WHITE))
         .fill(INK)
-        .corner_radius(18)
+        .min_size(vec2(88., 40.))
+        .corner_radius(22)
 }
 fn caption(ui: &mut Ui, text: impl Into<String>) {
     ui.label(RichText::new(text.into()).size(13.).color(MUTED));
@@ -154,6 +158,7 @@ fn targets() -> Result<Vec<String>> {
 struct Desktop {
     page: usize,
     mine: bool,
+    unlocking: bool,
     rows: Vec<Value>,
     filter: String,
     expanded: Option<String>,
@@ -180,6 +185,7 @@ impl Desktop {
         let mut s = Self {
             page: 0,
             mine: false,
+            unlocking: false,
             rows: vec![],
             filter: String::new(),
             expanded: None,
@@ -277,6 +283,7 @@ impl Desktop {
                 self.result = serde_json::to_string_pretty(&v).ok();
                 self.reload();
             }
+            Err(e) if e.to_string() == "cancelled by user" => self.message.clear(),
             Err(e) => {
                 self.message = "操作停止".into();
                 self.result = Some(format!("{e:#}"));
@@ -348,18 +355,35 @@ impl Desktop {
         }
     }
     fn library(&mut self, ui: &mut Ui, scripts: bool) {
-        let mut shown = 0;
-        for row in self.rows.clone() {
+        let rows = if scripts {
+            self.rows
+                .iter()
+                .filter(|r| r["activity_name"].is_null())
+                .cloned()
+                .collect()
+        } else {
+            activities(&self.rows, &self.filter)
+        };
+        if rows.is_empty() {
+            if scripts {
+                caption(ui, "暂无辅助脚本");
+            } else {
+                self.no_activities(ui);
+            }
+        }
+        let mut group = "";
+        for row in &rows {
             let id = row["pack"].as_str().unwrap_or_default();
             let name = row["activity_name"].as_str();
-            if scripts != name.is_none()
-                || (!scripts && !name.unwrap_or_default().contains(&self.filter))
-            {
-                continue;
+            if !scripts && group != game(row) {
+                group = game(row);
+                ui.add_space(6.);
+                ui.strong(group);
             }
-            shown += 1;
             let expanded = self.expanded.as_deref() == Some(id);
-            let sub = if row["installed"] == true {
+            let sub = if let Some(date) = row["start_date"].as_str() {
+                format!("{date} 开始")
+            } else if row["installed"] == true {
                 format!("v{}", row["version"].as_str().unwrap_or_default())
             } else if row["visual"] == true {
                 "窗口活动".into()
@@ -384,22 +408,29 @@ impl Desktop {
                     if !scripts {
                         caption(ui, id);
                     }
-                    self.actions(ui, id, &row);
+                    self.actions(ui, id, row);
                 });
             }
             ui.separator();
         }
-        if shown == 0 {
-            caption(
+    }
+    fn no_activities(&self, ui: &mut Ui) {
+        if !self.filter.trim().is_empty() {
+            empty(
                 ui,
-                if scripts {
-                    "暂无辅助脚本"
-                } else if self.filter.is_empty() {
-                    "还没有活动，可从「发现」安装。"
-                } else {
-                    "没有匹配的活动"
-                },
+                icon::MAGNIFYING_GLASS,
+                "没有找到活动",
+                "试试其他游戏名或活动名",
             );
+        } else if self.mine {
+            empty(
+                ui,
+                icon::STACK,
+                "还没有活动",
+                "从「发现」安装后就能在这里查看",
+            );
+        } else {
+            empty(ui, icon::COMPASS, "暂无活动", "可以在下方选择其他社区来源");
         }
     }
     fn actions(&mut self, ui: &mut Ui, id: &str, row: &Value) {
@@ -461,12 +492,35 @@ impl Desktop {
         });
     }
     fn community(&mut self, ui: &mut Ui) {
+        controls::search(ui, &mut self.filter);
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.mine, false, "发现");
-            ui.selectable_value(&mut self.mine, true, "我的活动");
+            for (mine, label) in [(false, "发现"), (true, "我的活动")] {
+                let active = self.mine == mine;
+                let resp = ui.add(
+                    egui::Button::new(RichText::new(label).size(16.).color(if active {
+                        INK
+                    } else {
+                        MUTED
+                    }))
+                    .frame(false),
+                );
+                if active {
+                    ui.painter().rect_filled(
+                        egui::Rect::from_center_size(resp.rect.center_bottom(), vec2(22., 3.)),
+                        2.,
+                        INK,
+                    );
+                }
+                if resp.clicked() {
+                    self.mine = mine;
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .button(icon::ARROW_CLOCKWISE)
+                    .add(
+                        egui::Button::new(RichText::new(icon::ARROW_CLOCKWISE).size(19.))
+                            .frame(false),
+                    )
                     .on_hover_text("刷新本机活动")
                     .clicked()
                 {
@@ -474,25 +528,23 @@ impl Desktop {
                 }
             });
         });
-        ui.add(
-            egui::TextEdit::singleline(&mut self.filter)
-                .desired_width(f32::INFINITY)
-                .hint_text(format!("{}   搜索活动", icon::MAGNIFYING_GLASS))
-                .margin(8),
-        );
+        ui.add_space(4.);
         if self.mine {
             self.library(ui, false);
             return;
         }
-        let mut shown = false;
-        for item in self.online.clone() {
-            let Some(name) = item["activity_name"].as_str() else {
-                continue;
-            };
-            if !name.contains(&self.filter) {
-                continue;
+        let items = activities(&self.online, &self.filter);
+        if items.is_empty() {
+            self.no_activities(ui);
+        }
+        let mut group = "";
+        for item in &items {
+            if group != game(item) {
+                group = game(item);
+                ui.add_space(6.);
+                ui.strong(group);
             }
-            shown = true;
+            let name = item["activity_name"].as_str().unwrap_or_default();
             let id = item["id"].as_str().unwrap_or_default();
             let hash = item["sha256"].as_str().unwrap_or_default();
             let local = self.rows.iter().find(|r| r["pack"] == id);
@@ -503,40 +555,46 @@ impl Desktop {
             };
             let action = match local {
                 None => "安装",
-                Some(r) if version(&item) > version(r) => "更新",
+                Some(r) if version(item) > version(r) => "更新",
                 _ => "已安装",
             };
             ui.push_id(id, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(name);
-                    if ui
-                        .add_enabled(action != "已安装", egui::Button::new(action))
+                let expanded = self.expanded.as_deref() == Some(id);
+                let date = item["start_date"]
+                    .as_str()
+                    .map(|d| format!("{d} 开始"))
+                    .unwrap_or_else(|| "日期未公布".into());
+                ui.horizontal(|ui| {
+                    let w = (ui.available_width() - 84.).max(100.);
+                    ui.allocate_ui(vec2(w, 62.), |ui| {
+                        if list_row(ui, icon::CALENDAR, name, &date, expanded) {
+                            self.expanded = (!expanded).then(|| id.to_owned());
+                        }
+                    });
+                    if action == "已安装" {
+                        caption(ui, action);
+                    } else if ui
+                        .add_sized(
+                            [70., 34.],
+                            egui::Button::new(RichText::new(action).color(BLUE)),
+                        )
                         .clicked()
                     {
                         self.plugin("fetch", vec![self.feed.clone(), id.into(), hash.into()]);
                     }
                 });
-                ui.collapsing("来源与版本", |ui| {
+                if self.expanded.as_deref() == Some(id) {
                     caption(
                         ui,
                         format!("{id} · v{}", item["version"].as_str().unwrap_or_default()),
                     );
                     ui.add(egui::Label::new(RichText::new(hash).monospace()).wrap());
-                });
+                }
             });
             ui.separator();
         }
-        if !shown {
-            caption(
-                ui,
-                if self.filter.is_empty() {
-                    "当前目录暂无活动"
-                } else {
-                    "没有匹配的活动"
-                },
-            );
-        }
-        ui.collapsing("社区来源", |ui| {
+        ui.add_space(12.);
+        section(ui, "社区来源", icon::GLOBE, |ui| {
             caption(ui, "仅安装可信来源的活动");
             if ui
                 .add(
@@ -566,7 +624,10 @@ impl Desktop {
         });
     }
     fn monitor(&mut self, ui: &mut Ui) {
-        self.target_picker(ui);
+        self.stop_lock(ui);
+        if !self.targets.is_empty() {
+            self.target_picker(ui);
+        }
         if !self.target.is_empty() && self.last.elapsed() > Duration::from_millis(300) {
             self.last = Instant::now();
             self.run =
@@ -574,11 +635,21 @@ impl Desktop {
         }
         let r = &self.run;
         if r.is_null() {
-            ui.add_space(55.);
+            empty(
+                ui,
+                icon::PULSE,
+                "还没有运行任务",
+                if self.targets.is_empty() {
+                    "请先让 AI 登记游戏窗口"
+                } else if self.target.is_empty() {
+                    "选择游戏窗口查看进度"
+                } else {
+                    "活动开始后，进度会显示在这里"
+                },
+            );
+            ui.add_space(12.);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new(icon::WAVEFORM).size(46.));
-                caption(ui, "暂无运行记录");
-                if ui.add(primary("浏览社区")).clicked() {
+                if ui.add_sized([154., 44.], primary("浏览社区")).clicked() {
                     self.page = 1;
                     self.mine = false;
                     self.reload();
@@ -595,8 +666,36 @@ impl Desktop {
                 .unwrap_or(pack);
             ui.strong(title);
         }
+        let state = match r["state"].as_str() {
+            Some("running") if r["stopping"] == true => "正在停止，等待本次操作结束…",
+            Some("running") => "运行中",
+            Some("stale") => "记录未更新，请核对运行状态",
+            Some("stopped") => "已停止",
+            Some("confirmed") => "流程已结束",
+            Some("handoff") => "等待接手",
+            _ => "状态未知",
+        };
+        ui.label(RichText::new(state).size(17.));
+        if r["state"] == "running"
+            && r["can_cancel"] == true
+            && r["stopping"] != true
+            && ui
+                .add_sized(
+                    [ui.available_width(), 44.],
+                    primary(format!("{}  停止本次", icon::STOP)),
+                )
+                .clicked()
+        {
+            match monitor::request_stop(&self.target, r) {
+                Ok(()) => {
+                    self.run["stopping"] = json!(true);
+                    ui.ctx().request_repaint();
+                }
+                Err(e) => self.message = e.to_string(),
+            }
+            return;
+        }
         for (title, key) in [
-            ("状态", "state"),
             ("节点", "node"),
             ("帧数", "frames"),
             ("耗时 ms", "elapsed_ms"),
@@ -608,7 +707,12 @@ impl Desktop {
                 });
             }
         }
-        caption(ui, r["reason"].as_str().unwrap_or("正在监控"));
+        if let Some(reason) = r["reason"]
+            .as_str()
+            .filter(|s| *s != "cancelled by user" && *s != "confirmed")
+        {
+            caption(ui, reason);
+        }
         ui.separator();
         if let Some(actions) = r["actions"].as_array() {
             for step in actions {
@@ -621,25 +725,21 @@ impl Desktop {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
-        if ui
-            .checkbox(&mut self.compatibility, "中断时交给 Agent")
-            .changed()
-        {
+        if controls::toggle(ui, &mut self.compatibility) {
             if let Err(e) = crate::repair::configure(self.compatibility) {
                 self.compatibility = !self.compatibility;
                 self.message = e.to_string();
             } else {
-                self.message = "已保存".into();
+                self.message.clear();
             }
         }
-        caption(ui, "仅提交修复建议，运行前仍需确认。");
         ui.separator();
         if list_row(ui, icon::PLUG, "Yomori", "检查连接", false) {
             self.start(|| service::dispatch("game_targets", json!({})));
         }
         ui.separator();
-        ui.collapsing("辅助脚本", |ui| self.scripts(ui));
-        ui.collapsing("插件打包", |ui| {
+        section(ui, "辅助脚本", icon::STACK, |ui| self.scripts(ui));
+        section(ui, "插件打包", icon::PACKAGE, |ui| {
             ui.horizontal(|ui| {
                 ui.label("版本");
                 ui.add(egui::TextEdit::singleline(&mut self.edit_version).desired_width(120.));
@@ -668,7 +768,7 @@ impl Desktop {
                 );
             }
         });
-        ui.collapsing("高级", |ui| {
+        section(ui, "高级", icon::FADERS_HORIZONTAL, |ui| {
             if ui.button("为其他 PI 项目配置 MCP…").clicked()
                 && let Some(p) = rfd::FileDialog::new().pick_folder()
             {
@@ -679,21 +779,54 @@ impl Desktop {
             }
         });
     }
-    fn stop(&mut self) {
-        self.message = match packs::home().and_then(|h| {
-            fs::create_dir_all(&h)?;
-            fs::File::create_new(h.join("STOP"))?;
-            Ok(())
-        }) {
-            Ok(_) => "已请求停止，确认释放后移除 STOP".into(),
-            Err(e) => e.to_string(),
-        };
+    fn stop_lock(&mut self, ui: &mut Ui) {
+        let Ok(root) = packs::home() else { return };
+        if !root.join("STOP").exists() {
+            self.unlocking = false;
+            return;
+        }
+        egui::Frame::new()
+            .fill(Color32::from_rgb(255, 246, 225))
+            .inner_margin(14)
+            .corner_radius(14)
+            .show(ui, |ui| {
+                ui.strong("活动已锁定");
+                if self.unlocking {
+                    caption(ui, "请确认按键和鼠标已释放。解除后不会自动运行。");
+                    ui.horizontal(|ui| {
+                        if ui.button("取消").clicked() {
+                            self.unlocking = false;
+                        }
+                        if ui.add(primary("确认解除")).clicked() {
+                            self.message = match crate::window::clear_stop(&root) {
+                                Ok(()) => "已解除活动锁定".into(),
+                                Err(e) => e.to_string(),
+                            };
+                            self.unlocking = false;
+                        }
+                    });
+                } else {
+                    caption(ui, "检测到停止标记，暂时无法演练或运行活动。");
+                    if ui.button("解除锁定…").clicked() {
+                        self.unlocking = true;
+                    }
+                }
+            });
     }
     fn panel(&mut self, ctx: &egui::Context) {
         let busy = self.job.is_some();
         egui::TopBottomPanel::bottom("nav")
-            .frame(egui::Frame::new().fill(Color32::WHITE).inner_margin(14))
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::WHITE)
+                    .inner_margin(egui::Margin::symmetric(14, 8)),
+            )
             .show(ctx, |ui| {
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    ui.cursor().top() - 7.,
+                    egui::Stroke::new(1., Color32::from_gray(236)),
+                );
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
                     for (i, name) in SHORT.iter().enumerate() {
@@ -709,11 +842,8 @@ impl Desktop {
                             }
                         }
                         let active = self.page == i;
-                        let ink = if active { Color32::WHITE } else { MUTED };
-                        if active {
-                            ui.painter().rect_filled(r, 18., INK);
-                        }
-                        for (text, dy, size) in [(ICONS[i], -9., 21.), (*name, 12., 12.)] {
+                        let ink = if active { BLUE } else { MUTED };
+                        for (text, dy, size) in [(ICONS[i], -9., 24.), (*name, 14., 12.)] {
                             ui.painter().text(
                                 r.center() + vec2(0., dy),
                                 egui::Align2::CENTER_CENTER,
@@ -728,17 +858,8 @@ impl Desktop {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::WHITE).inner_margin(22))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(TITLES[self.page]).size(29.).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button(format!("{} 停止", icon::STOP))
-                            .on_hover_text("停止活动")
-                            .clicked()
-                        {
-                            self.stop();
-                        }
-                    });
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new(TITLES[self.page]).size(19.).strong());
                 });
                 if !self.message.is_empty() {
                     ui.horizontal_wrapped(|ui| {

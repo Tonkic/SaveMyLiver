@@ -28,14 +28,36 @@ pub fn latest(target: &str) -> Result<Value> {
     }
     let m = packs::plain(&path)?;
     ensure!(m.is_file() && m.len() < 16384, "invalid run record");
-    let mut v: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let mut v: Value = serde_json::from_slice(&fs::read(&path)?)?;
     ensure!(v["target"] == target, "record mismatch");
     if v["state"] == "running"
         && now().saturating_sub(v["updated_ms"].as_u64().unwrap_or(0)) > 15000
     {
         v["state"] = json!("stale");
+    } else if v["state"] == "running" && v["can_cancel"] == true {
+        v["stopping"] = json!(cancel_file(&path, &v)?.try_exists()?);
     }
     Ok(v)
+}
+fn cancel_file(path: &std::path::Path, record: &Value) -> Result<PathBuf> {
+    let id = uuid::Uuid::parse_str(record["id"].as_str().context("missing run id")?)?;
+    Ok(path.with_file_name(format!("{id}.cancel")))
+}
+
+#[cfg(windows)]
+pub fn request_stop(target: &str, record: &Value) -> Result<()> {
+    let current = latest(target)?;
+    ensure!(
+        current["state"] == "running"
+            && current["can_cancel"] == true
+            && current["id"] == record["id"],
+        "运行已变化，请刷新监控"
+    );
+    let path = cancel_file(&file(target)?, &current)?;
+    match fs::File::create_new(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 pub struct Run {
     path: PathBuf,
@@ -44,13 +66,18 @@ pub struct Run {
     last: Instant,
 }
 impl Run {
+    pub fn cancel_path(&self) -> Result<PathBuf> {
+        cancel_file(&self.path, &self.data)
+    }
     pub fn begin(target: &str, mode: &str, id: &str, digest: &str) -> Result<Self> {
         let mut s = Self {
             path: file(target)?,
             data: json!({"id":uuid::Uuid::new_v4().to_string(),"target":target,"mode":mode,"pack":id,"digest":digest,"state":"running","frames":0,"actions":[],"started_ms":now()}),
+
             start: Instant::now(),
             last: Instant::now(),
         };
+        s.data["can_cancel"] = json!(true);
         s.publish()?;
         Ok(s)
     }

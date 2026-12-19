@@ -238,22 +238,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             && t.adapter_luid.parse::<i64>()? != 0,
         "invalid target"
     );
-    let dir = root.join("runs/rust-daily");
-    fs::create_dir_all(&dir)?;
-    let lock = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.join("dispatch.lock"))?;
-    lock.try_lock()?;
-    let guard = dir.join("input.pending");
-    ensure!(
-        !guard.try_exists()?
-            && !dir.join("pending.json").try_exists()?
-            && !root.join("runs/daily/pending-scope.json").try_exists()?,
-        "unresolved operation"
-    );
+    let (_lock, guard) = dispatch_guard(&root)?;
     idle(&api, &t.channel_id, live)?;
     if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
         return crate::vision::capture(&api, &t, args);
@@ -307,6 +292,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     let fallback = args.get("candidate").is_none() && crate::repair::enabled()?;
     let mut monitor =
         crate::monitor::Run::begin(queue::id(&args["target"])?, name, key, &program.digest)?;
+    let cancel = monitor.cancel_path()?;
     let result = frames::with_source(&api, &t, live, area, |source| {
         let mut previous: Option<(&crate::event::Node, Instant)> = None;
         let mut frames = 0u32;
@@ -314,6 +300,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         let mut trace = vec![];
         let start = Instant::now();
         let check = || -> Result<()> {
+            ensure!(!cancel.try_exists()?, "cancelled by user");
             ensure!(
                 start.elapsed() < Duration::from_secs(60) && !stop.try_exists()?,
                 "stopped or expired"
@@ -426,6 +413,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             if fallback
                 && crate::repair::recoverable(error)
                 && !guard.try_exists()?
+                && !cancel.try_exists()?
                 && !stop.try_exists()? =>
         {
             Ok(monitor.handoff(error.to_string()))
@@ -434,6 +422,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             if fallback
                 && v["handoff"] == true
                 && !guard.try_exists()?
+                && !cancel.try_exists()?
                 && !stop.try_exists()? =>
         {
             let extra = monitor.handoff(v["reason"].as_str().unwrap_or_default().to_owned());
@@ -447,7 +436,56 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         other => other,
     };
     let recorded = monitor.finish(&result);
+    let _ = fs::remove_file(cancel);
     let output = result?;
     recorded.context("run finished but monitor unavailable; do not repeat input")?;
     Ok(output)
+}
+
+fn dispatch_guard(root: &std::path::Path) -> Result<(File, std::path::PathBuf)> {
+    let dir = root.join("runs/rust-daily");
+    fs::create_dir_all(&dir)?;
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("dispatch.lock"))?;
+    lock.try_lock()?;
+    let guard = dir.join("input.pending");
+    ensure!(
+        !guard.try_exists()?
+            && !dir.join("pending.json").try_exists()?
+            && !root.join("runs/daily/pending-scope.json").try_exists()?,
+        "unresolved operation"
+    );
+    Ok((lock, guard))
+}
+
+#[cfg(any(windows, test))]
+pub fn clear_stop(root: &std::path::Path) -> Result<()> {
+    let _guard = dispatch_guard(root).context("仍有操作或回执未确认，不能解除")?;
+    let path = root.join("STOP");
+    let meta = crate::packs::plain(&path)?;
+    ensure!(
+        meta.is_file() && meta.len() == 0,
+        "停止标记不是空文件，请手动核对"
+    );
+    fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
+fn clear_stop_requires_idle_and_no_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("STOP"), []).unwrap();
+    let (lock, pending) = dispatch_guard(root).unwrap();
+    assert!(clear_stop(root).is_err());
+    drop(lock);
+    fs::write(&pending, []).unwrap();
+    assert!(clear_stop(root).is_err());
+    fs::remove_file(pending).unwrap();
+    clear_stop(root).unwrap();
+    assert!(!root.join("STOP").exists());
 }

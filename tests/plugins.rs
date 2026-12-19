@@ -144,6 +144,8 @@ fn community_checks_the_published_name() {
     let mut graph: Value =
         serde_json::from_str(include_str!("../event_packs/tv-entry/graph.json")).unwrap();
     graph["activity_name"] = json!("测试活动");
+    graph["game_name"] = json!("测试游戏");
+    graph["start_date"] = json!("2028-02-29");
     fs::write(home.join("example/graph.json"), graph.to_string()).unwrap();
     run(
         home,
@@ -153,6 +155,8 @@ fn community_checks_the_published_name() {
     let mut index = run(home, &["plugin", "index", "."], true);
     let list = run(home, &["plugin", "community", "index.json"], true);
     assert_eq!(list[0]["activity_name"], "测试活动");
+    assert_eq!(list[0]["game_name"], "测试游戏");
+    assert_eq!(list[0]["start_date"], "2028-02-29");
     let fetch = [
         "plugin",
         "fetch",
@@ -160,6 +164,15 @@ fn community_checks_the_published_name() {
         "example",
         list[0]["sha256"].as_str().unwrap(),
     ];
+    for date in ["2026-02-29", "2026-13-01", "2026-2-03", "2026-00-01"] {
+        index[0]["start_date"] = json!(date);
+        fs::write(home.join("index.json"), index.to_string()).unwrap();
+        run(home, &["plugin", "community", "index.json"], false);
+    }
+    index[0]["start_date"] = json!("2028-03-01");
+    fs::write(home.join("index.json"), index.to_string()).unwrap();
+    run(home, &fetch, false);
+    index[0]["start_date"] = json!("2028-02-29");
     index[0]["activity_name"] = json!("冒名活动");
     fs::write(home.join("index.json"), index.to_string()).unwrap();
     run(home, &fetch, false);
