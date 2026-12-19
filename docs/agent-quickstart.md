@@ -19,17 +19,25 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 
 整理旧包时，先用 `event_catalog` 列出全部活动和脚本，再用 `event_context` 核实用途。调用 `event_organize` 时传入目录返回的 `pack`、`digest` 和中文 `activity_name`。传空字符串可将该包收为辅助脚本。此操作只改本机显示，不修改图、安装状态或授权。摘要已变化时，重新读取目录并核实，不按同名活动自动套用。
 
-## 登记用户数据
+## 连接通道并登记窗口
 
 默认用户目录：Windows 为 `%LOCALAPPDATA%\SaveMyLiver`，其他平台为 `$XDG_DATA_HOME/savemyliver` 或 `~/.local/share/savemyliver`。可在宿主环境设置绝对路径 `SML_HOME`。以下 `local/` 和 `runs/` 都相对用户目录，不在源码树内。用 UTF-8 无 BOM 保存 JSON。只允许自己写入这些目录，所有并发客户端应使用同一用户目录。
 
-1. 启动 Yomori 主控并开启本机 MCP。护肝酱会通过回环 MCP 读取已配置通道；不读取账号密码、不修改 Yomori 配置。运行 `savemyliver doctor` 检查能力。默认访问本机回环端口 23100，可用 `SML_YOMORI_PORT` 覆盖。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
-2. 仅在首次接入或目标变化时，在 `local/targets.json` 中以自定义别名登记窗口。值包含 `port`（整数）、`channel_id`、`process_exe`（仅文件名）、`adapter_luid`（非零十进制字符串）、`size`（客户区宽高数组）和 `approved`（初始为空对象）。通过本机主控和图形设备信息核实这些值。只支持已连接的 `direct_gpu` 通道。
-Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilities.window_d3d11`。如果需要兼容截图接口，请在目标中显式设置 `"transport":"png"`；显存读取失败不会自动切换。
-3. `game_targets` 始终只读，返回主控能力和脱敏通道状态。`game_connect` 可按需连接一个已配置的副会话：优先传已登记的 `target`，也可传 `channel_id`；二者不能同时传，只有一条通道时可省略。已就绪通道只复用，断开或连接中的通道不会盲目重试。连接成功不等于窗口已登记，也不等于活动摘要已批准。
-4. `game_observe` 传 `target` 别名和 `region`，采两帧并返回稳定区域摘要，不返回截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`。先检查每个落点、预算及可能的资源消耗，再由本人将包 ID 与摘要写入目标的 `approved`。
-5. 向 `event_watch` 传 `target`、`pack`、`digest`，只读演练。`before_click` 或 `before_key` 表示已识别候选输入；核对 `click` 或 `key`。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 不含开关流开销。
-6. 在窗口已就绪且允许自动化时，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会发送真实输入。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。不要据此继续抽取或判断活动已经开始。遇到意外请遵循[恢复步骤](evidence-memory.md)。
+1. 在 Windows 上启动 Yomori 主控并开启本机 MCP。运行 `savemyliver doctor` 检查主控和能力。默认访问本机回环端口 23100，可用 `SML_YOMORI_PORT` 覆盖。需要认证时，由宿主安全注入 `YOMORI_MCP_TOKEN`。不要将令牌贴到对话或提交文件。
+2. 调用 `game_targets` 查看脱敏的通道状态。目标通道显示 `state: Connected`、`ready: true` 和 `online: true` 时，直接使用该通道。若目标显示 `Disconnected` 且 `capabilities.connect` 为 `true`，调用 `game_connect`。优先传已登记的 `target` 别名；尚未登记时，传 `game_targets` 返回的通道 `id` 作为 `channel_id`。不要同时传这两个参数。只有配置了一个通道时才可省略两个参数。
+3. 核对 `game_connect` 返回的 `channel_id` 和就绪状态。`reused: true` 表示通道原本就绪，未发送连接请求。主控不支持连接时，先在 Yomori 中确认目标通道已就绪，再进行只读观察。连接超时、未就绪或状态不明时，先按[恢复步骤](evidence-memory.md#核对通道连接)检查，不要连续重试。连接不会登记窗口、批准活动或发送游戏输入。
+4. 首次接入或目标变化时，在 `local/targets.json` 中以自定义别名登记窗口。值包含 `port`（整数）、`channel_id`、`process_exe`（仅文件名）、`adapter_luid`（非零十进制字符串）、`size`（客户区宽高数组）和 `approved`（新目标初始为空对象）。通过本机主控和图形设备信息核实这些值。连接工具不会验证窗口是否符合观察和执行的要求；实机窗口操作要求 `direct_gpu` 通道。
+
+   Windows 默认使用 `"transport":"d3d11"`。先检查 `doctor` 的 `capabilities.window_d3d11`。如果需要兼容截图接口，请在目标中显式设置 `"transport":"png"`；显存读取失败不会自动切换。
+
+## 演练并执行活动
+
+1. 确认登记窗口的通道已就绪。向 `game_observe` 传 `target` 别名和 `region`，获取双帧稳定区域摘要，不返回截图。只读窗口工具不会主动连接通道。
+2. 按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`。先检查每个落点、预算及可能的资源消耗，再由本人将包 ID 与摘要写入目标的 `approved`。
+3. 向 `event_watch` 传 `target`、`pack`、`digest`，只读演练。`before_click` 或 `before_key` 表示已识别候选输入；核对 `click` 或 `key`。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 不含开关流开销。
+4. **仅在你允许自动化并准备好发送真实输入时执行。** 向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。执行器先做本机预检。主控须支持连接：通道已就绪时复用；通道已断开时请求连接一次并复查，再检查是否允许执行。连接成功本身不代表输入已发送。
+
+`walkthrough` 和 `reuse` 只能模拟。[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。不要据此继续抽取或判断活动已经开始。遇到意外请遵循[恢复步骤](evidence-memory.md)。
 
 ## 按需查看窗口
 
@@ -37,7 +45,7 @@ Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilitie
 | --- | --- | --- |
 | `game_observe` | `target`、`region`，双帧稳定的 RGB 摘要 | 无 |
 | `game_targets` | 只读能力和通道状态检查 | 无 |
-| `game_connect` | 按需连接一个已配置通道并二次复核 | 无 |
+| `game_connect` | 复用已就绪的通道，或连接一个已配置的断开通道并复查 | 无 |
 | `game_view` | `target`，缩略图最大 960 × 540 | PNG |
 | `game_inspect` | `target`、`region: [x,y,w,h]`，原始分辨率，每边 1–1024 像素 | PNG |
 | `event_watch` | 只读演练，可带 `candidate` | 无 |
