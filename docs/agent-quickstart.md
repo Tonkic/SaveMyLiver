@@ -35,7 +35,7 @@ Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilitie
 
 | 工具 | 参数和结果 | 图片 |
 | --- | --- | --- |
-| `game_observe` | `target`、`region`，双帧稳定的 RGB 摘要 | 无 |
+| `game_observe` | `target`、`region`，默认双帧 RGB 摘要。动态背景上的白字按钮可传 `white_text: true`，框住完整且唯一的文字（至少 32 × 12），节点沿用同一模式和区域，点击须在框内。修改后重新审阅摘要。 | 无 |
 | `game_targets` | 只读能力和通道状态检查 | 无 |
 | `game_connect` | 按需连接一个已配置通道并二次复核 | 无 |
 | `game_view` | `target`，缩略图最大 960 × 540 | PNG |

@@ -27,6 +27,8 @@ pub struct Node {
     pub skill: Option<String>,
     pub next: Vec<String>,
     pub region: Option<[u32; 4]>,
+    #[serde(default)]
+    pub white_text: bool,
     pub sha256: Option<String>,
     pub call: Option<Call>,
     pub click: Option<[u32; 2]>,
@@ -67,6 +69,21 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
                 && (n.next.len() <= 1 || n.next.iter().all(|x| nodes[x].call.is_none())),
             "invalid edge or conditional module call"
         );
+        if n.white_text {
+            let [x, y, w, h] = n
+                .region
+                .ok_or_else(|| anyhow::anyhow!("missing text region"))?;
+            ensure!(
+                graph.size.is_some()
+                    && n.call.is_none()
+                    && w >= 32
+                    && h >= 12
+                    && n.click
+                        .is_none_or(|[a, b]| (x..x.saturating_add(w)).contains(&a)
+                            && (y..y.saturating_add(h)).contains(&b)),
+                "invalid white text anchor"
+            );
+        }
         if let Some(call) = &n.call {
             ensure!(
                 token(&call.pack)

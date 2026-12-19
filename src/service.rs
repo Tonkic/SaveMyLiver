@@ -64,8 +64,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_observe",
-        "对本机已绑定的目标双帧采样，返回区域摘要，不返回原始图片。",
-        json!({"target":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4}}),
+        "双帧观察原始客户区，默认 RGB。白字按钮可显式使用 white_text:true（至少 32×12），节点必须沿用同一模式，点击必须在区域内。",
+        json!({"target":text,"white_text":{"type":"boolean"},"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4}}),
         &["target", "region"],
         true,
     );

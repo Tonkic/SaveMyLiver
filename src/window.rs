@@ -57,10 +57,41 @@ pub fn fingerprint(img: &RgbImage, [x, y, w, h]: [u32; 4]) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
+fn anchor(img: &RgbImage, region: [u32; 4], white_text: bool) -> Result<Option<String>> {
+    if !white_text {
+        return fingerprint(img, region).map(Some);
+    }
+    let [x, y, w, h] = region;
+    ensure!(
+        (32..=512).contains(&w)
+            && (12..=512).contains(&h)
+            && x.saturating_add(w) <= img.width()
+            && y.saturating_add(h) <= img.height(),
+        "invalid white text region"
+    );
+    let mut mask = Vec::with_capacity((w * h) as usize);
+    let mut bright = 0;
+    for row in y..y + h {
+        for col in x..x + w {
+            let bit = u8::from(img.get_pixel(col, row).0.iter().all(|&v| v >= 200));
+            bright += u32::from(bit);
+            mask.push(bit);
+        }
+    }
+    if bright.min(w * h - bright) < (w * h / 20).max(64) {
+        return Ok(None);
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"white_text_v1");
+    hash.update(w.to_le_bytes());
+    hash.update(h.to_le_bytes());
+    hash.update(mask);
+    Ok(Some(format!("{:x}", hash.finalize())))
+}
 fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Result<bool> {
     let [x, y, w, h] = n.region.context("missing region")?;
-    Ok(fingerprint(img, [x - area[0], y - area[1], w, h])?
-        == n.sha256.as_deref().context("no digest")?)
+    let digest = n.sha256.as_deref().context("no digest")?;
+    Ok(anchor(img, [x - area[0], y - area[1], w, h], n.white_text)?.as_deref() == Some(digest))
 }
 fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::event::Node> {
     let mut found = None;
@@ -266,14 +297,16 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         );
         return frames::with_source(&api, &t, false, region, |source| {
             let start = Instant::now();
-            let hash = fingerprint(&source.next()?.pixels, [0, 0, w, h])?;
+            let white_text = args["white_text"] == true;
+            let sample = |frame: Frame| {
+                anchor(&frame.pixels, [0, 0, w, h], white_text)?
+                    .context("insufficient text contrast")
+            };
+            let hash = sample(source.next()?)?;
             let first = start.elapsed().as_micros();
-            ensure!(
-                hash == fingerprint(&source.next()?.pixels, [0, 0, w, h])?,
-                "unstable region"
-            );
+            ensure!(hash == sample(source.next()?)?, "unstable region");
             Ok(
-                json!({"region":region,"sha256":hash,"size":t.size,"input_authorized":false,"first_us":first,"second_us":start.elapsed().as_micros()-first}),
+                json!({"region":region,"white_text":white_text,"sha256":hash,"size":t.size,"input_authorized":false,"first_us":first,"second_us":start.elapsed().as_micros()-first}),
             )
         });
     }
