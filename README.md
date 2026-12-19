@@ -59,7 +59,7 @@ Get-Content -Raw examples/reuse.json | .\savemyliver.exe call event_run -
 
 活动包只能描述状态、识别区域和有限动作，不能携带代码、外部地址或凭据。实机执行前，在本机登记目标并审阅包摘要。换机器不继承授权。
 
-Windows 默认使用 Yomori 的 D3D11 共享显存帧。运行时连续读取新帧，双帧之间和点击后都不固定延时。识别在本机完成，正常观察只返回区域摘要和计时，不向 Agent 传图。
+Windows 默认使用 Yomori 的 D3D11 共享显存帧。左键和功能键在按下确认后保持 60 毫秒再松开。双帧复核和松开后的观察不加固定延时。识别在本机完成，正常观察只返回区域摘要和计时，不向 Agent 传图。
 
 运行 `.\savemyliver.exe doctor` 检查主控，使用 `.\savemyliver.exe mcp` 启动 stdio 服务。首次使用先读[接入步骤](docs/agent-quickstart.md)。本地日常任务由用户在主控中准备，没有条件队列时不回退到全局启动。窗口执行支持精确区域识别、受控左键和单个功能键。
 

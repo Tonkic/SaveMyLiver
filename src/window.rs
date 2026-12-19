@@ -117,8 +117,15 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
     );
     Ok(r)
 }
+// Keep the press visible across input polls, never delay cleanup on an uncertain down.
+fn hold_press(down: &Result<Value>) {
+    if down.is_ok() {
+        std::thread::sleep(Duration::from_millis(60));
+    }
+}
+
 // Closing a Yomori lease advances the input epoch and invalidates the frame source.
-// Release the button immediately, but close the lease only after the last observation.
+// Release each press before observing, but keep the lease until the last observation.
 struct Input<'a, B> {
     api: &'a B,
     guard: &'a Path,
@@ -166,10 +173,7 @@ impl<B: Backend> Input<'_, B> {
         let args = json!({"lease_id":key,"key":name});
         self.uncertain = true;
         let down = send(self.api, m, "key_down", args.clone());
-        // A bounded key pulse spans input polls without waiting for a network frame.
-        if down.is_ok() {
-            std::thread::sleep(Duration::from_millis(60));
-        }
+        hold_press(&down);
         let up = send(self.api, m, "key_up", args);
         down?;
         up?;
@@ -186,6 +190,7 @@ impl<B: Backend> Input<'_, B> {
             "mouse_down",
             json!({"lease_id":key,"button":"left","x":x,"y":y}),
         );
+        hold_press(&down);
         let up = send(
             self.api,
             m,
