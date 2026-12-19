@@ -17,7 +17,7 @@ try {
     New-Item -ItemType Directory -Path $feed | Out-Null
     $exe=Join-Path $stage 'savemyliver.exe'
     Copy-Item target\release\savemyliver.exe $exe
-    foreach($file in @('README.md','INSTALL.md','LICENSE','docs/plugins.md','docs/agent-quickstart.md','docs/design.md','docs/evidence-memory.md','ideas/index.html','examples/replay.json','examples/reuse.json','.agents/servers/savemyliver.json')){
+    foreach($file in @('README.md','INSTALL.md','LICENSE','THIRD-PARTY-ICONS.txt','docs/plugins.md','docs/agent-quickstart.md','docs/design.md','docs/evidence-memory.md','ideas/index.html','examples/replay.json','examples/reuse.json','.agents/servers/savemyliver.json')){
         $to=Join-Path $stage $file
         [IO.Directory]::CreateDirectory((Split-Path $to)) | Out-Null
         Copy-Item -LiteralPath $file -Destination $to

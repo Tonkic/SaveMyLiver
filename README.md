@@ -17,7 +17,7 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 ## Quickstart
 
-**Windows x64 便携包无需安装 Rust、Cargo 或 Python。** 解压后双击 `savemyliver.exe`，护肝酱会出现在桌面右下角。单击角色打开管理器，在“插件库”中选择“离线示例”。右键角色可直达插件库、社区目录、运行监控或接入与设置。按住左键拖动可移动桌宠。
+**Windows x64 便携包无需安装 Rust、Cargo 或 Python。** 解压后双击 `savemyliver.exe`，单击桌宠打开管理器，选择“插件库 → 离线示例”。拖动角色可移动，右键打开插件、社区、监控和设置。选择“最小化”可收起桌宠，从 Windows 任务栏还原。
 
 要连接 PI，在“接入与设置”中选择“一键配置 MCP”，指定项目目录后重启宿主。只想使用管理器时运行 `.\savemyliver.exe gui`。只有源码时，先按[安装指南](INSTALL.md)构建。
 

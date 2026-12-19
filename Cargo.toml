@@ -20,6 +20,7 @@ zip = { version = "2.4", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+egui-phosphor = "0.9"
 rfd = { version = "0.15", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
 windows = { version = "0.61.1", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
@@ -27,3 +28,6 @@ windows = { version = "0.61.1", features = ["Win32_Foundation", "Win32_System_Co
 [profile.release]
 strip = true
 lto = "thin"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1.22", default-features = false }

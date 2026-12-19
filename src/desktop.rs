@@ -11,10 +11,30 @@ use std::{
 const ACCENT: Color32 = Color32::from_rgb(96, 226, 193);
 const MUTED: Color32 = Color32::from_rgb(161, 177, 198);
 const NAV: [&str; 4] = ["插件库", "社区目录", "运行监控", "接入与设置"];
+use egui_phosphor::regular as icon;
+const ICONS: [&str; 4] = [
+    icon::PUZZLE_PIECE,
+    icon::COMPASS,
+    icon::PULSE,
+    icon::GEAR_SIX,
+];
+const SHORT: [&str; 4] = ["插件", "社区", "监控", "设置"];
+fn app_icon() -> std::sync::Arc<egui::IconData> {
+    static ICON: std::sync::OnceLock<std::sync::Arc<egui::IconData>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| {
+        eframe::icon_data::from_png_bytes(include_bytes!("../docs/assets/savemyliver-icon.png"))
+            .expect("embedded SaveMyLiver PNG")
+            .into()
+    })
+    .clone()
+}
 mod pet;
 fn manager_window() -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title("护肝酱 · SaveMyLiver")
+        .with_icon(app_icon())
+        .with_taskbar(true)
+        .with_minimize_button(true)
         .with_inner_size([1020., 690.])
         .with_min_inner_size([790., 540.])
 }
@@ -62,15 +82,22 @@ pub fn open(companion: bool) -> Result<()> {
                 for family in fonts.families.values_mut() {
                     family.push("zh".into());
                 }
-                ctx.set_fonts(fonts);
             }
+            egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+            ctx.set_fonts(fonts);
             let mut style = (*ctx.style()).clone();
             style.visuals = egui::Visuals::dark();
-            style.visuals.panel_fill = Color32::from_rgb(19, 25, 36);
-            style.visuals.window_fill = Color32::from_rgb(27, 36, 50);
-            style.visuals.selection.bg_fill = Color32::from_rgb(25, 94, 89);
-            style.spacing.item_spacing = egui::vec2(10., 10.);
-            style.spacing.button_padding = egui::vec2(12., 7.);
+            style.visuals.panel_fill = Color32::from_rgb(15, 21, 31);
+            style.visuals.window_fill = Color32::from_rgb(26, 34, 48);
+            style.visuals.selection.bg_fill = Color32::from_rgb(25, 78, 76);
+            style.visuals.window_corner_radius = 14.into();
+            style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 53, 72);
+            style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(54, 73, 96);
+            style.visuals.widgets.inactive.corner_radius = 9.into();
+            style.visuals.widgets.hovered.corner_radius = 9.into();
+            style.visuals.widgets.active.corner_radius = 9.into();
+            style.spacing.item_spacing = egui::vec2(9., 12.);
+            style.spacing.button_padding = egui::vec2(12., 8.);
             for f in style.text_styles.values_mut() {
                 f.size += 2.;
             }
@@ -120,7 +147,7 @@ impl Desktop {
                 String::new()
             },
             online: vec![],
-            message: "就绪 · 导入插件不会授予输入权限".into(),
+            message: "就绪".into(),
             job: None,
             last: Instant::now(),
             run: Value::Null,
@@ -193,10 +220,14 @@ impl Desktop {
                     .hint_text("查找插件")
                     .desired_width(155.),
             );
-            if ui.button("刷新").clicked() {
+            if ui
+                .button(RichText::new(icon::ARROW_CLOCKWISE).size(18.))
+                .on_hover_text("刷新")
+                .clicked()
+            {
                 self.reload();
             }
-            for (text, op) in [("导入插件", "install"), ("从文件更新", "update")] {
+            for (text, op) in [("导入", "install"), ("更新", "update")] {
                 if ui.button(text).clicked()
                     && let Some(p) = rfd::FileDialog::new()
                         .add_filter("插件或旧图", &["smlpack", "json"])
@@ -205,7 +236,7 @@ impl Desktop {
                     self.plugin(op, vec![p.display().to_string()]);
                 }
             }
-            if ui.button("离线示例").clicked() {
+            if ui.button(format!("{}  离线示例", icon::FLASK)).clicked() {
                 self.start(|| {
                     crate::event::replay(serde_json::from_str(include_str!(
                         "../examples/replay.json"
@@ -214,13 +245,12 @@ impl Desktop {
             }
         });
         ui.horizontal(|ui| {
-            ui.label("实机目标");
+            ui.label("目标");
             ui.add(
                 egui::TextEdit::singleline(&mut self.target)
                     .desired_width(160.)
-                    .hint_text("本机已绑定别名"),
+                    .hint_text("本机别名"),
             );
-            ui.colored_label(MUTED, "演练不发送输入");
         });
         if self.rows.is_empty() {
             ui.label("尚无插件。导入 .smlpack 或打开社区目录。");
@@ -230,36 +260,26 @@ impl Desktop {
             if !id.contains(&self.filter) {
                 continue;
             }
-            egui::Frame::group(ui.style())
-                .fill(Color32::from_rgb(28, 37, 51))
-                .inner_margin(16)
+            egui::Frame::new().fill(Color32::from_rgb(26, 35, 49)).corner_radius(14).inner_margin(16)
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&id).size(19.).strong());
-                        ui.colored_label(
-                            ACCENT,
-                            if row["visual"] == true {
-                                "窗口活动"
-                            } else {
-                                "离线回放"
-                            },
-                        );
+                        ui.label(RichText::new(if row["visual"]==true {icon::PULSE} else {icon::PACKAGE}).size(22.).color(ACCENT)).on_hover_text(if row["visual"]==true {"窗口活动"} else {"离线回放"});
+                        ui.label(RichText::new(&id).size(17.).strong());
                         ui.colored_label(
                             MUTED,
                             if row["installed"] == true {
                                 format!("v{}", row["version"].as_str().unwrap_or(""))
                             } else {
-                                "目录插件".into()
+                                "本地".into()
                             },
                         );
-                        ui.label(format!(
-                            "{} 个依赖",
-                            row["dependencies"].as_object().map_or(0, |m| m.len())
-                        ));
-                    });
-                    ui.horizontal_wrapped(|ui| {
+                        let deps=row["dependencies"].as_object().map_or(0,|m|m.len());
+                        if deps>0 {ui.colored_label(MUTED,format!("{deps} 依赖"));}
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
+                        ui.menu_button(RichText::new(icon::DOTS_THREE).size(20.),|ui| {
                         if ui.button("查看流程").clicked() {
+                            ui.close_menu();
                             self.detail = Some(
                                 plugins::get(&id)
                                     .and_then(|b| Ok(serde_json::to_string_pretty(&b.graphs)?))
@@ -285,26 +305,28 @@ impl Desktop {
                         if row["installed"] == true && ui.button("卸载").clicked() {
                             self.confirm = Some(json!({"uninstall":id}));
                         }
+                        }).response.on_hover_text("更多");
                         if row["visual"] == true {
                             ui.add_enabled_ui(!self.target.is_empty(), |ui| {
                                 let args =
                                     json!({"target":self.target,"pack":id,"digest":row["digest"]});
-                                if ui.button("演练").clicked() {
+                                if ui.button(format!("{} 演练",icon::EYE)).on_hover_text("只读，不发送输入").clicked() {
                                     self.page = 2;
                                     let a = args.clone();
                                     self.start(move || service::dispatch("event_watch", a));
                                 }
-                                if ui.button("运行…").clicked() {
+                                if ui.button(RichText::new(format!("{} 运行",icon::PLAY)).color(ACCENT)).clicked() {
                                     self.confirm = Some(args);
                                 }
                             });
                         }
+                        });
                     });
                 });
         }
     }
     fn community(&mut self, ui: &mut Ui) {
-        ui.label("选择可信 index.json 或输入 HTTPS 目录地址。安装只校验内容，不代表作者可信。");
+        ui.colored_label(MUTED, "仅安装可信来源的插件");
         ui.add(
             egui::TextEdit::singleline(&mut self.feed)
                 .desired_width(f32::INFINITY)
@@ -373,7 +395,7 @@ impl Desktop {
         }
         let r = &self.run;
         if r.is_null() {
-            ui.label("输入已登记的目标别名，查看演练或实机运行。没有记录时不连接游戏。");
+            ui.colored_label(MUTED, "暂无运行记录");
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -399,18 +421,21 @@ impl Desktop {
         ui.heading("最近动作");
         if let Some(actions) = r["actions"].as_array() {
             for step in actions {
-                ui.monospace(step.to_string());
+                ui.horizontal(|ui| {
+                    ui.colored_label(MUTED, format!("{} ms", step["elapsed_ms"]));
+                    ui.label(step["node"].as_str().unwrap_or("—"));
+                    ui.colored_label(ACCENT, step["skill"].as_str().unwrap_or("—"));
+                })
+                .response
+                .on_hover_text(step.to_string());
             }
         }
-        ui.label("监控不保存图片。需要核对当前画面时由 Agent 调用 event_handoff。");
     }
     fn settings(&mut self, ui: &mut Ui) {
         ui.heading("快慢系统");
         if ui
-            .checkbox(
-                &mut self.compatibility,
-                "兼容模式 · 识别中断后转交 Agent 修复",
-            )
+            .checkbox(&mut self.compatibility, "兼容模式")
+            .on_hover_text("识别中断后交给 Agent 修复，不重发动作或自动授权。")
             .changed()
         {
             if let Err(e) = crate::repair::configure(self.compatibility) {
@@ -420,13 +445,12 @@ impl Desktop {
                 self.message = "设置已保存，下次运行生效".into();
             }
         }
-        ui.label("不会重发动作或自动批准新版本。请在已连接的 Agent 中查看 event_handoff。");
         ui.separator();
-        ui.heading("重新打包编辑副本");
+        ui.heading("插件打包");
         ui.horizontal(|ui| {
             ui.label("新版本");
             ui.add(egui::TextEdit::singleline(&mut self.edit_version).desired_width(120.));
-            if ui.button("选择根图并另存为插件…").clicked()
+            if ui.button("选择根图…").clicked()
                 && let Some(p) = rfd::FileDialog::new()
                     .add_filter("graph.json", &["json"])
                     .pick_file()
@@ -452,8 +476,10 @@ impl Desktop {
         });
         ui.separator();
         ui.heading("连接 Agent");
-        ui.label("选择 PI 项目文件夹。备份并合并 .pi/mcp.json，使用当前 EXE。配置后重启宿主。");
-        if ui.button("一键配置 MCP…").clicked()
+        if ui
+            .button("一键配置 MCP…")
+            .on_hover_text("选择 PI 项目。备份并合并 .pi/mcp.json 后重启宿主。")
+            .clicked()
             && let Some(p) = rfd::FileDialog::new().pick_folder()
         {
             self.start(move || connect::setup(&p));
@@ -462,11 +488,8 @@ impl Desktop {
             self.start(|| service::dispatch("game_targets", json!({})));
         }
         if let Ok(dir) = packs::home() {
-            ui.label(format!(
-                "本机配置：{}",
-                dir.join("local/targets.json").display()
-            ));
-            ui.label("目标和摘要由本人登记，插件更新不会自动授权。");
+            ui.small("本机配置")
+                .on_hover_text(dir.join("local/targets.json").display().to_string());
         }
     }
 }
@@ -480,19 +503,34 @@ impl eframe::App for Desktop {
             self.message = "请先停止活动，等释放完成再退出".into();
         }
         egui::SidePanel::left("nav")
-            .exact_width(170.)
+            .exact_width(112.)
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(21, 29, 42))
+                    .inner_margin(12),
+            )
             .resizable(false)
             .show(ctx, |ui| {
-                ui.add_space(25.);
-                ui.heading(RichText::new("护肝酱").size(26.).color(ACCENT));
-                ui.colored_label(MUTED, "SaveMyLiver");
-                ui.add_space(25.);
-                for (i, label) in NAV.iter().enumerate() {
+                ui.add_space(14.);
+                ui.vertical_centered(|ui| {
+                    ui.heading(RichText::new("护肝酱").size(21.).color(ACCENT));
+                });
+                ui.add_space(18.);
+                for (i, label) in SHORT.iter().enumerate() {
+                    let active = self.page == i;
+                    let title = RichText::new(format!("{}   {label}", ICONS[i]))
+                        .size(17.)
+                        .color(if active { ACCENT } else { MUTED });
                     if ui
                         .add_sized(
-                            [150., 40.],
-                            egui::SelectableLabel::new(self.page == i, *label),
+                            [ui.available_width(), 44.],
+                            egui::Button::new(title).fill(if active {
+                                Color32::from_rgb(28, 62, 66)
+                            } else {
+                                Color32::TRANSPARENT
+                            }),
                         )
+                        .on_hover_text(NAV[i])
                         .clicked()
                     {
                         self.page = i;
@@ -500,9 +538,11 @@ impl eframe::App for Desktop {
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.add_space(15.);
-                    ui.label(format!("Rust  /  {}", env!("CARGO_PKG_VERSION")));
                     if ui
-                        .button(RichText::new("停止活动").color(Color32::LIGHT_RED))
+                        .button(
+                            RichText::new(format!("{} 停止", icon::STOP)).color(Color32::LIGHT_RED),
+                        )
+                        .on_hover_text("停止活动")
                         .clicked()
                     {
                         self.message = match packs::home().and_then(|h| {
@@ -524,19 +564,20 @@ impl eframe::App for Desktop {
                 ui.label(&self.message);
             });
         });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(20.);
-            ui.heading(RichText::new(NAV[self.page]).size(24.));
-            ui.add_space(10.);
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.add_enabled_ui(!busy || self.page == 2, |ui| match self.page {
-                    0 => self.library(ui),
-                    1 => self.community(ui),
-                    2 => self.monitor(ui),
-                    _ => self.settings(ui),
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(24))
+            .show(ctx, |ui| {
+                ui.heading(RichText::new(NAV[self.page]).size(24.));
+                ui.add_space(10.);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_enabled_ui(!busy || self.page == 2, |ui| match self.page {
+                        0 => self.library(ui),
+                        1 => self.community(ui),
+                        2 => self.monitor(ui),
+                        _ => self.settings(ui),
+                    });
                 });
             });
-        });
         if let Some(text) = &self.detail {
             let mut open = true;
             egui::Window::new("详情")

@@ -1,13 +1,23 @@
 //! Original layered mascot. All textures are embedded; plugins cannot supply UI assets.
-use super::{Desktop, NAV, manager_window};
+use super::{ACCENT, Desktop, ICONS, SHORT, icon, manager_window};
 use anyhow::Result;
 use eframe::egui::{self, Color32, Rect, TextureHandle, ViewportCommand, pos2, vec2};
 use serde::Deserialize;
 use std::{collections::HashMap, time::Duration};
 
+const SIZE: [f32; 2] = [132., 204.];
+// Use prefiltered levels instead of sampling four original pixels at 5–6x reduction.
+const FILTER: egui::TextureOptions = egui::TextureOptions {
+    mipmap_mode: Some(egui::TextureFilter::Nearest),
+    ..egui::TextureOptions::LINEAR
+};
+
 pub(super) fn window() -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
-        .with_inner_size([176., 270.])
+        .with_inner_size(SIZE)
+        .with_taskbar(true)
+        .with_minimize_button(true)
+        .with_icon(super::app_icon())
         .with_resizable(false)
         .with_decorations(false)
         .with_transparent(true)
@@ -45,7 +55,7 @@ impl Puppet {
                 let png = include_bytes!(concat!("../../assets/pets/HuGanJiang/",$dir,"/",$name,".png"));
                 let image = image::load_from_memory(png)?.to_rgba8();
                 let size = [image.width() as usize,image.height() as usize];
-                images.insert($name,ctx.load_texture($name,egui::ColorImage::from_rgba_unmultiplied(size, &image),egui::TextureOptions::LINEAR));
+                images.insert($name,ctx.load_texture($name,egui::ColorImage::from_rgba_unmultiplied(size, &image),FILTER));
             )+};
         }
         textures!(
@@ -144,6 +154,7 @@ pub(super) struct Companion {
     puppet: Puppet,
     opened: bool,
     positioned: bool,
+    menu: bool,
 }
 impl Companion {
     pub(super) fn new(ctx: &egui::Context, desktop: Desktop) -> Result<Self> {
@@ -152,11 +163,17 @@ impl Companion {
             puppet: Puppet::load(ctx)?,
             opened: false,
             positioned: false,
+            menu: false,
         })
     }
     fn widget(&mut self, ui: &mut egui::Ui) -> bool {
         let rect = ui.max_rect();
-        let resp = ui.interact(rect, ui.id().with("pet"), egui::Sense::click_and_drag());
+        if self.menu {
+            return self.shortcuts(ui, rect);
+        }
+        let resp = ui
+            .interact(rect, ui.id().with("pet"), egui::Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         let busy = self.desktop.job.is_some();
         let t = ui.input(|i| i.time as f32);
         self.puppet
@@ -164,43 +181,92 @@ impl Companion {
         if resp.drag_started_by(egui::PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
-        if resp.hovered() && !resp.dragged() && !resp.context_menu_opened() {
-            let badge = Rect::from_center_size(rect.center_top() + vec2(0., 14.), vec2(148., 26.));
-            ui.painter()
-                .rect_filled(badge, 13., Color32::from_rgb(24, 36, 48));
-            ui.painter().text(
-                badge.center(),
-                egui::Align2::CENTER_CENTER,
-                if busy {
-                    "处理中 · 查看监控"
-                } else {
-                    "点击打开 · 右键菜单"
-                },
-                egui::FontId::proportional(13.),
-                super::ACCENT,
-            );
-        }
-        let mut activate = resp.clicked();
-        resp.context_menu(|ui| {
-            for (page, title) in NAV.iter().enumerate() {
-                if ui.button(*title).clicked() {
-                    self.desktop.page = page;
-                    activate = true;
-                    ui.close_menu();
-                }
+        self.menu = resp.secondary_clicked();
+        if resp.clicked() {
+            self.opened = true;
+            if busy {
+                self.desktop.page = 2;
             }
-            ui.separator();
-            if ui
-                .add_enabled(!busy, egui::Button::new("退出护肝酱"))
+        }
+        resp.clicked()
+    }
+
+    fn shortcuts(&mut self, ui: &mut egui::Ui, rect: Rect) -> bool {
+        let panel = Rect::from_center_size(rect.center(), vec2(126., 178.));
+        ui.painter()
+            .rect_filled(panel, 17., Color32::from_rgb(20, 27, 39));
+        let start = panel.min + vec2(7., 7.);
+        let busy = self.desktop.job.is_some();
+        let entries = ICONS
+            .into_iter()
+            .zip(SHORT)
+            .chain([(icon::MINUS, "最小化"), (icon::POWER, "退出")]);
+        for (i, (glyph, label)) in entries.enumerate() {
+            let footer = i >= 4;
+            let cell = Rect::from_min_size(
+                start + vec2((i % 2) as f32 * 58., (i / 2) as f32 * 62.),
+                vec2(54., if footer { 40. } else { 58. }),
+            );
+            let response = ui.interact(cell, ui.id().with(("shortcut", i)), egui::Sense::click());
+            let disabled = i == 5 && busy;
+            let ink = match i {
+                5 if busy => super::MUTED,
+                5 => Color32::from_rgb(255, 150, 150),
+                4 => Color32::WHITE,
+                _ => ACCENT,
+            };
+            let fill = if response.hovered() && !disabled {
+                Color32::from_rgb(48, 65, 82)
+            } else {
+                Color32::from_rgb(31, 41, 55)
+            };
+            ui.painter().rect_filled(cell, 11., fill);
+            ui.painter().text(
+                cell.center() - vec2(0., if footer { 7. } else { 10. }),
+                egui::Align2::CENTER_CENTER,
+                glyph,
+                egui::FontId::proportional(if footer { 16. } else { 22. }),
+                ink,
+            );
+            ui.painter().text(
+                cell.center() + vec2(0., if footer { 9. } else { 13. }),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(if footer { 11. } else { 13. }),
+                if footer { ink } else { Color32::WHITE },
+            );
+            if disabled {
+                continue;
+            }
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
-                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                self.menu = false;
+                match i {
+                    4 => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
+                    5 => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
+                    _ => {
+                        self.desktop.page = i;
+                        self.opened = true;
+                        return true;
+                    }
+                }
+                return false;
             }
-        });
-        if activate {
-            self.opened = true;
         }
-        activate
+        if ui.input(|i| {
+            i.pointer.secondary_clicked()
+                || i.key_pressed(egui::Key::Escape)
+                || i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::WindowFocused(false)))
+                || (i.pointer.primary_clicked()
+                    && !i.pointer.hover_pos().is_some_and(|p| panel.contains(p)))
+        }) {
+            self.menu = false;
+        }
+        false
     }
 }
 impl eframe::App for Companion {
@@ -266,7 +332,7 @@ mod tests {
         ] {
             let output = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let rect = Rect::from_min_size(pos2(0., 0.), vec2(176., 270.));
+                    let rect = Rect::from_min_size(pos2(0., 0.), SIZE.into());
                     pet.paint(ui, rect, t, hover, busy, dragging);
                 });
             });
