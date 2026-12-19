@@ -27,9 +27,10 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 2. 仅在首次接入或目标变化时，在 `local/targets.json` 中以自定义别名登记窗口。值包含 `port`（整数）、`channel_id`、`process_exe`（仅文件名）、`adapter_luid`（非零十进制字符串）、`size`（客户区宽高数组）和 `approved`（初始为空对象）。通过本机主控和图形设备信息核实这些值。只支持已连接的 `direct_gpu` 通道。
 Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilities.window_d3d11`。如果需要兼容截图接口，请在目标中显式设置 `"transport":"png"`；显存读取失败不会自动切换。
 3. `game_targets` 始终只读，返回主控能力和脱敏通道状态。`game_connect` 可按需连接一个已配置的副会话：优先传已登记的 `target`，也可传 `channel_id`；二者不能同时传，只有一条通道时可省略。已就绪通道只复用，断开或连接中的通道不会盲目重试。连接成功不等于窗口已登记，也不等于活动摘要已批准。
-4. `game_observe` 传 `target` 别名和 `region`，采两帧并返回稳定区域摘要，不返回截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`。先检查每个落点、预算及可能的资源消耗，再由本人将包 ID 与摘要写入目标的 `approved`。
-5. 向 `event_watch` 传 `target`、`pack`、`digest`，只读演练。`before_click` 或 `before_key` 表示已识别候选输入；核对 `click` 或 `key`。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 不含开关流开销。
-6. 在窗口已就绪且允许自动化时，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会发送真实输入。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。不要据此继续抽取或判断活动已经开始。遇到意外请遵循[恢复步骤](evidence-memory.md)。
+4. 用 `game_observe` 采样主区域。需要区分外观相同的按钮时，在同一目标页面分别采样最多 3 个辅助区域。将每次返回的 `region`、`sha256` 和实际使用的 `white_text` 或 `mask` 写入对应区域；辅助区域放在节点的 `anchors` 数组中。不要把分别采样时的稳定摘要当成运行时同帧命中的证据。
+5. 按[图格式](design.md)制作活动包。已知目标页时，用 `click` 的 `next` 声明允许的后继；需要经过已知过场时，用 `wait`。只想点击一次后人工或由 Agent 查看时，用 `click_handoff`，它不确认进度。用 `event_context` 查看 `digest`，核对每个落点、预算及可能的资源消耗，再由本人将包 ID 与摘要写入目标的 `approved`。改图后重新审阅并批准新摘要。
+6. 向 `event_watch` 传 `target`、`pack`、`digest`，只读演练。`before_click` 或 `before_key` 表示已识别候选输入；核对 `click` 或 `key`。演练在首次输入前停止，不能验证点击后的切换。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 不含开关流开销。
+7. 在窗口已就绪且允许自动化时，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会发送真实输入。普通点击后，只有允许的同一后继在切换期限内连续两帧唯一命中，执行器才会继续。超时或画面不符合预期时，按[恢复步骤](evidence-memory.md)核对现场，不补点。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。不要据此继续抽取或判断活动已经开始。
 
 ### 验证列表选择
 
@@ -43,7 +44,7 @@ Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilitie
 
 | 工具 | 参数和结果 | 图片 |
 | --- | --- | --- |
-| `game_observe` | 指定 `target`、`region`。默认双帧 RGB，可用相对区域的 `mask: [x, y, 宽, 高]` 排除局部动画。白字用 `white_text: true`（至少 32 × 12），不能带遮罩。分别采样主区域和最多 3 个辅助区域，把辅助区域的 `region`、`sha256` 及所用模式写进 `anchors` 数组。 | 无 |
+| `game_observe` | 指定 `target`、`region`，采两帧并返回稳定摘要。默认匹配 RGB。用相对区域左上角的 `mask: [x, y, 宽, 高]` 排除局部动画；白字用 `white_text: true`（至少 32 × 12），不能带遮罩。 | 无 |
 | `game_targets` | 只读能力和通道状态检查 | 无 |
 | `game_connect` | 按需连接一个已配置通道并二次复核 | 无 |
 | `game_view` | `target`，缩略图最大 960 × 540 | PNG |
