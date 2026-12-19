@@ -11,6 +11,8 @@
 
 在 PowerShell 运行 `.\savemyliver.exe pet` 与双击效果相同。运行 `.\savemyliver.exe gui` 只打开管理器，关闭即退出。`mcp` 和其他命令行工具不会打开桌宠。
 
+可选的文字观察使用 Windows 本机 OCR。请确认系统已安装目标语言的 OCR 组件。未安装时，仍可使用 RGB、白字轮廓和边缘模板，无需另装 Python、OpenCV 或 OCR 服务。
+
 ## 从源码构建
 
 开发者需要 Rust 1.94 或更高版本和平台链接器。Windows MSVC 构建还需要 Windows SDK 的资源编译器，用于嵌入原版应用图标。在可信的仓库根目录运行：

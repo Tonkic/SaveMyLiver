@@ -30,6 +30,7 @@ pub struct Node {
     #[serde(default)]
     pub anchors: Vec<Anchor>,
     pub mask: Option<[u32; 4]>,
+    pub template: Option<crate::recognition::Template>,
     pub transition_ms: Option<u64>,
     #[serde(default)]
     pub white_text: bool,
@@ -63,6 +64,7 @@ pub struct Anchor {
     #[serde(default)]
     pub white_text: bool,
     pub mask: Option<[u32; 4]>,
+    pub template: Option<crate::recognition::Template>,
 }
 
 pub fn validate_mask(
@@ -133,7 +135,7 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
     for n in nodes.values() {
         ensure!(
             n.anchors.len() <= 3
-                && ((n.anchors.is_empty() && n.mask.is_none())
+                && ((n.anchors.is_empty() && n.mask.is_none() && n.template.is_none())
                     || (graph.size.is_some() && n.call.is_none())),
             "invalid extra regions"
         );
@@ -202,11 +204,38 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
                 [width, height],
             )?;
             validate_mask(region, n.white_text, n.mask, n.click)?;
+            if let Some(template) = &n.template {
+                ensure!(
+                    !n.white_text && n.mask.is_none(),
+                    "conflicting template mode"
+                );
+                template.validate(region, n.sha256.as_deref().unwrap_or_default())?;
+                if n.click.is_some() || n.key.is_some() {
+                    ensure!(
+                        n.anchors.iter().any(|a| a.template.is_none()),
+                        "input requires an exact anchor"
+                    );
+                }
+                if let Some([px, py]) = n.click {
+                    let [x, y, w, h] = region;
+                    ensure!(
+                        (x..x + w).contains(&px) && (y..y + h).contains(&py),
+                        "click outside template"
+                    );
+                }
+            }
             let mut seen = HashSet::from([region]);
             for a in &n.anchors {
                 ensure!(seen.insert(a.region), "duplicate anchor region");
                 validate_anchor(a.region, &a.sha256, a.white_text, [width, height])?;
                 validate_mask(a.region, a.white_text, a.mask, n.click)?;
+                if let Some(template) = &a.template {
+                    ensure!(
+                        !a.white_text && a.mask.is_none(),
+                        "conflicting template mode"
+                    );
+                    template.validate(a.region, &a.sha256)?;
+                }
             }
             ensure!(
                 match (n.skill.as_deref(), n.click, n.key.as_deref()) {

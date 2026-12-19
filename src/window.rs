@@ -114,13 +114,21 @@ fn anchor(
     Ok(Some(format!("{:x}", hash.finalize())))
 }
 fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Result<bool> {
-    let matches = |[x, y, w, h]: [u32; 4], white, mask, digest: &str| -> Result<bool> {
+    let matches = |[x, y, w, h]: [u32; 4],
+                   white,
+                   mask,
+                   digest: &str,
+                   template: Option<&crate::recognition::Template>|
+     -> Result<bool> {
         let local = [
             x.checked_sub(area[0]).context("anchor outside area")?,
             y.checked_sub(area[1]).context("anchor outside area")?,
             w,
             h,
         ];
+        if let Some(template) = template {
+            return template.matches(img, local);
+        }
         Ok(anchor(img, local, white, mask)?.as_deref() == Some(digest))
     };
     if !matches(
@@ -128,11 +136,18 @@ fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Resul
         n.white_text,
         n.mask,
         n.sha256.as_deref().context("no digest")?,
+        n.template.as_ref(),
     )? {
         return Ok(false);
     }
     for a in &n.anchors {
-        if !matches(a.region, a.white_text, a.mask, &a.sha256)? {
+        if !matches(
+            a.region,
+            a.white_text,
+            a.mask,
+            &a.sha256,
+            a.template.as_ref(),
+        )? {
             return Ok(false);
         }
     }
@@ -440,8 +455,25 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             "invalid region size"
         );
         crate::event::validate_mask(region, white_text, mask, None)?;
+        let template = args["template"] == true;
+        let language = args.get("ocr_language").and_then(Value::as_str);
+        crate::recognition::validate_mode(region, white_text, mask.is_some(), template, language)?;
         return frames::with_source(&api, &t, false, region, |source| {
             let start = Instant::now();
+            if template || language.is_some() {
+                let a = source.next()?;
+                let b = source.next()?;
+                let mut result = crate::recognition::observe(
+                    &a.pixels,
+                    &b.pixels,
+                    language.map(|tag| (tag, white_text)),
+                )?;
+                result["region"] = json!(region);
+                result["size"] = json!(t.size);
+                result["elapsed_us"] = json!(start.elapsed().as_micros());
+                result["input_authorized"] = json!(false);
+                return Ok(result);
+            }
             let sample = |frame: Frame| {
                 anchor(&frame.pixels, [0, 0, w, h], white_text, mask)?
                     .context("insufficient text contrast")

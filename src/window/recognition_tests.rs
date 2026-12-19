@@ -119,3 +119,64 @@ fn module_anchors_expand_capture_but_calls_cannot_match_pixels() -> Result<()> {
     assert!(validate(&root).is_err());
     Ok(())
 }
+
+#[test]
+fn edge_templates_tolerate_noise_not_wrong_shapes() -> Result<()> {
+    let image = RgbImage::from_fn(33, 17, |x, y| {
+        Rgb([if (x + 3 * y) % 7 < 3 { 30 } else { 200 }; 3])
+    });
+    let noisy = RgbImage::from_fn(33, 17, |x, y| {
+        Rgb([image.get_pixel(x, y)[0] + ((x + y) % 5) as u8; 3])
+    });
+    let inverse = RgbImage::from_fn(33, 17, |x, y| Rgb([255 - image.get_pixel(x, y)[0]; 3]));
+    let flat = RgbImage::new(33, 17);
+    let sample = crate::recognition::observe(&image, &noisy, None)?;
+    assert!(crate::recognition::observe(&image, &inverse, None).is_err());
+    assert!(crate::recognition::observe(&flat, &flat, None).is_err());
+    let mut raw = graph();
+    let node = &mut raw["nodes"][1];
+    node["region"] = json!([8, 8, 33, 17]);
+    node["sha256"] = sample["sha256"].clone();
+    node["template"] = sample["template"].clone();
+    let (g, _) = validate(&raw)?;
+    for (frame, expected) in [(&noisy, true), (&inverse, false), (&flat, false)] {
+        assert_eq!(matches_node(&g.nodes[1], frame, [8, 8, 33, 17])?, expected);
+    }
+    raw["nodes"][1]["template"]["edges_v1"][0] = json!(127);
+    assert!(validate(&raw).is_err());
+    Ok(())
+}
+
+#[test]
+fn template_inputs_need_a_second_exact_region() -> Result<()> {
+    let image = RgbImage::from_fn(32, 16, |x, _| Rgb([if x % 2 == 0 { 0 } else { 255 }; 3]));
+    let sample = crate::recognition::observe(&image, &image, None)?;
+    let mut raw = graph();
+    for k in ["template", "sha256"] {
+        raw["nodes"][0][k] = sample[k].clone();
+    }
+    validate(&raw)?;
+    for (key, value) in [
+        ("anchors", json!([])),
+        ("click", json!([40, 9])),
+        ("white_text", json!(true)),
+        ("mask", json!([4, 4, 1, 1])),
+    ] {
+        let mut bad = raw.clone();
+        bad["nodes"][0][key] = value;
+        assert!(validate(&bad).is_err());
+    }
+    let region = [0, 0, 32, 16];
+    assert!(crate::recognition::validate_mode(region, false, false, true, Some("en-US")).is_err());
+    assert!(
+        crate::recognition::validate_mode(region, true, false, false, Some("zh-Hans-CN")).is_ok()
+    );
+    assert!(
+        crate::recognition::validate_mode(region, true, true, false, Some("zh-Hans-CN")).is_err()
+    );
+    assert!(
+        crate::recognition::validate_mode(region, false, false, false, Some("../bad")).is_err()
+    );
+    assert!(crate::recognition::validate_mode([0, 0, 512, 512], false, false, true, None).is_err());
+    Ok(())
+}

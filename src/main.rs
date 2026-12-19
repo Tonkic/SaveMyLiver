@@ -15,6 +15,7 @@ mod monitor;
 mod packs;
 mod plugins;
 mod queue;
+mod recognition;
 mod repair;
 mod service;
 mod vision;

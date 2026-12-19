@@ -64,8 +64,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_observe",
-        "双帧观察一个客户区区域。RGB 可用区域内相对 mask:[x,y,w,h] 排除动态内容；白字用 white_text:true（至少 32×12），不能带遮罩。可分别采样主区域和 anchors，各自沿用区域、模式及摘要。",
-        json!({"target":text,"white_text":{"type":"boolean"},"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
+        "双帧只读。默认 RGB（可带相对 mask）；white_text:true 匹配白字轮廓；template:true 单独生成固定位置边缘模板。ocr_language:'zh-Hans-CN' 调用 Windows OCR，可加 white_text:true 增强白字，文字仅供参考。不要采样私人内容。",
+        json!({"target":text,"white_text":{"type":"boolean"},"template":{"type":"boolean"},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
         &["target", "region"],
         true,
     );
