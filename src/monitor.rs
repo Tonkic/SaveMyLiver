@@ -1,0 +1,114 @@
+use crate::{packs, queue};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+fn file(target: &str) -> Result<PathBuf> {
+    ensure!(queue::token(target), "invalid target");
+    let dir = packs::home()?.join("runs").join("monitor");
+    fs::create_dir_all(&dir)?;
+    ensure!(packs::plain(&dir)?.is_dir(), "invalid monitor directory");
+    Ok(dir.join(format!("{:x}.json", Sha256::digest(target.as_bytes()))))
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+pub fn latest(target: &str) -> Result<Value> {
+    let path = file(target)?;
+    if !path.try_exists()? {
+        return Ok(Value::Null);
+    }
+    let m = packs::plain(&path)?;
+    ensure!(m.is_file() && m.len() < 16384, "invalid run record");
+    let mut v: Value = serde_json::from_slice(&fs::read(path)?)?;
+    ensure!(v["target"] == target, "record mismatch");
+    if v["state"] == "running"
+        && now().saturating_sub(v["updated_ms"].as_u64().unwrap_or(0)) > 15000
+    {
+        v["state"] = json!("stale");
+    }
+    Ok(v)
+}
+pub struct Run {
+    path: PathBuf,
+    data: Value,
+    start: Instant,
+    last: Instant,
+}
+impl Run {
+    pub fn begin(target: &str, mode: &str, id: &str, digest: &str) -> Result<Self> {
+        let mut s = Self {
+            path: file(target)?,
+            data: json!({"id":uuid::Uuid::new_v4().to_string(),"target":target,"mode":mode,"pack":id,"digest":digest,"state":"running","frames":0,"actions":[],"started_ms":now()}),
+            start: Instant::now(),
+            last: Instant::now(),
+        };
+        s.publish()?;
+        Ok(s)
+    }
+    fn publish(&mut self) -> Result<()> {
+        self.data["updated_ms"] = json!(now());
+        self.data["elapsed_ms"] = json!(self.start.elapsed().as_millis());
+        let mut tmp = tempfile::NamedTempFile::new_in(
+            self.path.parent().context("missing monitor directory")?,
+        )?;
+        serde_json::to_writer(tmp.as_file_mut(), &self.data)?;
+        tmp.persist(&self.path)?;
+        self.last = Instant::now();
+        Ok(())
+    }
+    pub fn frame(&mut self, n: u32) -> Result<()> {
+        self.data["frames"] = json!(n);
+        if self.last.elapsed() >= Duration::from_millis(250) {
+            self.publish()?;
+        }
+        Ok(())
+    }
+    pub fn position(&mut self, position: Value) {
+        self.data["position"] = position;
+    }
+    pub fn handoff(&self, reason: String) -> Value {
+        json!({"mode":if self.data["mode"]=="event_execute"{"live"}else{"watch"},"route":"slow","run_id":self.data["id"],"target":self.data["target"],"pack":self.data["pack"],"digest":self.data["digest"],"position":self.data["position"],"reason":reason,"actions":self.data["actions"],"frames":self.data["frames"],"handoff":true,"rewards_verified":false,"next_tool":"event_handoff","instruction":"Inspect current state, read event_context, submit event_repair, watch candidate only. Never replay prior input."})
+    }
+    pub fn node(&mut self, label: String) {
+        self.data["node"] = json!(label);
+    }
+    pub fn action(&mut self, skill: Option<&str>, n: u32) -> Result<()> {
+        let entry = json!({"node":self.data["node"],"skill":skill,"frame":n,"elapsed_ms":self.start.elapsed().as_millis()});
+        let steps = self.data["actions"]
+            .as_array_mut()
+            .context("missing actions")?;
+        if steps.len() == 5 {
+            steps.remove(0);
+        }
+        steps.push(entry);
+        self.publish()
+    }
+    pub fn finish(&mut self, result: &Result<Value>) -> Result<()> {
+        match result {
+            Ok(v) => {
+                self.data["state"] = json!(if v["reason"] == "confirmed" {
+                    "confirmed"
+                } else {
+                    "handoff"
+                });
+                self.data["reason"] = v["reason"].clone();
+                self.data["route"] = v["route"].clone();
+                self.data["frames"] = v["frames"].clone();
+            }
+            Err(e) => {
+                self.data["state"] = json!("stopped");
+                self.data["reason"] = json!(e.to_string().chars().take(240).collect::<String>());
+            }
+        }
+        self.publish()
+    }
+}

@@ -16,7 +16,13 @@ pub struct Program {
 }
 impl Program {
     pub fn resolve(root: &Path, name: &str) -> Result<Self> {
-        let (raw, graph, digest) = packs::read_graph(root, name)?;
+        Self::from_reader(name, |id| packs::read_graph(root, id))
+    }
+    pub fn from_reader(
+        name: &str,
+        read: impl Fn(&str) -> Result<(Value, Graph, String)>,
+    ) -> Result<Self> {
+        let (raw, graph, digest) = read(name)?;
         let size = graph.size;
         let mut graphs = BTreeMap::from([(name.to_owned(), graph)]);
         let mut dependencies = BTreeMap::new();
@@ -34,7 +40,7 @@ impl Program {
                     continue;
                 }
                 ensure!(graphs.len() < 32, "too many dependencies");
-                let (_, child, actual) = packs::read_graph(root, &c.pack)?;
+                let (_, child, actual) = read(&c.pack)?;
                 ensure!(
                     actual == c.digest && child.size == size,
                     "dependency digest or size changed: {}",
@@ -160,6 +166,10 @@ impl<'a> Cursor<'a> {
     }
     pub fn graph(&self) -> &'a Graph {
         self.stack.last().unwrap().graph
+    }
+    pub fn position(&self) -> Value {
+        let current = self.stack.last().unwrap();
+        json!({"module":current.name,"expected":current.expected.iter().take(8).collect::<Vec<_>>(),"remaining":self.stack.iter().map(|s|s.remaining).min()})
     }
     pub fn accepts(&self, id: &str) -> bool {
         self.stack.last().unwrap().expected.iter().any(|s| s == id)

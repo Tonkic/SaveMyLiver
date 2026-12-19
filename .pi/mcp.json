@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "savemyliver": {
-      "command": "cargo",
-      "args": ["run", "--quiet", "--locked", "--", "mcp"],
+      "command": "./target/release/savemyliver.exe",
+      "args": ["mcp"],
       "exposure": "eager",
       "description": "SaveMyLiver Rust: portable event packs, local targets and scoped queues."
     }

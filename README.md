@@ -9,6 +9,7 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 护肝酱想解决的是两类重复劳动：每天都要跑一遍的日常任务，以及每次限时活动开放后都要重新摸索的流程。
 
 - **已有的日常脚本还要重写吗？** 不用。保留在 Yomori 中配置好的任务，让 Agent 先预检任务列表。你核对顺序、资源消耗和结束方式后，护肝酱通过兼容主控的条件队列提交本机已审阅的任务。
+- **流程运行到一半中断，必须从头开始吗？** 不必。打开[兼容模式](docs/plugins.md)后，快系统可以把识别异常和最近动作交给已连接的 Agent。Agent 根据当前画面修订插件入口，先只读演练，再由你启用和重新授权。输入结果不明时停止，不重放已发送的操作。
 - **新活动没有脚本，怎么办？** 让 Agent 根据目标和画面编写活动包。已知步骤由 Rust 在本机识别和执行，不必每一步都把截图发给模型。遇到未知画面就停下，交给 Agent 或玩家判断。
 - **不同活动里的相同步骤，能不能只写一次？** 可以。把重复流程做成独立活动包，其他包按名称和摘要调用。分享时只带流程，不带账号、程序路径、通道绑定或操作权限。
 
@@ -16,20 +17,24 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 ## Quickstart
 
+**Windows x64 便携包无需安装 Rust、Cargo 或 Python。** 解压后双击 `savemyliver.exe`，在“插件库”中选择“离线示例”。要连接 PI，在“接入与设置”中选择“一键配置 MCP”，指定项目目录后重启宿主。只有源码时，先按[安装指南](INSTALL.md)构建。
+
+一个活动包就是一个插件。支持导入旧的 `graph.json`，也可以把根图和固定版本的依赖一起导出为可编辑的 `.smlpack`。参见[插件、社区目录与修复](docs/plugins.md)。
+
 ### 一句话使用（OnePrompt）
 
-在可信的源码目录中打开能操作本机的 Agent，把下面这段话发给它：
+在解压目录中打开能操作本机的 Agent，发送下面这段话：
 
-> 请按 INSTALL.md 检查 Rust 环境，运行护肝酱的离线演示，列出可用活动包，再用复用示例演示同一个模块如何调用两次。告诉我回放是否通过、哪些步骤还需要本机配置。不要启动游戏、提交日常任务或发送键鼠输入。
+> 请用当前目录的 savemyliver.exe 运行 demo、列出插件并回放 examples/reuse.json。检查是否出现两次 walkthrough::lobby。不要启动游戏、提交任务或发送键鼠输入。
 
 ### 自己运行离线演示
 
-准备好 Rust 1.94 或更高版本和平台链接器，在仓库根目录运行以下命令。离线演示不需要游戏、Yomori、Python 或模型账号。
+在解压目录打开 PowerShell。离线演示不需要游戏、Yomori 或模型账号。
 
-```sh
-cargo run --locked -- demo
-cargo run --locked -- call event_catalog
-cargo run --locked -- tools
+```powershell
+.\savemyliver.exe demo
+.\savemyliver.exe call event_catalog
+.\savemyliver.exe tools
 ```
 
 第一条命令用合成识别结果回放[示例活动包](event_packs/walkthrough/graph.json)。看到 `mode: simulation` 和 `reason: confirmed`，说明离线流程已走到终点，不代表游戏任务已完成。后两条命令分别列出活动包及其摘要、可用工具及其参数。
@@ -37,7 +42,7 @@ cargo run --locked -- tools
 在 PowerShell 中运行[复用示例](event_packs/reuse/graph.json)：
 
 ```powershell
-Get-Content -Raw examples/reuse.json | cargo run --locked -- call event_run -
+Get-Content -Raw examples/reuse.json | .\savemyliver.exe call event_run -
 ```
 
 输出的 `trace` 中应出现两次 `walkthrough::lobby`，表示同一模块被调用了两次。
@@ -48,9 +53,11 @@ Get-Content -Raw examples/reuse.json | cargo run --locked -- call event_run -
 
 Windows 默认使用 Yomori 的 D3D11 共享显存帧。运行时连续读取新帧，双帧之间和点击后都不固定延时。识别在本机完成，正常观察只返回区域摘要和计时，不向 Agent 传图。
 
-在可信源码目录运行 `cargo run --locked -- doctor` 检查主控。使用 `cargo run --locked -- mcp` 启动 stdio 服务。首次使用先读[接入步骤](docs/agent-quickstart.md)。本地任务必须由用户在主控中准备；没有条件队列时不回退到全局启动。窗口执行仅支持双帧精确区域匹配和受控左键点击，不是对任意游戏的兼容承诺。
+运行 `.\savemyliver.exe doctor` 检查主控，使用 `.\savemyliver.exe mcp` 启动 stdio 服务。首次使用先读[接入步骤](docs/agent-quickstart.md)。本地日常任务由用户在主控中准备，没有条件队列时不回退到全局启动。窗口执行支持精确区域识别、受控左键和单个功能键。
 
-先用 `event_watch` 在真实窗口演练。它能跟踪已知过场并调用模块，遇到第一个点击就返回候选落点，不发送输入。[入口示例](event_packs/tv-entry/graph.json)只覆盖 1920 × 1080 下 F4 电视图标的识别与单击交接。已实测点击前识别，尚未确认跳转。请勿将入口识别当作活动完成。
+先用 `event_watch` 在真实窗口演练。它跟踪已知过场并调用模块，在首次输入前停止。[功能键交接示例](event_packs/tv-entry/graph.json)仅识别 1920 × 1080 下的 F4 标记，按一次后交接。该键可能打开调频页，不要把这个示例当作活动入口或领奖流程。
+
+开启兼容模式后，快系统遇到未知画面会先释放输入，再把现场摘要交给调用它的 Agent。慢系统可按需查看图片、生成修复候选并演练。程序不自行启动模型，不自动重放已执行动作。
 
 ## 开发与发行
 

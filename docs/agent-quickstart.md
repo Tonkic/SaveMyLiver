@@ -2,16 +2,16 @@
 
 ## 先离线验证
 
-按[安装指南](../INSTALL.md)构建。在仓库根目录启动 `cargo run --locked -- mcp`，或让宿主使用 [stdio 配置](../.agents/servers/savemyliver.json)。更改配置后重启宿主。运行 `savemyliver tools` 查看参数；未全局安装则用 `cargo run --locked --` 替代 `savemyliver`。
+便携包用户双击 `savemyliver.exe`，在“接入与设置”中选择“一键配置 MCP”。也可以运行 `.\savemyliver.exe setup <项目目录>`。命令只合并 PI 项目的 `.pi/mcp.json`；其他宿主按 [stdio 模板](../.agents/servers/savemyliver.json)填入 EXE 的绝对路径，参数为 `mcp`。重启宿主，运行 `.\savemyliver.exe tools` 核对工具。以下示例在解压目录执行；源码用户参见[安装指南](../INSTALL.md)。
 
 ```powershell
-Get-Content -Raw examples/replay.json | cargo run --locked -- call event_replay -
-'{"pack":"walkthrough"}' | cargo run --locked -- call event_context -
+Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
+'{"pack":"walkthrough"}' | .\savemyliver.exe call event_context -
 ```
 
-要测试模块复用，请运行 `Get-Content -Raw examples/reuse.json | cargo run --locked -- call event_run -`。轨迹中应有两次 `walkthrough::lobby`，结束原因应为 `confirmed`。用 `event_context` 逐个查看 `dependencies` 中列出的包并核对摘要。依赖变更后，从子包向上更新 `call.digest`，重新审阅根包并更新本机授权。
+运行 `Get-Content -Raw examples/reuse.json | .\savemyliver.exe call event_run -`。轨迹中应有两次 `walkthrough::lobby`，结束原因应为 `confirmed`。用 `event_context` 查看根图，指定 `module` 查看包内依赖。依赖变更后从子包向上更新 `call.digest`，重新审阅根包并更新本机授权。
 
-`event_replay` 只接受无外部调用的图和识别帧；`event_run` 接受包名和识别帧，并解析模块。两者都只模拟。`event_catalog` 读取 `SML_PACKS` 或当前目录下的 `event_packs`。只从可信仓库启动 Cargo。第三方活动包应作为数据单独检查，不要执行其中的构建命令。
+`event_replay` 只接受无外部调用的图和识别帧；`event_run` 接受包名和识别帧，并解析模块。两者都只模拟。`event_catalog` 合并已安装插件和 `SML_PACKS` 指定的目录，默认使用 EXE 旁的 `event_packs`。见[插件说明](plugins.md)。
 
 ## 登记用户数据
 
@@ -20,8 +20,21 @@ Get-Content -Raw examples/replay.json | cargo run --locked -- call event_replay 
 1. 在 Yomori 中完成独立副会话连接、游戏登录并开启本机 MCP。运行 `savemyliver doctor`，检查通道、尺寸和能力。默认访问本机回环端口 23100，可用 `SML_YOMORI_PORT` 覆盖。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
 2. 在 `local/targets.json` 中，以自定义别名为键。值包含 `port`（整数）、`channel_id`、`process_exe`（仅文件名）、`adapter_luid`（非零十进制字符串）、`size`（客户区宽高数组）和 `approved`（初始为空对象）。通过本机主控和图形设备信息核实这些值。只支持已连接的 `direct_gpu` 通道。Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilities.window_d3d11`。如果需要兼容截图接口，请在该目标中显式设置 `"transport":"png"`。显存读取失败不会自动切换。
 3. `game_observe` 传 `target` 别名和 `region`，采两帧并返回稳定区域摘要，不返回截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`。先检查每个落点、预算及可能的资源消耗，再由本人将包 ID 与摘要写入目标的 `approved`。
-4. 用 `event_watch` 传 `target`、`pack`、`digest`。它只读观察帧，无须输入批准。`before_click` 表示已识别候选节点，核对返回的 `click` 与当前画面。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 是帧流打开后、关闭前的帧数和微秒数，不是端到端点击延迟。
-5. 在目标窗口已就绪且允许自动化的前提下，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会真实点击。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 是单击后交接的实机图，不验证下一页。出现意外时停止，参见[恢复步骤](evidence-memory.md)。
+4. 向 `event_watch` 传 `target`、`pack`、`digest`，只读演练。`before_click` 或 `before_key` 表示已识别候选输入；核对 `click` 或 `key`。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 不含开关流开销。
+5. 在窗口已就绪且允许自动化时，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会发送真实输入。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。不要据此继续抽取或判断活动已经开始。遇到意外请遵循[恢复步骤](evidence-memory.md)。
+
+## 按需查看窗口
+
+| 工具 | 参数和结果 | 图片 |
+| --- | --- | --- |
+| `game_observe` | `target`、`region`，双帧稳定的 RGB 摘要 | 无 |
+| `game_view` | `target`，缩略图最大 960 × 540 | PNG |
+| `game_inspect` | `target`、`region: [x,y,w,h]`，原始分辨率，每边 1–1024 像素 | PNG |
+| `event_watch` | 只读演练，可带 `candidate` | 无 |
+| `event_execute` | 仅执行本机批准的活动 | 无 |
+| `event_handoff` | `target` 返回最近一次运行和最多五步；`include_image: true` 可加 `region` | 按需 |
+
+图片通过 MCP `content` 的 `image` 项直接传递，不经浏览器或临时文件。传上次的 `if_changed_since`（值为 `image_digest`）可省略相同图片。图片摘要用于去重，不是节点指纹。交接图是重新采集的当前画面，可能含私人信息。宿主可能保存对话图片，优先选小范围裁剪。已连接但缺少新工具时，请重新加载 MCP 服务。
 
 ## 有现成任务时使用条件队列
 

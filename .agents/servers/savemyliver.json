@@ -3,7 +3,7 @@
   "label": "SaveMyLiver",
   "description": "通用活动包、窗口观察与经授权的本地队列。",
   "transport": "stdio",
-  "command": "cargo",
-  "args": ["run", "--quiet", "--locked", "--", "mcp"],
+  "command": "savemyliver",
+  "args": ["mcp"],
   "env": {}
 }

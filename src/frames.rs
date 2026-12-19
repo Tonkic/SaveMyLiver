@@ -125,8 +125,13 @@ pub fn with_source(
     };
     let result = work(&mut source);
     #[cfg(windows)]
-    if let Some(mut stream) = source.stream.take() {
-        stream.close().context("frame stream close unconfirmed")?;
+    if let Some(mut stream) = source.stream.take()
+        && let Err(close) = stream.close()
+    {
+        if let Err(work) = result {
+            anyhow::bail!("{work}; frame stream close unconfirmed: {close}");
+        }
+        return Err(close.context("frame stream close unconfirmed"));
     }
     result
 }

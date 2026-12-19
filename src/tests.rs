@@ -154,6 +154,15 @@ impl Backend for Fake {
     }
 }
 #[test]
+fn stale_capture_never_acquires_or_leaves_pending_input() {
+    let temp = Temp::new();
+    let f = Fake::new();
+    let guard = temp.0.join("pending");
+    assert!(window::click(&f, &json!({"capturedAtMs":0}), [2, 3], &guard).is_err());
+    assert!(f.calls.borrow().is_empty());
+    assert!(!guard.exists());
+}
+#[test]
 fn release_on_uncertain_delivery() {
     let temp = Temp::new();
     let f = Fake::new();

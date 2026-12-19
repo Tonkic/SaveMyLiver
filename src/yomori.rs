@@ -62,7 +62,13 @@ impl Local {
                 .filter(|a| {
                     matches!(
                         *a,
-                        "acquire" | "release" | "close" | "mouse_down" | "mouse_up"
+                        "acquire"
+                            | "release"
+                            | "close"
+                            | "mouse_down"
+                            | "mouse_up"
+                            | "key_down"
+                            | "key_up"
                     )
                 })
                 .unwrap_or("request");

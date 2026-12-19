@@ -98,8 +98,10 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
     arg["action"] = json!(action);
     arg["channel_id"] = m["channelId"].clone();
     arg["session_generation"] = m["sessionGeneration"].clone();
-    if matches!(action, "acquire" | "renew" | "mouse_down") {
-        fresh(m)?;
+    if matches!(action, "acquire" | "renew" | "mouse_down" | "key_down") {
+        if action != "acquire" {
+            fresh(m)?;
+        }
         arg["window_binding"] = m["windowBinding"].clone();
         arg["frame_seq"] = m["frameSeq"].clone();
     }
@@ -132,9 +134,19 @@ impl<B: Backend> Input<'_, B> {
         }
         Ok(f)
     }
-    fn press(&mut self, m: &Value, [x, y]: [u32; 2]) -> Result<()> {
+    fn acquire(&mut self, m: &Value) -> Result<()> {
         if self.lease.is_none() {
-            File::create_new(self.guard)?.sync_all()?;
+            let marker = File::create_new(self.guard)?;
+            // Before the first RPC, a local failure cannot imply uncertain delivery.
+            let ready = marker
+                .sync_all()
+                .map_err(anyhow::Error::from)
+                .and_then(|_| fresh(m));
+            drop(marker);
+            if let Err(error) = ready {
+                fs::remove_file(self.guard)?;
+                return Err(error);
+            }
             let now = Instant::now();
             let acquired = send(self.api, m, "acquire", json!({}))?;
             let key = acquired["leaseId"]
@@ -143,6 +155,26 @@ impl<B: Backend> Input<'_, B> {
                 .context("missing lease")?;
             self.lease = Some((key.to_owned(), m.clone(), now));
         }
+        Ok(())
+    }
+    fn tap(&mut self, m: &Value, name: &str) -> Result<()> {
+        self.acquire(m)?;
+        let (key, _, _) = self.lease.as_ref().context("missing lease")?;
+        let args = json!({"lease_id":key,"key":name});
+        self.uncertain = true;
+        let down = send(self.api, m, "key_down", args.clone());
+        // A bounded key pulse spans input polls without waiting for a network frame.
+        if down.is_ok() {
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        let up = send(self.api, m, "key_up", args);
+        down?;
+        up?;
+        self.uncertain = false;
+        Ok(())
+    }
+    fn press(&mut self, m: &Value, [x, y]: [u32; 2]) -> Result<()> {
+        self.acquire(m)?;
         let (key, _, _) = self.lease.as_ref().context("missing lease")?;
         self.uncertain = true;
         let down = send(
@@ -223,6 +255,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         "unresolved operation"
     );
     idle(&api, &t.channel_id, live)?;
+    if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
+        return crate::vision::capture(&api, &t, args);
+    }
     if name == "game_observe" {
         let region: [u32; 4] = serde_json::from_value(args["region"].clone())?;
         let [_, _, w, h] = region;
@@ -244,7 +279,14 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         });
     }
     let key = queue::id(&args["pack"])?;
-    let program = crate::modules::Program::resolve(&packs::directory(), key)?;
+    let program = if let Some(pin) = args.get("candidate") {
+        ensure!(!live, "candidates are read-only");
+        let b = crate::repair::candidate(pin)?;
+        ensure!(b.meta.id == key, "candidate id mismatch");
+        b.program()?
+    } else {
+        crate::plugins::get(key)?.program()?
+    };
     ensure!(
         args["digest"] == program.digest
             && (name == "event_watch"
@@ -262,7 +304,10 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     let mut cursor = crate::modules::Cursor::new(&program)?;
     let stop = root.join("STOP");
     ensure!(!stop.try_exists()?, "stopped");
-    frames::with_source(&api, &t, live, area, |source| {
+    let fallback = args.get("candidate").is_none() && crate::repair::enabled()?;
+    let mut monitor =
+        crate::monitor::Run::begin(queue::id(&args["target"])?, name, key, &program.digest)?;
+    let result = frames::with_source(&api, &t, live, area, |source| {
         let mut previous: Option<(&crate::event::Node, Instant)> = None;
         let mut frames = 0u32;
         let mode = if live { "live" } else { "watch" };
@@ -278,8 +323,10 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         with_input(&api, &guard, |input| {
             loop {
                 check()?;
+                monitor.position(cursor.position());
                 let a = input.frame(source)?;
                 frames += 1;
+                monitor.frame(frames)?;
                 check()?;
                 if let Some((last, deadline)) = previous {
                     ensure!(Instant::now() < deadline, "transition timeout; handoff");
@@ -300,6 +347,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 ensure!(cursor.accepts(&node.id), "unexpected state; handoff");
                 let b = input.frame(source)?;
                 frames += 1;
+                monitor.frame(frames)?;
                 check()?;
                 if let Some((last, _)) = previous {
                     ensure!(
@@ -311,6 +359,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     hit(graph, &b.pixels, area)?.id == node.id,
                     "unstable screen; handoff"
                 );
+                monitor.node(cursor.label(node));
                 if node.skill.is_none() {
                     previous = None;
                     if !cursor.finish()? {
@@ -331,26 +380,37 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     check()?;
                     input.press(&b.meta, point)?;
                     Duration::from_secs(2)
+                } else if let Some(key) = node.key.as_deref() {
+                    if !live {
+                        return Ok(
+                            json!({"mode":mode,"reason":"before_key","node":cursor.label(node),"key":key,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
+                        );
+                    }
+                    idle(&api, &t.channel_id, true)?;
+                    check()?;
+                    input.tap(&b.meta, key)?;
+                    Duration::from_secs(2)
                 } else {
                     ensure!(node.skill.as_deref() == Some("wait"), "unsupported action");
                     Duration::from_secs(15)
                 };
                 trace.push(cursor.label(node));
-                if node.skill.as_deref() == Some("click_handoff") {
+                monitor.action(node.skill.as_deref(), frames)?;
+                if matches!(node.skill.as_deref(), Some("click_handoff" | "key_handoff")) {
                     // A handoff ends the entire run, including any calling module.
                     let mut still_visible = [false; 2];
                     for visible in &mut still_visible {
                         check()?;
                         let post = input.frame(source).map_err(|error| {
                         anyhow::anyhow!(
-                            "click released; post-click observation failed; do not retry: {error}"
+                            "input released; post-action observation failed; do not retry: {error}"
                         )
                     })?;
                         *visible = matches_node(node, &post.pixels, area)?;
                         frames += 1;
                     }
                     return Ok(
-                        json!({"mode":mode,"reason":"after_click_handoff","handoff":true,
+                        json!({"mode":mode,"reason":if node.key.is_some(){"after_key_handoff"}else{"after_click_handoff"},"handoff":true,
                     "source_matches":still_visible,"trace":trace,"frames":frames,
                     "elapsed_us":start.elapsed().as_micros(),"rewards_verified":false}),
                     );
@@ -359,5 +419,35 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 cursor.advance(node)?;
             }
         })
-    })
+    });
+    // Both the lease and stream have been closed at this point. Never convert delivery or permission errors.
+    let result = match result {
+        Err(ref error)
+            if fallback
+                && crate::repair::recoverable(error)
+                && !guard.try_exists()?
+                && !stop.try_exists()? =>
+        {
+            Ok(monitor.handoff(error.to_string()))
+        }
+        Ok(mut v)
+            if fallback
+                && v["handoff"] == true
+                && !guard.try_exists()?
+                && !stop.try_exists()? =>
+        {
+            let extra = monitor.handoff(v["reason"].as_str().unwrap_or_default().to_owned());
+            for (k, value) in extra.as_object().unwrap() {
+                if v.get(k).is_none() {
+                    v[k] = value.clone();
+                }
+            }
+            Ok(v)
+        }
+        other => other,
+    };
+    let recorded = monitor.finish(&result);
+    let output = result?;
+    recorded.context("run finished but monitor unavailable; do not repeat input")?;
+    Ok(output)
 }

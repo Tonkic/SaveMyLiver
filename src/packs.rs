@@ -1,7 +1,7 @@
 //! Shared packages contain data only. Machine state never defaults to the checkout.
 use crate::{event, queue};
 use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -62,7 +62,7 @@ pub fn validate_home(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn plain(path: &Path) -> Result<fs::Metadata> {
+pub(crate) fn plain(path: &Path) -> Result<fs::Metadata> {
     let m = fs::symlink_metadata(path)?;
     ensure!(!m.is_symlink(), "links are not supported");
     #[cfg(windows)]
@@ -92,35 +92,50 @@ pub fn read_graph(root: &Path, name: &str) -> Result<(Value, event::Graph, Strin
     let (parsed, digest) = event::validate(&graph)?;
     Ok((graph, parsed, digest))
 }
+#[cfg(test)]
 pub fn load(root: &Path, name: &str) -> Result<Value> {
     Ok(crate::modules::Program::resolve(root, name)?.info())
 }
 pub fn directory() -> PathBuf {
     env::var_os("SML_PACKS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("event_packs"))
+        .unwrap_or_else(|| {
+            let bundled = env::current_exe()
+                .unwrap_or_default()
+                .with_file_name("event_packs");
+            if !bundled.exists() && Path::new("Cargo.toml").exists() {
+                PathBuf::from("event_packs")
+            } else {
+                bundled
+            }
+        })
 }
 pub fn call(name: &str, args: &Value) -> Result<Value> {
-    let root = directory();
     if name == "event_catalog" {
-        ensure!(plain(&root)?.is_dir(), "invalid pack root");
-        let mut packs = vec![];
-        for item in fs::read_dir(&root)? {
-            let entry = item?;
-            let id = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("invalid pack name"))?;
-            let mut info = load(&root, &id)?;
-            info.as_object_mut().unwrap().remove("graph");
-            packs.push(info);
-        }
-        packs.sort_by(|a, b| a["pack"].as_str().cmp(&b["pack"].as_str()));
-        return Ok(json!({"packs":packs}));
+        return crate::plugins::list();
     }
-    let program = crate::modules::Program::resolve(&root, queue::id(&args["pack"])?)?;
+    let id = queue::id(&args["pack"])?;
+    let bundle = if let Some(pin) = args.get("candidate") {
+        let b = crate::repair::candidate(pin)?;
+        ensure!(b.meta.id == id, "wrong candidate");
+        b
+    } else {
+        crate::plugins::get(id)?
+    };
+    let program = bundle.program()?;
     if name == "event_context" {
-        return Ok(program.info());
+        let mut info = program.info();
+        info["version"] = serde_json::json!(bundle.meta.version);
+        if let Some(module) = args.get("module") {
+            let module = queue::id(module)?;
+            info["graph"] = bundle
+                .graphs
+                .get(module)
+                .context("module not in this plugin")?
+                .clone();
+            info["module"] = serde_json::json!(module);
+        }
+        return Ok(info);
     }
     event::simulate(&program, &args["frames"])
 }

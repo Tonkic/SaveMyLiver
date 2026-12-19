@@ -1,12 +1,23 @@
-# 从源码安装 SaveMyLiver
+# 安装护肝酱
 
-本页适用于 Rust 源码，不适用于历史桌面安装包。需要 Rust 1.94 或更高版本和平台链接器。在可信的仓库根目录运行：
+## 使用 Windows x64 便携包
+
+1. 从可信来源获取 Rust 便携包，核对随包提供的 SHA-256，解压整个目录。不要直接运行 ZIP 内的程序。历史 Preview 安装器不包含此版本。
+2. 双击 `savemyliver.exe` 打开管理器。选择“插件库 → 离线示例”，确认返回 `confirmed`。普通用户无需安装开发工具。界面使用 Windows 中文字体和 OpenGL 图形驱动。
+3. 打开“接入与设置 → 一键配置 MCP”，选择 PI 项目文件夹。重启宿主。移动 EXE 后重新配置。已有配置会备份到项目 `.pi` 下，备份也可能含私有设置，请勿上传。
+4. 参考[接入步骤](docs/agent-quickstart.md)登记本机窗口，或按[插件指南](docs/plugins.md)安装和编辑活动包。
+
+## 从源码构建
+
+开发者需要 Rust 1.94 或更高版本和平台链接器。在可信的仓库根目录运行：
 
 ```sh
 cargo build --release --locked
 cargo run --locked -- demo
 cargo run --locked -- call event_catalog
 ```
+
+在 Windows x64 MSVC 构建机上，运行 `powershell -NoProfile -File .\tools\package-windows.ps1`。脚本会在 `dist` 下生成 `SaveMyLiver-windows-x64-portable.zip` 和 `.zip.sha256`，包含三个示例插件和离线目录，不发布到远端。
 
 要将命令安装到当前用户的 Cargo 工具目录，运行 `cargo install --locked --path .`。工具名为 `savemyliver`。若已安装同名程序，先核对其来源，不要混用不同运行时。
 

@@ -27,6 +27,7 @@ pub struct Node {
     pub sha256: Option<String>,
     pub call: Option<Call>,
     pub click: Option<[u32; 2]>,
+    pub key: Option<String>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,6 +72,7 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
                     && !n.next.is_empty()
                     && n.skill.is_none()
                     && n.click.is_none()
+                    && n.key.is_none()
                     && n.region.is_none()
                     && n.sha256.is_none(),
                 "invalid module call"
@@ -94,10 +96,26 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
                 "invalid visual region"
             );
             ensure!(
-                match (n.skill.as_deref(), n.click) {
-                    (None | Some("wait"), None) => true,
-                    (Some("click"), Some([a, b])) => a < width && b < height,
-                    (Some("click_handoff"), Some([a, b])) =>
+                match (n.skill.as_deref(), n.click, n.key.as_deref()) {
+                    (None | Some("wait"), None, None) => true,
+                    (Some("key_handoff"), None, Some(key)) =>
+                        n.next.is_empty()
+                            && matches!(
+                                key,
+                                "f1" | "f2"
+                                    | "f3"
+                                    | "f4"
+                                    | "f5"
+                                    | "f6"
+                                    | "f7"
+                                    | "f8"
+                                    | "f9"
+                                    | "f10"
+                                    | "f11"
+                                    | "f12"
+                            ),
+                    (Some("click"), Some([a, b]), None) => a < width && b < height,
+                    (Some("click_handoff"), Some([a, b]), None) =>
                         n.next.is_empty() && a < width && b < height,
                     _ => false,
                 },
@@ -105,14 +123,15 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
             );
         } else {
             ensure!(
-                n.click.is_none() && n.region.is_none() && n.sha256.is_none(),
+                n.key.is_none() && n.click.is_none() && n.region.is_none() && n.sha256.is_none(),
                 "visual nodes require size"
             );
         }
         ensure!(
             n.next.is_empty()
                 == (n.skill.is_none()
-                    || (graph.size.is_some() && n.skill.as_deref() == Some("click_handoff")))
+                    || (graph.size.is_some()
+                        && matches!(n.skill.as_deref(), Some("click_handoff" | "key_handoff"))))
                 && n.skill.as_deref().is_none_or(token),
             "invalid node or edge"
         );
@@ -187,8 +206,12 @@ pub fn simulate(program: &Program, raw: &Value) -> Result<Value> {
             break;
         }
         trace.push(json!({"frame":f.id,"node":cursor.label(node),"skill":node.skill}));
-        if node.click.is_some() && node.next.is_empty() {
-            reason = "after_click_handoff";
+        if (node.click.is_some() || node.key.is_some()) && node.next.is_empty() {
+            reason = if node.key.is_some() {
+                "after_key_handoff"
+            } else {
+                "after_click_handoff"
+            };
             break;
         }
         cursor.advance(node)?;

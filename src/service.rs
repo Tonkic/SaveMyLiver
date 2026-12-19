@@ -63,9 +63,32 @@ pub fn tools() -> Vec<Value> {
         true,
     );
     add(
+        "game_view",
+        "读取绑定窗口的当前缩略图。仅观察，返回 MCP 图片。",
+        json!({"target":text,"if_changed_since":text}),
+        &["target"],
+        true,
+    );
+    let region =
+        json!({"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4});
+    add(
+        "game_inspect",
+        "原始分辨率裁剪 [x,y,w,h]，每边最多 1024 像素。仅观察。",
+        json!({"target":text,"region":region,"if_changed_since":text}),
+        &["target", "region"],
+        true,
+    );
+    add(
+        "event_handoff",
+        "读取最近运行摘要与最多五个动作。只在 include_image=true 时重新取图，非故障瞬间截图。",
+        json!({"target":text,"include_image":{"type":"boolean"},"region":region,"if_changed_since":text}),
+        &["target"],
+        true,
+    );
+    add(
         "event_watch",
-        "用真实观察帧演练活动包，遇到首次点击前停止，不申请控制或发送输入。",
-        json!({"target":text,"pack":text,"digest":text}),
+        "用真实观察帧演练活动包，在首次点击或按键前停止，不申请控制或发送输入。",
+        json!({"target":text,"pack":text,"digest":text,"candidate":text}),
         &["target", "pack", "digest"],
         true,
     );
@@ -86,7 +109,7 @@ pub fn tools() -> Vec<Value> {
     add(
         "event_context",
         "读取并验证活动包，不执行代码。",
-        json!({"pack":text}),
+        json!({"pack":text,"module":text,"candidate":text}),
         &["pack"],
         true,
     );
@@ -96,6 +119,13 @@ pub fn tools() -> Vec<Value> {
         json!({"pack":text,"frames":{"type":"array"}}),
         &["pack", "frames"],
         true,
+    );
+    add(
+        "event_repair",
+        "慢系统提交本次交接的候选修复。graphs 为包名到完整新图的映射。只生成候选，不安装、不执行。",
+        json!({"target":text,"run_id":text,"digest":text,"version":text,"graphs":{"type":"object"}}),
+        &["target", "run_id", "digest", "version", "graphs"],
+        false,
     );
     add(
         "event_replay",
@@ -118,7 +148,7 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         let rule = &schema["properties"][k];
         ensure!(
             match rule["type"].as_str() {
-                Some("boolean") => v == true,
+                Some("boolean") => v.is_boolean() && rule.get("const").is_none_or(|c| c == v),
                 Some("string") => v.is_string(),
                 Some("array") => v.is_array(),
                 Some("object") => v.is_object(),
@@ -135,8 +165,32 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
             .all(|k| fields.contains_key(k.as_str().unwrap())),
         "missing arguments"
     );
+    if name == "event_repair" {
+        return crate::repair::stage(&args);
+    }
     if name == "event_replay" {
         return event::replay(args);
+    }
+    if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
+        let target = queue::id(&args["target"])?;
+        if let Some(hash) = args.get("if_changed_since") {
+            ensure!(queue::digest(hash), "invalid image digest");
+        }
+        if name == "event_handoff" {
+            let picture = args["include_image"] == true;
+            ensure!(
+                picture || (args.get("region").is_none() && args.get("if_changed_since").is_none()),
+                "include_image required for image parameters"
+            );
+            let mut out = if picture {
+                crate::window::run(name, &args)?
+            } else {
+                json!({"input_authorized":false})
+            };
+            out["run"] = crate::monitor::latest(target)?;
+            return Ok(out);
+        }
+        return crate::window::run(name, &args);
     }
     if matches!(name, "event_execute" | "event_watch" | "game_observe") {
         return crate::window::run(name, &args);
@@ -194,6 +248,9 @@ pub fn handle(req: &Value) -> Option<Value> {
                     .cloned()
                     .unwrap_or_else(|| json!({})),
             ) {
+                Ok(v) if matches!(name, "game_view" | "game_inspect" | "event_handoff") => {
+                    crate::vision::content(v)
+                }
                 Ok(v) => {
                     json!({"content":[{"type":"text","text":v.to_string()}],"structuredContent":v})
                 }

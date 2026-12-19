@@ -1,12 +1,21 @@
+mod bundle;
+mod community;
+mod connect;
 mod daily;
+#[cfg(windows)]
+mod desktop;
 mod event;
 mod frames;
 #[cfg(windows)]
 mod gpu;
 mod modules;
+mod monitor;
 mod packs;
+mod plugins;
 mod queue;
+mod repair;
 mod service;
+mod vision;
 mod window;
 mod yomori;
 
@@ -18,9 +27,31 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_default();
     match command.as_str() {
+        "compatibility" => {
+            let state = match args.next().as_deref() {
+                Some("on") => repair::configure(true)?,
+                Some("off") => repair::configure(false)?,
+                None => json!({"compatibility":repair::enabled()?}),
+                _ => anyhow::bail!("compatibility [on|off]"),
+            };
+            println!("{state}");
+        }
+        "setup" => {
+            let project = args.next().unwrap_or_else(|| ".".into());
+            ensure!(args.next().is_none(), "setup [PROJECT]");
+            println!("{}", connect::setup(std::path::Path::new(&project))?);
+        }
+        "plugin" => println!(
+            "{}",
+            serde_json::to_string_pretty(&plugins::command(&args.collect::<Vec<_>>())?)?
+        ),
         "--version" => println!("SaveMyLiver {} (Rust)", env!("CARGO_PKG_VERSION")),
-        "" | "--help" | "-h" => println!(
-            "savemyliver mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
+        #[cfg(windows)]
+        "" | "gui" => desktop::open()?,
+        #[cfg(not(windows))]
+        "" | "gui" => anyhow::bail!("Desktop requires Windows; use --help"),
+        "--help" | "-h" => println!(
+            "savemyliver gui | setup [PROJECT] | compatibility [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
         ),
         "tools" => println!("{}", serde_json::to_string_pretty(&service::tools())?),
         "mcp" => {
