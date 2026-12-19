@@ -1,8 +1,22 @@
 # 接入自己的电脑
 
+## 连接 MCP 宿主
+
+MCP 注册只连接工具，不登记游戏窗口、不授予输入权限，也不启动 Yomori。使用 Windows x64 便携包时，先解压整个 `SaveMyLiver` 文件夹，再按使用范围选择配置方式。已有配置的备份可能包含私有设置，请勿上传。
+
+1. 选择一种配置方式：
+   - **只在便携包项目中使用**：用 PI 打开解压后的 `SaveMyLiver` 文件夹。随包的 `.pi/mcp.json` 通过相对路径指向同目录的 EXE。无需另行注册。
+   - **为当前用户注册**：双击 `Install-PI.cmd`，或在解压目录的 PowerShell 中运行 `.\savemyliver.exe install`。程序将当前 EXE 注册到 `%USERPROFILE%\.pi\agent\mcp.json`。如果需要改写已有配置，程序先备份，再合并，保留其他服务。移动便携包后重新注册。
+   - **只配置另一个 PI 项目**：在管理器中选择“设置 → 高级 → 为其他 PI 项目配置 MCP…”，再选择项目文件夹。也可以运行 `.\savemyliver.exe setup "<项目目录>"`，将 `<项目目录>` 替换为实际路径。这只合并指定项目的 `.pi/mcp.json`。移动 EXE 后重新配置该项目。
+2. 注册或修改配置后重启 PI。在 PI 中检查是否列出 `event_catalog`，并调用它查看活动包。只在 PowerShell 中运行 `tools` 可以核对 EXE 支持的工具，但不能确认 PI 已加载服务。
+
+如果注册报告同名服务冲突，先核对配置中 `savemyliver` 项的传输类型和 `url`。程序拒绝覆盖非 stdio 服务或含 `url` 的条目；不要为重试而删除其他服务。
+
+其他宿主可使用 [stdio 模板](../.agents/servers/savemyliver.json)，将命令设为 EXE 的绝对路径，参数设为 `mcp`。修改后重新加载服务。源码用户参见[安装指南](../INSTALL.md)。
+
 ## 先离线验证
 
-用 PI 打开便携包的 `SaveMyLiver` 文件夹时，随包 `.pi/mcp.json` 指向同目录的 EXE。双击 `Install-PI.cmd` 或运行 `.\savemyliver.exe install` 可安装到当前用户的 `~/.pi/agent/mcp.json`，自动备份并合并已有配置，重启 PI 生效。只配置单个其他项目时，用“设置 → 高级”或 `.\savemyliver.exe setup <项目目录>`。其他宿主可使用 [stdio 模板](../.agents/servers/savemyliver.json)。以下示例在解压目录执行；源码用户参见[安装指南](../INSTALL.md)。
+在解压目录打开 PowerShell，运行以下命令。离线回放不需要游戏窗口或输入权限。
 
 ```powershell
 Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
@@ -22,6 +36,12 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 3. `game_observe` 传 `target` 别名和 `region`，采两帧并返回稳定区域摘要，不返回截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`。先检查每个落点、预算及可能的资源消耗，再由本人将包 ID 与摘要写入目标的 `approved`。
 4. 向 `event_watch` 传 `target`、`pack`、`digest`，只读演练。`before_click` 或 `before_key` 表示已识别候选输入；核对 `click` 或 `key`。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 不含开关流开销。
 5. 在窗口已就绪且允许自动化时，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会发送真实输入。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。不要据此继续抽取或判断活动已经开始。遇到意外请遵循[恢复步骤](evidence-memory.md)。
+
+## 在管理器中演练窗口活动
+
+1. 登记窗口后，选择“插件 → … → 刷新”，再单击窗口活动的插件名。
+2. 核对目标别名。只有一个已登记目标且当前未选中有效目标时，管理器会自动选择它。多个目标时，请核对当前选择，必要时从列表中切换。选择目标不授予输入权限。
+3. 选择“只读演练”，在“监控”页查看状态。在“详情”中核对返回结果。只读演练不发送输入。只有核对目标和已获本机批准的摘要后，才选择“运行…”并确认真实输入。
 
 ## 按需查看窗口
 
