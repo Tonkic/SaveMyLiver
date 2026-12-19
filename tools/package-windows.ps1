@@ -53,6 +53,7 @@ try {
     $installerStage=Join-Path $tmp 'SaveMyLiver-windows-x64-installer'
     New-Item -ItemType Directory -Force -Path (Join-Path $installerStage 'tools') | Out-Null
     Copy-Item -LiteralPath $zip -Destination (Join-Path $installerStage 'SaveMyLiver-windows-x64-portable.zip')
+    Copy-Item -LiteralPath 'target\release\savemyliver-setup.exe' -Destination (Join-Path $installerStage 'SaveMyLiver-Setup.exe')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-SaveMyLiver.cmd') -Destination $installerStage
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall-SaveMyLiver.cmd') -Destination $installerStage
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'install-windows.ps1') -Destination (Join-Path $installerStage 'tools')
