@@ -31,6 +31,12 @@ Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilitie
 5. 向 `event_watch` 传 `target`、`pack`、`digest`，只读演练。`before_click` 或 `before_key` 表示已识别候选输入；核对 `click` 或 `key`。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 不含开关流开销。
 6. 在窗口已就绪且允许自动化时，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会发送真实输入。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。不要据此继续抽取或判断活动已经开始。遇到意外请遵循[恢复步骤](evidence-memory.md)。
 
+### 验证列表选择
+
+按 `window_size` 换算缩略图坐标，用 `game_inspect` 在原始客户区确认目标文字和落点。若按钮需要先定位，在点击节点设置 `preposition: true`，重新审阅图摘要。`event_watch` 只预览落点，不移动鼠标。实机执行会先定位，再复核两张新帧；悬停改变识别区域时停止。
+
+单步交接后，用 `game_inspect` 只读复查详情正文，或用 `game_observe` 核对已知目标区域的双帧摘要。前两帧仍命中旧区域不等于点击失败。不要自动补点。参见[证据与恢复](evidence-memory.md)。
+
 ## 按需查看窗口
 
 | 工具 | 参数和结果 | 图片 |
