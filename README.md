@@ -4,20 +4,15 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 [安装指南](INSTALL.md) · [交互架构图](ideas/index.html) · [Agent 接入](docs/agent-quickstart.md) · [执行边界](docs/design.md) · [证据与恢复](docs/evidence-memory.md)
 
-## 需求分析
-
-护肝酱想解决的是两类重复劳动：每天都要跑一遍的日常任务，以及每次限时活动开放后都要重新摸索的流程。
-
-- **已有的日常脚本还要重写吗？** 不用。保留在 Yomori 中配置好的任务，让 Agent 先预检任务列表。你核对顺序、资源消耗和结束方式后，护肝酱通过兼容主控的条件队列提交本机已审阅的任务。
-- **流程中断，必须从头开始吗？** 不必。[快慢交接](docs/plugins.md)默认开启。已连接的 Agent 可以根据现场和最近动作修订入口，先只读演练，再由你启用和重新授权。输入结果不明时停止，不重放已发送的操作。
-- **新活动没有脚本，怎么办？** 让 Agent 根据目标和画面编写活动包。已知步骤由 Rust 在本机识别和执行，不必每一步都把截图发给模型。遇到未知画面就停下，交给 Agent 或玩家判断。
-- **不同活动里的相同步骤，能不能只写一次？** 可以。把重复流程做成独立活动包，其他包按名称和摘要调用。分享时只带流程，不带账号、程序路径、通道绑定或操作权限。
-
-活动包跑通多少就可以分享多少。只完成已解锁的关卡，或拿到主要奖励后决定收尾，都可以直接上传。说明已覆盖的范围和停止点即可，后续再按需补充。
-
 ## Quickstart
 
-**Windows x64 无需安装 Rust、Cargo 或 Python。** 本地构建可直接运行单文件 `SaveMyLiver-Setup.exe`。从发布页下载时先核对对应 `.sha256`；若选择安装 ZIP，请完整解压再运行其中的 EXE。安装器默认询问是否从官方源下载固定版本的 Yomori 绿色版，已有目录不覆盖。仅使用便携包时解压后运行 `savemyliver.exe`。
+**使用 Windows x64 安装器或便携包无需安装 Rust、Cargo 或 Python。**
+
+1. 从可信发布渠道获取安装产物，并在运行前核对对应的 `.sha256`。如果在本地打包，请使用 `dist` 中的产物。
+2. 双击单文件 `SaveMyLiver-Setup.exe`。如果选择安装 ZIP，请完整解压，再双击其中的同名 EXE。安装器默认询问是否从官方发布页下载 Yomori 2.6.5 绿色版；你可以跳过，已有 Yomori 目录不会被覆盖。安装 Yomori 不会启动主控、连接副会话或授予输入权限。
+3. 安装完成后，重启 PI 以加载已注册的 MCP 服务。升级前先退出 SaveMyLiver，并停止从安装目录启动的 MCP 服务。有关安装目录、非交互选项和卸载，请参见[安装指南](INSTALL.md)。
+
+如果只想使用便携包，请完整解压后运行 `savemyliver.exe`。
 
 活动运行或演练时，在监控页选择“停止本次”。此操作不会关闭游戏、取消日常队列或锁定下次运行。可修复的中断出现后，选择“让 AI 修复”生成活动副本，或将修复请求交给已接入的 AI。先只读复验，再决定是否启用。
 
@@ -25,19 +20,19 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 首次试用请选择“设置 → 辅助脚本 → 离线示例”。随包示例不占用活动列表。也可以请 AI 整理本机活动名称，不必逐个管理脚本。
 
-用 PI 打开解压后的 `SaveMyLiver` 文件夹即可使用随包的项目配置。要在其他项目中使用，双击 `Install-PI.cmd`，重启 PI。只想使用管理器时运行 `.\savemyliver.exe gui`。只有源码时，先按[安装指南](INSTALL.md)构建。
+如果使用便携包，用 PI 打开解压后的 `SaveMyLiver` 文件夹即可使用随包的项目配置。要为当前用户注册服务，请在便携目录双击 `Install-PI.cmd`，然后重启 PI。只想使用管理器时，在程序目录运行 `.\savemyliver.exe gui`。只有源码时，先按[安装指南](INSTALL.md)构建。
 
 一个活动包就是一个插件。支持导入旧的 `graph.json`，也可以把根图和固定版本的依赖一起导出为可编辑的 `.smlpack`。参见[插件、社区目录与修复](docs/plugins.md)。
 
 ### 一句话使用（OnePrompt）
 
-在解压目录中打开能操作本机的 Agent，发送下面这段话：
+在安装目录或便携包的解压目录中打开能操作本机的 Agent，发送下面这段话：
 
 > 请用当前目录的 savemyliver.exe 运行 demo、列出插件并回放 examples/reuse.json。检查是否出现两次 walkthrough::lobby。不要启动游戏、提交任务或发送键鼠输入。
 
 ### 自己运行离线演示
 
-在解压目录打开 PowerShell。离线演示不需要游戏、Yomori 或模型账号。
+在安装目录或便携包的解压目录打开 PowerShell。离线演示不需要游戏、Yomori 或模型账号。
 
 ```powershell
 .\savemyliver.exe demo
@@ -80,7 +75,7 @@ Windows 默认使用 Yomori 的 D3D11 共享显存帧。左键和功能键在按
 
 ## 开发与发行
 
-运行 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked`。运行时无需 Python。文档审阅与镜像维护脚本不参与游戏执行。参见[文档工作流](docs/documentation-workflow.md)。
+运行 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked`。`cargo run --locked -- demo` 默认运行 `savemyliver`，而不是安装启动器。运行时无需 Python。文档审阅与镜像维护脚本不参与游戏执行。参见[文档工作流](docs/documentation-workflow.md)。
 
 Rust 版内置护肝酱的分层 2D 模型与表情，不需要单独下载素材，也不加载 Live2D Cubism 模型。旧安装器、投稿服务和旧活动格式不再随源码运行。[Gitee 历史发行版](https://gitee.com/savemyliver/SaveMyLiver/releases) 不代表这个开发版本已发布。
 

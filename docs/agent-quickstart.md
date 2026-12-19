@@ -1,8 +1,14 @@
 # 接入自己的电脑
 
-## 先离线验证
+## 配置 MCP 并先离线验证
 
-用 PI 打开便携包的 `SaveMyLiver` 文件夹时，随包 `.pi/mcp.json` 指向同目录的 EXE。双击 `Install-PI.cmd` 或运行 `.\savemyliver.exe install` 可安装到当前用户的 `~/.pi/agent/mcp.json`，自动备份并合并已有配置，重启 PI 生效。只配置单个其他项目时，用“设置 → 高级”或 `.\savemyliver.exe setup <项目目录>`。其他宿主可使用 [stdio 模板](../.agents/servers/savemyliver.json)。以下示例在解压目录执行；源码用户参见[安装指南](../INSTALL.md)。
+按部署方式选择配置步骤：
+
+- **Windows 安装器**：按[安装指南](../INSTALL.md)完成安装。安装器会将已安装的 EXE 注册到当前用户的 PI 配置。重启 PI 以加载 `savemyliver` 服务，无需再运行 `Install-PI.cmd`。如果移动了程序目录，请从新目录重新注册并重启 PI。
+- **Windows 便携包**：用 PI 打开解压后的 `SaveMyLiver` 文件夹，随包的 `.pi/mcp.json` 指向同目录的 EXE。要为当前用户注册服务，请在便携目录双击 `Install-PI.cmd`，或运行 `.\savemyliver.exe install`。该命令备份并合并 `~/.pi/agent/mcp.json` 中的已有配置；完成后重启 PI。
+- **只配置一个其他项目**：使用“设置 → 高级”或 `.\savemyliver.exe setup <项目目录>`。其他宿主可使用 [stdio 模板](../.agents/servers/savemyliver.json)。
+
+在安装目录或便携包的解压目录打开 PowerShell，运行以下命令。源码用户参见[安装指南](../INSTALL.md)。这些命令不需要 Yomori，也不会发送游戏输入。
 
 ```powershell
 Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
@@ -23,7 +29,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 
 默认用户目录：Windows 为 `%LOCALAPPDATA%\SaveMyLiver`，其他平台为 `$XDG_DATA_HOME/savemyliver` 或 `~/.local/share/savemyliver`。可在宿主环境设置绝对路径 `SML_HOME`。以下 `local/` 和 `runs/` 都相对用户目录，不在源码树内。用 UTF-8 无 BOM 保存 JSON。只允许自己写入这些目录，所有并发客户端应使用同一用户目录。
 
-1. 启动 Yomori 主控并开启本机 MCP。护肝酱会通过回环 MCP 读取已配置通道；不读取账号密码、不修改 Yomori 配置。运行 `savemyliver doctor` 检查能力。默认访问本机回环端口 23100，可用 `SML_YOMORI_PORT` 覆盖。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
+1. 启动 Yomori 主控并开启本机 MCP。即使选择让 SaveMyLiver 安装器下载 Yomori，也需要手动完成这一步。护肝酱会通过回环 MCP 读取已配置通道；不读取账号密码、不修改 Yomori 配置。运行 `savemyliver doctor` 检查能力。默认访问本机回环端口 23100，可用 `SML_YOMORI_PORT` 覆盖。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
 2. 仅在首次接入或目标变化时，在 `local/targets.json` 中以自定义别名登记窗口。值包含 `port`（整数）、`channel_id`、`process_exe`（仅文件名）、`adapter_luid`（非零十进制字符串）、`size`（客户区宽高数组）和 `approved`（初始为空对象）。通过本机主控和图形设备信息核实这些值。只支持已连接的 `direct_gpu` 通道。
 Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilities.window_d3d11`。如果需要兼容截图接口，请在目标中显式设置 `"transport":"png"`；显存读取失败不会自动切换。
 3. `game_targets` 始终只读，返回主控能力和脱敏通道状态。`game_connect` 可按需连接一个已配置的副会话：优先传已登记的 `target`，也可传 `channel_id`；二者不能同时传，只有一条通道时可省略。已就绪通道只复用，断开或连接中的通道不会盲目重试。连接成功不等于窗口已登记，也不等于活动摘要已批准。
@@ -74,4 +80,4 @@ Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilitie
 
 ### 一句话提交每日计划
 
-已有本机审阅策略时，可以用 `daily_once` 一次完成 `daily_plan` 和 `daily_run`：传入一个或两个不同的 Yomori 通道 ID，以及 `confirm_scope: true`、`confirm_finish: true`。它只在快照、脚本绑定、控制器和收尾策略均未变化时启动；被阻塞时只返回预检结果，不发送任务。启动后必须调用 `daily_pending`，不能把启动响应当作完成或领奖证据。
+已有本机审阅策略时，可以用 `daily_once` 一次完成 `daily_plan` 和 `daily_run`：传入一个或两个不同的 Yomori 通道 ID，以及 `confirm_scope: true` 和 `confirm_finish: true`。它只在快照、脚本绑定、控制器和收尾策略均未变化时启动；被阻塞时只返回预检结果，不发送任务。启动后必须调用 `daily_pending`，不能把启动响应当作完成或领奖证据。
