@@ -95,11 +95,13 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
             );
             ensure!(
                 match (n.skill.as_deref(), n.click) {
-                    (None, None) => true,
+                    (None | Some("wait"), None) => true,
                     (Some("click"), Some([a, b])) => a < width && b < height,
+                    (Some("click_handoff"), Some([a, b])) =>
+                        n.next.is_empty() && a < width && b < height,
                     _ => false,
                 },
-                "invalid click"
+                "invalid visual action"
             );
         } else {
             ensure!(
@@ -108,7 +110,10 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
             );
         }
         ensure!(
-            n.next.is_empty() == n.skill.is_none() && n.skill.as_deref().is_none_or(token),
+            n.next.is_empty()
+                == (n.skill.is_none()
+                    || (graph.size.is_some() && n.skill.as_deref() == Some("click_handoff")))
+                && n.skill.as_deref().is_none_or(token),
             "invalid node or edge"
         );
     }
@@ -182,6 +187,10 @@ pub fn simulate(program: &Program, raw: &Value) -> Result<Value> {
             break;
         }
         trace.push(json!({"frame":f.id,"node":cursor.label(node),"skill":node.skill}));
+        if node.click.is_some() && node.next.is_empty() {
+            reason = "after_click_handoff";
+            break;
+        }
         cursor.advance(node)?;
     }
     Ok(

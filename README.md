@@ -24,6 +24,8 @@ Windows 默认使用 Yomori 的 D3D11 共享显存帧。运行时连续读取新
 
 在可信源码目录运行 `cargo run --locked -- doctor` 检查主控。使用 `cargo run --locked -- mcp` 启动 stdio 服务。首次使用先读[接入步骤](docs/agent-quickstart.md)。本地任务必须由用户在主控中准备；没有条件队列时不回退到全局启动。窗口执行仅支持双帧精确区域匹配和受控左键点击，不是对任意游戏的兼容承诺。
 
+先用 `event_watch` 在真实窗口演练。它能跟踪已知过场并调用模块，遇到第一个点击就返回候选落点，不发送输入。[入口示例](event_packs/tv-entry/graph.json)只覆盖 1920 × 1080 下 F4 电视图标的识别与单击交接。已实测点击前识别，尚未确认跳转。请勿将入口识别当作活动完成。
+
 ## 开发与发行
 
 运行 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked`。运行时无需 Python。文档审阅与镜像维护脚本不参与游戏执行。参见[文档工作流](docs/documentation-workflow.md)。

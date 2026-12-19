@@ -98,7 +98,7 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
     arg["action"] = json!(action);
     arg["channel_id"] = m["channelId"].clone();
     arg["session_generation"] = m["sessionGeneration"].clone();
-    if matches!(action, "acquire" | "mouse_down") {
+    if matches!(action, "acquire" | "renew" | "mouse_down") {
         fresh(m)?;
         arg["window_binding"] = m["windowBinding"].clone();
         arg["frame_seq"] = m["frameSeq"].clone();
@@ -112,26 +112,81 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
     );
     Ok(r)
 }
-pub fn click(api: &impl Backend, m: &Value, [x, y]: [u32; 2], guard: &Path) -> Result<()> {
-    File::create_new(guard)?.sync_all()?;
-    let lease = send(api, m, "acquire", json!({}))?;
-    let key = lease["leaseId"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .context("missing lease")?;
-    let down = send(
+// Closing a Yomori lease advances the input epoch and invalidates the frame source.
+// Release the button immediately, but close the lease only after the last observation.
+struct Input<'a, B> {
+    api: &'a B,
+    guard: &'a Path,
+    lease: Option<(String, Value, Instant)>,
+    uncertain: bool,
+}
+impl<B: Backend> Input<'_, B> {
+    fn frame(&mut self, source: &mut frames::Source) -> Result<Frame> {
+        let f = source.next_with_lease(self.lease.as_ref().map(|l| l.0.as_str()))?;
+        if let Some((key, _, since)) = &mut self.lease
+            && since.elapsed() >= Duration::from_secs(2)
+        {
+            let now = Instant::now();
+            send(self.api, &f.meta, "renew", json!({"lease_id":key}))?;
+            *since = now;
+        }
+        Ok(f)
+    }
+    fn press(&mut self, m: &Value, [x, y]: [u32; 2]) -> Result<()> {
+        if self.lease.is_none() {
+            File::create_new(self.guard)?.sync_all()?;
+            let now = Instant::now();
+            let acquired = send(self.api, m, "acquire", json!({}))?;
+            let key = acquired["leaseId"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .context("missing lease")?;
+            self.lease = Some((key.to_owned(), m.clone(), now));
+        }
+        let (key, _, _) = self.lease.as_ref().context("missing lease")?;
+        self.uncertain = true;
+        let down = send(
+            self.api,
+            m,
+            "mouse_down",
+            json!({"lease_id":key,"button":"left","x":x,"y":y}),
+        );
+        let up = send(
+            self.api,
+            m,
+            "mouse_up",
+            json!({"lease_id":key,"button":"left"}),
+        );
+        down?;
+        up?;
+        self.uncertain = false;
+        Ok(())
+    }
+}
+fn with_input<B: Backend, T>(
+    api: &B,
+    guard: &Path,
+    work: impl FnOnce(&mut Input<B>) -> Result<T>,
+) -> Result<T> {
+    let mut input = Input {
         api,
-        m,
-        "mouse_down",
-        json!({"lease_id":key,"button":"left","x":x,"y":y}),
-    );
-    let up = send(api, m, "mouse_up", json!({"lease_id":key,"button":"left"}));
-    send(api, m, "close", json!({"lease_id":key}))
-        .context("release unconfirmed; verify window before recovery")?;
-    down?;
-    up?;
-    fs::remove_file(guard)?;
-    Ok(())
+        guard,
+        lease: None,
+        uncertain: false,
+    };
+    let result = work(&mut input);
+    if let Some((key, m, _)) = input.lease {
+        send(api, &m, "close", json!({"lease_id":key}))
+            .context("release unconfirmed; verify window before recovery")?;
+        if !input.uncertain {
+            fs::remove_file(guard)?;
+        }
+    }
+    result
+}
+#[cfg(test)]
+pub fn click(api: &impl Backend, m: &Value, point: [u32; 2], guard: &Path) -> Result<()> {
+    with_input(api, guard, |input| input.press(m, point))
 }
 pub fn run(name: &str, args: &Value) -> Result<Value> {
     let live = name == "event_execute";
@@ -168,7 +223,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         "unresolved operation"
     );
     idle(&api, &t.channel_id, live)?;
-    if !live {
+    if name == "game_observe" {
         let region: [u32; 4] = serde_json::from_value(args["region"].clone())?;
         let [_, _, w, h] = region;
         ensure!(
@@ -191,9 +246,11 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     let key = queue::id(&args["pack"])?;
     let program = crate::modules::Program::resolve(&packs::directory(), key)?;
     ensure!(
-        args["confirm_input"] == true
-            && args["digest"] == program.digest
-            && t.approved.get(key) == Some(&program.digest),
+        args["digest"] == program.digest
+            && (name == "event_watch"
+                || (live
+                    && args["confirm_input"] == true
+                    && t.approved.get(key) == Some(&program.digest))),
         "local digest approval required"
     );
     let graph = &program.graphs[key];
@@ -203,53 +260,104 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     );
     let area = program.area()?;
     let mut cursor = crate::modules::Cursor::new(&program)?;
-    frames::with_source(&api, &t, true, area, |source| {
-        let mut previous = None;
+    let stop = root.join("STOP");
+    ensure!(!stop.try_exists()?, "stopped");
+    frames::with_source(&api, &t, live, area, |source| {
+        let mut previous: Option<(&crate::event::Node, Instant)> = None;
+        let mut frames = 0u32;
+        let mode = if live { "live" } else { "watch" };
         let mut trace = vec![];
         let start = Instant::now();
-        loop {
+        let check = || -> Result<()> {
             ensure!(
-                start.elapsed() < Duration::from_secs(60) && !root.join("STOP").try_exists()?,
+                start.elapsed() < Duration::from_secs(60) && !stop.try_exists()?,
                 "stopped or expired"
             );
-            let a = source.next()?;
-            if let Some((last, when)) = previous
-                && matches_node(last, &a.pixels, area)?
-            {
-                ensure!(
-                    Instant::now().duration_since(when) < Duration::from_secs(2),
-                    "unchanged screen; handoff"
-                );
-                continue;
-            }
-            let graph = cursor.graph();
-            let node = hit(graph, &a.pixels, area)?;
-            ensure!(cursor.accepts(&node.id), "unexpected state; handoff");
-            let b = source.next()?;
-            ensure!(
-                hit(graph, &b.pixels, area)?.id == node.id,
-                "unstable screen; handoff"
-            );
-            let Some(point) = node.click else {
-                previous = None;
-                if !cursor.finish()? {
-                    continue;
+            Ok(())
+        };
+        with_input(&api, &guard, |input| {
+            loop {
+                check()?;
+                let a = input.frame(source)?;
+                frames += 1;
+                check()?;
+                if let Some((last, deadline)) = previous {
+                    ensure!(Instant::now() < deadline, "transition timeout; handoff");
+                    if matches_node(last, &a.pixels, area)? {
+                        for other in &cursor.graph().nodes {
+                            if other.call.is_none() && !std::ptr::eq(other, last) {
+                                ensure!(
+                                    !matches_node(other, &a.pixels, area)?,
+                                    "ambiguous transition; handoff"
+                                );
+                            }
+                        }
+                        continue;
+                    }
                 }
-                return Ok(
-                    json!({"mode":"live","graph_terminal":node.id,"trace":trace,"rewards_verified":false}),
+                let graph = cursor.graph();
+                let node = hit(graph, &a.pixels, area)?;
+                ensure!(cursor.accepts(&node.id), "unexpected state; handoff");
+                let b = input.frame(source)?;
+                frames += 1;
+                check()?;
+                if let Some((last, _)) = previous {
+                    ensure!(
+                        !matches_node(last, &b.pixels, area)?,
+                        "previous screen returned; handoff"
+                    );
+                }
+                ensure!(
+                    hit(graph, &b.pixels, area)?.id == node.id,
+                    "unstable screen; handoff"
                 );
-            };
-            idle(&api, &t.channel_id, true)?;
-            ensure!(
-                cursor.available()
-                    && start.elapsed() < Duration::from_secs(60)
-                    && !root.join("STOP").try_exists()?,
-                "stopped or budget exhausted"
-            );
-            click(&api, &b.meta, point, &guard)?;
-            trace.push(cursor.label(node));
-            previous = Some((node, Instant::now()));
-            cursor.advance(node)?;
-        }
+                if node.skill.is_none() {
+                    previous = None;
+                    if !cursor.finish()? {
+                        continue;
+                    }
+                    return Ok(
+                        json!({"mode":mode,"reason":"confirmed","graph_terminal":node.id,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"rewards_verified":false}),
+                    );
+                }
+                ensure!(cursor.available(), "budget exhausted");
+                let limit = if let Some(point) = node.click {
+                    if !live {
+                        return Ok(
+                            json!({"mode":mode,"reason":"before_click","node":cursor.label(node),"click":point,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
+                        );
+                    }
+                    idle(&api, &t.channel_id, true)?;
+                    check()?;
+                    input.press(&b.meta, point)?;
+                    Duration::from_secs(2)
+                } else {
+                    ensure!(node.skill.as_deref() == Some("wait"), "unsupported action");
+                    Duration::from_secs(15)
+                };
+                trace.push(cursor.label(node));
+                if node.skill.as_deref() == Some("click_handoff") {
+                    // A handoff ends the entire run, including any calling module.
+                    let mut still_visible = [false; 2];
+                    for visible in &mut still_visible {
+                        check()?;
+                        let post = input.frame(source).map_err(|error| {
+                        anyhow::anyhow!(
+                            "click released; post-click observation failed; do not retry: {error}"
+                        )
+                    })?;
+                        *visible = matches_node(node, &post.pixels, area)?;
+                        frames += 1;
+                    }
+                    return Ok(
+                        json!({"mode":mode,"reason":"after_click_handoff","handoff":true,
+                    "source_matches":still_visible,"trace":trace,"frames":frames,
+                    "elapsed_us":start.elapsed().as_micros(),"rewards_verified":false}),
+                    );
+                }
+                previous = Some((node, Instant::now() + limit));
+                cursor.advance(node)?;
+            }
+        })
     })
 }

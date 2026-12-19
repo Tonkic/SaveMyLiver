@@ -20,7 +20,8 @@ Get-Content -Raw examples/replay.json | cargo run --locked -- call event_replay 
 1. 在 Yomori 中完成独立副会话连接、游戏登录并开启本机 MCP。运行 `savemyliver doctor`，检查通道、尺寸和能力。默认访问本机回环端口 23100，可用 `SML_YOMORI_PORT` 覆盖。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
 2. 在 `local/targets.json` 中，以自定义别名为键。值包含 `port`（整数）、`channel_id`、`process_exe`（仅文件名）、`adapter_luid`（非零十进制字符串）、`size`（客户区宽高数组）和 `approved`（初始为空对象）。通过本机主控和图形设备信息核实这些值。只支持已连接的 `direct_gpu` 通道。Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilities.window_d3d11`。如果需要兼容截图接口，请在该目标中显式设置 `"transport":"png"`。显存读取失败不会自动切换。
 3. `game_observe` 传 `target` 别名和 `region`，采两帧并返回稳定区域摘要，不返回截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`。先检查每个落点、预算及可能的资源消耗，再由本人将包 ID 与摘要写入目标的 `approved`。
-4. 在目标窗口已就绪且允许自动化的前提下，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会真实点击。共享示例只有模拟图，不能用于此步。出现意外时停止，参见[恢复步骤](evidence-memory.md)。
+4. 用 `event_watch` 传 `target`、`pack`、`digest`。它只读观察帧，无须输入批准。`before_click` 表示已识别候选节点，核对返回的 `click` 与当前画面。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 是帧流打开后、关闭前的帧数和微秒数，不是端到端点击延迟。
+5. 在目标窗口已就绪且允许自动化的前提下，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会真实点击。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 是单击后交接的实机图，不验证下一页。出现意外时停止，参见[恢复步骤](evidence-memory.md)。
 
 ## 有现成任务时使用条件队列
 

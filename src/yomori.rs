@@ -51,6 +51,23 @@ impl Local {
         response.take(limit + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 <= limit, "oversized response");
         let v: Value = serde_json::from_slice(&bytes)?;
+        // Keep diagnostics useful without forwarding server text, window bindings or leases.
+        if v["jsonrpc"] == "2.0"
+            && v["id"] == id
+            && let Some(code) = v["error"]["code"].as_i64()
+        {
+            let tool = params["name"].as_str().unwrap_or(method);
+            let action = params["arguments"]["action"]
+                .as_str()
+                .filter(|a| {
+                    matches!(
+                        *a,
+                        "acquire" | "release" | "close" | "mouse_down" | "mouse_up"
+                    )
+                })
+                .unwrap_or("request");
+            bail!("Yomori {tool}/{action}: RPC {code}");
+        }
         ensure!(
             v["jsonrpc"] == "2.0"
                 && v["id"] == id

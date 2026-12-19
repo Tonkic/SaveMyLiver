@@ -1,0 +1,15 @@
+{
+  "size": [1920, 1080],
+  "entry": "open_tv",
+  "budget": 1,
+  "nodes": [
+    {
+      "id": "open_tv",
+      "region": [1634, 120, 22, 14],
+      "sha256": "9b4fc27e92507027ed103a3d53596e333eb97b8713ced88dbeff86d923ef9c49",
+      "skill": "click_handoff",
+      "click": [1646, 75],
+      "next": []
+    }
+  ]
+}

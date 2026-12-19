@@ -31,11 +31,19 @@ pub struct Source<'a> {
 }
 impl Source<'_> {
     pub fn next(&mut self) -> Result<Frame> {
+        self.next_with_lease(None)
+    }
+    pub fn next_with_lease(&mut self, lease: Option<&str>) -> Result<Frame> {
+        ensure!(self.live || lease.is_none(), "lease on observe stream");
         let t = self.target;
         let (meta, pixels) = match t.transport {
             Transport::Png => {
                 let access = if self.live { "control" } else { "observe" };
-                let r=self.api.capture(json!({"channel_id":t.channel_id,"process_exe":t.process_exe,"adapter_luid":t.adapter_luid,"access":access}))?;
+                let mut args = json!({"channel_id":t.channel_id,"process_exe":t.process_exe,"adapter_luid":t.adapter_luid,"access":access});
+                if let Some(key) = lease {
+                    args["lease_id"] = json!(key);
+                }
+                let r = self.api.capture(args)?;
                 let m = &r["structuredContent"];
                 ensure!(
                     m["access"] == access

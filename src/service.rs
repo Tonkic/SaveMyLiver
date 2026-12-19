@@ -63,6 +63,13 @@ pub fn tools() -> Vec<Value> {
         true,
     );
     add(
+        "event_watch",
+        "用真实观察帧演练活动包，遇到首次点击前停止，不申请控制或发送输入。",
+        json!({"target":text,"pack":text,"digest":text}),
+        &["target", "pack", "digest"],
+        true,
+    );
+    add(
         "event_execute",
         "仅按本地用户批准的活动摘要在已绑定窗口执行。未知画面停止。",
         json!({"target":text,"pack":text,"digest":text,"confirm_input":yes}),
@@ -131,7 +138,7 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     if name == "event_replay" {
         return event::replay(args);
     }
-    if matches!(name, "event_execute" | "game_observe") {
+    if matches!(name, "event_execute" | "event_watch" | "game_observe") {
         return crate::window::run(name, &args);
     }
     if name.starts_with("event_") {
