@@ -31,6 +31,8 @@ Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilitie
 5. 向 `event_watch` 传 `target`、`pack`、`digest`，只读演练。`before_click` 或 `before_key` 表示已识别候选输入；核对 `click` 或 `key`。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 不含开关流开销。
 6. 在窗口已就绪且允许自动化时，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会发送真实输入。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。不要据此继续抽取或判断活动已经开始。遇到意外请遵循[恢复步骤](evidence-memory.md)。
 
+`click_handoff` 或 `key_handoff` 返回 `handoff: true`、`input_dispatched: true` 和 `progress_confirmed: false`。`screen_changed` 只表示后续两帧中至少有一帧不再命中原区域；`source_matches` 表示两帧是否仍命中原区域。不要把这些字段或输入回执当作活动进度。需要确认后续进度时，先重新观察窗口，并等待图终点的连续帧证据；如果结果不明，不要自动重发输入。
+
 ## 按需查看窗口
 
 | 工具 | 参数和结果 | 图片 |
