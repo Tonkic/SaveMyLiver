@@ -101,10 +101,17 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "event_catalog",
-        "列出可移植活动包与摘要，不读取本机绑定。",
+        "列出全部活动和辅助脚本。activity_name 是本机活动中文名，空值表示收起。用 pack 与 digest 核对身份。",
         json!({}),
         &[],
         true,
+    );
+    add(
+        "event_organize",
+        "仅整理本机显示：给核实的活动设置中文名；空字符串收为辅助脚本。小工具和内部模块默认收起。不安装、不执行、不修改授权。",
+        json!({"pack":text,"digest":text,"activity_name":text}),
+        &["pack", "digest", "activity_name"],
+        false,
     );
     add(
         "event_context",
@@ -165,6 +172,9 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
             .all(|k| fields.contains_key(k.as_str().unwrap())),
         "missing arguments"
     );
+    if name == "event_organize" {
+        return crate::plugins::organize(&args);
+    }
     if name == "event_repair" {
         return crate::repair::stage(&args);
     }

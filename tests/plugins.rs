@@ -96,3 +96,73 @@ fn bundled_modules_are_pinned_and_extra_paths_rejected() {
     run(home, &install, false);
     assert_eq!(run(home, &["plugin", "list"], true)["packs"], json!([]));
 }
+
+#[test]
+fn local_names_are_scoped_to_pack_and_graph() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let mut graph: Value =
+        serde_json::from_str(include_str!("../event_packs/tv-entry/graph.json")).unwrap();
+    for id in ["first", "second"] {
+        let path = home.join("packs").join(id);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("graph.json"), graph.to_string()).unwrap();
+    }
+    let catalog = || run(home, &["call", "event_catalog"], true)["packs"].clone();
+    let digest = catalog()[0]["digest"].clone();
+    assert_eq!(
+        digest,
+        "3437c40a7d5d4b35246ffb4c75bc9517afb5eccd933732b1c3e41c6066591f0b"
+    );
+    let label = |id, name, ok| {
+        let args = json!({"pack":id,"digest":digest,"activity_name":name});
+        run(home, &["call", "event_organize", &args.to_string()], ok)
+    };
+    assert!(catalog()[0]["activity_name"].is_null());
+    for bad in ["helper", " 活动", "活动\n名", "活动\u{202e}名"] {
+        label("first", bad, false);
+    }
+    for id in ["first", "second"] {
+        assert_eq!(label(id, "夏日活动", true)["local_only"], true);
+    }
+    assert_eq!(catalog()[0]["digest"], digest);
+    label("first", "", true);
+    assert!(catalog()[0]["activity_name"].is_null());
+    assert_eq!(catalog()[1]["activity_name"], "夏日活动");
+    graph["activity_name"] = json!("春日活动");
+    fs::write(home.join("packs/second/graph.json"), graph.to_string()).unwrap();
+    label("second", "旧名称", false);
+    assert_eq!(catalog()[1]["activity_name"], "春日活动");
+    assert!(!home.join("local/targets.json").exists());
+}
+
+#[test]
+fn community_checks_the_published_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::create_dir(home.join("example")).unwrap();
+    let mut graph: Value =
+        serde_json::from_str(include_str!("../event_packs/tv-entry/graph.json")).unwrap();
+    graph["activity_name"] = json!("测试活动");
+    fs::write(home.join("example/graph.json"), graph.to_string()).unwrap();
+    run(
+        home,
+        &["plugin", "pack", "example", "1.0.0", "example.smlpack"],
+        true,
+    );
+    let mut index = run(home, &["plugin", "index", "."], true);
+    let list = run(home, &["plugin", "community", "index.json"], true);
+    assert_eq!(list[0]["activity_name"], "测试活动");
+    let fetch = [
+        "plugin",
+        "fetch",
+        "index.json",
+        "example",
+        list[0]["sha256"].as_str().unwrap(),
+    ];
+    index[0]["activity_name"] = json!("冒名活动");
+    fs::write(home.join("index.json"), index.to_string()).unwrap();
+    run(home, &fetch, false);
+    run(home, &["plugin", "index", "."], true);
+    run(home, &fetch, true);
+}

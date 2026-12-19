@@ -15,6 +15,8 @@ struct Entry {
     version: Version,
     sha256: String,
     file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activity_name: Option<String>,
 }
 fn bytes(src: &str, file: Option<&str>) -> Result<Vec<u8>> {
     let max = if file.is_some() {
@@ -60,6 +62,9 @@ fn validate(items: &[Entry]) -> Result<()> {
     ensure!(items.len() <= 1024, "catalog too large");
     for e in items {
         bundle::valid(&e.id)?;
+        if let Some(name) = &e.activity_name {
+            crate::event::validate_name(name)?;
+        }
         ensure!(
             ids.insert(&e.id)
                 && e.file == format!("{}.smlpack", e.id)
@@ -82,6 +87,9 @@ pub fn index(dir: &Path) -> Result<Value> {
         if path.extension().is_some_and(|s| s == "smlpack") {
             let b = Bundle::import(&path)?;
             rows.push(Entry {
+                activity_name: b.graphs[&b.meta.id]["activity_name"]
+                    .as_str()
+                    .map(str::to_owned),
                 id: b.meta.id,
                 version: b.meta.version,
                 sha256: plugins::hash(&fs::read(&path)?),
@@ -113,6 +121,10 @@ pub fn fetch(src: &str, id: &str, pin: &str) -> Result<Value> {
     let data = bytes(src, Some(&e.file))?;
     ensure!(plugins::hash(&data) == pin, "download digest mismatch");
     let b = Bundle::decode(&data)?;
+    ensure!(
+        e.activity_name.as_deref() == b.graphs[&b.meta.id]["activity_name"].as_str(),
+        "activity name mismatch"
+    );
     ensure!(
         b.meta.id == id && b.meta.version == e.version,
         "download manifest mismatch"

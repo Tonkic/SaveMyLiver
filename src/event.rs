@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Graph {
+    pub activity_name: Option<String>,
     pub entry: String,
     pub budget: usize,
     pub nodes: Vec<Node>,
@@ -45,6 +46,9 @@ struct Frame {
 pub fn validate(raw: &Value) -> Result<(Graph, String)> {
     let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(raw)?));
     let graph: Graph = serde_json::from_value(raw.clone())?;
+    if let Some(name) = &graph.activity_name {
+        validate_name(name)?;
+    }
     let nodes: HashMap<_, _> = graph.nodes.iter().map(|n| (&n.id, n)).collect();
     ensure!(
         nodes.len() == graph.nodes.len()
@@ -219,4 +223,12 @@ pub fn simulate(program: &Program, raw: &Value) -> Result<Value> {
     Ok(
         json!({"mode":"simulation","graph_digest":digest,"trace":trace,"reason":reason,"handoff":reason!="confirmed","rewards_verified":false}),
     )
+}
+
+pub fn validate_name(name: &str) -> Result<()> {
+    ensure!(name.trim()==name && name.chars().count()<=48
+        && name.chars().any(|c| matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{20000}'..='\u{2fa1f}'))
+        && !name.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')),
+        "expected a single Chinese activity name (1-48 characters)");
+    Ok(())
 }

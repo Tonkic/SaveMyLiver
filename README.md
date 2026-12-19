@@ -17,7 +17,9 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 ## Quickstart
 
-**Windows x64 便携包无需安装 Rust、Cargo 或 Python。** 解压后双击 `savemyliver.exe`，单击桌宠打开竖版管理器，选择“插件 → 离线示例”。点击插件名展开操作。右键桌宠可切换页面或最小化，从任务栏还原。
+**Windows x64 便携包无需安装 Rust、Cargo 或 Python。** 解压后双击 `savemyliver.exe`，单击桌宠打开运行监控。到“社区”发现活动，或在“我的活动”按中文名查找和展开操作。右键桌宠可切换页面或最小化，从任务栏还原。
+
+首次试用请选择“设置 → 辅助脚本 → 离线示例”。随包示例不占用活动列表。也可以请 AI 整理本机活动名称，不必逐个管理脚本。
 
 用 PI 打开解压后的 `SaveMyLiver` 文件夹即可使用随包的项目配置。要在其他项目中使用，双击 `Install-PI.cmd`，重启 PI。只想使用管理器时运行 `.\savemyliver.exe gui`。只有源码时，先按[安装指南](INSTALL.md)构建。
 

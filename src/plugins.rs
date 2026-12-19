@@ -72,6 +72,33 @@ pub fn get(id: &str) -> Result<Bundle> {
     let dir = store()?;
     from_state(&dir, &state(&dir)?, id)
 }
+// Local presentation only. An updated graph never inherits a previous alias.
+fn label_file(dir: &Path, id: &str, digest: &str) -> PathBuf {
+    dir.join(format!(
+        "label-{}.json",
+        hash(format!("{id}:{digest}").as_bytes())
+    ))
+}
+pub fn organize(args: &Value) -> Result<Value> {
+    let id = crate::queue::id(&args["pack"])?;
+    let digest = get(id)?.program()?.digest;
+    ensure!(
+        args["digest"] == digest,
+        "activity changed; refresh event_catalog"
+    );
+    let path = label_file(&store()?, id, &digest);
+    let name = args["activity_name"]
+        .as_str()
+        .context("missing activity_name")?;
+    let label = if name.is_empty() {
+        None
+    } else {
+        crate::event::validate_name(name)?;
+        Some(name)
+    };
+    atomic(&path, &serde_json::to_vec(&label)?)?;
+    Ok(json!({"pack":id,"digest":digest,"activity_name":label,"local_only":true}))
+}
 pub fn list() -> Result<Value> {
     let dir = store()?;
     let s = state(&dir)?;
@@ -90,6 +117,20 @@ pub fn list() -> Result<Value> {
     let mut items = vec![];
     for id in ids {
         let mut v = from_state(&dir, &s, &id)?.info()?;
+        let path = label_file(&dir, &id, v["digest"].as_str().context("missing digest")?);
+        if path.try_exists()? {
+            let meta = packs::plain(&path)?;
+            ensure!(
+                meta.is_file() && meta.len() <= 512,
+                "invalid local activity label"
+            );
+            let name: Option<String> = serde_json::from_slice(&fs::read(path)?)?;
+            if let Some(title) = &name {
+                crate::event::validate_name(title)?;
+            }
+            v["activity_name"] = json!(name);
+            v["local_label"] = json!(true);
+        }
         v["installed"] = json!(s.contains_key(&id));
         v["rollback"] = json!(s.get(&id).is_some_and(|v| v.len() > 1));
         items.push(v);

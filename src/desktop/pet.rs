@@ -183,10 +183,13 @@ impl Companion {
         }
         self.menu = resp.secondary_clicked();
         if resp.clicked() {
-            self.opened = true;
-            if busy {
-                self.desktop.page = 2;
+            if !self.opened || busy {
+                self.desktop.page = 0;
+                if !busy {
+                    self.desktop.reload();
+                }
             }
+            self.opened = true;
         }
         resp.clicked()
     }
@@ -196,10 +199,11 @@ impl Companion {
         ui.painter().rect_filled(panel, 17., Color32::from_gray(18));
         let start = panel.min + vec2(7., 7.);
         let busy = self.desktop.job.is_some();
-        let entries = ICONS
-            .into_iter()
-            .zip(SHORT)
-            .chain([(icon::MINUS, "最小化"), (icon::POWER, "退出")]);
+        let entries = ICONS.into_iter().zip(SHORT).chain([
+            (icon::STACK, "我的活动"),
+            (icon::MINUS, "最小化"),
+            (icon::POWER, "退出"),
+        ]);
         for (i, (glyph, label)) in entries.enumerate() {
             let footer = i >= 4;
             let cell = Rect::from_min_size(
@@ -252,7 +256,11 @@ impl Companion {
                     4 => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
                     5 => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
                     _ => {
-                        self.desktop.page = i;
+                        self.desktop.page = if i == 3 { 1 } else { i };
+                        self.desktop.mine = i == 3;
+                        if !busy {
+                            self.desktop.reload();
+                        }
                         self.opened = true;
                         return true;
                     }
