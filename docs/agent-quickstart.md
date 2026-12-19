@@ -15,6 +15,8 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 
 整理旧包时，先用 `event_catalog` 列出全部活动和脚本，再用 `event_context` 核实用途。调用 `event_organize` 时传入目录返回的 `pack`、`digest` 和中文 `activity_name`。传空字符串可将该包收为辅助脚本。此操作只改本机显示，不修改图、安装状态或授权。摘要已变化时，重新读取目录并核实，不按同名活动自动套用。
 
+准备发布活动时，按游戏公告核实根图的 `game_name` 和 `start_date`（`YYYY-MM-DD`）。社区用这两个可选字段分组和排序，不用它们选择窗口。省略无法核实的字段，不要用安装、打包或上传日期代替活动开始日期。修改根图会改变摘要；再次实机执行前，重新审阅并更新本机授权。参见[插件发布说明](plugins.md)。
+
 ## 登记用户数据
 
 默认用户目录：Windows 为 `%LOCALAPPDATA%\SaveMyLiver`，其他平台为 `$XDG_DATA_HOME/savemyliver` 或 `~/.local/share/savemyliver`。可在宿主环境设置绝对路径 `SML_HOME`。以下 `local/` 和 `runs/` 都相对用户目录，不在源码树内。用 UTF-8 无 BOM 保存 JSON。只允许自己写入这些目录，所有并发客户端应使用同一用户目录。
@@ -24,6 +26,12 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 3. `game_observe` 传 `target` 别名和 `region`，采两帧并返回稳定区域摘要，不返回截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`。先检查每个落点、预算及可能的资源消耗，再由本人将包 ID 与摘要写入目标的 `approved`。
 4. 向 `event_watch` 传 `target`、`pack`、`digest`，只读演练。`before_click` 或 `before_key` 表示已识别候选输入；核对 `click` 或 `key`。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 不含开关流开销。
 5. 在窗口已就绪且允许自动化时，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会发送真实输入。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。不要据此继续抽取或判断活动已经开始。遇到意外请遵循[恢复步骤](evidence-memory.md)。
+
+## 停止运行或处理交接
+
+在 Windows 管理器的“监控”中选择已登记的目标窗口。如果当前演练或执行显示“停止本次”，用户可选择它来请求停止。等待运行结束，再核对输入释放状态和游戏画面。用户叫停不会触发自动交接；Agent 不应自动重发。参见[活动停止](evidence-memory.md#活动停止)。
+
+若要更改可恢复中断的处理方式，在“设置”中切换“中断时交给 AI”。默认开启，已有明确设置优先。已连接的 Agent 可以提供修复建议；管理器不会自行启动模型或重试。
 
 ## 按需查看窗口
 
