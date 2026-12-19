@@ -7,11 +7,13 @@
 | 模块 | 负责 | 不负责 |
 | --- | --- | --- |
 | [CLI](../src/main.rs) 和 [MCP](../src/service.rs) | 统一参数校验、工具发现和 JSON 返回 | 不推断游戏名称和账号 |
-| Windows 桌宠与管理器 | egui 绘制原生界面，egui-phosphor 提供操作图标，winresource 在构建时嵌入原版 ICO | 不从插件加载界面代码或应用图标 |
+| [Windows 桌宠](../src/desktop/pet.rs)与[管理器](../src/desktop.rs) | 用 egui 绘制界面，用 egui-phosphor 显示操作图标 | 不从插件加载界面代码或素材 |
 | [活动目录](../src/packs.rs) 和 [状态图](../src/event.rs) | 校验纯数据、生成摘要、离线回放 | 不加载包内程序 |
 | [窗口执行](../src/window.rs) | 双帧识别、预算、租约、释放和复查 | 不使用主桌面输入 |
 | [日常编排](../src/daily.rs) 和 [队列契约](../src/queue.rs) | 本机审阅、冻结快照、条件启动、未决操作和回执 | 不创建第三方脚本或更改参数 |
 | [Yomori 回环客户端](../src/yomori.rs) | HTTP JSON-RPC、能力探测、帧请求 | 不判定业务成功 |
+
+桌宠与管理器从同一内嵌 PNG 读取窗口图标。[Windows 构建脚本](../build.rs)另用 `winresource` 将原版 ICO 嵌入 EXE。两种应用图标均不由插件提供。
 
 Agent 负责不确定的部分：理解目标、选取静态区域、审阅行为、解释失败。执行器只处理已知状态。新增游戏不应修改 Rust 匹配分支，也不能通过给活动包增加脚本路径来扩大权限。目标和动作由用户在本机授权，不把主控广告的配置能力直接转发给模型。
 

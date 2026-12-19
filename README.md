@@ -15,11 +15,17 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 活动包跑通多少就可以分享多少。只完成已解锁的关卡，或拿到主要奖励后决定收尾，都可以直接上传。说明已覆盖的范围和停止点即可，后续再按需补充。
 
-## Quickstart
+## 快速开始
 
-**Windows x64 便携包无需安装 Rust、Cargo 或 Python。** 解压后双击 `savemyliver.exe`，单击桌宠打开管理器，选择“插件库 → 离线示例”。拖动角色可移动，右键打开插件、社区、监控和设置。选择“最小化”可收起桌宠，从 Windows 任务栏还原。
+**Windows x64 便携包无需安装 Rust、Cargo 或 Python。**
 
-要连接 PI，在“接入与设置”中选择“一键配置 MCP”，指定项目目录后重启宿主。只想使用管理器时运行 `.\savemyliver.exe gui`。只有源码时，先按[安装指南](INSTALL.md)构建。
+1. 解压便携包，双击 `savemyliver.exe` 打开桌宠。
+2. 单击桌宠打开管理器，在侧栏选择“插件”。
+3. 选择“离线示例”，查看模拟回放。离线示例不会向游戏发送输入。
+
+按住左键拖动桌宠可移动它。右键桌宠可打开“插件”“社区”“监控”或“设置”，也可选择“最小化”。从 Windows 任务栏还原桌宠。要单独最小化管理器，请使用管理器标题栏的最小化按钮。
+
+要连接 PI，在管理器侧栏选择“设置”，再选择“一键配置 MCP…”。选择 PI 项目文件夹后重启宿主。只想使用管理器时运行 `.\savemyliver.exe gui`。只有源码时，先按[安装指南](INSTALL.md)构建。
 
 一个活动包就是一个插件。支持导入旧的 `graph.json`，也可以把根图和固定版本的依赖一起导出为可编辑的 `.smlpack`。参见[插件、社区目录与修复](docs/plugins.md)。
 
@@ -67,4 +73,4 @@ Windows 默认使用 Yomori 的 D3D11 共享显存帧。运行时连续读取新
 
 Rust 版内置护肝酱的分层 2D 模型与表情，不需要单独下载素材，也不加载 Live2D Cubism 模型。旧安装器、投稿服务和旧活动格式不再随源码运行。[Gitee 历史发行版](https://gitee.com/savemyliver/SaveMyLiver/releases) 不代表这个开发版本已发布。
 
-原创部分适用 [PolyForm Noncommercial 1.0.0](LICENSE)。
+原创部分适用 [PolyForm Noncommercial 1.0.0](LICENSE)。Windows 便携包随附[第三方图标许可](THIRD-PARTY-ICONS.txt)。

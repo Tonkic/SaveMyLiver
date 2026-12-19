@@ -1,8 +1,14 @@
 # 接入自己的电脑
 
-## 先离线验证
+## 配置宿主并离线验证
 
-便携包用户双击 `savemyliver.exe`，右键桌宠选择“设置 → 一键配置 MCP”。也可以运行 `.\savemyliver.exe setup <项目目录>`。命令只合并 PI 项目的 `.pi/mcp.json`；其他宿主按 [stdio 模板](../.agents/servers/savemyliver.json)填入 EXE 的绝对路径，参数为 `mcp`。重启宿主，运行 `.\savemyliver.exe tools` 核对工具。以下示例在解压目录执行；源码用户参见[安装指南](../INSTALL.md)。
+使用 Windows 便携包时，按以下步骤配置 PI：
+
+1. 双击 `savemyliver.exe`。右键桌宠，选择“设置”，打开管理器的“接入与设置”页面。
+2. 在“连接 Agent”下选择“一键配置 MCP…”，再选择 PI 项目文件夹。程序使用当前 EXE，备份已有的 `.pi/mcp.json` 并合并配置。不要上传可能含私有设置的备份。
+3. 重启 PI。在解压目录运行 `.\savemyliver.exe tools`，核对 EXE 提供的工具。此命令不会验证宿主已连接；请在宿主中另行确认 SaveMyLiver 工具可用。
+
+也可以运行 `.\savemyliver.exe setup <项目目录>` 配置 PI；将 `<项目目录>` 替换为 PI 项目路径。其他宿主按 [stdio 模板](../.agents/servers/savemyliver.json)填入 EXE 的绝对路径，参数为 `mcp`，然后重启宿主。移动 EXE 后，重新配置其路径。以下示例在解压目录执行；源码用户参见[安装指南](../INSTALL.md)。
 
 ```powershell
 Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
@@ -16,6 +22,8 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 ## 登记用户数据
 
 默认用户目录：Windows 为 `%LOCALAPPDATA%\SaveMyLiver`，其他平台为 `$XDG_DATA_HOME/savemyliver` 或 `~/.local/share/savemyliver`。可在宿主环境设置绝对路径 `SML_HOME`。以下 `local/` 和 `runs/` 都相对用户目录，不在源码树内。用 UTF-8 无 BOM 保存 JSON。只允许自己写入这些目录，所有并发客户端应使用同一用户目录。
+
+在 Windows 管理器中，选择“设置”，将指针停在“本机配置”上可查看管理器使用的 `local/targets.json` 路径。
 
 1. 在 Yomori 中完成独立副会话连接、游戏登录并开启本机 MCP。运行 `savemyliver doctor`，检查通道、尺寸和能力。默认访问本机回环端口 23100，可用 `SML_YOMORI_PORT` 覆盖。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
 2. 在 `local/targets.json` 中，以自定义别名为键。值包含 `port`（整数）、`channel_id`、`process_exe`（仅文件名）、`adapter_luid`（非零十进制字符串）、`size`（客户区宽高数组）和 `approved`（初始为空对象）。通过本机主控和图形设备信息核实这些值。只支持已连接的 `direct_gpu` 通道。Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilities.window_d3d11`。如果需要兼容截图接口，请在该目标中显式设置 `"transport":"png"`。显存读取失败不会自动切换。
