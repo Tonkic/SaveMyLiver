@@ -31,9 +31,13 @@ pub struct Source<'a> {
 }
 impl Source<'_> {
     pub fn next(&mut self) -> Result<Frame> {
-        self.next_with_lease(None)
+        self.next_with_lease(None, None)
     }
-    pub fn next_with_lease(&mut self, lease: Option<&str>) -> Result<Frame> {
+    pub fn next_with_lease(&mut self, lease: Option<&str>, after: Option<u64>) -> Result<Frame> {
+        ensure!(
+            after.is_none() || lease.is_some(),
+            "input fence requires lease"
+        );
         ensure!(self.live || lease.is_none(), "lease on observe stream");
         let t = self.target;
         let (meta, pixels) = match t.transport {
@@ -42,6 +46,9 @@ impl Source<'_> {
                 let mut args = json!({"channel_id":t.channel_id,"process_exe":t.process_exe,"adapter_luid":t.adapter_luid,"access":access});
                 if let Some(key) = lease {
                     args["lease_id"] = json!(key);
+                }
+                if let Some(seq) = after {
+                    args["after_input_sequence"] = json!(seq);
                 }
                 let r = self.api.capture(args)?;
                 let m = &r["structuredContent"];
@@ -71,7 +78,7 @@ impl Source<'_> {
                 )
             }
             #[cfg(windows)]
-            Transport::D3d11 => self.stream.as_mut().context("no stream")?.read()?,
+            Transport::D3d11 => self.stream.as_mut().context("no stream")?.read(after)?,
             #[cfg(not(windows))]
             Transport::D3d11 => anyhow::bail!("D3D11 requires Windows"),
         };
@@ -228,12 +235,13 @@ impl<'a> Stream<'a> {
         );
         Ok(s)
     }
-    fn read(&mut self) -> Result<(Value, RgbImage)> {
+    fn read(&mut self, after: Option<u64>) -> Result<(Value, RgbImage)> {
+        let mut args = json!({"action":"acquire","stream":self.open["stream"],"after_seq":self.last,"timeout_ms":2000});
+        if let Some(seq) = after {
+            args["after_input_sequence"] = json!(seq);
+        }
         let stream = &self.open["stream"];
-        let f = self.api.call(
-            "yomori_frames",
-            json!({"action":"acquire","stream":stream,"after_seq":self.last,"timeout_ms":2000}),
-        )?;
+        let f = self.api.call("yomori_frames", args)?;
         let name = check_frame(&self.open, &f, self.last, self.pinned.as_deref())?;
         fresh(&f)?;
         let pixels = self.reader.as_mut().context("closed reader")?.read(name)?;

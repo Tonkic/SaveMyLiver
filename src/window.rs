@@ -127,6 +127,50 @@ fn idle(api: &impl Backend, ch: &str, live: bool) -> Result<()> {
     );
     Ok(())
 }
+fn require_atomic(caps: &Value, transport: &Transport) -> Result<()> {
+    let path = match transport {
+        Transport::D3d11 => "yomori_frames:control",
+        Transport::Png => "yomori_window_screenshot:gpu_control",
+    };
+    ensure!(
+        caps["window_input_version"] == 2
+            && caps["atomic_click"] == true
+            && caps["pointer_feedback"] == true
+            && caps["input_frame_sync"] == true
+            && caps["max_hold_ms"].as_u64().is_some_and(|ms| ms >= 60)
+            && caps["input_frame_paths"]
+                .as_array()
+                .is_some_and(|paths| paths.iter().any(|p| p == path)),
+        "window input v2 unavailable for this capture path"
+    );
+    Ok(())
+}
+fn verified_position(r: &Value, point: [u32; 2]) -> bool {
+    r["position_verified"] == true
+        && r["requested_position"] == json!(point)
+        && r["actual_position"] == json!(point)
+}
+fn click_receipt(r: &Value, key: &str, point: [u32; 2], previous: u64) -> Result<u64> {
+    let number = |k: &str| r[k].as_u64().context("missing click timing or sequence");
+    let seq = number("input_sequence")?;
+    let pressed = number("pressed_at_us")?;
+    let released = number("released_at_us")?;
+    let hold = number("hold_us")?;
+    ensure!(
+        r["leaseId"] == key
+            && verified_position(r, point)
+            && r["interrupted"] == false
+            && r["clock"] == "qpc_100ns"
+            && seq > previous
+            && pressed > 0
+            && released > pressed
+            && number("released_at_100ns")? / 10 == released
+            && hold > 0
+            && (released - pressed).abs_diff(hold) <= 1,
+        "uncertain atomic click; do not retry"
+    );
+    Ok(seq)
+}
 fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Value> {
     let mut arg = extra;
     arg["action"] = json!(action);
@@ -134,7 +178,7 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
     arg["session_generation"] = m["sessionGeneration"].clone();
     if matches!(
         action,
-        "acquire" | "renew" | "move" | "mouse_down" | "key_down"
+        "acquire" | "renew" | "move" | "click" | "mouse_down" | "key_down"
     ) {
         if action != "acquire" {
             fresh(m)?;
@@ -165,10 +209,12 @@ struct Input<'a, B> {
     guard: &'a Path,
     lease: Option<(String, Value, Instant)>,
     uncertain: bool,
+    last_click: Option<u64>,
+    fence: Option<u64>,
 }
 impl<B: Backend> Input<'_, B> {
     fn frame(&mut self, source: &mut frames::Source) -> Result<Frame> {
-        let f = source.next_with_lease(self.lease.as_ref().map(|l| l.0.as_str()))?;
+        let f = source.next_with_lease(self.lease.as_ref().map(|l| l.0.as_str()), self.fence)?;
         if let Some((key, _, since)) = &mut self.lease
             && since.elapsed() >= Duration::from_secs(2)
         {
@@ -214,13 +260,38 @@ impl<B: Backend> Input<'_, B> {
         self.uncertain = false;
         Ok(())
     }
-    fn position(&mut self, m: &Value, [x, y]: [u32; 2]) -> Result<()> {
+    fn position(&mut self, m: &Value, [x, y]: [u32; 2], atomic: bool) -> Result<()> {
         self.acquire(m)?;
         let (key, _, _) = self.lease.as_ref().context("missing lease")?;
         self.uncertain = true;
-        send(self.api, m, "move", json!({"lease_id":key,"x":x,"y":y}))?;
+        let r = send(self.api, m, "move", json!({"lease_id":key,"x":x,"y":y}))?;
+        if atomic {
+            ensure!(r["leaseId"] == *key, "unconfirmed move lease");
+            self.uncertain = false;
+            ensure!(
+                verified_position(&r, [x, y]),
+                "pointer not at requested position; no click"
+            );
+        }
         self.uncertain = false;
         Ok(())
+    }
+    fn atomic(&mut self, m: &Value, point: [u32; 2]) -> Result<Value> {
+        let (key, _, _) = self.lease.as_ref().context("missing lease")?;
+        self.uncertain = true;
+        let r = send(
+            self.api,
+            m,
+            "click",
+            json!({"lease_id":key,"button":"left","x":point[0],"y":point[1],"hold_ms":60}),
+        )?;
+        let seq = click_receipt(&r, key, point, self.last_click.unwrap_or(0))?;
+        self.uncertain = false;
+        self.last_click = Some(seq);
+        self.fence = Some(seq);
+        Ok(
+            json!({"position_verified":true,"hold_us":r["hold_us"],"release_at_target":r["release_position"]==json!(point),"input_sequence":seq}),
+        )
     }
     fn press(&mut self, m: &Value, [x, y]: [u32; 2]) -> Result<()> {
         self.acquire(m)?;
@@ -255,6 +326,8 @@ fn with_input<B: Backend, T>(
         guard,
         lease: None,
         uncertain: false,
+        last_click: None,
+        fence: None,
     };
     let result = work(&mut input);
     if let Some((key, m, _)) = input.lease {
@@ -419,17 +492,23 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     );
                 }
                 ensure!(cursor.available(), "budget exhausted");
+                let mut receipt = None;
                 let limit = if let Some(point) = node.click {
                     if !live {
                         return Ok(
-                            json!({"mode":mode,"reason":"before_click","node":cursor.label(node),"click":point,"preposition":node.preposition,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
+                            json!({"mode":mode,"reason":"before_click","node":cursor.label(node),"click":point,"preposition":node.preposition,"atomic_click":node.atomic_click,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
                         );
                     }
                     idle(&api, &t.channel_id, true)?;
                     check()?;
                     let mut control = b.meta;
                     if node.preposition {
-                        input.position(&control, point)?;
+                        if node.atomic_click {
+                            let caps = send(&api, &control, "capabilities", json!({}))?;
+                            require_atomic(&caps, &t.transport)?;
+                            check()?;
+                        }
+                        input.position(&control, point, node.atomic_click)?;
                         for _ in 0..2 {
                             check()?;
                             let hover = input.frame(source)?;
@@ -450,7 +529,12 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         idle(&api, &t.channel_id, true)?;
                         check()?;
                     }
-                    input.press(&control, point)?;
+                    if node.atomic_click {
+                        receipt = Some(input.atomic(&control, point)?);
+                    } else {
+                        input.fence = None;
+                        input.press(&control, point)?;
+                    }
                     Duration::from_secs(2)
                 } else if let Some(key) = node.key.as_deref() {
                     if !live {
@@ -460,6 +544,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     }
                     idle(&api, &t.channel_id, true)?;
                     check()?;
+                    input.fence = None;
                     input.tap(&b.meta, key)?;
                     Duration::from_secs(2)
                 } else {
@@ -489,6 +574,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         "input_dispatched": true,
                         "screen_changed": screen_changed,
                         "progress_confirmed": false,
+                        "atomic_receipt":receipt,
                         "source_matches": still_visible,
                         "trace": trace,
                         "frames": frames,
@@ -576,4 +662,25 @@ fn dispatch_requires_idle_and_no_pending() {
 fn click_handoff_never_marks_progress_confirmed() {
     assert!(!post_action_changed([true, true]));
     assert!(post_action_changed([true, false]));
+}
+
+#[test]
+fn atomic_click_requires_current_path_position_and_release() {
+    let caps = json!({"window_input_version":2,"atomic_click":true,"pointer_feedback":true,"input_frame_sync":true,"max_hold_ms":1000,"input_frame_paths":["yomori_frames:control"]});
+    assert!(require_atomic(&caps, &Transport::D3d11).is_ok());
+    assert!(require_atomic(&caps, &Transport::Png).is_err());
+    let r = json!({"leaseId":"a","input_sequence":7,"position_verified":true,"requested_position":[4,5],"actual_position":[4,5],"clock":"qpc_100ns","interrupted":false,"pressed_at_us":100,"released_at_us":60100,"released_at_100ns":601003,"hold_us":59999});
+    assert_eq!(click_receipt(&r, "a", [4, 5], 6).unwrap(), 7);
+    assert!(click_receipt(&r, "a", [4, 5], 7).is_err());
+    for (k, v) in [
+        ("leaseId", json!("b")),
+        ("actual_position", json!([5, 5])),
+        ("interrupted", json!(true)),
+        ("released_at_100ns", Value::Null),
+        ("hold_us", json!(3)),
+    ] {
+        let mut bad = r.clone();
+        bad[k] = v;
+        assert!(click_receipt(&bad, "a", [4, 5], 6).is_err());
+    }
 }

@@ -31,6 +31,8 @@ pub struct Node {
     pub white_text: bool,
     #[serde(default)]
     pub preposition: bool,
+    #[serde(default)]
+    pub atomic_click: bool,
     pub sha256: Option<String>,
     pub call: Option<Call>,
     pub click: Option<[u32; 2]>,
@@ -74,6 +76,10 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
         ensure!(
             !n.preposition || n.click.is_some(),
             "preposition requires a click"
+        );
+        ensure!(
+            !n.atomic_click || n.preposition,
+            "atomic_click requires preposition"
         );
         if n.white_text {
             let [x, y, w, h] = n

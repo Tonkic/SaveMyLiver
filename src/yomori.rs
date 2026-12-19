@@ -69,6 +69,8 @@ impl Local {
                             | "release"
                             | "close"
                             | "move"
+                            | "capabilities"
+                            | "click"
                             | "mouse_down"
                             | "mouse_up"
                             | "key_down"

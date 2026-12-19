@@ -64,6 +64,8 @@ Windows 默认使用 Yomori 的 D3D11 共享显存帧。左键和功能键在按
 运行 `.\savemyliver.exe doctor` 检查主控，使用 `.\savemyliver.exe mcp` 启动 stdio 服务。首次使用先读[接入步骤](docs/agent-quickstart.md)。本地日常任务由用户在主控中准备，没有条件队列时不回退到全局启动。窗口执行支持精确区域识别、受控左键和单个功能键。
 
 需要先悬停的按钮可在点击节点设置 `preposition: true`。鼠标移到目标后，只有连续两帧仍匹配才会按下。只读演练不会移动鼠标。
+配合 Yomori 窗口输入 v2，可同时设置 `preposition: true` 和 `atomic_click: true`，由代理核对落点并完成原位按放。能力不足时停止，不降级重试。旧图仍使用独立按放。
+
 动态背景上的白字按钮可用 `game_observe` 的 `white_text: true` 提取轮廓摘要。活动包须显式采用同一模式并重新审阅，旧包仍精确匹配 RGB。参见[识别区域与点击规则](docs/design.md)。
 
 先用 `event_watch` 在真实窗口演练。它跟踪已知过场并调用模块，在首次输入前停止。[功能键交接示例](event_packs/tv-entry/graph.json)仅识别 1920 × 1080 下的 F4 标记，按一次后交接。该键可能打开调频页，不要把这个示例当作活动入口或领奖流程。
