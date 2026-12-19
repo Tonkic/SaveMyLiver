@@ -1,5 +1,7 @@
 egui-phosphor — Copyright (c) 2023 Romet Tagobert
 Phosphor Icons — Copyright (c) 2020-2021 Phosphor Icons
+Uiverse.io download button — Copyright (c) vinodjangid07 (Vinod Jangid)
+https://uiverse.io/vinodjangid07/wonderful-squid-57
 
 MIT License
 

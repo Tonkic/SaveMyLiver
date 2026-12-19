@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod controls;
+mod download;
 use controls::{BLUE, activities, empty, game, section};
 mod pet;
 const INK: Color32 = Color32::from_gray(19);
@@ -565,7 +566,7 @@ impl Desktop {
                     .map(|d| format!("{d} 开始"))
                     .unwrap_or_else(|| "日期未公布".into());
                 ui.horizontal(|ui| {
-                    let w = (ui.available_width() - 84.).max(100.);
+                    let w = (ui.available_width() - 64.).max(100.);
                     ui.allocate_ui(vec2(w, 62.), |ui| {
                         if list_row(ui, icon::CALENDAR, name, &date, expanded) {
                             self.expanded = (!expanded).then(|| id.to_owned());
@@ -573,13 +574,7 @@ impl Desktop {
                     });
                     if action == "已安装" {
                         caption(ui, action);
-                    } else if ui
-                        .add_sized(
-                            [70., 34.],
-                            egui::Button::new(RichText::new(action).color(BLUE)),
-                        )
-                        .clicked()
-                    {
+                    } else if download::button(ui, action) {
                         self.plugin("fetch", vec![self.feed.clone(), id.into(), hash.into()]);
                     }
                 });
