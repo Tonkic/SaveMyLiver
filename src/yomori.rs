@@ -68,6 +68,7 @@ impl Local {
                         "acquire"
                             | "release"
                             | "close"
+                            | "move"
                             | "mouse_down"
                             | "mouse_up"
                             | "key_down"

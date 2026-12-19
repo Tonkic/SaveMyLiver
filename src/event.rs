@@ -29,6 +29,8 @@ pub struct Node {
     pub region: Option<[u32; 4]>,
     #[serde(default)]
     pub white_text: bool,
+    #[serde(default)]
+    pub preposition: bool,
     pub sha256: Option<String>,
     pub call: Option<Call>,
     pub click: Option<[u32; 2]>,
@@ -68,6 +70,10 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
                 && n.next.iter().all(|x| nodes.contains_key(x))
                 && (n.next.len() <= 1 || n.next.iter().all(|x| nodes[x].call.is_none())),
             "invalid edge or conditional module call"
+        );
+        ensure!(
+            !n.preposition || n.click.is_some(),
+            "preposition requires a click"
         );
         if n.white_text {
             let [x, y, w, h] = n

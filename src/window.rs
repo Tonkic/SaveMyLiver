@@ -132,7 +132,10 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
     arg["action"] = json!(action);
     arg["channel_id"] = m["channelId"].clone();
     arg["session_generation"] = m["sessionGeneration"].clone();
-    if matches!(action, "acquire" | "renew" | "mouse_down" | "key_down") {
+    if matches!(
+        action,
+        "acquire" | "renew" | "move" | "mouse_down" | "key_down"
+    ) {
         if action != "acquire" {
             fresh(m)?;
         }
@@ -208,6 +211,14 @@ impl<B: Backend> Input<'_, B> {
         let up = send(self.api, m, "key_up", args);
         down?;
         up?;
+        self.uncertain = false;
+        Ok(())
+    }
+    fn position(&mut self, m: &Value, [x, y]: [u32; 2]) -> Result<()> {
+        self.acquire(m)?;
+        let (key, _, _) = self.lease.as_ref().context("missing lease")?;
+        self.uncertain = true;
+        send(self.api, m, "move", json!({"lease_id":key,"x":x,"y":y}))?;
         self.uncertain = false;
         Ok(())
     }
@@ -411,12 +422,35 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 let limit = if let Some(point) = node.click {
                     if !live {
                         return Ok(
-                            json!({"mode":mode,"reason":"before_click","node":cursor.label(node),"click":point,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
+                            json!({"mode":mode,"reason":"before_click","node":cursor.label(node),"click":point,"preposition":node.preposition,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
                         );
                     }
                     idle(&api, &t.channel_id, true)?;
                     check()?;
-                    input.press(&b.meta, point)?;
+                    let mut control = b.meta;
+                    if node.preposition {
+                        input.position(&control, point)?;
+                        for _ in 0..2 {
+                            check()?;
+                            let hover = input.frame(source)?;
+                            frames += 1;
+                            monitor.frame(frames)?;
+                            if let Some((last, _)) = previous {
+                                ensure!(
+                                    !matches_node(last, &hover.pixels, area)?,
+                                    "previous screen returned; handoff"
+                                );
+                            }
+                            ensure!(
+                                hit(graph, &hover.pixels, area)?.id == node.id,
+                                "target changed after move; no click"
+                            );
+                            control = hover.meta;
+                        }
+                        idle(&api, &t.channel_id, true)?;
+                        check()?;
+                    }
+                    input.press(&control, point)?;
                     Duration::from_secs(2)
                 } else if let Some(key) = node.key.as_deref() {
                     if !live {
