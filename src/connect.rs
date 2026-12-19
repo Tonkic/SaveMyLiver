@@ -1,4 +1,4 @@
-//! Merge a project-local stdio registration without replacing other servers.
+//! Register stdio at install time or explicitly for one project.
 use crate::{packs, plugins};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -10,6 +10,29 @@ pub fn setup(project: &Path) -> Result<Value> {
         fs::create_dir(&dir)?;
     }
     ensure!(packs::plain(&dir)?.is_dir(), "linked config refused");
+    register(&dir)
+}
+
+pub fn install() -> Result<Value> {
+    let profile = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .context("missing profile")?;
+    let home = Path::new(&profile);
+    ensure!(
+        home.is_absolute() && packs::plain(home)?.is_dir(),
+        "invalid profile"
+    );
+    let mut dir = home.to_path_buf();
+    for part in [".pi", "agent"] {
+        dir.push(part);
+        if !dir.try_exists()? {
+            fs::create_dir(&dir)?;
+        }
+        ensure!(packs::plain(&dir)?.is_dir(), "linked config refused");
+    }
+    register(&dir)
+}
+
+fn register(dir: &Path) -> Result<Value> {
     let path = dir.join("mcp.json");
     let old = if path.try_exists()? {
         let m = packs::plain(&path)?;
@@ -34,7 +57,22 @@ pub fn setup(project: &Path) -> Result<Value> {
         .as_object_mut()
         .context("invalid mcpServers")?;
     let exe = std::env::current_exe()?;
-    let config = json!({"command":exe,"args":["mcp"],"exposure":"eager"});
+    let mut config = table
+        .get("savemyliver")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    ensure!(
+        config.is_object()
+            && config.get("url").is_none()
+            && config.get("type").is_none_or(|v| v == "stdio"),
+        "conflicting MCP service"
+    );
+    config["command"] = json!(exe);
+    config["args"] = json!(["mcp"]);
+    config["cwd"] = json!(exe.parent().context("missing program directory")?);
+    if config.get("exposure").is_none() {
+        config["exposure"] = json!("eager");
+    }
     if table.get("savemyliver") == Some(&config) {
         return Ok(json!({"path":path,"changed":false}));
     }

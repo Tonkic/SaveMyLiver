@@ -1,5 +1,5 @@
 //! Original layered mascot. All textures are embedded; plugins cannot supply UI assets.
-use super::{ACCENT, Desktop, ICONS, SHORT, icon, manager_window};
+use super::{Desktop, ICONS, SHORT, icon, manager_window};
 use anyhow::Result;
 use eframe::egui::{self, Color32, Rect, TextureHandle, ViewportCommand, pos2, vec2};
 use serde::Deserialize;
@@ -193,8 +193,7 @@ impl Companion {
 
     fn shortcuts(&mut self, ui: &mut egui::Ui, rect: Rect) -> bool {
         let panel = Rect::from_center_size(rect.center(), vec2(126., 178.));
-        ui.painter()
-            .rect_filled(panel, 17., Color32::from_rgb(20, 27, 39));
+        ui.painter().rect_filled(panel, 17., Color32::from_gray(18));
         let start = panel.min + vec2(7., 7.);
         let busy = self.desktop.job.is_some();
         let entries = ICONS
@@ -209,18 +208,24 @@ impl Companion {
             );
             let response = ui.interact(cell, ui.id().with(("shortcut", i)), egui::Sense::click());
             let disabled = i == 5 && busy;
-            let ink = match i {
-                5 if busy => super::MUTED,
-                5 => Color32::from_rgb(255, 150, 150),
-                4 => Color32::WHITE,
-                _ => ACCENT,
-            };
-            let fill = if response.hovered() && !disabled {
-                Color32::from_rgb(48, 65, 82)
+            let hover = response.hovered() && !disabled;
+            let ink = if disabled {
+                Color32::from_gray(110)
+            } else if hover {
+                Color32::BLACK
             } else {
-                Color32::from_rgb(31, 41, 55)
+                Color32::WHITE
             };
-            ui.painter().rect_filled(cell, 11., fill);
+            if hover {
+                ui.painter().rect_filled(cell, 11., Color32::WHITE);
+            }
+            if i == 4 {
+                ui.painter().hline(
+                    panel.x_range().shrink(12.),
+                    cell.top() - 2.,
+                    egui::Stroke::new(1., Color32::from_gray(60)),
+                );
+            }
             ui.painter().text(
                 cell.center() - vec2(0., if footer { 7. } else { 10. }),
                 egui::Align2::CENTER_CENTER,
@@ -233,7 +238,7 @@ impl Companion {
                 egui::Align2::CENTER_CENTER,
                 label,
                 egui::FontId::proportional(if footer { 11. } else { 13. }),
-                if footer { ink } else { Color32::WHITE },
+                ink,
             );
             if disabled {
                 continue;

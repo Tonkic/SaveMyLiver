@@ -47,6 +47,9 @@ fn repair_is_bound_to_original_and_can_roll_back() {
     fixed["nodes"][0]["key"] = json!("f5");
     let params = json!({"target":"mock","run_id":"run","digest":digest,"version":"1.0.0","graphs":{"example":fixed}}).to_string();
     let stage = ["call", "event_repair", &params];
+    assert_eq!(call(&["compatibility"])["compatibility"], true);
+    call(&["compatibility", "off"]);
+    assert_eq!(call(&["compatibility"])["compatibility"], false);
     run(home, &stage, false);
     call(&["compatibility", "on"]);
     fs::write(home.join("STOP"), b"").unwrap();

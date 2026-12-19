@@ -2,7 +2,7 @@
 
 ## 先离线验证
 
-便携包用户双击 `savemyliver.exe`，右键桌宠选择“设置 → 一键配置 MCP”。也可以运行 `.\savemyliver.exe setup <项目目录>`。命令只合并 PI 项目的 `.pi/mcp.json`；其他宿主按 [stdio 模板](../.agents/servers/savemyliver.json)填入 EXE 的绝对路径，参数为 `mcp`。重启宿主，运行 `.\savemyliver.exe tools` 核对工具。以下示例在解压目录执行；源码用户参见[安装指南](../INSTALL.md)。
+用 PI 打开便携包的 `SaveMyLiver` 文件夹时，随包 `.pi/mcp.json` 指向同目录的 EXE。双击 `Install-PI.cmd` 或运行 `.\savemyliver.exe install` 可安装到当前用户的 `~/.pi/agent/mcp.json`，自动备份并合并已有配置，重启 PI 生效。只配置单个其他项目时，用“设置 → 高级”或 `.\savemyliver.exe setup <项目目录>`。其他宿主可使用 [stdio 模板](../.agents/servers/savemyliver.json)。以下示例在解压目录执行；源码用户参见[安装指南](../INSTALL.md)。
 
 ```powershell
 Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -

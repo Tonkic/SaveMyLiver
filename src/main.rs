@@ -36,6 +36,10 @@ fn main() -> Result<()> {
             };
             println!("{state}");
         }
+        "install" => {
+            ensure!(args.next().is_none(), "install takes no arguments");
+            println!("{}", connect::install()?);
+        }
         "setup" => {
             let project = args.next().unwrap_or_else(|| ".".into());
             ensure!(args.next().is_none(), "setup [PROJECT]");
@@ -51,7 +55,7 @@ fn main() -> Result<()> {
         #[cfg(not(windows))]
         "" | "gui" | "pet" => anyhow::bail!("Desktop requires Windows; use --help"),
         "--help" | "-h" => println!(
-            "savemyliver pet | gui | setup [PROJECT] | compatibility [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
+            "savemyliver pet | gui | install | setup [PROJECT] | compatibility [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
         ),
         "tools" => println!("{}", serde_json::to_string_pretty(&service::tools())?),
         "mcp" => {

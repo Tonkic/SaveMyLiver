@@ -12,7 +12,7 @@ fn folder() -> Result<PathBuf> {
 pub fn enabled() -> Result<bool> {
     let p = folder()?.join("compatibility.json");
     if !p.try_exists()? {
-        return Ok(false);
+        return Ok(true);
     }
     let m = packs::plain(&p)?;
     ensure!(m.is_file() && m.len() < 64, "invalid setting");

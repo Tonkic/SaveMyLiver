@@ -27,6 +27,10 @@ try {
             [IO.File]::WriteAllText($to,$doc)
         }
     }
+    $pi=Join-Path $stage '.pi'
+    [IO.Directory]::CreateDirectory($pi) | Out-Null
+    '{"mcpServers":{"savemyliver":{"command":"./savemyliver.exe","args":["mcp"],"exposure":"eager"}}}' | Set-Content -Encoding ascii -LiteralPath (Join-Path $pi 'mcp.json')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-PI.cmd') -Destination $stage
     foreach($id in @('walkthrough','reuse','tv-entry')){
         $src=Join-Path $env:SML_PACKS $id
         & $exe plugin pack $src '1.0.0' (Join-Path $feed "$id.smlpack") | Out-Null
