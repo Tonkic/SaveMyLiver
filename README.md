@@ -4,9 +4,27 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 [安装指南](INSTALL.md) · [交互架构图](ideas/index.html) · [Agent 接入](docs/agent-quickstart.md) · [执行边界](docs/design.md) · [证据与恢复](docs/evidence-memory.md)
 
+## 需求分析
+
+护肝酱想解决的是两类重复劳动：每天都要跑一遍的日常任务，以及每次限时活动开放后都要重新摸索的流程。
+
+- **已有的日常脚本还要重写吗？** 不用。保留在 Yomori 中配置好的任务，让 Agent 先预检任务列表。你核对顺序、资源消耗和结束方式后，护肝酱通过兼容主控的条件队列提交本机已审阅的任务。
+- **新活动没有脚本，怎么办？** 让 Agent 根据目标和画面编写活动包。已知步骤由 Rust 在本机识别和执行，不必每一步都把截图发给模型。遇到未知画面就停下，交给 Agent 或玩家判断。
+- **不同活动里的相同步骤，能不能只写一次？** 可以。把重复流程做成独立活动包，其他包按名称和摘要调用。分享时只带流程，不带账号、程序路径、通道绑定或操作权限。
+
 活动包跑通多少就可以分享多少。只完成已解锁的关卡，或拿到主要奖励后决定收尾，都可以直接上传。说明已覆盖的范围和停止点即可，后续再按需补充。
 
-## 先试一次离线回放
+## Quickstart
+
+### 一句话使用（OnePrompt）
+
+在可信的源码目录中打开能操作本机的 Agent，把下面这段话发给它：
+
+> 请按 INSTALL.md 检查 Rust 环境，运行护肝酱的离线演示，列出可用活动包，再用复用示例演示同一个模块如何调用两次。告诉我回放是否通过、哪些步骤还需要本机配置。不要启动游戏、提交日常任务或发送键鼠输入。
+
+### 自己运行离线演示
+
+准备好 Rust 1.94 或更高版本和平台链接器，在仓库根目录运行以下命令。离线演示不需要游戏、Yomori、Python 或模型账号。
 
 ```sh
 cargo run --locked -- demo
@@ -14,11 +32,19 @@ cargo run --locked -- call event_catalog
 cargo run --locked -- tools
 ```
 
-`demo` 使用合成识别结果，不读取游戏窗口。打开 [示例活动包](event_packs/walkthrough/graph.json) 查看状态图。包只能描述状态、识别区域和有限动作，不允许携带代码、外部地址、程序路径、通道或凭据。每位用户单独登记目标并审阅包摘要。换机器不继承授权。
+第一条命令用合成识别结果回放[示例活动包](event_packs/walkthrough/graph.json)。看到 `mode: simulation` 和 `reason: confirmed`，说明离线流程已走到终点，不代表游戏任务已完成。后两条命令分别列出活动包及其摘要、可用工具及其参数。
 
-要复用一段流程，可用 `call` 按包名和摘要调用另一个活动包。[复用示例](event_packs/reuse/graph.json)连续调用两次同一个模块。在 PowerShell 中运行 `Get-Content -Raw examples/reuse.json | cargo run --locked -- call event_run -` 查看轨迹。
+在 PowerShell 中运行[复用示例](event_packs/reuse/graph.json)：
 
-## 接入本机
+```powershell
+Get-Content -Raw examples/reuse.json | cargo run --locked -- call event_run -
+```
+
+输出的 `trace` 中应出现两次 `walkthrough::lobby`，表示同一模块被调用了两次。
+
+### 接入本机
+
+活动包只能描述状态、识别区域和有限动作，不能携带代码、外部地址或凭据。实机执行前，在本机登记目标并审阅包摘要。换机器不继承授权。
 
 Windows 默认使用 Yomori 的 D3D11 共享显存帧。运行时连续读取新帧，双帧之间和点击后都不固定延时。识别在本机完成，正常观察只返回区域摘要和计时，不向 Agent 传图。
 
