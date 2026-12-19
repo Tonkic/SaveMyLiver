@@ -780,6 +780,25 @@ impl Desktop {
                 });
             }
         }
+        if let Some(t) = r.get("transition") {
+            let status = match t["state"].as_str() {
+                Some("waiting") => "等待",
+                Some("matched") => "已切换",
+                Some("timeout") => "切换超时",
+                _ => "切换中止",
+            };
+            let target = t["to"]
+                .as_str()
+                .or_else(|| t["target"]["expected"][0].as_str())
+                .unwrap_or("—");
+            caption(
+                ui,
+                format!(
+                    "{status} {target} · {} ms · 旧页 {} 帧",
+                    t["elapsed_ms"], t["old_frames"]
+                ),
+            );
+        }
         if let Some(reason) = r["reason"]
             .as_str()
             .filter(|s| *s != "cancelled by user" && *s != "confirmed")

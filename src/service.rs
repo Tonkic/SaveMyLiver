@@ -64,8 +64,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_observe",
-        "双帧观察原始客户区，默认 RGB。白字按钮可显式使用 white_text:true（至少 32×12），节点必须沿用同一模式，点击必须在区域内。",
-        json!({"target":text,"white_text":{"type":"boolean"},"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4}}),
+        "双帧观察一个客户区区域。RGB 可用区域内相对 mask:[x,y,w,h] 排除动态内容；白字用 white_text:true（至少 32×12），不能带遮罩。可分别采样主区域和 anchors，各自沿用区域、模式及摘要。",
+        json!({"target":text,"white_text":{"type":"boolean"},"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
         &["target", "region"],
         true,
     );
@@ -101,7 +101,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "event_execute",
-        "仅按本地用户批准的活动摘要在已绑定窗口执行。输入回执不代表活动进度；只有后续帧命中图终点才返回 confirmed。click_handoff 始终是交接，progress_confirmed:false。",
+        "仅执行本机批准的摘要。已知目标用 click → 可选 wait → 终点，transition_ms 限制每次切换，未知或超时停止，不补点。confirmed 只确认图终点。click_handoff 不确认进度。",
         json!({"target":text,"pack":text,"digest":text,"confirm_input":yes}),
         &["target", "pack", "digest", "confirm_input"],
         false,

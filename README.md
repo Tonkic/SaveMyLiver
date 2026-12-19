@@ -66,7 +66,9 @@ Windows 默认使用 Yomori 的 D3D11 共享显存帧。左键和功能键在按
 需要先悬停的按钮可在点击节点设置 `preposition: true`。鼠标移到目标后，只有连续两帧仍匹配才会按下。只读演练不会移动鼠标。
 配合 Yomori 窗口输入 v2，可同时设置 `preposition: true` 和 `atomic_click: true`，由代理核对落点并完成原位按放。能力不足时停止，不降级重试。旧图仍使用独立按放。
 
-动态背景上的白字按钮可用 `game_observe` 的 `white_text: true` 提取轮廓摘要。活动包须显式采用同一模式并重新审阅，旧包仍精确匹配 RGB。参见[识别区域与点击规则](docs/design.md)。
+用 `game_observe` 分别采样按钮和页面特有信息。可用 `anchors` 要求它们在同一帧全部命中，用 `mask` 排除 RGB 区域内的小块动画，或用 `white_text: true` 匹配白字轮廓。旧包无需修改；更改图后须重新审阅并批准摘要。
+
+已知目标时，用 `click` 声明后继。护肝酱持续观察，不因旧页仍在而补点。只有在 `transition_ms` 限时内用两张新帧确认同一后继，才会继续。只想点击一次后交给 AI 查看时，用 `click_handoff`，它不确认进度。参见[识别区域与点击规则](docs/design.md)。
 
 先用 `event_watch` 在真实窗口演练。它跟踪已知过场并调用模块，在首次输入前停止。[功能键交接示例](event_packs/tv-entry/graph.json)仅识别 1920 × 1080 下的 F4 标记，按一次后交接。该键可能打开调频页，不要把这个示例当作活动入口或领奖流程。
 

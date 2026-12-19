@@ -43,6 +43,9 @@ pub fn fresh(m: &Value) -> Result<()> {
     Ok(())
 }
 pub fn fingerprint(img: &RgbImage, [x, y, w, h]: [u32; 4]) -> Result<String> {
+    rgb_digest(img, [x, y, w, h], None)
+}
+fn rgb_digest(img: &RgbImage, [x, y, w, h]: [u32; 4], mask: Option<[u32; 4]>) -> Result<String> {
     ensure!(
         (8..=512).contains(&w)
             && (8..=512).contains(&h)
@@ -51,13 +54,35 @@ pub fn fingerprint(img: &RgbImage, [x, y, w, h]: [u32; 4]) -> Result<String> {
         "region outside window"
     );
     let mut hash = Sha256::new();
+    if let Some([u, v, a, b]) = mask {
+        crate::event::validate_mask([x, y, w, h], false, mask, None)?;
+        hash.update(b"rgb_mask_v1");
+        for field in [w, h, u, v, a, b] {
+            hash.update(field.to_le_bytes());
+        }
+    }
     for row in y..y + h {
         let start = ((row * img.width() + x) * 3) as usize;
-        hash.update(&img.as_raw()[start..start + 3 * w as usize]);
+        let bytes = &img.as_raw()[start..start + 3 * w as usize];
+        if let Some([u, _, a, _]) = mask.filter(|[_, v, _, b]| (*v..*v + *b).contains(&(row - y))) {
+            hash.update(&bytes[..(3 * u) as usize]);
+            hash.update(&bytes[(3 * (u + a)) as usize..]);
+        } else {
+            hash.update(bytes);
+        }
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-fn anchor(img: &RgbImage, region: [u32; 4], white_text: bool) -> Result<Option<String>> {
+fn anchor(
+    img: &RgbImage,
+    region: [u32; 4],
+    white_text: bool,
+    excluded: Option<[u32; 4]>,
+) -> Result<Option<String>> {
+    if excluded.is_some() {
+        ensure!(!white_text, "invalid RGB mask");
+        return rgb_digest(img, region, excluded).map(Some);
+    }
     if !white_text {
         return fingerprint(img, region).map(Some);
     }
@@ -89,9 +114,29 @@ fn anchor(img: &RgbImage, region: [u32; 4], white_text: bool) -> Result<Option<S
     Ok(Some(format!("{:x}", hash.finalize())))
 }
 fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Result<bool> {
-    let [x, y, w, h] = n.region.context("missing region")?;
-    let digest = n.sha256.as_deref().context("no digest")?;
-    Ok(anchor(img, [x - area[0], y - area[1], w, h], n.white_text)?.as_deref() == Some(digest))
+    let matches = |[x, y, w, h]: [u32; 4], white, mask, digest: &str| -> Result<bool> {
+        let local = [
+            x.checked_sub(area[0]).context("anchor outside area")?,
+            y.checked_sub(area[1]).context("anchor outside area")?,
+            w,
+            h,
+        ];
+        Ok(anchor(img, local, white, mask)?.as_deref() == Some(digest))
+    };
+    if !matches(
+        n.region.context("missing region")?,
+        n.white_text,
+        n.mask,
+        n.sha256.as_deref().context("no digest")?,
+    )? {
+        return Ok(false);
+    }
+    for a in &n.anchors {
+        if !matches(a.region, a.white_text, a.mask, &a.sha256)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::event::Node> {
     let mut found = None;
@@ -374,24 +419,41 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     }
     if name == "game_observe" {
         let region: [u32; 4] = serde_json::from_value(args["region"].clone())?;
-        let [_, _, w, h] = region;
+        let [x, y, w, h] = region;
+        let white_text: bool = args
+            .get("white_text")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or(false);
+        let mask = args
+            .get("mask")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?;
         ensure!(
-            (8..=512).contains(&w) && (8..=512).contains(&h),
+            (8..=512).contains(&w)
+                && (8..=512).contains(&h)
+                && x.saturating_add(w) <= t.size[0]
+                && y.saturating_add(h) <= t.size[1]
+                && (!white_text || (w >= 32 && h >= 12)),
             "invalid region size"
         );
+        crate::event::validate_mask(region, white_text, mask, None)?;
         return frames::with_source(&api, &t, false, region, |source| {
             let start = Instant::now();
-            let white_text = args["white_text"] == true;
             let sample = |frame: Frame| {
-                anchor(&frame.pixels, [0, 0, w, h], white_text)?
+                anchor(&frame.pixels, [0, 0, w, h], white_text, mask)?
                     .context("insufficient text contrast")
             };
             let hash = sample(source.next()?)?;
             let first = start.elapsed().as_micros();
             ensure!(hash == sample(source.next()?)?, "unstable region");
-            Ok(
-                json!({"region":region,"white_text":white_text,"sha256":hash,"size":t.size,"input_authorized":false,"first_us":first,"second_us":start.elapsed().as_micros()-first}),
-            )
+            let mut result = json!({"region":region,"white_text":white_text,"sha256":hash,"size":t.size,"input_authorized":false,"first_us":first,"second_us":start.elapsed().as_micros()-first});
+            if let Some(mask) = mask {
+                result["mask"] = json!(mask);
+            }
+            Ok(result)
         });
     }
     let key = queue::id(&args["pack"])?;
@@ -429,7 +491,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         crate::monitor::Run::begin(queue::id(&args["target"])?, name, key, &program.digest)?;
     let cancel = monitor.cancel_path()?;
     let result = frames::with_source(&api, &t, live, area, |source| {
-        let mut previous: Option<(&crate::event::Node, Instant)> = None;
+        let mut previous: Option<&crate::event::Node> = None;
         let mut frames = 0u32;
         let mode = if live { "live" } else { "watch" };
         let mut trace = vec![];
@@ -446,32 +508,36 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             loop {
                 check()?;
                 monitor.position(cursor.position());
+                monitor.check_transition()?;
                 let a = input.frame(source)?;
                 frames += 1;
                 monitor.frame(frames)?;
                 check()?;
-                if let Some((last, deadline)) = previous {
-                    ensure!(Instant::now() < deadline, "transition timeout; handoff");
-                    if matches_node(last, &a.pixels, area)? {
-                        for other in &cursor.graph().nodes {
-                            if other.call.is_none() && !std::ptr::eq(other, last) {
-                                ensure!(
-                                    !matches_node(other, &a.pixels, area)?,
-                                    "ambiguous transition; handoff"
-                                );
-                            }
+                monitor.check_transition()?;
+                if let Some(last) = previous
+                    && matches_node(last, &a.pixels, area)?
+                {
+                    for other in &cursor.graph().nodes {
+                        if other.call.is_none() && !std::ptr::eq(other, last) {
+                            ensure!(
+                                !matches_node(other, &a.pixels, area)?,
+                                "ambiguous transition; handoff"
+                            );
                         }
-                        continue;
                     }
+                    monitor.old_frame();
+                    continue;
                 }
                 let graph = cursor.graph();
                 let node = hit(graph, &a.pixels, area)?;
                 ensure!(cursor.accepts(&node.id), "unexpected state; handoff");
+                monitor.check_transition()?;
                 let b = input.frame(source)?;
                 frames += 1;
                 monitor.frame(frames)?;
                 check()?;
-                if let Some((last, _)) = previous {
+                monitor.check_transition()?;
+                if let Some(last) = previous {
                     ensure!(
                         !matches_node(last, &b.pixels, area)?,
                         "previous screen returned; handoff"
@@ -481,6 +547,8 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     hit(graph, &b.pixels, area)?.id == node.id,
                     "unstable screen; handoff"
                 );
+                check()?;
+                monitor.confirm_transition(cursor.label(node))?;
                 monitor.node(cursor.label(node));
                 if node.skill.is_none() {
                     previous = None;
@@ -514,7 +582,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             let hover = input.frame(source)?;
                             frames += 1;
                             monitor.frame(frames)?;
-                            if let Some((last, _)) = previous {
+                            if let Some(last) = previous {
                                 ensure!(
                                     !matches_node(last, &hover.pixels, area)?,
                                     "previous screen returned; handoff"
@@ -535,7 +603,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         input.fence = None;
                         input.press(&control, point)?;
                     }
-                    Duration::from_secs(2)
+                    2000
                 } else if let Some(key) = node.key.as_deref() {
                     if !live {
                         return Ok(
@@ -546,11 +614,12 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     check()?;
                     input.fence = None;
                     input.tap(&b.meta, key)?;
-                    Duration::from_secs(2)
+                    2000
                 } else {
                     ensure!(node.skill.as_deref() == Some("wait"), "unsupported action");
-                    Duration::from_secs(15)
+                    15000
                 };
+                let dispatched = Instant::now();
                 trace.push(cursor.label(node));
                 monitor.action(node.skill.as_deref(), frames)?;
                 if matches!(node.skill.as_deref(), Some("click_handoff" | "key_handoff")) {
@@ -582,11 +651,17 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         "rewards_verified": false
                     }));
                 }
-                previous = Some((node, Instant::now() + limit));
+                previous = Some(node);
                 cursor.advance(node)?;
+                monitor.start_transition(
+                    dispatched,
+                    node.transition_ms.unwrap_or(limit),
+                    cursor.position(),
+                );
             }
         })
     });
+    monitor.stop_transition();
     // Both the lease and stream have been closed at this point. Never convert delivery or permission errors.
     let result = match result {
         Err(ref error)
@@ -620,7 +695,8 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     }
     let recorded = monitor.finish(&result);
     let _ = fs::remove_file(cancel);
-    let output = result?;
+    let mut output = result?;
+    monitor.attach_transition(&mut output);
     recorded.context("run finished but monitor unavailable; do not repeat input")?;
     Ok(output)
 }
@@ -684,3 +760,6 @@ fn atomic_click_requires_current_path_position_and_release() {
         assert!(click_receipt(&bad, "a", [4, 5], 6).is_err());
     }
 }
+
+#[cfg(test)]
+mod recognition_tests;

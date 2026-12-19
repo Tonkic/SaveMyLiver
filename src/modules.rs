@@ -96,11 +96,11 @@ impl Program {
         let mut top = u32::MAX;
         let mut right = 0;
         let mut bottom = 0;
-        for [x, y, w, h] in self
-            .graphs
-            .values()
-            .flat_map(|g| g.nodes.iter().filter_map(|n| n.region))
-        {
+        for [x, y, w, h] in self.graphs.values().flat_map(|g| &g.nodes).flat_map(|n| {
+            n.region
+                .into_iter()
+                .chain(n.anchors.iter().map(|a| a.region))
+        }) {
             left = left.min(x);
             top = top.min(y);
             right = right.max(x + w);

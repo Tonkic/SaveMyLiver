@@ -28,6 +28,10 @@ pub struct Node {
     pub next: Vec<String>,
     pub region: Option<[u32; 4]>,
     #[serde(default)]
+    pub anchors: Vec<Anchor>,
+    pub mask: Option<[u32; 4]>,
+    pub transition_ms: Option<u64>,
+    #[serde(default)]
     pub white_text: bool,
     #[serde(default)]
     pub preposition: bool,
@@ -51,6 +55,66 @@ struct Frame {
     hits: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Anchor {
+    pub region: [u32; 4],
+    pub sha256: String,
+    #[serde(default)]
+    pub white_text: bool,
+    pub mask: Option<[u32; 4]>,
+}
+
+pub fn validate_mask(
+    [x, y, w, h]: [u32; 4],
+    white: bool,
+    mask: Option<[u32; 4]>,
+    point: Option<[u32; 2]>,
+) -> Result<()> {
+    if let Some([u, v, a, b]) = mask {
+        ensure!(
+            !white
+                && a > 0
+                && b > 0
+                && u.saturating_add(a) <= w
+                && v.saturating_add(b) <= h
+                && a * b <= w * h / 2
+                && w * h - a * b >= 64,
+            "invalid RGB mask"
+        );
+        ensure!(
+            point
+                .is_none_or(|[px, py]| !(x + u..x + u + a).contains(&px)
+                    || !(y + v..y + v + b).contains(&py)),
+            "masked click point"
+        );
+    }
+    Ok(())
+}
+
+fn validate_anchor(
+    [x, y, w, h]: [u32; 4],
+    digest: &str,
+    white: bool,
+    [width, height]: [u32; 2],
+) -> Result<()> {
+    ensure!(
+        width <= 8192
+            && height <= 8192
+            && (8..=512).contains(&w)
+            && (8..=512).contains(&h)
+            && (!white || (w >= 32 && h >= 12))
+            && x.saturating_add(w) <= width
+            && y.saturating_add(h) <= height
+            && digest.len() == 64
+            && digest
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+        "invalid visual region"
+    );
+    Ok(())
+}
+
 pub fn validate(raw: &Value) -> Result<(Graph, String)> {
     let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(raw)?));
     let graph: Graph = serde_json::from_value(raw.clone())?;
@@ -67,6 +131,20 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
         "invalid graph limits or entry"
     );
     for n in nodes.values() {
+        ensure!(
+            n.anchors.len() <= 3
+                && ((n.anchors.is_empty() && n.mask.is_none())
+                    || (graph.size.is_some() && n.call.is_none())),
+            "invalid extra regions"
+        );
+        if let Some(ms) = n.transition_ms {
+            ensure!(
+                graph.size.is_some()
+                    && matches!(n.skill.as_deref(), Some("click" | "wait"))
+                    && (100..=15000).contains(&ms),
+                "invalid transition_ms"
+            );
+        }
         ensure!(
             token(&n.id)
                 && n.next.iter().all(|x| nodes.contains_key(x))
@@ -116,21 +194,20 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
             continue;
         }
         if let Some([width, height]) = graph.size {
-            let [x, y, w, h] = n.region.ok_or_else(|| anyhow::anyhow!("missing region"))?;
-            ensure!(
-                width <= 8192
-                    && height <= 8192
-                    && w >= 8
-                    && h >= 8
-                    && w <= 512
-                    && h <= 512
-                    && x.saturating_add(w) <= width
-                    && y.saturating_add(h) <= height
-                    && n.sha256.as_deref().is_some_and(|s| s.len() == 64
-                        && s.bytes()
-                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())),
-                "invalid visual region"
-            );
+            let region = n.region.ok_or_else(|| anyhow::anyhow!("missing region"))?;
+            validate_anchor(
+                region,
+                n.sha256.as_deref().unwrap_or_default(),
+                n.white_text,
+                [width, height],
+            )?;
+            validate_mask(region, n.white_text, n.mask, n.click)?;
+            let mut seen = HashSet::from([region]);
+            for a in &n.anchors {
+                ensure!(seen.insert(a.region), "duplicate anchor region");
+                validate_anchor(a.region, &a.sha256, a.white_text, [width, height])?;
+                validate_mask(a.region, a.white_text, a.mask, n.click)?;
+            }
             ensure!(
                 match (n.skill.as_deref(), n.click, n.key.as_deref()) {
                     (None | Some("wait"), None, None) => true,

@@ -66,6 +66,7 @@ pub struct Run {
     data: Value,
     start: Instant,
     last: Instant,
+    transition: Option<(Instant, Duration)>,
 }
 impl Run {
     pub fn cancel_path(&self) -> Result<PathBuf> {
@@ -78,6 +79,7 @@ impl Run {
 
             start: Instant::now(),
             last: Instant::now(),
+            transition: None,
         };
         s.data["can_cancel"] = json!(true);
         s.publish()?;
@@ -93,6 +95,55 @@ impl Run {
         tmp.persist(&self.path)?;
         self.last = Instant::now();
         Ok(())
+    }
+    pub fn start_transition(&mut self, start: Instant, limit: u64, target: Value) {
+        self.transition = Some((start, Duration::from_millis(limit)));
+        self.data["transition"] = json!({"from":self.data["node"],"target":target,"limit_ms":limit,"elapsed_ms":0,"old_frames":0,"state":"waiting"});
+    }
+    pub fn old_frame(&mut self) {
+        let count = &mut self.data["transition"]["old_frames"];
+        *count = json!(count.as_u64().unwrap_or_default() + 1);
+    }
+    pub fn check_transition(&mut self) -> Result<()> {
+        if let Some((start, limit)) = self.transition {
+            let elapsed = start.elapsed();
+            self.data["transition"]["elapsed_ms"] = json!(elapsed.as_millis());
+            if elapsed >= limit {
+                self.end_transition("timeout");
+                anyhow::bail!("transition timeout; handoff");
+            }
+        }
+        Ok(())
+    }
+    fn end_transition(&mut self, state: &str) {
+        self.transition = None;
+        self.data["transition"]["state"] = json!(state);
+        let record = self.data["transition"].clone();
+        if let Some(last) = self.data["actions"]
+            .as_array_mut()
+            .and_then(|a| a.last_mut())
+        {
+            last["transition"] = record;
+        }
+    }
+    pub fn confirm_transition(&mut self, node: String) -> Result<()> {
+        if self.transition.is_some() {
+            self.check_transition()?;
+            self.data["transition"]["to"] = json!(node);
+            self.end_transition("matched");
+        }
+        Ok(())
+    }
+    pub fn stop_transition(&mut self) {
+        if self.transition.is_some() {
+            self.end_transition("stopped");
+        }
+    }
+    pub fn attach_transition(&self, result: &mut Value) {
+        if let Some(t) = self.data.get("transition") {
+            result["transition"] = t.clone();
+            result["actions"] = self.data["actions"].clone();
+        }
     }
     pub fn frame(&mut self, n: u32) -> Result<()> {
         self.data["frames"] = json!(n);
@@ -143,4 +194,31 @@ impl Run {
         }
         self.publish()
     }
+}
+
+#[test]
+fn late_confirmation_cannot_finish_a_transition() {
+    let now = Instant::now();
+    let mut run = Run {
+        path: PathBuf::new(),
+        start: now,
+        last: now,
+        transition: None,
+        data: json!({"node":"before","actions":[{}]}),
+    };
+    run.start_transition(now, 15000, json!({"expected":["after"]}));
+    run.old_frame();
+    run.check_transition().unwrap();
+    run.transition = Some((now - Duration::from_secs(16), Duration::from_secs(15)));
+    assert_eq!(
+        run.confirm_transition("after".into())
+            .unwrap_err()
+            .to_string(),
+        "transition timeout; handoff"
+    );
+    let mut result = json!({});
+    run.attach_transition(&mut result);
+    assert_eq!(result["transition"]["state"], "timeout");
+    assert_eq!(result["actions"][0]["transition"]["old_frames"], 1);
+    assert!(result["transition"]["to"].is_null());
 }
