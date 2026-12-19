@@ -435,6 +435,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         }
         other => other,
     };
+    if let Some(pin) = args.get("candidate") {
+        monitor.mark_candidate(pin);
+    }
     let recorded = monitor.finish(&result);
     let _ = fs::remove_file(cancel);
     let output = result?;
@@ -462,30 +465,15 @@ fn dispatch_guard(root: &std::path::Path) -> Result<(File, std::path::PathBuf)> 
     Ok((lock, guard))
 }
 
-#[cfg(any(windows, test))]
-pub fn clear_stop(root: &std::path::Path) -> Result<()> {
-    let _guard = dispatch_guard(root).context("仍有操作或回执未确认，不能解除")?;
-    let path = root.join("STOP");
-    let meta = crate::packs::plain(&path)?;
-    ensure!(
-        meta.is_file() && meta.len() == 0,
-        "停止标记不是空文件，请手动核对"
-    );
-    fs::remove_file(path)?;
-    Ok(())
-}
-
 #[test]
-fn clear_stop_requires_idle_and_no_pending() {
+fn dispatch_requires_idle_and_no_pending() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("STOP"), []).unwrap();
     let (lock, pending) = dispatch_guard(root).unwrap();
-    assert!(clear_stop(root).is_err());
+    assert!(dispatch_guard(root).is_err());
     drop(lock);
     fs::write(&pending, []).unwrap();
-    assert!(clear_stop(root).is_err());
+    assert!(dispatch_guard(root).is_err());
     fs::remove_file(pending).unwrap();
-    clear_stop(root).unwrap();
-    assert!(!root.join("STOP").exists());
+    assert!(dispatch_guard(root).is_ok());
 }

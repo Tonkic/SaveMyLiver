@@ -17,7 +17,7 @@ pub(super) fn toggle(ui: &mut Ui, value: &mut bool) -> bool {
     let p = ui.painter();
     for (text, y, size, color) in [
         ("中断时交给 AI", -11., 16., INK),
-        ("只提出修复建议，不自动重试", 12., 13., MUTED),
+        ("AI 可修改活动副本，复验后再启用", 12., 13., MUTED),
     ] {
         p.text(
             rect.left_center() + vec2(0., y),

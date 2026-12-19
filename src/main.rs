@@ -8,6 +8,7 @@ mod event;
 mod frames;
 #[cfg(windows)]
 mod gpu;
+mod guides;
 mod modules;
 mod monitor;
 mod packs;

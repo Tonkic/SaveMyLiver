@@ -125,6 +125,9 @@ pub fn call(name: &str, args: &Value) -> Result<Value> {
     let program = bundle.program()?;
     if name == "event_context" {
         let mut info = program.info();
+        if let Some(game) = program.graphs[id].game_name.as_deref() {
+            info["local_guide"] = crate::guides::get(game)?;
+        }
         info["version"] = serde_json::json!(bundle.meta.version);
         if let Some(module) = args.get("module") {
             let module = queue::id(module)?;

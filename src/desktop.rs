@@ -12,6 +12,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+mod assistance;
 mod controls;
 mod download;
 use controls::{BLUE, activities, empty, game, section};
@@ -159,7 +160,10 @@ fn targets() -> Result<Vec<String>> {
 struct Desktop {
     page: usize,
     mine: bool,
-    unlocking: bool,
+    connection: String,
+    connection_detail: Option<String>,
+    checking: bool,
+    guides: Vec<Value>,
     rows: Vec<Value>,
     filter: String,
     expanded: Option<String>,
@@ -186,7 +190,10 @@ impl Desktop {
         let mut s = Self {
             page: 0,
             mine: false,
-            unlocking: false,
+            connection: String::new(),
+            connection_detail: None,
+            checking: false,
+            guides: Vec::new(),
             rows: vec![],
             filter: String::new(),
             expanded: None,
@@ -219,6 +226,10 @@ impl Desktop {
         s
     }
     fn reload(&mut self) {
+        self.guides = crate::guides::list().unwrap_or_else(|e| {
+            self.message = e.to_string();
+            vec![]
+        });
         self.rows = match plugins::list() {
             Ok(v) => v["packs"].as_array().cloned().unwrap_or_default(),
             Err(e) => {
@@ -259,6 +270,21 @@ impl Desktop {
             Err(_) => Err(anyhow::anyhow!("工作线程退出，请核对未决状态")),
         };
         self.job = None;
+        if std::mem::take(&mut self.checking) {
+            self.message.clear();
+            self.connection = match result {
+                Ok(v) => {
+                    self.connection_detail = serde_json::to_string_pretty(&v).ok();
+                    self.reload();
+                    assistance::connection_summary(&v)
+                }
+                Err(e) => {
+                    self.connection_detail = Some(format!("{e:#}"));
+                    "检查失败，请确认 Yomori 已启动并开启 MCP。".into()
+                }
+            };
+            return;
+        }
         match result {
             Ok(v) if v.is_array() => {
                 self.online = v.as_array().unwrap().clone();
@@ -266,7 +292,9 @@ impl Desktop {
             }
             Ok(v) => {
                 self.message = if v["route"] == "slow" {
-                    "等待 Agent 接手".into()
+                    "活动中断，可在监控中修复".into()
+                } else if v["candidate"].is_string() && v["watch"].is_object() {
+                    "修复版已生成，请只读复验".into()
                 } else if let Some(reason) = v["reason"].as_str() {
                     format!(
                         "{} · {reason}",
@@ -328,6 +356,7 @@ impl Desktop {
         }
     }
     fn scripts(&mut self, ui: &mut Ui) {
+        self.game_guides(ui);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_sized([72., 36.], primary(format!("{} 导入", icon::PLUS)))
@@ -356,7 +385,7 @@ impl Desktop {
         }
     }
     fn library(&mut self, ui: &mut Ui, scripts: bool) {
-        let rows = if scripts {
+        let mut rows = if scripts {
             self.rows
                 .iter()
                 .filter(|r| r["activity_name"].is_null())
@@ -372,11 +401,16 @@ impl Desktop {
                 self.no_activities(ui);
             }
         }
+        if scripts {
+            rows.sort_by(|a, b| {
+                (game(a) == "未分类", game(a)).cmp(&(game(b) == "未分类", game(b)))
+            });
+        }
         let mut group = "";
         for row in &rows {
             let id = row["pack"].as_str().unwrap_or_default();
             let name = row["activity_name"].as_str();
-            if !scripts && group != game(row) {
+            if group != game(row) {
                 group = game(row);
                 ui.add_space(6.);
                 ui.strong(group);
@@ -619,7 +653,6 @@ impl Desktop {
         });
     }
     fn monitor(&mut self, ui: &mut Ui) {
-        self.stop_lock(ui);
         if !self.targets.is_empty() {
             self.target_picker(ui);
         }
@@ -627,6 +660,10 @@ impl Desktop {
             self.last = Instant::now();
             self.run =
                 monitor::latest(&self.target).unwrap_or_else(|e| json!({"reason":e.to_string()}));
+        }
+        if self.compatibility && (self.run["route"] == "slow" || self.run["candidate"].is_string())
+        {
+            ui.add_enabled_ui(self.job.is_none(), |ui| self.repair_actions(ui));
         }
         let r = &self.run;
         if r.is_null() {
@@ -667,7 +704,8 @@ impl Desktop {
             Some("stale") => "记录未更新，请核对运行状态",
             Some("stopped") => "已停止",
             Some("confirmed") => "流程已结束",
-            Some("handoff") => "等待接手",
+            Some("handoff") if r["route"] == "slow" => "活动已中断",
+            Some("handoff") => "已到交接点",
             _ => "状态未知",
         };
         ui.label(RichText::new(state).size(17.));
@@ -729,8 +767,29 @@ impl Desktop {
             }
         }
         ui.separator();
-        if list_row(ui, icon::PLUG, "Yomori", "检查连接", false) {
+        if list_row(
+            ui,
+            icon::PLUG,
+            "Yomori",
+            if self.checking {
+                "正在检查…"
+            } else if self.connection.is_empty() {
+                "检查连接"
+            } else {
+                "重新检查"
+            },
+            false,
+        ) {
+            self.connection.clear();
+            self.checking = true;
             self.start(|| service::dispatch("game_targets", json!({})));
+            self.message.clear();
+        }
+        if !self.connection.is_empty() {
+            caption(ui, &self.connection);
+            if ui.small_button("连接详情").clicked() {
+                self.detail = self.connection_detail.clone();
+            }
         }
         ui.separator();
         section(ui, "辅助脚本", icon::STACK, |ui| self.scripts(ui));
@@ -773,40 +832,6 @@ impl Desktop {
                 caption(ui, dir.join("local/targets.json").display().to_string());
             }
         });
-    }
-    fn stop_lock(&mut self, ui: &mut Ui) {
-        let Ok(root) = packs::home() else { return };
-        if !root.join("STOP").exists() {
-            self.unlocking = false;
-            return;
-        }
-        egui::Frame::new()
-            .fill(Color32::from_rgb(255, 246, 225))
-            .inner_margin(14)
-            .corner_radius(14)
-            .show(ui, |ui| {
-                ui.strong("活动已锁定");
-                if self.unlocking {
-                    caption(ui, "请确认按键和鼠标已释放。解除后不会自动运行。");
-                    ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
-                            self.unlocking = false;
-                        }
-                        if ui.add(primary("确认解除")).clicked() {
-                            self.message = match crate::window::clear_stop(&root) {
-                                Ok(()) => "已解除活动锁定".into(),
-                                Err(e) => e.to_string(),
-                            };
-                            self.unlocking = false;
-                        }
-                    });
-                } else {
-                    caption(ui, "检测到停止标记，暂时无法演练或运行活动。");
-                    if ui.button("解除锁定…").clicked() {
-                        self.unlocking = true;
-                    }
-                }
-            });
     }
     fn panel(&mut self, ctx: &egui::Context) {
         let busy = self.job.is_some();
@@ -903,6 +928,8 @@ impl Desktop {
                 .show(ctx, |ui| {
                     ui.label(if args["uninstall"].is_string() {
                         "卸载插件及回滚记录？"
+                    } else if args["promote"].is_string() {
+                        "启用复验过的修复版？不执行活动，新摘要需要重新批准。"
                     } else {
                         "将发送真实输入。请核对目标和摘要。"
                     });
@@ -920,6 +947,8 @@ impl Desktop {
                             self.confirm = None;
                             if let Some(id) = args["uninstall"].as_str() {
                                 self.plugin("uninstall", vec![id.into()]);
+                            } else if args["promote"].is_string() {
+                                self.start(move || assistance::promote(&args));
                             } else {
                                 self.target = args["target"].as_str().unwrap().into();
                                 self.page = 0;

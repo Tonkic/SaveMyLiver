@@ -57,6 +57,8 @@ fn repair_is_bound_to_original_and_can_roll_back() {
     fs::remove_file(home.join("STOP")).unwrap();
     let proposal = call(&stage);
     assert_eq!(proposal["input_authorized"], false);
+    let handoff = call(&["call", "event_handoff", r#"{"target":"mock"}"#]);
+    assert_eq!(handoff["run"]["proposal"], proposal["candidate"]);
     assert_eq!(context()["digest"], digest);
     let promote = ["plugin", "promote", proposal["candidate"].as_str().unwrap()];
     let saved = original.to_string();
@@ -178,4 +180,43 @@ fn community_checks_the_published_name() {
     run(home, &fetch, false);
     run(home, &["plugin", "index", "."], true);
     run(home, &fetch, true);
+}
+
+#[test]
+fn game_notes_are_local_and_do_not_grant_inputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path();
+    let call = |name: &str, args: Value, ok| run(h, &["call", name, &args.to_string()], ok);
+    let note = |name: &str, key: &str| json!({"game_name":name,"source":"测试","keys":{"C":key},"screens":{"首页":"左上角是菜单"}});
+    let a = note("甲", "角色");
+    let b = note("乙", "切换");
+    for g in [&a, &b] {
+        assert_eq!(
+            call("game_guide_save", json!({"guide":g}), true)["input_authorized"],
+            false
+        );
+    }
+    let path = h.join("packs/helper");
+    fs::create_dir_all(&path).unwrap();
+    let mut graph: Value =
+        serde_json::from_str(include_str!("../event_packs/tv-entry/graph.json")).unwrap();
+    graph["game_name"] = json!("甲");
+    fs::write(path.join("graph.json"), graph.to_string()).unwrap();
+    let ctx = || call("event_context", json!({"pack":"helper"}), true);
+    let original = ctx();
+    assert_eq!(original["local_guide"], a);
+    let changed = note("甲", "更改");
+    call(
+        "game_guide_save",
+        json!({"guide":changed,"previous":a}),
+        true,
+    );
+    call("game_guide_save", json!({"guide":a,"previous":a}), false);
+    assert_eq!(ctx()["digest"], original["digest"]);
+    assert_eq!(ctx()["local_guide"], changed);
+    assert_eq!(
+        call("game_guide", json!({"game_name":"乙"}), true)["guide"],
+        b
+    );
+    assert!(!h.join("local/targets.json").exists());
 }

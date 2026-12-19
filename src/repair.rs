@@ -55,7 +55,7 @@ pub fn checked_candidate(pin: &Value) -> Result<(Bundle, String)> {
     );
     Ok((bundle, base))
 }
-pub fn stage(args: &Value) -> Result<Value> {
+pub fn check_ready() -> Result<()> {
     ensure!(enabled()?, "slow repair is disabled");
     let home = packs::home()?;
     for marker in [
@@ -69,6 +69,10 @@ pub fn stage(args: &Value) -> Result<Value> {
             "stopped or unresolved operation"
         );
     }
+    Ok(())
+}
+pub fn stage(args: &Value) -> Result<Value> {
+    check_ready()?;
     let target = queue::id(&args["target"])?;
     let run = monitor::latest(target)?;
     ensure!(
@@ -100,6 +104,7 @@ pub fn stage(args: &Value) -> Result<Value> {
     let pin = proposal_id(&old.digest, &bytes);
     let path = candidates()?.join(format!("{pin}.smlpack"));
     plugins::atomic(&path, &bytes)?;
+    plugins::atomic(&reference(&run)?, pin.as_bytes())?;
     Ok(
         json!({"candidate":pin,"installed":false,"input_authorized":false,"version":b.meta.version,"watch":{"target":target,"pack":id,"digest":updated.digest,"candidate":pin}}),
     )
@@ -115,4 +120,24 @@ pub fn recoverable(e: &anyhow::Error) -> bool {
             | "previous screen returned; handoff"
             | "unstable screen; handoff"
     )
+}
+
+fn reference(run: &Value) -> Result<PathBuf> {
+    let key = plugins::hash(&serde_json::to_vec(&(
+        &run["target"],
+        &run["id"],
+        &run["digest"],
+    ))?);
+    Ok(candidates()?.join(format!("run-{key}.txt")))
+}
+pub fn pending(run: &Value) -> Result<Option<String>> {
+    let path = reference(run)?;
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let m = packs::plain(&path)?;
+    ensure!(m.is_file() && m.len() == 64, "invalid repair reference");
+    let pin = fs::read_to_string(path)?;
+    ensure!(queue::digest(&json!(pin)), "invalid repair reference");
+    Ok(Some(pin))
 }
