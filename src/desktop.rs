@@ -162,7 +162,9 @@ struct Desktop {
     mine: bool,
     connection: String,
     connection_detail: Option<String>,
+    connection_state: Option<Value>,
     checking: bool,
+    connecting: bool,
     guides: Vec<Value>,
     rows: Vec<Value>,
     filter: String,
@@ -192,7 +194,9 @@ impl Desktop {
             mine: false,
             connection: String::new(),
             connection_detail: None,
+            connection_state: None,
             checking: false,
+            connecting: false,
             guides: Vec::new(),
             rows: vec![],
             filter: String::new(),
@@ -272,17 +276,53 @@ impl Desktop {
         self.job = None;
         if std::mem::take(&mut self.checking) {
             self.message.clear();
-            self.connection = match result {
+            if self.connecting {
+                self.connecting = false;
+                match result {
+                    Ok(v) => {
+                        self.connection_detail = serde_json::to_string_pretty(&v).ok();
+                        self.connection = "已连接，正在复核…".into();
+                        self.checking = true;
+                        self.start(|| service::dispatch("game_targets", json!({})));
+                    }
+                    Err(e) => {
+                        self.connection_detail = Some(format!("{e:#}"));
+                        self.connection = "连接失败，请检查主控状态".into();
+                    }
+                }
+                return;
+            }
+            match result {
                 Ok(v) => {
+                    self.connection_state = Some(v.clone());
                     self.connection_detail = serde_json::to_string_pretty(&v).ok();
                     self.reload();
-                    assistance::connection_summary(&v)
+                    self.connection = assistance::connection_summary(&v);
+                    let ready = v["channels"].as_array().map_or(0, |rows| {
+                        rows.iter()
+                            .filter(|c| {
+                                c["state"] == "Connected"
+                                    && c["ready"] == true
+                                    && c["online"] == true
+                            })
+                            .count()
+                    });
+                    if ready == 0 && !self.target.is_empty() && v["capabilities"]["connect"] == true
+                    {
+                        let target = self.target.clone();
+                        self.connecting = true;
+                        self.checking = true;
+                        self.connection = "正在连接…".into();
+                        self.start(move || {
+                            service::dispatch("game_connect", json!({"target":target}))
+                        });
+                    }
                 }
                 Err(e) => {
                     self.connection_detail = Some(format!("{e:#}"));
-                    "检查失败，请确认 Yomori 已启动并开启 MCP。".into()
+                    self.connection = "检查失败，请确认主控已启动并开启 MCP。".into();
                 }
-            };
+            }
             return;
         }
         match result {
@@ -771,7 +811,9 @@ impl Desktop {
             ui,
             icon::PLUG,
             "Yomori",
-            if self.checking {
+            if self.connecting {
+                "正在连接…"
+            } else if self.checking {
                 "正在检查…"
             } else if self.connection.is_empty() {
                 "检查连接"
@@ -789,6 +831,42 @@ impl Desktop {
             caption(ui, &self.connection);
             if ui.small_button("连接详情").clicked() {
                 self.detail = self.connection_detail.clone();
+            }
+            if !self.checking && !self.connecting {
+                let channels = self
+                    .connection_state
+                    .as_ref()
+                    .and_then(|state| state["channels"].as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let can_connect = self
+                    .connection_state
+                    .as_ref()
+                    .is_some_and(|state| state["capabilities"]["connect"] == true);
+                let ready = channels
+                    .iter()
+                    .filter(|c| {
+                        c["state"] == "Connected" && c["ready"] == true && c["online"] == true
+                    })
+                    .count();
+                if ready == 0 && channels.len() > 1 && can_connect {
+                    ui.horizontal_wrapped(|ui| {
+                        for (index, channel) in channels.iter().enumerate() {
+                            if ui.small_button(format!("连接通道 {}", index + 1)).clicked()
+                                && let Some(id) = channel["id"].as_str()
+                            {
+                                let id = id.to_owned();
+                                self.connecting = true;
+                                self.checking = true;
+                                self.connection = "正在连接…".into();
+                                self.start(move || {
+                                    service::dispatch("game_connect", json!({"channel_id":id}))
+                                });
+                                break;
+                            }
+                        }
+                    });
+                }
             }
         }
         ui.separator();

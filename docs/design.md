@@ -53,6 +53,8 @@ Windows 默认通过 `yomori_window_frames_open` 打开单槽 D3D11 窗口流，
 [帧源](../src/frames.rs)用递增的 `sourceSeq` 请求新帧，不将它当作输入凭据。观察使用 `observe`。实机输入使用 `control` 流归还确认中的 `sessionGeneration`、`windowBinding` 和 `frameSeq`。绑定变化、帧过期或归还未确认时停止，不自动切换到 PNG。
 
 契约依据 Tonkic/Yomori `676b7b2`。发现能力以运行中的 `tools/list` 为准。`yomori_window_screenshot` 使用 v2 访问模式，`yomori_window_input` 只执行绑定帧的租约动作。`yomori_conditional_queue` 使用 `snapshot/start` 或 `group_snapshot/group_start`；双通道要求上游验证不同会话。操作按 `receipt/cancel` 定向查询或取消。设置修订由主控纳入 `binding_digest`，SML 不解析任何具体游戏设置。
+`game_targets` 是只读能力探测；`game_connect` 只接受一个已存在的通道，优先用已登记 `target`，其次用明确 `channel_id`，仅在通道唯一时允许省略。已就绪只复用，断开只发一次连接请求，随后重新读取状态确认 `Connected`、`mcpReady` 和 `agentOnline`；连接中的、异常的或状态不明确的通道不自动重试。连接不改变窗口登记、活动摘要批准或输入租约。桌面端在唯一目标明确时自动执行这一步，多通道时只在护肝酱内提供一次性选择。
+实现上沿用“只读检查 → 明确连接 → 二次复核”的 dry-run 闸门，以及脱敏的阶段状态反馈；外部参考项目中的游戏专用脚本、截图桥接和任意输入能力不进入本框架。
 
 实机执行在首次点击或按键时获取独占租约。松开鼠标或功能键后保留租约，以便继续观察同一个窗口。距申请或续租满 2 秒后，执行器使用下一张已确认的控制帧续租，不为续租暂停取帧。PNG 控制截图随请求携带租约；D3D11 使用原流。正常结束或出错时先关闭租约，再关闭帧流。关闭租约会使原采集源失效，不能在每次点击后关闭再沿用原流。
 

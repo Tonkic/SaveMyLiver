@@ -69,3 +69,6 @@
 3. 用 `event_repair` 提交 `target`、`run_id`、原 `digest`、更高的 `version` 及 `graphs`。后者是包名到完整替换图的映射，可以只改根图。若子图变更，同步替换所有受影响的上层图和摘要。按当前画面设置安全入口，不猜测未确认的状态。
 4. 候选只写入用户目录的 `local/repairs`。将返回的 `watch` 对象传给 `event_watch` 只读复验，或向 `event_context` 传 `pack` 和 `candidate` 审阅。`event_execute` 不接受候选。重新演练会更新该目标的最近一次运行记录。
 5. 审阅后在本地运行 `savemyliver.exe plugin promote <候选摘要>` 切换版本。候选摘要绑定原图和修复包；如果原图已改变，请重新演练并基于当前版本修复。重新确认窗口和新图摘要，再由用户授权新的运行。兼容模式不自动安装、授权或重发输入。详见[恢复说明](evidence-memory.md)。
+## 通道连接边界
+
+`game_targets` 只读检查；`game_connect` 只连接 Yomori 已配置的单个副会话并二次核实，不安装、不断开、不启动游戏任务。连接不会替代活动包审阅、窗口登记或输入批准；运行中断线也不会自动重连或重放动作。

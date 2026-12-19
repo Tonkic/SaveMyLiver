@@ -15,10 +15,17 @@ pub fn tools() -> Vec<Value> {
     };
     add(
         "game_targets",
-        "检查本机主控能力和副会话，不返回用户名或日志。",
+        "只读检查主控和通道。需要的通道断开时使用 game_connect，无需用户切换到 Yomori。",
         json!({}),
         &[],
         true,
+    );
+    add(
+        "game_connect",
+        "按需连接一个已有副会话并复核。优先传已登记的 target，或传 game_targets 返回的 channel_id，二选一。只有一条通道可省略。已就绪则复用，不断开、不操作游戏。",
+        json!({"target":text,"channel_id":text}),
+        &[],
+        false,
     );
     add(
         "daily_plan",
@@ -235,6 +242,7 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     };
     match name {
         "game_targets" => api.targets(),
+        "game_connect" => crate::channel::connect(&api, &args),
         "daily_plan" => journal.plan(&api, &args["channels"]),
         "daily_run" => journal.run(&api, &args),
         "daily_pending" => journal.pending(&api),

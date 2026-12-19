@@ -14,8 +14,10 @@ pub(super) fn connection_summary(v: &Value) -> String {
         .count();
     let hint = if channels.is_empty() {
         "请检查当前主控的通道配置"
+    } else if ready == 0 && v["capabilities"]["connect"] == true {
+        "护肝酱可按需连接已有通道"
     } else if ready == 0 {
-        "请在 Yomori 中连接通道"
+        "当前主控不支持自动连接"
     } else if v["control_allowed"] != true {
         "主控未允许输入"
     } else if v["queue_running"] == true {

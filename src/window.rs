@@ -220,15 +220,12 @@ fn with_input<B: Backend, T>(
 pub fn click(api: &impl Backend, m: &Value, point: [u32; 2], guard: &Path) -> Result<()> {
     with_input(api, guard, |input| input.press(m, point))
 }
-pub fn run(name: &str, args: &Value) -> Result<Value> {
-    let live = name == "event_execute";
-    let root = packs::home()?;
-    let api = Local::new()?;
+pub(crate) fn registered(root: &Path, api: &Local, alias: &Value) -> Result<Target> {
     let targets: Value = serde_json::from_reader(
         File::open(root.join("local/targets.json"))
             .context("local target registration required")?,
     )?;
-    let t: Target = serde_json::from_value(targets[queue::id(&args["target"])?].clone())?;
+    let t: Target = serde_json::from_value(targets[queue::id(alias)?].clone())?;
     ensure!(
         t.port == api.port
             && queue::token(&t.channel_id)
@@ -238,8 +235,17 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             && t.adapter_luid.parse::<i64>()? != 0,
         "invalid target"
     );
+    Ok(t)
+}
+pub fn run(name: &str, args: &Value) -> Result<Value> {
+    let live = name == "event_execute";
+    let root = packs::home()?;
+    let api = Local::new()?;
+    let t = registered(&root, &api, &args["target"])?;
     let (_lock, guard) = dispatch_guard(&root)?;
-    idle(&api, &t.channel_id, live)?;
+    if !live {
+        idle(&api, &t.channel_id, false)?;
+    }
     if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
         return crate::vision::capture(&api, &t, args);
     }
@@ -290,6 +296,10 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     let stop = root.join("STOP");
     ensure!(!stop.try_exists()?, "stopped");
     let fallback = args.get("candidate").is_none() && crate::repair::enabled()?;
+    if live {
+        crate::channel::prepare(&api, &t.channel_id)?;
+        idle(&api, &t.channel_id, true)?;
+    }
     let mut monitor =
         crate::monitor::Run::begin(queue::id(&args["target"])?, name, key, &program.digest)?;
     let cancel = monitor.cancel_path()?;
@@ -445,7 +455,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     Ok(output)
 }
 
-fn dispatch_guard(root: &std::path::Path) -> Result<(File, std::path::PathBuf)> {
+pub(crate) fn dispatch_guard(root: &std::path::Path) -> Result<(File, std::path::PathBuf)> {
     let dir = root.join("runs/rust-daily");
     fs::create_dir_all(&dir)?;
     let lock = File::options()

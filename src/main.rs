@@ -1,4 +1,5 @@
 mod bundle;
+mod channel;
 mod community;
 mod connect;
 mod daily;

@@ -27,4 +27,4 @@ cargo run --locked -- call event_catalog
 
 离线回放不需要游戏、Python、模型账号或 Yomori。运行目录默认包含 `event_packs`；安装到其他位置时，在宿主进程中将 `SML_PACKS` 指向可信活动包目录。不要把仓库外的配置拷回项目。
 
-实机操作另需在 Windows 上配置兼容的 Yomori 独立副会话及本机 MCP。先用 `savemyliver doctor` 核对能力。安装命令不连接或升级副会话，不修改系统权限。参见[接入和授权](docs/agent-quickstart.md)。
+实机操作仍需在 Windows 上启动兼容的 Yomori 主控并开启本机 MCP；护肝酱会通过 MCP 按需连接已配置副会话，不要求用户切换到 Yomori。首次连接前仍需登记窗口和核对能力。安装命令不修改系统权限、不读取凭据、不自动登记目标。参见[接入和授权](docs/agent-quickstart.md)。
