@@ -72,6 +72,9 @@ fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::ev
     }
     found.context("unknown screen; handoff")
 }
+fn post_action_changed(still_visible: [bool; 2]) -> bool {
+    still_visible.iter().any(|visible| !visible)
+}
 fn idle(api: &impl Backend, ch: &str, live: bool) -> Result<()> {
     let status = api.call("yomori_status", json!({"log_lines":0}))?;
     ensure!(
@@ -406,11 +409,20 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         *visible = matches_node(node, &post.pixels, area)?;
                         frames += 1;
                     }
-                    return Ok(
-                        json!({"mode":mode,"reason":if node.key.is_some(){"after_key_handoff"}else{"after_click_handoff"},"handoff":true,
-                    "source_matches":still_visible,"trace":trace,"frames":frames,
-                    "elapsed_us":start.elapsed().as_micros(),"rewards_verified":false}),
-                    );
+                    let screen_changed = post_action_changed(still_visible);
+                    return Ok(json!({
+                        "mode": mode,
+                        "reason": if node.key.is_some() { "after_key_handoff" } else { "after_click_handoff" },
+                        "handoff": true,
+                        "input_dispatched": true,
+                        "screen_changed": screen_changed,
+                        "progress_confirmed": false,
+                        "source_matches": still_visible,
+                        "trace": trace,
+                        "frames": frames,
+                        "elapsed_us": start.elapsed().as_micros(),
+                        "rewards_verified": false
+                    }));
                 }
                 previous = Some((node, Instant::now() + limit));
                 cursor.advance(node)?;
@@ -486,4 +498,10 @@ fn dispatch_requires_idle_and_no_pending() {
     assert!(dispatch_guard(root).is_err());
     fs::remove_file(pending).unwrap();
     assert!(dispatch_guard(root).is_ok());
+}
+
+#[test]
+fn click_handoff_never_marks_progress_confirmed() {
+    assert!(!post_action_changed([true, true]));
+    assert!(post_action_changed([true, false]));
 }

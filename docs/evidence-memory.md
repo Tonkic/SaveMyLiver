@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | `mode: simulation` | 给定输入的离线状态转移 | 检查轨迹和 `handoff`，不当作实机证据 |
 | `mode: watch`、`reason: before_click` 或 `before_key` | 在真实窗口识别到第一个候选输入，未派发输入 | 核对按钮坐标或功能键，不据此自动授权 |
-| `mode: live`、`reason: after_key_handoff` 或 `after_click_handoff` | 按键或单击后交接，`source_matches` 只表示两张后续帧是否仍命中原区域 | 重新观察下一页；两次不匹配也不证明跳转成功 |
+| `mode: live`、`reason: after_key_handoff` 或 `after_click_handoff` | 输入已派发并交接；`source_matches` 只表示两张后续帧是否仍命中原区域，`screen_changed` 只表示是否至少有一张不再命中 | `progress_confirmed` 始终为 `false`；重新观察下一页，不把输入回执当作活动进度 |
 | `graph_terminal` | 观察或执行中，图的终点连续两帧命中 | 核对 `mode`，另行核对游戏结算 |
 | `rpc_returned` | 启动调用是否收到了结构化响应 | 只用 `daily_pending` 追踪原操作 |
 | `terminal: true` | 对应操作进入终态，可能是失败、取消或拒绝 | 检查 `status`、`never_dispatched` 和实际画面 |

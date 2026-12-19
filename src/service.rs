@@ -101,7 +101,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "event_execute",
-        "仅按本地用户批准的活动摘要在已绑定窗口执行。未知画面停止。",
+        "仅按本地用户批准的活动摘要在已绑定窗口执行。输入回执不代表活动进度；只有后续帧命中图终点才返回 confirmed。click_handoff 始终是交接，progress_confirmed:false。",
         json!({"target":text,"pack":text,"digest":text,"confirm_input":yes}),
         &["target", "pack", "digest", "confirm_input"],
         false,
