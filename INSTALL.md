@@ -2,10 +2,10 @@
 
 ## 使用 Windows x64 安装包（推荐）
 
-1. 从可信 Release 下载 `SaveMyLiver-windows-x64-installer.zip`，同时下载 `.zip.sha256`，先核对 SHA-256，再解压整个安装包。安装包不要求 Rust、Cargo、Python、Git 或管理员权限。
-2. 双击安装包根目录的 `SaveMyLiver-Setup.exe`，即可直接开始安装；也可以使用 `Install-SaveMyLiver.cmd`。默认安装到 `%LOCALAPPDATA%\SaveMyLiver`，可在 PowerShell 中通过 `-InstallDir` 指定用户可写目录。安装器只替换受管程序文件，先写临时目录；失败时恢复受管文件和 PI 配置备份。
-3. 安装器会默认询问“同时安装 Yomori”。当前发行包只有在清单同时提供固定版本、HTTPS 来源和 SHA-256 时才会安装 Yomori；没有经过核验的附件时，选项会明确提示并安全跳过，不会自动下载未知文件。安装 Yomori 不会连接副会话、登记游戏窗口或授予输入权限。
-4. 安装完成后重启 PI。开始菜单和安装目录提供 SaveMyLiver 与卸载入口。卸载只删除安装器管理的程序文件，保留活动包、插件、游戏资料、运行日志、用户配置、授权和 PI 中的其他 MCP 服务。
+1. 核对可信来源给出的 SHA-256。双击独立的 `SaveMyLiver-Setup.exe` 即可安装。若使用 `SaveMyLiver-windows-x64-installer.zip`，请完整解压再运行里面的同名 EXE。无需管理员权限、Rust、Python 或 Git。
+2. 默认安装到 `%LOCALAPPDATA%\SaveMyLiver`。可传 `-InstallDir` 指定专用目录。升级前退出程序并停止该目录的 MCP 服务。安装器逐个替换受管文件，最后合并 PI 配置。遇到安装错误会尝试逆序恢复，恢复失败时显示备份位置。断电或强制终止不保证回滚。
+3. 默认询问是否下载 Yomori 2.6.5 绿色版。选择是后，从官方 GitHub Release 下载 ZIP，核验固定 SHA-256 后解压到 `%LOCALAPPDATA%\Yomori`，已有目录则跳过。不会启动、连接或配置 Yomori。下载失败可重试并选否。`-NonInteractive` 默认跳过；加 `-InstallYomori` 才安装，可用 `-YomoriPackage` 指定同一版本的官方 ZIP。上游程序与 GPLv3 许可保留在独立目录中，不随护肝酱再分发。
+4. 重启 PI 加载 MCP。用开始菜单卸载快捷方式或安装目录的 `Uninstall-SaveMyLiver.cmd` 卸载。保留活动包、用户资料、PI 配置及 Yomori；不再使用时可自行移除 PI 中的 `savemyliver` 服务。移动程序目录后需重新注册。
 
 ## 使用 Windows x64 便携包
 
@@ -30,7 +30,7 @@ cargo run --locked -- demo
 cargo run --locked -- call event_catalog
 ```
 
-在 Windows x64 MSVC 构建机上，运行 `powershell -NoProfile -File .\tools\package-windows.ps1`。脚本会在 `dist` 下生成 `SaveMyLiver-windows-x64-portable.zip`、`SaveMyLiver-windows-x64-installer.zip` 及各自 `.sha256`。安装包包含用户级安装、升级、回滚和卸载脚本；当前清单不包含未经核验的 Yomori 二进制。脚本不发布到远端。
+在 Windows x64 MSVC 构建机运行 `powershell -NoProfile -File .\tools\package-windows.ps1`。脚本在 `dist` 下生成 `SaveMyLiver-Setup.exe`、`SaveMyLiver-windows-x64-portable.zip`、`SaveMyLiver-windows-x64-installer.zip` 及各自的 `.sha256`，不发布到远端。单文件 EXE 内含安装 ZIP，启动时校验并临时提取所需文件。内置校验不能代替可信发布渠道的外部哈希。
 
 要将命令安装到当前用户的 Cargo 工具目录，运行 `cargo install --locked --path .`。工具名为 `savemyliver`。若已安装同名程序，先核对其来源，不要混用不同运行时。
 

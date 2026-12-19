@@ -74,7 +74,7 @@ try {
         portableSha256=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
         managedFiles=@($managed | Sort-Object)
         defaultFiles=@($defaults | Sort-Object)
-        yomori=[ordered]@{available=$false; version=$null; source=$null; sha256=$null; note='No verified Yomori Windows attachment is bundled. Supply a fixed-version ZIP and SHA-256 explicitly.'}
+        yomori=[ordered]@{available=$true; version='2.6.5'; source='https://github.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip'; sha256='9ddff66f2d38a7d544a40f6b5955eef31fcb406a41265ec235aa8e5842875d4d'; bundled=$false}
     }
     $manifest | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $installerStage 'installer-manifest.json')
     $installerZip=Join-Path $tmp 'SaveMyLiver-windows-x64-installer.zip'
@@ -84,6 +84,21 @@ try {
     $installerHash=(Get-FileHash $installerOutput -Algorithm SHA256).Hash.ToLowerInvariant()
     "$installerHash  $(Split-Path $installerOutput -Leaf)" | Set-Content -Encoding ascii -LiteralPath "$installerOutput.sha256"
     Write-Output "$installerOutput $installerHash"
+    $standalone=Join-Path $tmp 'SaveMyLiver-Setup.exe'
+    Copy-Item 'target\release\savemyliver-setup.exe' $standalone
+    $bytes=[IO.File]::ReadAllBytes($installerZip)
+    $writer=[IO.BinaryWriter]::new([IO.File]::Open($standalone,[IO.FileMode]::Append))
+    try {
+        $writer.Write($bytes)
+        $writer.Write([long]$bytes.Length)
+        $writer.Write([Security.Cryptography.SHA256]::Create().ComputeHash($bytes))
+        $writer.Write([Text.Encoding]::ASCII.GetBytes('SMLZIP01'))
+    } finally { $writer.Dispose() }
+    $setup=Join-Path $PWD 'dist\SaveMyLiver-Setup.exe'
+    Copy-Item $standalone $setup -Force
+    $setupHash=(Get-FileHash $setup).Hash.ToLowerInvariant()
+    "$setupHash  SaveMyLiver-Setup.exe" | Set-Content -Encoding ascii -LiteralPath "$setup.sha256"
+    Write-Output "$setup $setupHash"
 } finally {
     $env:SML_HOME=$oldHome
     $env:SML_PACKS=$oldPacks

@@ -1,178 +1,152 @@
-﻿# SaveMyLiver user-level Windows installer/uninstaller.
-# No elevation, credentials, game-window registration, or Yomori download.
-[CmdletBinding(SupportsShouldProcess)]
+﻿[CmdletBinding()]
 param(
-    [ValidateSet('Install','Uninstall')]
-    [string]$Mode = 'Install',
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'SaveMyLiver'),
-    [switch]$NonInteractive,
-    [switch]$InstallYomori,
-    [string]$YomoriPackage,
-    [string]$YomoriVersion,
-    [string]$YomoriSource,
-    [string]$YomoriSha256
+    [ValidateSet('Install','Uninstall')][string]$Mode='Install',
+    [string]$InstallDir,
+    [switch]$NonInteractive, [switch]$InstallYomori,
+    [string]$YomoriPackage, [string]$YomoriVersion, [string]$YomoriSource, [string]$YomoriSha256
 )
-
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
-
-function Fail([string]$Message) { throw "SaveMyLiver installer: $Message" }
-function Read-JsonFile([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Fail "missing manifest: $Path" }
-    return (Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json)
+if (!$InstallDir) {
+    $InstallDir=if ($Mode -eq 'Uninstall' -and $PSCommandPath.EndsWith('uninstall.ps1')) { $PSScriptRoot } else { Join-Path $env:LOCALAPPDATA 'SaveMyLiver' }
 }
-function Sha256([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
-function Confirm-InstallYomori {
-    if ($InstallYomori) { return $true }
-    if ($NonInteractive) { return $false }
-    $answer = Read-Host '同时安装 Yomori？默认是 (Y/n)'
-    return [string]::IsNullOrWhiteSpace($answer) -or $answer.Trim().ToLowerInvariant() -in @('y','yes','是')
-}
-function Copy-SafeFile([string]$Source, [string]$Destination) {
-    $parent = Split-Path -Parent $Destination
-    New-Item -ItemType Directory -Force -Path $parent | Out-Null
-    Copy-Item -LiteralPath $Source -Destination $Destination -Force
-}
-function Copy-Payload([string]$Root, [string]$Destination, [object]$Manifest) {
-    foreach ($relative in @($Manifest.managedFiles)) {
-        $source = Join-Path $Root $relative
-        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { Fail "payload is missing managed file: $relative" }
-        Copy-SafeFile $source (Join-Path $Destination $relative)
-    }
-    foreach ($relative in @($Manifest.defaultFiles)) {
-        $source = Join-Path $Root $relative
-        $target = Join-Path $Destination $relative
-        if ((Test-Path -LiteralPath $source -PathType Leaf) -and -not (Test-Path -LiteralPath $target)) {
-            Copy-SafeFile $source $target
+$InstallDir=[IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+if ($InstallDir -notmatch '^[a-z]:\\.+' -or $InstallDir -in @($env:USERPROFILE,$env:APPDATA,$env:LOCALAPPDATA,$env:SystemRoot)) { throw 'Choose a dedicated local application directory' }
+$menu=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\SaveMyLiver'
+$exe=Join-Path $InstallDir 'savemyliver.exe'
+$manifestPath=Join-Path $InstallDir 'installer-manifest.json'
+$allowed=@('savemyliver.exe','Install-PI.cmd','INSTALL.md','LICENSE','README.md','THIRD-PARTY-ICONS.txt','.agents/servers/savemyliver.json','.pi/mcp.json','community/index.json','community/reuse.smlpack','community/tv-entry.smlpack','community/walkthrough.smlpack','docs/agent-quickstart.md','docs/design.md','docs/evidence-memory.md','docs/plugins.md','examples/replay.json','examples/reuse.json','ideas/index.html')
+$defaults=@('event_packs/reuse/graph.json','event_packs/tv-entry/graph.json','event_packs/walkthrough/graph.json')
+$entries=@('uninstall.ps1','Uninstall-SaveMyLiver.cmd','installer-manifest.json')
+$links=@('SaveMyLiver.lnk','Uninstall SaveMyLiver.lnk')
+function Check-Path([string]$Path) {
+    for ($p=$Path; $p; $p=[IO.Path]::GetDirectoryName($p)) {
+        if ([IO.File]::Exists($p) -or [IO.Directory]::Exists($p)) {
+            if ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) { throw "Linked path refused: $p" }
         }
     }
 }
-function Remove-ManagedFiles([string]$Destination, [object]$Manifest) {
-    foreach ($relative in @($Manifest.managedFiles)) {
-        $path = Join-Path $Destination $relative
-        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
-    }
-    $uninstaller = Join-Path $Destination 'uninstall.ps1'
-    if (Test-Path -LiteralPath $uninstaller -PathType Leaf) { Remove-Item -LiteralPath $uninstaller -Force }
-    $cmd = Join-Path $Destination 'Uninstall-SaveMyLiver.cmd'
-    if (Test-Path -LiteralPath $cmd -PathType Leaf) { Remove-Item -LiteralPath $cmd -Force }
+function Read-Manifest([string]$Path) {
+    $m=Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($m.product -cne 'SaveMyLiver' -or $m.format -ne 1 -or $m.portable -cne 'SaveMyLiver-windows-x64-portable.zip' -or $m.managedFiles -cnotcontains 'savemyliver.exe') { throw 'Invalid installation manifest' }
+    foreach ($name in $m.managedFiles) { if ($name -isnot [string] -or $name -cnotin $allowed) { throw 'Unknown managed file' } }
+    foreach ($name in $m.defaultFiles) { if ($name -isnot [string] -or $name -cnotin $defaults) { throw 'Unknown sample file' } }
+    return $m
 }
-function Install-StartMenuLink([string]$Target) {
-    $menu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\SaveMyLiver'
-    New-Item -ItemType Directory -Force -Path $menu | Out-Null
-    $cmd = Join-Path $menu 'SaveMyLiver.cmd'
-    $content = "@echo off`r`n" + 'start "" "' + $Target + '" gui' + "`r`n"
-    $content | Set-Content -Encoding ascii -LiteralPath $cmd
-    $uninstall = Join-Path $menu 'Uninstall SaveMyLiver.cmd'
-    $uninstallTarget = Join-Path (Split-Path $Target) 'uninstall.ps1'
-    $content = "@echo off`r`n" + 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $uninstallTarget + '" -Mode Uninstall' + "`r`n"
-    $content | Set-Content -Encoding ascii -LiteralPath $uninstall
-}
-function Install-YomoriPackage([string]$Destination) {
-    if ([string]::IsNullOrWhiteSpace($YomoriPackage)) {
-        Write-Host 'Yomori: 未提供经过固定版本和 SHA-256 校验的安装包，已跳过。可稍后从受信来源导入。' -ForegroundColor Yellow
-        return $false
-    }
-    if (-not (Test-Path -LiteralPath $YomoriPackage -PathType Leaf)) { Fail "Yomori package not found: $YomoriPackage" }
-    if ([string]::IsNullOrWhiteSpace($YomoriVersion) -or [string]::IsNullOrWhiteSpace($YomoriSource) -or [string]::IsNullOrWhiteSpace($YomoriSha256)) {
-        Fail 'Yomori requires version, source and SHA-256; refusing an unverified package'
-    }
-    $actual = Sha256 $YomoriPackage
-    if ($actual -ne $YomoriSha256.ToLowerInvariant()) { Fail "Yomori SHA-256 mismatch: expected $YomoriSha256, got $actual" }
-    $target = Join-Path $env:LOCALAPPDATA 'Yomori'
-    $temp = Join-Path ([IO.Path]::GetTempPath()) ('yomori-install-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Force -Path $temp | Out-Null
-    try {
-        Expand-Archive -LiteralPath $YomoriPackage -DestinationPath $temp -Force
-        $marker = [ordered]@{ version=$YomoriVersion; source=$YomoriSource; sha256=$actual; installedAt=(Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json
-        New-Item -ItemType Directory -Force -Path $target | Out-Null
-        Get-ChildItem -LiteralPath $temp -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force }
-        $marker | Set-Content -Encoding utf8 -LiteralPath (Join-Path $target 'savemyliver-install-source.json')
-        Write-Host "Yomori $YomoriVersion installed/reused at $target (SHA-256 $actual)."
-        return $true
-    } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -Recurse -Force -LiteralPath $temp } }
-}
-
+foreach ($name in ($allowed+$defaults+$entries)) { Check-Path (Join-Path $InstallDir $name) }
+foreach ($name in $links) { Check-Path (Join-Path $menu $name) }
+$old=@()
+if (Test-Path -LiteralPath $manifestPath -PathType Leaf) { $old=@((Read-Manifest $manifestPath).managedFiles) }
+$shell=New-Object -ComObject WScript.Shell
 if ($Mode -eq 'Uninstall') {
-    $manifestPath = Join-Path $InstallDir 'installer-manifest.json'
-    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { Write-Host "SaveMyLiver is not installed at $InstallDir"; exit 0 }
-    $manifest = Read-JsonFile $manifestPath
-    if (-not $NonInteractive) {
-        $answer = Read-Host "删除 SaveMyLiver 程序文件，但保留用户数据、活动包、日志和 PI 配置？(y/N)"
-        if ($answer.Trim().ToLowerInvariant() -notin @('y','yes','是')) { Write-Host 'Uninstall cancelled.'; exit 0 }
+    if (!$old.Count) { Write-Host 'Not installed.'; exit 0 }
+    if (!$NonInteractive -and (Read-Host "卸载 $InstallDir 的程序文件并保留用户资料和 PI 配置？(y/N)") -notin @('y','yes','是')) { exit 0 }
+    foreach ($name in ($old+$entries)) {
+        if ($name -eq '.pi/mcp.json') { continue }
+        [IO.File]::Delete((Join-Path $InstallDir $name))
     }
-    Remove-ManagedFiles $InstallDir $manifest
-    Remove-Item -LiteralPath $manifestPath -Force -ErrorAction SilentlyContinue
-    $menu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\SaveMyLiver'
-    if (Test-Path -LiteralPath $menu) { Remove-Item -Recurse -Force -LiteralPath $menu }
-    Write-Host "SaveMyLiver program files removed. User data was preserved at $InstallDir."
+    foreach ($name in $links) {
+        $path=Join-Path $menu $name
+        if ([IO.File]::Exists($path) -and $shell.CreateShortcut($path).WorkingDirectory -eq $InstallDir) { [IO.File]::Delete($path) }
+    }
+    Write-Host 'Program removed. User data and PI settings preserved.'
     exit 0
 }
-
-$packageRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not (Test-Path -LiteralPath (Join-Path $packageRoot 'installer-manifest.json') -PathType Leaf)) {
-    $packageRoot = Split-Path -Parent $packageRoot
-}
-$manifest = Read-JsonFile (Join-Path $packageRoot 'installer-manifest.json')
-$portable = Join-Path $packageRoot $manifest.portable
-if (-not (Test-Path -LiteralPath $portable -PathType Leaf)) { Fail "missing portable payload: $portable" }
-$portableHash = Sha256 $portable
-if ($portableHash -ne $manifest.portableSha256) { Fail "portable payload SHA-256 mismatch" }
-$installYomori = Confirm-InstallYomori
-if ($installYomori) {
-    Write-Host "Yomori option: default enabled. Source/version/hash must be supplied; no unknown download will occur."
-    if ($manifest.yomori.available -ne $true -and [string]::IsNullOrWhiteSpace($YomoriPackage)) {
-        Write-Host 'No verified Yomori attachment is bundled in this release; continuing without Yomori.' -ForegroundColor Yellow
-        $installYomori = $false
+$package=Split-Path -Parent $PSScriptRoot
+$sourceManifest=Join-Path $package 'installer-manifest.json'
+$manifest=Read-Manifest $sourceManifest
+$portable=Join-Path $package $manifest.portable
+if ((Get-FileHash -LiteralPath $portable).Hash -ne $manifest.portableSha256) { throw 'Portable checksum mismatch' }
+$wantYomori=[bool]$InstallYomori
+if (!$NonInteractive -and !$wantYomori) { $wantYomori=(Read-Host '同时从 GitHub 下载并安装 Yomori 2.6.5 绿色版？(Y/n)') -in @('','y','yes','是') }
+$work=Join-Path ([IO.Path]::GetTempPath()) ('sml-install-'+[guid]::NewGuid().ToString('N'))
+$journal=[Collections.Stack]::new()
+function Put-File([string]$From,[string]$To) {
+    Check-Path $To
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($To))
+    $prior=$null
+    if ([IO.File]::Exists($To)) {
+        $prior=Join-Path $work ('backup-'+$journal.Count)
+        [IO.File]::Copy($To,$prior)
     }
-}
-
-$temp = Join-Path ([IO.Path]::GetTempPath()) ('savemyliver-install-' + [guid]::NewGuid().ToString('N'))
-$backup = Join-Path $temp 'backup'
-$extract = Join-Path $temp 'payload'
-    $piBackup = $null
-try {
-    New-Item -ItemType Directory -Force -Path $extract,$backup | Out-Null
-    Expand-Archive -LiteralPath $portable -DestinationPath $extract -Force
-    $payloadRoot = Join-Path $extract 'SaveMyLiver'
-    if (-not (Test-Path -LiteralPath $payloadRoot -PathType Container)) { $payloadRoot = $extract }
-    $oldManifestPath = Join-Path $InstallDir 'installer-manifest.json'
-    if (Test-Path -LiteralPath $oldManifestPath -PathType Leaf) {
-        $oldManifest = Read-JsonFile $oldManifestPath
-        foreach ($relative in @($oldManifest.managedFiles)) {
-            $old = Join-Path $InstallDir $relative
-            if (Test-Path -LiteralPath $old -PathType Leaf) { Copy-SafeFile $old (Join-Path $backup $relative) }
-        }
-    }
-    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    Copy-Payload $payloadRoot $InstallDir $manifest
-    $manifestJson = $manifest | ConvertTo-Json -Depth 10
-    $manifestJson | Set-Content -Encoding utf8 -LiteralPath (Join-Path $InstallDir 'installer-manifest.json')
-    Copy-SafeFile $MyInvocation.MyCommand.Path (Join-Path $InstallDir 'uninstall.ps1')
-    Copy-SafeFile (Join-Path $packageRoot 'Uninstall-SaveMyLiver.cmd') (Join-Path $InstallDir 'Uninstall-SaveMyLiver.cmd')
-    Install-StartMenuLink (Join-Path $InstallDir 'savemyliver.exe')
-    Push-Location $InstallDir
+    $stage=$To+'.'+[guid]::NewGuid().ToString('N')
     try {
-        $piOutput = & (Join-Path $InstallDir 'savemyliver.exe') install
-        $piOutput | Out-Host
-        if ($LASTEXITCODE) { Fail 'PI registration failed; installation was not completed' }
-        $piResult = $piOutput | Select-Object -Last 1 | ConvertFrom-Json
-        $piBackup = if ($null -ne $piResult.backup) { [string]$piResult.backup } else { $null }
-    } finally { Pop-Location }
-    if ($installYomori -and -not [string]::IsNullOrWhiteSpace($YomoriPackage)) { [void](Install-YomoriPackage $InstallDir) }
-    Write-Host "SaveMyLiver installed to $InstallDir. Restart PI to load the MCP service."
-} catch {
-    Write-Error $_
-    foreach ($relative in @($manifest.managedFiles)) {
-        $target = Join-Path $InstallDir $relative
-        $saved = Join-Path $backup $relative
-        if (Test-Path -LiteralPath $saved -PathType Leaf) { Copy-SafeFile $saved $target }
-        elseif (Test-Path -LiteralPath $target -PathType Leaf) { Remove-Item -LiteralPath $target -Force }
-    }
-    if ($null -ne $piBackup -and (Test-Path -LiteralPath $piBackup -PathType Leaf)) {
-        Copy-SafeFile $piBackup (Join-Path (Split-Path -Parent $piBackup) 'mcp.json')
-    }
-    throw
-} finally {
-    if (Test-Path -LiteralPath $temp) { Remove-Item -Recurse -Force -LiteralPath $temp }
+        [IO.File]::Copy($From,$stage)
+        if ($prior) { [IO.File]::Replace($stage,$To,($stage+'.old')) }
+        else { [IO.File]::Move($stage,$To) }
+        $journal.Push(@{path=$To; prior=$prior})
+        if ($prior) { [IO.File]::Delete($stage+'.old') }
+    } finally { [IO.File]::Delete($stage) }
 }
+function Add-Yomori {
+    $pin=$manifest.yomori
+    $url='https://github.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip'
+    $hash='9ddff66f2d38a7d544a40f6b5955eef31fcb406a41265ec235aa8e5842875d4d'
+    if ($pin.available -ne $true -or $pin.version -ne '2.6.5' -or $pin.source -cne $url -or $pin.sha256 -ne $hash -or ($YomoriVersion -and $YomoriVersion -ne $pin.version) -or ($YomoriSource -and $YomoriSource -cne $url) -or ($YomoriSha256 -and $YomoriSha256 -ne $hash)) { throw 'Yomori pin mismatch' }
+    $dest=Join-Path $env:LOCALAPPDATA 'Yomori'
+    Check-Path $dest
+    if (Test-Path -LiteralPath $dest) { Write-Host 'Existing Yomori directory left unchanged.'; return }
+    $zip=Join-Path $work 'Yomori.zip'
+    if ($YomoriPackage) { [IO.File]::Copy($YomoriPackage,$zip) }
+    else {
+        $ProgressPreference='SilentlyContinue'
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 180
+    }
+    if ((Get-FileHash -LiteralPath $zip).Hash -ne $hash) { throw 'Yomori SHA-256 mismatch' }
+    $unpack=Join-Path $work 'upstream'
+    Expand-Archive -LiteralPath $zip -DestinationPath $unpack
+    $folder=Join-Path $unpack 'Yomori-winui3-2.6.5-x64'
+    foreach ($name in @('Yomori.exe','agent-rust/Yomori.Agent.exe','LICENSE.txt')) { if (![IO.File]::Exists((Join-Path $folder $name))) { throw 'Incomplete Yomori ZIP' } }
+    [IO.Directory]::Move($folder,$dest)
+    $journal.Push(@{path=$dest;prior=$folder;directory=$true})
+    Write-Host "Yomori: $dest\Yomori.exe"
+}
+$keep=$true
+try {
+    New-Item -ItemType Directory -Path $work | Out-Null
+    $keep=$false
+    $payload=Join-Path $work 'payload'
+    Expand-Archive -LiteralPath $portable -DestinationPath $payload
+    $root=Join-Path $payload 'SaveMyLiver'
+    if ($wantYomori) { Add-Yomori }
+    foreach ($name in (@($manifest.managedFiles)+@($manifest.defaultFiles))) {
+        $path=Join-Path $InstallDir $name
+        if ([IO.File]::Exists($path)) {
+            if ($name -in $defaults -or $name -eq '.pi/mcp.json') { continue }
+            if ($name -notin $old) { throw "Unmanaged file: $path" }
+        }
+        Put-File (Join-Path $root $name) $path
+    }
+    Put-File $PSCommandPath (Join-Path $InstallDir 'uninstall.ps1')
+    Put-File (Join-Path $package 'Uninstall-SaveMyLiver.cmd') (Join-Path $InstallDir 'Uninstall-SaveMyLiver.cmd')
+    Put-File $sourceManifest $manifestPath
+    foreach ($name in $links) {
+        $path=Join-Path $work $name
+        $link=$shell.CreateShortcut($path)
+        $link.WorkingDirectory=$InstallDir
+        if ($name -eq $links[0]) { $link.TargetPath=$exe; $link.Arguments='gui' }
+        else {
+            $link.TargetPath=Join-Path $PSHOME 'powershell.exe'
+            $link.Arguments='-NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $InstallDir 'uninstall.ps1')+'" -Mode Uninstall'
+        }
+        $link.Save()
+        Put-File $path (Join-Path $menu $name)
+    }
+    # The final fallible operation is the application's atomic PI merge.
+    & $exe install | Out-Null
+    if ($LASTEXITCODE) { throw 'PI registration failed' }
+} catch {
+    $failure=$_
+    while ($journal.Count) {
+        $entry=$journal.Pop()
+        try {
+            if ($entry.ContainsKey('directory')) { [IO.Directory]::Move($entry.path,$entry.prior) }
+            elseif ($entry.prior) { [IO.File]::Copy($entry.prior,$entry.path,$true) }
+            else { [IO.File]::Delete($entry.path) }
+        } catch { $keep=$true; Write-Warning "Rollback incomplete: $($entry.path); backups: $work" }
+    }
+    throw $failure
+} finally {
+    if (!$keep -and [IO.Directory]::Exists($work) -and (Split-Path $work -Leaf) -match '^sml-install-[0-9a-f]{32}$') { [IO.Directory]::Delete($work,$true) }
+}
+Write-Host "Installed to $InstallDir. Restart PI to load MCP."

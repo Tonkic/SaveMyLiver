@@ -17,7 +17,7 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 ## Quickstart
 
-**Windows x64 安装包和便携包都无需安装 Rust、Cargo 或 Python。** 推荐下载 `SaveMyLiver-windows-x64-installer.zip` 并核对 `.sha256`，解压后双击 `SaveMyLiver-Setup.exe` 直接安装；也可使用 `Install-SaveMyLiver.cmd` 或便携包，解压后双击 `savemyliver.exe`。安装器默认询问是否同时安装 Yomori，但没有版本、HTTPS 来源和 SHA-256 清单时不会下载或安装未知 Yomori。
+**Windows x64 无需安装 Rust、Cargo 或 Python。** 本地构建可直接运行单文件 `SaveMyLiver-Setup.exe`。从发布页下载时先核对对应 `.sha256`；若选择安装 ZIP，请完整解压再运行其中的 EXE。安装器默认询问是否从官方源下载固定版本的 Yomori 绿色版，已有目录不覆盖。仅使用便携包时解压后运行 `savemyliver.exe`。
 
 活动运行或演练时，在监控页选择“停止本次”。此操作不会关闭游戏、取消日常队列或锁定下次运行。可修复的中断出现后，选择“让 AI 修复”生成活动副本，或将修复请求交给已接入的 AI。先只读复验，再决定是否启用。
 
