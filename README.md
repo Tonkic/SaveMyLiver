@@ -68,6 +68,8 @@ Windows 默认使用 Yomori 的 D3D11 共享显存帧。左键和功能键在按
 
 用 `game_observe` 分别采样按钮和页面特有信息。可用 `anchors` 要求它们在同一帧全部命中，用 `mask` 排除 RGB 区域内的小块动画，或用 `white_text: true` 匹配白字轮廓。旧包无需修改；更改图后须重新审阅并批准摘要。
 
+新版还提供 `game_analyze`：连续采集 2–32 帧，返回变化分数、动态网格区域、稳定帧比例和识别方式建议。`game_view` 可用 `annotate:true` 生成仅供调试的绿色识别框和黄色鼠标十字；标注不会进入识别帧。
+
 如果文字或图标的位置不变，但背景动画使精确摘要不稳定，使用 `game_observe` 的 `template: true` 生成边缘模板。需要读出文字时，使用 `ocr_language: "zh-Hans-CN"`，白字可另加 `white_text: true`。OCR 只提供参考，不触发操作。模板和文字都可能暴露画面内容，请避开个人信息。
 
 已知目标时，用 `click` 声明后继。护肝酱持续观察，不因旧页仍在而补点。只有在 `transition_ms` 限时内用两张新帧确认同一后继，才会继续。只想点击一次后交给 AI 查看时，用 `click_handoff`，它不确认进度。参见[识别区域与点击规则](docs/design.md)。

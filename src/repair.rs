@@ -117,6 +117,7 @@ pub fn recoverable(e: &anyhow::Error) -> bool {
             | "transition timeout; handoff"
             | "ambiguous transition; handoff"
             | "unexpected state; handoff"
+            | "repeated action; handoff"
             | "previous screen returned; handoff"
             | "unstable screen; handoff"
     )

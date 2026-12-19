@@ -1,3 +1,4 @@
+mod analysis;
 mod bundle;
 mod channel;
 mod community;
@@ -22,6 +23,8 @@ mod vision;
 mod window;
 mod yomori;
 
+#[cfg(test)]
+mod analysis_tests;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::env;

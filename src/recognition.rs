@@ -122,6 +122,38 @@ impl Template {
     pub fn matches(&self, img: &RgbImage, region: [u32; 4]) -> Result<bool> {
         Ok(self.score(&Self::extract(img, region)?) >= MIN_SCORE)
     }
+
+    pub fn search_template(
+        reference: &Template,
+        image: &RgbImage,
+        size: [u32; 2],
+        area: [u32; 4],
+    ) -> Result<Value> {
+        let [tw, th] = size;
+        let [x, y, w, h] = area;
+        ensure!(
+            (256..=16384).contains(&tw.saturating_mul(th))
+                && x.saturating_add(w) <= image.width()
+                && y.saturating_add(h) <= image.height(),
+            "invalid template search area"
+        );
+        let mut best = 0.0;
+        let mut at = None;
+        let max_x = x + w - tw;
+        let max_y = y + h - th;
+        for yy in (y..=max_y).step_by(2) {
+            for xx in (x..=max_x).step_by(2) {
+                let score = reference.score(&Template::extract(image, [xx, yy, tw, th])?);
+                if score > best {
+                    best = score;
+                    at = Some([xx, yy, tw, th]);
+                }
+            }
+        }
+        Ok(
+            json!({"region":at,"score":best,"min_score":MIN_SCORE,"matched":best>=MIN_SCORE,"input_authorized":false}),
+        )
+    }
 }
 
 pub fn observe(a: &RgbImage, b: &RgbImage, ocr: Option<(&str, bool)>) -> Result<Value> {
@@ -157,7 +189,7 @@ fn read_text(a: &RgbImage, b: &RgbImage, language: &str, white: bool) -> Result<
     let lang = Language::CreateLanguage(&HSTRING::from(language))?;
     let engine =
         OcrEngine::TryCreateFromLanguage(&lang).context("Windows OCR language unavailable")?;
-    let read = |img: &RgbImage| -> Result<String> {
+    let read = |img: &RgbImage| -> Result<(String, Vec<Value>)> {
         let (w, h) = img.dimensions();
         let enhanced;
         let (input, pad) = if white {
@@ -195,14 +227,28 @@ fn read_text(a: &RgbImage, b: &RgbImage, language: &str, white: bool) -> Result<
             width as i32,
             height as i32,
         )?;
-        let text = engine.RecognizeAsync(&bitmap)?.get()?.Text()?.to_string();
-        Ok(text.trim().to_owned())
+        let result = engine.RecognizeAsync(&bitmap)?.get()?;
+        let text = result.Text()?.to_string();
+        let origin = if white { 32.0 } else { 16.0 };
+        let lines = result.Lines()?;
+        let mut boxes = Vec::new();
+        for i in 0..lines.Size()? {
+            let words = lines.GetAt(i)?.Words()?;
+            for j in 0..words.Size()? {
+                let word = words.GetAt(j)?;
+                let r = word.BoundingRect()?;
+                boxes.push(json!({"text":word.Text()?.to_string(),"rect":[((r.X-origin)/2.0).max(0.0),((r.Y-origin)/2.0).max(0.0),(r.Width/2.0),(r.Height/2.0)]}));
+            }
+        }
+        Ok((text.trim().to_owned(), boxes))
     };
-    let first = read(a)?;
-    let second = read(b)?;
+    let (first, first_boxes) = read(a)?;
+    let (second, _second_boxes) = read(b)?;
     ensure!(
         !first.is_empty() && first == second,
         "empty or unstable OCR text"
     );
-    Ok(json!({"ocr_language":language,"white_text":white,"text":first,"reference_only":true}))
+    Ok(
+        json!({"ocr_language":language,"white_text":white,"text":first,"boxes":first_boxes,"reference_only":true}),
+    )
 }

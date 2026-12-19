@@ -22,14 +22,34 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
     frames::with_source(api, t, false, region, |s| {
         let frame = s.next()?;
         let mut image = DynamicImage::ImageRgb8(frame.pixels);
+        if args["annotate"] == true {
+            let regions: Vec<[u32; 4]> = args
+                .get("annotations")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()?
+                .unwrap_or_default();
+            let point = args
+                .get("point")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()?;
+            image = DynamicImage::ImageRgb8(crate::analysis::annotate(
+                image.to_rgb8(),
+                &regions,
+                point,
+            )?);
+        }
         if args.get("region").is_none() && (width > 960 || height > 540) {
             image = image.thumbnail(960, 540);
         }
         let mut bytes = Cursor::new(Vec::new());
         image.write_to(&mut bytes, ImageFormat::Png)?;
         let hash = format!("{:x}", Sha256::digest(bytes.get_ref()));
-        let unchanged = args["if_changed_since"] == hash;
-        let mut out = json!({"input_authorized":false,"captured_at_ms":frame.meta["capturedAtMs"],"window_size":t.size,"region":region,"image_size":[image.width(),image.height()],"image_digest":hash,"unchanged":unchanged});
+        let change_digest = crate::analysis::digest(&image.to_rgb8());
+        let unchanged =
+            args["if_changed_since"] == hash || args["if_changed_since"] == change_digest;
+        let mut out = json!({"input_authorized":false,"captured_at_ms":frame.meta["capturedAtMs"],"window_size":t.size,"region":region,"image_size":[image.width(),image.height()],"image_digest":hash,"change_digest":change_digest,"unchanged":unchanged});
         if !unchanged {
             out["image"] = json!({"type":"image","mimeType":"image/png","data":STANDARD.encode(bytes.get_ref())});
         }

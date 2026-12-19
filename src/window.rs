@@ -432,6 +432,17 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
         return crate::vision::capture(&api, &t, args);
     }
+    if name == "game_analyze" {
+        let count = args.get("frames").and_then(Value::as_u64).unwrap_or(8) as usize;
+        ensure!((2..=32).contains(&count), "analysis frames must be 2..32");
+        return frames::with_source(&api, &t, false, [0, 0, t.size[0], t.size[1]], |source| {
+            let mut samples = Vec::with_capacity(count);
+            for _ in 0..count {
+                samples.push(source.next()?.pixels);
+            }
+            crate::analysis::analyze(&samples)
+        });
+    }
     if name == "game_observe" {
         let region: [u32; 4] = serde_json::from_value(args["region"].clone())?;
         let [x, y, w, h] = region;
@@ -457,9 +468,54 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         crate::event::validate_mask(region, white_text, mask, None)?;
         let template = args["template"] == true;
         let language = args.get("ocr_language").and_then(Value::as_str);
+        let template_reference: Option<crate::recognition::Template> = args
+            .get("template_reference")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?;
+        let template_size: Option<[u32; 2]> = args
+            .get("template_size")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?;
+        let search_region: Option<[u32; 4]> = args
+            .get("search_region")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?;
+        if template_reference.is_some() {
+            ensure!(
+                template_size.is_some() && search_region.is_some(),
+                "template search requires size and region"
+            );
+        }
+        let source_region = search_region.unwrap_or(region);
         crate::recognition::validate_mode(region, white_text, mask.is_some(), template, language)?;
-        return frames::with_source(&api, &t, false, region, |source| {
+        return frames::with_source(&api, &t, false, source_region, |source| {
             let start = Instant::now();
+            if let (Some(reference), Some(size), Some(_search)) =
+                (&template_reference, template_size, search_region)
+            {
+                let local = [0, 0, source_region[2], source_region[3]];
+                let mut a = crate::recognition::Template::search_template(
+                    reference,
+                    &source.next()?.pixels,
+                    size,
+                    local,
+                )?;
+                let b = crate::recognition::Template::search_template(
+                    reference,
+                    &source.next()?.pixels,
+                    size,
+                    local,
+                )?;
+                ensure!(a["region"] == b["region"], "unstable template position");
+                if let Some(r) = a["region"].as_array_mut() {
+                    r[0] = json!(r[0].as_u64().unwrap_or(0) + u64::from(source_region[0]));
+                    r[1] = json!(r[1].as_u64().unwrap_or(0) + u64::from(source_region[1]));
+                }
+                return Ok(json!({"template_search":a,"size":t.size,"input_authorized":false}));
+            }
             if template || language.is_some() {
                 let a = source.next()?;
                 let b = source.next()?;
@@ -592,6 +648,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     );
                 }
                 ensure!(cursor.available(), "budget exhausted");
+                if monitor.should_stop_for_loop(&cursor.label(node), node.skill.as_deref()) {
+                    anyhow::bail!("repeated action; handoff");
+                }
                 let mut receipt = None;
                 let limit = if let Some(point) = node.click {
                     if !live {

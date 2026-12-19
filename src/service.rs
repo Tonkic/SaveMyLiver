@@ -35,6 +35,13 @@ pub fn tools() -> Vec<Value> {
         false,
     );
     add(
+        "daily_once",
+        "一次预检并提交已审阅的每日计划；阻塞时只返回 blocker，启动后必须用 daily_pending 追踪。",
+        json!({"channels":{"type":"array","items":text,"minItems":1,"maxItems":2,"uniqueItems":true},"confirm_scope":yes,"confirm_finish":yes}),
+        &["channels", "confirm_scope", "confirm_finish"],
+        false,
+    );
+    add(
         "daily_run",
         "一次提交 180 秒内的计划，须确认完整任务范围、预算与 Keep 收尾。不得自动重试。",
         json!({"plan_id":text,"confirm_scope":yes,"confirm_finish":yes}),
@@ -65,14 +72,21 @@ pub fn tools() -> Vec<Value> {
     add(
         "game_observe",
         "双帧只读。默认 RGB（可带相对 mask）；white_text:true 匹配白字轮廓；template:true 单独生成固定位置边缘模板。ocr_language:'zh-Hans-CN' 调用 Windows OCR，可加 white_text:true 增强白字，文字仅供参考。不要采样私人内容。",
-        json!({"target":text,"white_text":{"type":"boolean"},"template":{"type":"boolean"},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
+        json!({"target":text,"white_text":{"type":"boolean"},"template":{"type":"boolean"},"template_reference":{"type":"object"},"template_size":{"type":"array","minItems":2,"maxItems":2},"search_region":{"type":"array","minItems":4,"maxItems":4},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
         &["target", "region"],
         true,
     );
     add(
         "game_view",
-        "读取绑定窗口的当前缩略图。仅观察，返回 MCP 图片。",
-        json!({"target":text,"if_changed_since":text}),
+        "读取绑定窗口的当前缩略图。可选 annotate:true、annotations:[[x,y,w,h]] 和 point:[x,y] 生成仅供调试的标注副本；不影响识别帧。",
+        json!({"target":text,"if_changed_since":text,"annotate":{"type":"boolean"},"annotations":{"type":"array"},"point":{"type":"array","minItems":2,"maxItems":2}}),
+        &["target"],
+        true,
+    );
+    add(
+        "game_analyze",
+        "只读采集 2–32 张新帧，分析整体变化、动态区域、稳定帧比例，并推荐 RGB、模板或 OCR。不会保存图像或授权输入。",
+        json!({"target":text,"frames":{"type":"integer","minimum":2,"maximum":32}}),
         &["target"],
         true,
     );
@@ -176,6 +190,7 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         let rule = &schema["properties"][k];
         ensure!(
             match rule["type"].as_str() {
+                Some("integer") => v.is_u64() || v.is_i64(),
                 Some("boolean") => v.is_boolean() && rule.get("const").is_none_or(|c| c == v),
                 Some("string") => v.is_string(),
                 Some("array") => v.is_array(),
@@ -207,6 +222,9 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     }
     if name == "event_replay" {
         return event::replay(args);
+    }
+    if name == "game_analyze" {
+        return crate::window::run(name, &args);
     }
     if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
         let target = queue::id(&args["target"])?;
@@ -244,6 +262,7 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         "game_targets" => api.targets(),
         "game_connect" => crate::channel::connect(&api, &args),
         "daily_plan" => journal.plan(&api, &args["channels"]),
+        "daily_once" => journal.once(&api, &args),
         "daily_run" => journal.run(&api, &args),
         "daily_pending" => journal.pending(&api),
         "daily_report" | "daily_cancel" => queue::report(&api, args, name == "daily_cancel"),
