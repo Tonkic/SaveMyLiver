@@ -20,7 +20,24 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
         [0, 0, width, height]
     };
     frames::with_source(api, t, false, region, |s| {
-        let frame = s.next()?;
+        let mut frame = s.next()?;
+        let mut changes = Value::Null;
+        let mut suppress = false;
+        if let Some(raw) = args.get("filter") {
+            let filter: Filter = serde_json::from_value(raw.clone())?;
+            let mut samples = vec![measure(&frame.pixels, &filter)?];
+            for _ in 0..2 {
+                frame = s.next()?;
+                samples.push(measure(&frame.pixels, &filter)?);
+            }
+            (suppress, changes) = filter.compare(&samples)?;
+        }
+        let mut debug = Value::Null;
+        if args["auto_annotate"] == true {
+            let run = crate::monitor::latest(crate::queue::id(&args["target"])?)?;
+            debug = json!({"run_id":run["id"],"focus":run["focus"],"diagnosis":run["diagnosis"]});
+            frame.pixels = overlay(frame.pixels, &run["focus"], region)?;
+        }
         let mut image = DynamicImage::ImageRgb8(frame.pixels);
         if args["annotate"] == true {
             let regions: Vec<[u32; 4]> = args
@@ -34,6 +51,7 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
                 .cloned()
                 .map(serde_json::from_value)
                 .transpose()?;
+            ensure!(regions.len() <= 64, "too many annotations");
             image = DynamicImage::ImageRgb8(crate::analysis::annotate(
                 image.to_rgb8(),
                 &regions,
@@ -47,9 +65,12 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
         image.write_to(&mut bytes, ImageFormat::Png)?;
         let hash = format!("{:x}", Sha256::digest(bytes.get_ref()));
         let change_digest = crate::analysis::digest(&image.to_rgb8());
-        let unchanged =
-            args["if_changed_since"] == hash || args["if_changed_since"] == change_digest;
+        let unchanged = suppress
+            || args["if_changed_since"] == hash
+            || args["if_changed_since"] == change_digest;
         let mut out = json!({"input_authorized":false,"captured_at_ms":frame.meta["capturedAtMs"],"window_size":t.size,"region":region,"image_size":[image.width(),image.height()],"image_digest":hash,"change_digest":change_digest,"unchanged":unchanged});
+        out["filter"] = changes;
+        out["debug"] = debug;
         if !unchanged {
             out["image"] = json!({"type":"image","mimeType":"image/png","data":STANDARD.encode(bytes.get_ref())});
         }
@@ -63,4 +84,114 @@ pub fn content(mut v: Value) -> Value {
         content.push(item);
     }
     json!({"content":content,"structuredContent":v})
+}
+
+pub fn overlay(
+    image: image::RgbImage,
+    focus: &Value,
+    [x, y, w, h]: [u32; 4],
+) -> Result<image::RgbImage> {
+    ensure!(
+        w > 0 && h > 0 && w <= 8192 && h <= 8192,
+        "invalid overlay area"
+    );
+    let (iw, ih) = image.dimensions();
+    let map = |a: u32, b: u32| {
+        [
+            (a.saturating_sub(x).min(w) * iw / w).min(iw - 1),
+            (b.saturating_sub(y).min(h) * ih / h).min(ih - 1),
+        ]
+    };
+    let mut regions = vec![];
+    for r in std::iter::once(&focus["region"])
+        .chain(focus["anchors"].as_array().into_iter().flatten().take(3))
+    {
+        if let Ok([a, b, c, d]) = serde_json::from_value::<[u32; 4]>(r.clone()) {
+            let [l, t] = map(a, b);
+            let [right, bottom] = map(
+                a.saturating_add(c).saturating_sub(1),
+                b.saturating_add(d).saturating_sub(1),
+            );
+            if right > l && bottom > t {
+                regions.push([l, t, right - l + 1, bottom - t + 1]);
+            }
+        }
+    }
+    let point = serde_json::from_value::<[u32; 2]>(focus["point"].clone())
+        .ok()
+        .filter(|[a, b]| {
+            a.checked_sub(x).is_some_and(|v| v < w) && b.checked_sub(y).is_some_and(|v| v < h)
+        })
+        .map(|[a, b]| map(a, b));
+    crate::analysis::annotate(image, &regions, point)
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Filter {
+    baseline: Option<Vec<u8>>,
+    threshold: Option<f64>,
+    ignore: Vec<[u32; 4]>,
+}
+fn measure(image: &image::RgbImage, f: &Filter) -> Result<Vec<u8>> {
+    ensure!(f.ignore.len() <= 48, "too many exclusions");
+    let mut thumb = image::imageops::resize(image, 64, 36, image::imageops::FilterType::Triangle);
+    for &[x, y, w, h] in &f.ignore {
+        ensure!(
+            w > 0
+                && h > 0
+                && x.saturating_add(w) <= image.width()
+                && y.saturating_add(h) <= image.height(),
+            "invalid exclusion"
+        );
+        for j in y * 36 / image.height()..((y + h) * 36).div_ceil(image.height()) {
+            for i in x * 64 / image.width()..((x + w) * 64).div_ceil(image.width()) {
+                thumb.put_pixel(i, j, image::Rgb([0; 3]));
+            }
+        }
+    }
+    Ok(crate::analysis::signature(&thumb))
+}
+impl Filter {
+    fn compare(&self, samples: &[Vec<u8>]) -> Result<(bool, Value)> {
+        let threshold = self.threshold.unwrap_or(0.01);
+        ensure!((0.0..=0.25).contains(&threshold), "invalid threshold");
+        let Some(base) = &self.baseline else {
+            return Ok((false, json!({"baseline":samples.last()})));
+        };
+        ensure!(base.len() == 48, "expected 48 baseline cells");
+        let scores: Vec<_> = samples
+            .iter()
+            .map(|s| {
+                s.iter()
+                    .zip(base)
+                    .map(|(a, b)| a.abs_diff(*b) as f64)
+                    .sum::<f64>()
+                    / (255.0 * 48.0)
+            })
+            .collect();
+        let suppress = scores.iter().rev().take(2).any(|&v| v <= threshold);
+        Ok((
+            suppress,
+            json!({"scores":scores,"baseline":if suppress{Some(base)}else{samples.last()},"suppressed":suppress}),
+        ))
+    }
+}
+#[test]
+fn transient_change_is_filtered() {
+    let mut image = image::RgbImage::new(64, 36);
+    image.put_pixel(63, 35, image::Rgb([255; 3]));
+    let ignored = Filter {
+        ignore: vec![[62, 34, 2, 2]],
+        ..Default::default()
+    };
+    assert_eq!(measure(&image, &ignored).unwrap(), vec![0; 48]);
+    let a = vec![0; 48];
+    let b = vec![150; 48];
+    let f = Filter {
+        baseline: Some(a.clone()),
+        ..Default::default()
+    };
+    assert!(f.compare(&[a.clone(), b.clone(), a.clone()]).unwrap().0);
+    assert!(!f.compare(&[a, b.clone(), b]).unwrap().0);
 }

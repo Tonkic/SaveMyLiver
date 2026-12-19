@@ -45,16 +45,20 @@ pub fn change_score(a: &RgbImage, b: &RgbImage) -> Result<f64> {
     Ok(f64::from(total) / (sa.len() as f64 * 255.0))
 }
 
-pub fn analyze(frames: &[RgbImage]) -> Result<Value> {
+mod benchmark;
+pub fn analyze(frames: &[RgbImage], language: Option<&str>) -> Result<Value> {
     ensure!(
         (2..=32).contains(&frames.len()),
         "analysis needs 2..32 frames"
     );
+    let (width, height) = frames[0].dimensions();
+    ensure!(width >= 8 && height >= 8, "analysis region too small");
     let mut scores = Vec::with_capacity(frames.len() - 1);
     for pair in frames.windows(2) {
         scores.push(change_score(&pair[0], &pair[1])?);
     }
     let mut dynamic = Vec::new();
+    let mut stable = Vec::new();
     for gy in 0..GRID_H {
         for gx in 0..GRID_W {
             let mut changed = 0usize;
@@ -67,9 +71,9 @@ pub fn analyze(frames: &[RgbImage]) -> Result<Value> {
                 let mut count = 0u64;
                 for y in y0..y1.min(pair[0].height()) {
                     for x in x0..x1.min(pair[0].width()) {
-                        diff += u64::from(
-                            pair[0].get_pixel(x, y).0[0].abs_diff(pair[1].get_pixel(x, y).0[0]),
-                        );
+                        let a = pair[0].get_pixel(x, y);
+                        let b = pair[1].get_pixel(x, y);
+                        diff += u64::from((0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap());
                         count += 1;
                     }
                 }
@@ -78,24 +82,36 @@ pub fn analyze(frames: &[RgbImage]) -> Result<Value> {
                 }
             }
             let rate = changed as f64 / (frames.len() - 1) as f64;
+            let region = [
+                gx * frames[0].width() / GRID_W,
+                gy * frames[0].height() / GRID_H,
+                (gx + 1) * width / GRID_W - gx * width / GRID_W,
+                (gy + 1) * height / GRID_H - gy * height / GRID_H,
+            ];
+            let item = json!({"grid":[gx,gy],"change_rate":rate,"region":region});
             if rate >= 0.5 {
-                dynamic.push(json!({
-                    "grid":[gx,gy],
-                    "change_rate":rate,
-                    "region":[gx*frames[0].width()/GRID_W,gy*frames[0].height()/GRID_H,frames[0].width()/GRID_W,frames[0].height()/GRID_H]
-                }));
+                dynamic.push(item);
+            } else if rate <= 0.1 {
+                stable.push(item);
             }
         }
     }
     let mean = scores.iter().sum::<f64>() / scores.len() as f64;
-    let stable = scores.iter().filter(|x| **x <= 0.01).count() as f64 / scores.len() as f64;
+    let stable_pair_rate =
+        scores.iter().filter(|x| **x <= 0.01).count() as f64 / scores.len() as f64;
+    let (probe, methods, selected) = benchmark::evaluate(frames, language, &stable);
+    let recommended = selected["method"].as_str().unwrap_or("none");
     Ok(json!({
         "frames":frames.len(),
         "change_scores":scores,
         "mean_change":mean,
-        "stable_pair_rate":stable,
+        "stable_pair_rate":stable_pair_rate,
         "dynamic_regions":dynamic,
-        "recommended":if stable >= 0.8 {"rgb_or_template"} else {"template_or_ocr"},
+        "stable_regions":stable,
+        "auto_mask_candidates":dynamic.iter().map(|v| v["region"].clone()).collect::<Vec<_>>(),
+        "recognition_methods":methods,
+        "probe":probe,"selected":selected,
+        "recommended":recommended,
         "input_authorized":false
     }))
 }
@@ -111,7 +127,10 @@ pub fn annotate(
 ) -> Result<RgbImage> {
     for [x, y, w, h] in regions {
         ensure!(
-            x.saturating_add(*w) <= image.width() && y.saturating_add(*h) <= image.height(),
+            *w > 0
+                && *h > 0
+                && x.saturating_add(*w) <= image.width()
+                && y.saturating_add(*h) <= image.height(),
             "annotation outside image"
         );
         for dx in 0..*w {

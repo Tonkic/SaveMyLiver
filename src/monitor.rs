@@ -1,5 +1,6 @@
 use crate::{packs, queue};
 use anyhow::{Context, Result, ensure};
+mod telemetry;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -7,6 +8,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+pub use telemetry::cached;
 
 fn file(target: &str) -> Result<PathBuf> {
     ensure!(queue::token(target), "invalid target");
@@ -27,7 +29,7 @@ pub fn latest(target: &str) -> Result<Value> {
         return Ok(Value::Null);
     }
     let m = packs::plain(&path)?;
-    ensure!(m.is_file() && m.len() < 16384, "invalid run record");
+    ensure!(m.is_file() && m.len() < 1048576, "invalid run record");
     let mut v: Value = serde_json::from_slice(&fs::read(&path)?)?;
     ensure!(v["target"] == target, "record mismatch");
     if v["state"] == "running"
@@ -72,6 +74,9 @@ impl Run {
     pub fn cancel_path(&self) -> Result<PathBuf> {
         cancel_file(&self.path, &self.data)
     }
+    pub fn set_cache_frames(&mut self, enabled: bool) {
+        self.data["cache_frames"] = json!(enabled);
+    }
     pub fn begin(target: &str, mode: &str, id: &str, digest: &str) -> Result<Self> {
         let mut s = Self {
             path: file(target)?,
@@ -81,6 +86,7 @@ impl Run {
             last: Instant::now(),
             transition: None,
         };
+        s.resume_history()?;
         s.data["can_cancel"] = json!(true);
         s.publish()?;
         Ok(s)
@@ -99,19 +105,20 @@ impl Run {
     pub fn event(&mut self, kind: &str, data: Value) {
         let events = self.data["timeline"].as_array_mut().expect("timeline");
         events.push(json!({"kind":kind,"at_ms":self.start.elapsed().as_millis(),"data":data}));
-        if events.len() > 32 {
+        if events.len() > 512 {
             events.remove(0);
         }
     }
     pub fn should_stop_for_loop(&mut self, node: &str, skill: Option<&str>) -> bool {
         let actions = self.data["actions"].as_array().cloned().unwrap_or_default();
-        let repeated = actions
-            .iter()
-            .rev()
-            .take(3)
-            .filter(|a| a["node"] == node && a["skill"].as_str() == skill)
-            .count()
-            >= 2;
+        let repeated = self.cross_loop(node, skill)
+            || actions
+                .iter()
+                .rev()
+                .take(3)
+                .filter(|a| a["node"] == node && a["skill"].as_str() == skill)
+                .count()
+                >= 2;
         if repeated {
             self.data["loop_detected"] = json!({"node":node,"skill":skill,"repetitions":3});
         }
@@ -137,6 +144,14 @@ impl Run {
         Ok(())
     }
     fn end_transition(&mut self, state: &str) {
+        if let Some((start, _)) = self.transition
+            && self.data["timeline"].is_array()
+        {
+            self.event(
+                "transition",
+                json!({"state":state,"duration_us":start.elapsed().as_micros()}),
+            );
+        }
         self.transition = None;
         self.data["transition"]["state"] = json!(state);
         let record = self.data["transition"].clone();
@@ -161,24 +176,20 @@ impl Run {
         }
     }
     pub fn attach_transition(&self, result: &mut Value) {
+        result["run_id"] = self.data["id"].clone();
+        for k in [
+            "timeline",
+            "frame_ring",
+            "diagnosis",
+            "cross_run_loop",
+            "timings_us",
+        ] {
+            result[k] = self.data[k].clone();
+        }
         if let Some(t) = self.data.get("transition") {
             result["transition"] = t.clone();
             result["actions"] = self.data["actions"].clone();
         }
-    }
-    pub fn frame(&mut self, n: u32) -> Result<()> {
-        self.data["frames"] = json!(n);
-        let ring = self.data["frame_ring"]
-            .as_array_mut()
-            .context("missing frame ring")?;
-        ring.push(json!({"frame":n,"at_ms":self.start.elapsed().as_millis()}));
-        if ring.len() > 8 {
-            ring.remove(0);
-        }
-        if self.last.elapsed() >= Duration::from_millis(250) {
-            self.publish()?;
-        }
-        Ok(())
     }
     pub fn position(&mut self, position: Value) {
         self.data["position"] = position;
@@ -192,7 +203,7 @@ impl Run {
     pub fn node(&mut self, label: String) {
         self.data["node"] = json!(label);
     }
-    pub fn action(&mut self, skill: Option<&str>, n: u32) -> Result<()> {
+    pub fn action(&mut self, skill: Option<&str>, n: u32, receipt: Option<&Value>) -> Result<()> {
         let entry = json!({"node":self.data["node"],"skill":skill,"frame":n,"elapsed_ms":self.start.elapsed().as_millis()});
         let steps = self.data["actions"]
             .as_array_mut()
@@ -201,7 +212,14 @@ impl Run {
             steps.remove(0);
         }
         steps.push(entry.clone());
-        self.event("action", entry);
+        self.event("action", entry.clone());
+        if skill != Some("wait") {
+            self.event(
+                "receipt",
+                json!({"frame":n,"atomic":receipt,"released":true}),
+            );
+        }
+        self.remember(&entry)?;
         self.publish()
     }
     pub fn finish(&mut self, result: &Result<Value>) -> Result<()> {
@@ -221,7 +239,9 @@ impl Run {
                 self.data["reason"] = json!(e.to_string().chars().take(240).collect::<String>());
             }
         }
-        self.publish()
+        let history = self.diagnose(result);
+        self.publish()?;
+        history
     }
 }
 

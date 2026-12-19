@@ -14,7 +14,9 @@
 ## 活动停止
 
 在监控中选择目标窗口，活动运行或演练时选择“停止本次”。看到“正在停止”后，等待执行器到达检查点并处理释放回执。请求只针对当前运行，不撤回已经发送的操作，也不会阻止下一次运行。如有释放错误，先核对主控，不要重试。
-如果 `event_handoff` 返回 `timeline`、`frame_ring` 或 `loop_detected`，先核对它们。`frame_ring` 只有帧号和相对时间，不是可用于输入授权的帧凭据。`loop_detected` 表示相同节点动作已重复，禁止直接重放；应查看目标状态或修改识别证据。
+在 `event_handoff` 的 `run` 中查看 `diagnosis.code`、`timeline` 和 `timings_us`。输入耗时含回执，切换耗时与采集、识别重叠，不能直接相加。`source_still_visible` 与 `changed_unconfirmed` 都不确认进度。`frame_ring` 只记录元数据；显式启用 `cache_frames:true` 后，原 MCP 进程可按运行号和帧号返回最近 8 帧的识别区缩略图（最大 960 × 540），不会从日志路径读取图片。历史帧不能授权输入。
+
+执行器按目标、活动包和摘要保留最近 5 分钟内最多 16 个动作。连续两遍相同序列后再次进入该序列时，在动作前停止。`cross_run_loop` 表示证据跨越运行。只读演练不更新这份历史，确认图终点后清空。不要直接重放。
 
 查看最近一次切换时，核对监控或 `event_handoff` 中的 `transition`。`from` 是源节点，`target.expected` 列出最多 8 个预期后继，`to` 只在双帧确认后出现。`old_frames` 是仍唯一匹配旧节点的帧数，`elapsed_ms` 和 `limit_ms` 分别表示观察耗时和期限。`waiting` 表示仍在等待，`matched` 表示已确认这次切换，`timeout` 和 `stopped` 表示超时或中止。最近 5 个动作也保留各自的切换记录。切换成功不等于活动结算或领奖成功。
 

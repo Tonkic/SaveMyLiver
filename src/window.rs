@@ -73,7 +73,7 @@ fn rgb_digest(img: &RgbImage, [x, y, w, h]: [u32; 4], mask: Option<[u32; 4]>) ->
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-fn anchor(
+pub(crate) fn anchor(
     img: &RgbImage,
     region: [u32; 4],
     white_text: bool,
@@ -246,7 +246,12 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
         arg["window_binding"] = m["windowBinding"].clone();
         arg["frame_seq"] = m["frameSeq"].clone();
     }
+    let expected = arg["lease_id"].clone();
     let r = api.call("yomori_window_input", arg)?;
+    ensure!(
+        expected.is_null() || r["leaseId"].is_null() || r["leaseId"] == expected,
+        "uncertain delivery: lease mismatch"
+    );
     ensure!(
         r["channelId"] == m["channelId"]
             && r["sessionGeneration"] == m["sessionGeneration"]
@@ -308,7 +313,6 @@ impl<B: Backend> Input<'_, B> {
         Ok(())
     }
     fn tap(&mut self, m: &Value, name: &str) -> Result<()> {
-        self.acquire(m)?;
         let (key, _, _) = self.lease.as_ref().context("missing lease")?;
         let args = json!({"lease_id":key,"key":name});
         self.uncertain = true;
@@ -321,7 +325,6 @@ impl<B: Backend> Input<'_, B> {
         Ok(())
     }
     fn position(&mut self, m: &Value, [x, y]: [u32; 2], atomic: bool) -> Result<()> {
-        self.acquire(m)?;
         let (key, _, _) = self.lease.as_ref().context("missing lease")?;
         self.uncertain = true;
         let r = send(self.api, m, "move", json!({"lease_id":key,"x":x,"y":y}))?;
@@ -354,7 +357,6 @@ impl<B: Backend> Input<'_, B> {
         )
     }
     fn press(&mut self, m: &Value, [x, y]: [u32; 2]) -> Result<()> {
-        self.acquire(m)?;
         let (key, _, _) = self.lease.as_ref().context("missing lease")?;
         self.uncertain = true;
         let down = send(
@@ -401,7 +403,10 @@ fn with_input<B: Backend, T>(
 }
 #[cfg(test)]
 pub fn click(api: &impl Backend, m: &Value, point: [u32; 2], guard: &Path) -> Result<()> {
-    with_input(api, guard, |input| input.press(m, point))
+    with_input(api, guard, |input| {
+        input.acquire(m)?;
+        input.press(m, point)
+    })
 }
 pub(crate) fn registered(root: &Path, api: &Local, alias: &Value) -> Result<Target> {
     let targets: Value = serde_json::from_reader(
@@ -432,19 +437,57 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
         return crate::vision::capture(&api, &t, args);
     }
-    if name == "game_analyze" {
-        let count = args.get("frames").and_then(Value::as_u64).unwrap_or(8) as usize;
-        ensure!((2..=32).contains(&count), "analysis frames must be 2..32");
-        return frames::with_source(&api, &t, false, [0, 0, t.size[0], t.size[1]], |source| {
+    if name == "event_record" {
+        return recording::sample(&api, &t, args);
+    }
+    if name == "game_analyze" || (name == "game_observe" && args["auto"] == true) {
+        ensure!(
+            args.as_object().unwrap().keys().all(|k| matches!(
+                k.as_str(),
+                "target" | "frames" | "region" | "auto" | "ocr_language" | "base_size"
+            )),
+            "conflicting auto mode"
+        );
+        let count = args
+            .get("frames")
+            .map_or(Some(8), Value::as_u64)
+            .context("invalid frame count")? as usize;
+        let area = if args.get("region").is_some() {
+            recording::map_region(args, t.size)?
+        } else {
+            ensure!(
+                args.get("base_size").is_none(),
+                "base_size requires a region"
+            );
+            [0, 0, t.size[0], t.size[1]]
+        };
+        ensure!(
+            (2..=32).contains(&count)
+                && area[2] <= 8192
+                && area[3] <= 8192
+                && area[2] as usize * area[3] as usize * count <= 96_000_000,
+            "analysis frame or memory budget exceeded"
+        );
+        let language = args["ocr_language"].as_str();
+        crate::recognition::validate_mode(area, false, false, false, language)?;
+        return frames::with_source(&api, &t, false, area, |source| {
             let mut samples = Vec::with_capacity(count);
             for _ in 0..count {
                 samples.push(source.next()?.pixels);
             }
-            crate::analysis::analyze(&samples)
+            let mut v = crate::analysis::analyze(&samples, language)?;
+            v["region"] = json!(area);
+            v["size"] = json!(t.size);
+            let [px, py, pw, ph]: [u32; 4] = serde_json::from_value(v["probe"].clone())?;
+            if v["selected"].is_object() {
+                v["selected"]["region"] = json!([area[0] + px, area[1] + py, pw, ph]);
+                recording::locate(&mut v["selected"], area[0] + px, area[1] + py);
+            }
+            Ok(v)
         });
     }
     if name == "game_observe" {
-        let region: [u32; 4] = serde_json::from_value(args["region"].clone())?;
+        let region = recording::map_region(args, t.size)?;
         let [x, y, w, h] = region;
         let white_text: bool = args
             .get("white_text")
@@ -483,7 +526,23 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             .cloned()
             .map(serde_json::from_value)
             .transpose()?;
+        let template_scales: Option<Vec<f32>> = args
+            .get("template_scales")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?;
+        ensure!(
+            template_reference.is_some()
+                || (template_scales.is_none()
+                    && template_size.is_none()
+                    && search_region.is_none()),
+            "template_reference required"
+        );
         if template_reference.is_some() {
+            ensure!(
+                !template && !white_text && language.is_none() && mask.is_none(),
+                "conflicting template search"
+            );
             ensure!(
                 template_size.is_some() && search_region.is_some(),
                 "template search requires size and region"
@@ -497,19 +556,24 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 (&template_reference, template_size, search_region)
             {
                 let local = [0, 0, source_region[2], source_region[3]];
-                let mut a = crate::recognition::Template::search_template(
-                    reference,
-                    &source.next()?.pixels,
-                    size,
-                    local,
-                )?;
-                let b = crate::recognition::Template::search_template(
-                    reference,
-                    &source.next()?.pixels,
-                    size,
-                    local,
-                )?;
-                ensure!(a["region"] == b["region"], "unstable template position");
+                let search = |image: &RgbImage| {
+                    if let Some(scales) = &template_scales {
+                        crate::recognition::Template::search_template_multiscale(
+                            reference, image, size, local, scales,
+                        )
+                    } else {
+                        crate::recognition::Template::search_template(reference, image, size, local)
+                    }
+                };
+                let mut a = search(&source.next()?.pixels)?;
+                let b = search(&source.next()?.pixels)?;
+                ensure!(
+                    a["region"] == b["region"]
+                        && a["matched"] == b["matched"]
+                        && a["ambiguous"] == b["ambiguous"],
+                    "unstable template position"
+                );
+                a["second_score"] = b["score"].clone();
                 if let Some(r) = a["region"].as_array_mut() {
                     r[0] = json!(r[0].as_u64().unwrap_or(0) + u64::from(source_region[0]));
                     r[1] = json!(r[1].as_u64().unwrap_or(0) + u64::from(source_region[1]));
@@ -524,6 +588,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     &b.pixels,
                     language.map(|tag| (tag, white_text)),
                 )?;
+                recording::locate(&mut result, x, y);
                 result["region"] = json!(region);
                 result["size"] = json!(t.size);
                 result["elapsed_us"] = json!(start.elapsed().as_micros());
@@ -577,6 +642,8 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     }
     let mut monitor =
         crate::monitor::Run::begin(queue::id(&args["target"])?, name, key, &program.digest)?;
+    monitor.set_cache_frames(args["cache_frames"] == true);
+    monitor.area(area);
     let cancel = monitor.cancel_path()?;
     let result = frames::with_source(&api, &t, live, area, |source| {
         let mut previous: Option<&crate::event::Node> = None;
@@ -597,9 +664,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 check()?;
                 monitor.position(cursor.position());
                 monitor.check_transition()?;
-                let a = input.frame(source)?;
+                let a = monitor.timed("capture", || input.frame(source))?;
                 frames += 1;
-                monitor.frame(frames)?;
+                monitor.frame_image(frames, &a.pixels)?;
                 check()?;
                 monitor.check_transition()?;
                 if let Some(last) = previous
@@ -617,12 +684,13 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     continue;
                 }
                 let graph = cursor.graph();
-                let node = hit(graph, &a.pixels, area)?;
+                let node = monitor.timed("recognition", || hit(graph, &a.pixels, area))?;
+                monitor.focus(node);
                 ensure!(cursor.accepts(&node.id), "unexpected state; handoff");
                 monitor.check_transition()?;
-                let b = input.frame(source)?;
+                let b = monitor.timed("capture", || input.frame(source))?;
                 frames += 1;
-                monitor.frame(frames)?;
+                monitor.frame_image(frames, &b.pixels)?;
                 check()?;
                 monitor.check_transition()?;
                 if let Some(last) = previous {
@@ -632,12 +700,19 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     );
                 }
                 ensure!(
-                    hit(graph, &b.pixels, area)?.id == node.id,
+                    monitor
+                        .timed("confirmation", || hit(graph, &b.pixels, area))?
+                        .id
+                        == node.id,
                     "unstable screen; handoff"
                 );
                 check()?;
                 monitor.confirm_transition(cursor.label(node))?;
                 monitor.node(cursor.label(node));
+                monitor.event(
+                    "recognition",
+                    json!({"node":cursor.label(node),"frame":frames}),
+                );
                 if node.skill.is_none() {
                     previous = None;
                     if !cursor.finish()? {
@@ -647,7 +722,10 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         json!({"mode":mode,"reason":"confirmed","graph_terminal":node.id,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"rewards_verified":false}),
                     );
                 }
-                ensure!(cursor.available(), "budget exhausted");
+                monitor.timed("decision", || {
+                    ensure!(cursor.available(), "budget exhausted");
+                    Ok(())
+                })?;
                 if monitor.should_stop_for_loop(&cursor.label(node), node.skill.as_deref()) {
                     anyhow::bail!("repeated action; handoff");
                 }
@@ -667,12 +745,17 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             require_atomic(&caps, &t.transport)?;
                             check()?;
                         }
-                        input.position(&control, point, node.atomic_click)?;
+                        monitor.timed("move", || {
+                            input.acquire(&control)?;
+                            check()?;
+                            input.position(&control, point, node.atomic_click)
+                        })?;
                         for _ in 0..2 {
                             check()?;
-                            let hover = input.frame(source)?;
+                            let hover = monitor.timed("hover_capture", || input.frame(source))?;
                             frames += 1;
-                            monitor.frame(frames)?;
+                            monitor.frame_image(frames, &hover.pixels)?;
+                            check()?;
                             if let Some(last) = previous {
                                 ensure!(
                                     !matches_node(last, &hover.pixels, area)?,
@@ -680,7 +763,10 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                                 );
                             }
                             ensure!(
-                                hit(graph, &hover.pixels, area)?.id == node.id,
+                                monitor
+                                    .timed("hover_check", || hit(graph, &hover.pixels, area))?
+                                    .id
+                                    == node.id,
                                 "target changed after move; no click"
                             );
                             control = hover.meta;
@@ -689,10 +775,14 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         check()?;
                     }
                     if node.atomic_click {
-                        receipt = Some(input.atomic(&control, point)?);
+                        receipt = Some(monitor.timed("input", || input.atomic(&control, point))?);
                     } else {
                         input.fence = None;
-                        input.press(&control, point)?;
+                        monitor.timed("input", || {
+                            input.acquire(&control)?;
+                            check()?;
+                            input.press(&control, point)
+                        })?;
                     }
                     2000
                 } else if let Some(key) = node.key.as_deref() {
@@ -704,7 +794,11 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     idle(&api, &t.channel_id, true)?;
                     check()?;
                     input.fence = None;
-                    input.tap(&b.meta, key)?;
+                    monitor.timed("input", || {
+                        input.acquire(&b.meta)?;
+                        check()?;
+                        input.tap(&b.meta, key)
+                    })?;
                     2000
                 } else {
                     ensure!(node.skill.as_deref() == Some("wait"), "unsupported action");
@@ -712,19 +806,25 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 };
                 let dispatched = Instant::now();
                 trace.push(cursor.label(node));
-                monitor.action(node.skill.as_deref(), frames)?;
+                if let Err(error) = monitor.action(node.skill.as_deref(), frames, receipt.as_ref())
+                {
+                    input.uncertain = true;
+                    return Err(error.context("action journal failed; do not retry"));
+                }
                 if matches!(node.skill.as_deref(), Some("click_handoff" | "key_handoff")) {
                     // A handoff ends the entire run, including any calling module.
                     let mut still_visible = [false; 2];
                     for visible in &mut still_visible {
                         check()?;
-                        let post = input.frame(source).map_err(|error| {
+                        let post = monitor.timed("post_capture",||input.frame(source)).map_err(|error| {
                         anyhow::anyhow!(
                             "input released; post-action observation failed; do not retry: {error}"
                         )
                     })?;
-                        *visible = matches_node(node, &post.pixels, area)?;
                         frames += 1;
+                        monitor.frame_image(frames, &post.pixels)?;
+                        *visible = monitor
+                            .timed("post_check", || matches_node(node, &post.pixels, area))?;
                     }
                     let screen_changed = post_action_changed(still_visible);
                     return Ok(json!({
@@ -786,9 +886,18 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     }
     let recorded = monitor.finish(&result);
     let _ = fs::remove_file(cancel);
+    if let Err(error) = recorded {
+        let reason = result
+            .as_ref()
+            .err()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        return Err(error.context(format!(
+            "{reason}; monitor unavailable; do not repeat input"
+        )));
+    }
     let mut output = result?;
     monitor.attach_transition(&mut output);
-    recorded.context("run finished but monitor unavailable; do not repeat input")?;
     Ok(output)
 }
 
@@ -854,3 +963,4 @@ fn atomic_click_requires_current_path_position_and_release() {
 
 #[cfg(test)]
 mod recognition_tests;
+mod recording;

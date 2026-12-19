@@ -71,27 +71,34 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_observe",
-        "双帧只读。默认 RGB（可带相对 mask）；white_text:true 匹配白字轮廓；template:true 单独生成固定位置边缘模板。ocr_language:'zh-Hans-CN' 调用 Windows OCR，可加 white_text:true 增强白字，文字仅供参考。不要采样私人内容。",
-        json!({"target":text,"white_text":{"type":"boolean"},"template":{"type":"boolean"},"template_reference":{"type":"object"},"template_size":{"type":"array","minItems":2,"maxItems":2},"search_region":{"type":"array","minItems":4,"maxItems":4},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
+        "双帧只读。auto 自动评测；base_size 映射参考区域；template_scales 多尺度局部搜索；ocr_language 返回文字与窗口词框。不要采样私人内容。",
+        json!({"target":text,"auto":{"type":"boolean"},"base_size":{"type":"array"},"white_text":{"type":"boolean"},"template":{"type":"boolean"},"template_reference":{"type":"object"},"template_size":{"type":"array","minItems":2,"maxItems":2},"template_scales":{"type":"array","items":{"type":"number","minimum":0.5,"maximum":2.0},"minItems":1,"maxItems":8},"search_region":{"type":"array","minItems":4,"maxItems":4},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
         &["target", "region"],
         true,
     );
     add(
         "game_view",
-        "读取绑定窗口的当前缩略图。可选 annotate:true、annotations:[[x,y,w,h]] 和 point:[x,y] 生成仅供调试的标注副本；不影响识别帧。",
-        json!({"target":text,"if_changed_since":text,"annotate":{"type":"boolean"},"annotations":{"type":"array"},"point":{"type":"array","minItems":2,"maxItems":2}}),
+        "当前缩略图。auto_annotate 叠加最近运行的框和落点。filter 可传 baseline、threshold、ignore 过滤瞬时变化。手动标注用 annotate、annotations 和 point。",
+        json!({"target":text,"if_changed_since":text,"annotate":{"type":"boolean"},"auto_annotate":{"type":"boolean"},"filter":{"type":"object"},"annotations":{"type":"array"},"point":{"type":"array","minItems":2,"maxItems":2}}),
         &["target"],
         true,
     );
     add(
         "game_analyze",
         "只读采集 2–32 张新帧，分析整体变化、动态区域、稳定帧比例，并推荐 RGB、模板或 OCR。不会保存图像或授权输入。",
-        json!({"target":text,"frames":{"type":"integer","minimum":2,"maximum":32}}),
+        json!({"target":text,"region":{"type":"array","minItems":4,"maxItems":4},"base_size":{"type":"array","minItems":2,"maxItems":2},"ocr_language":text,"frames":{"type":"integer","minimum":2,"maximum":32}}),
         &["target"],
         true,
     );
     let region =
         json!({"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4});
+    add(
+        "event_record",
+        "只读采样一站。action 为 click、wait、click_handoff、key_handoff 或 finish。下一站传回 draft；完成后仅返回待审图。",
+        json!({"target":text,"region":region,"base_size":{"type":"array"},"action":text,"click":{"type":"array"},"key":text,"draft":{"type":"object"}}),
+        &["target", "region"],
+        true,
+    );
     add(
         "game_inspect",
         "原始分辨率裁剪 [x,y,w,h]，每边最多 1024 像素。仅观察。",
@@ -101,22 +108,22 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "event_handoff",
-        "读取最近运行摘要与最多五个动作。只在 include_image=true 时重新取图，非故障瞬间截图。",
-        json!({"target":text,"include_image":{"type":"boolean"},"region":region,"if_changed_since":text}),
+        "读取运行诊断。include_image:true 默认重新取图；指定 run_id 和 frame 读取同进程 cache_frames 缓存，可加 auto_annotate。",
+        json!({"target":text,"include_image":{"type":"boolean"},"region":region,"if_changed_since":text,"run_id":text,"frame":{"type":"integer"},"auto_annotate":{"type":"boolean"}}),
         &["target"],
         true,
     );
     add(
         "event_watch",
         "用真实观察帧演练活动包，在首次点击或按键前停止，不申请控制或发送输入。",
-        json!({"target":text,"pack":text,"digest":text,"candidate":text}),
+        json!({"target":text,"pack":text,"digest":text,"candidate":text,"cache_frames":{"type":"boolean"}}),
         &["target", "pack", "digest"],
         true,
     );
     add(
         "event_execute",
         "仅执行本机批准的摘要。已知目标用 click → 可选 wait → 终点，transition_ms 限制每次切换，未知或超时停止，不补点。confirmed 只确认图终点。click_handoff 不确认进度。",
-        json!({"target":text,"pack":text,"digest":text,"confirm_input":yes}),
+        json!({"target":text,"pack":text,"digest":text,"confirm_input":yes,"cache_frames":{"type":"boolean"}}),
         &["target", "pack", "digest", "confirm_input"],
         false,
     );
@@ -223,7 +230,7 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     if name == "event_replay" {
         return event::replay(args);
     }
-    if name == "game_analyze" {
+    if matches!(name, "game_analyze" | "event_record") {
         return crate::window::run(name, &args);
     }
     if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
@@ -233,6 +240,24 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         }
         if name == "event_handoff" {
             let picture = args["include_image"] == true;
+            if let Some(frame) = args.get("frame") {
+                ensure!(
+                    picture
+                        && args.get("region").is_none()
+                        && args.get("if_changed_since").is_none(),
+                    "historical frame requires include_image without crop or digest"
+                );
+                let run = crate::monitor::latest(target)?;
+                ensure!(
+                    args["run_id"].is_string() && args["run_id"] == run["id"],
+                    "run changed"
+                );
+                return crate::monitor::cached(&run, frame, args["auto_annotate"] == true);
+            }
+            ensure!(
+                args.get("run_id").is_none() && args.get("auto_annotate").is_none(),
+                "historical frame required"
+            );
             ensure!(
                 picture || (args.get("region").is_none() && args.get("if_changed_since").is_none()),
                 "include_image required for image parameters"
@@ -262,7 +287,25 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         "game_targets" => api.targets(),
         "game_connect" => crate::channel::connect(&api, &args),
         "daily_plan" => journal.plan(&api, &args["channels"]),
-        "daily_once" => journal.once(&api, &args),
+        "daily_once" => {
+            ensure!(
+                args["confirm_scope"] == true && args["confirm_finish"] == true,
+                "confirm scope and finish"
+            );
+            let plan = journal.plan(&api, &args["channels"])?;
+            if plan["ready"] != true {
+                return Ok(
+                    json!({"started":false,"plan":plan,"next":"daily_plan","rewards_verified":false}),
+                );
+            }
+            let run = journal.run(
+                &api,
+                &json!({"plan_id":plan["plan_id"],"confirm_scope":true,"confirm_finish":true}),
+            )?;
+            Ok(
+                json!({"started":true,"plan":plan,"run":run,"next":"daily_pending","rewards_verified":false}),
+            )
+        }
         "daily_run" => journal.run(&api, &args),
         "daily_pending" => journal.pending(&api),
         "daily_report" | "daily_cancel" => queue::report(&api, args, name == "daily_cancel"),

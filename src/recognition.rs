@@ -1,6 +1,7 @@
 //! Fixed-location edge templates for the fast path. OCR is observation only.
 use anyhow::{Result, ensure};
 use image::RgbImage;
+use image::imageops::{self, FilterType};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -129,29 +130,77 @@ impl Template {
         size: [u32; 2],
         area: [u32; 4],
     ) -> Result<Value> {
+        Self::search_template_multiscale(reference, image, size, area, &[1.0])
+    }
+    pub fn search_template_multiscale(
+        reference: &Template,
+        image: &RgbImage,
+        size: [u32; 2],
+        area: [u32; 4],
+        scales: &[f32],
+    ) -> Result<Value> {
         let [tw, th] = size;
         let [x, y, w, h] = area;
+        ensure!(
+            !scales.is_empty() && scales.len() <= 8,
+            "invalid template scales"
+        );
+        ensure!(
+            scales
+                .iter()
+                .all(|s| s.is_finite() && (0.5..=2.0).contains(s)),
+            "template scales must be between 0.5 and 2.0"
+        );
         ensure!(
             (256..=16384).contains(&tw.saturating_mul(th))
                 && x.saturating_add(w) <= image.width()
                 && y.saturating_add(h) <= image.height(),
             "invalid template search area"
         );
+        ensure!(
+            reference.distinctive()
+                && reference.edges_v1.len() == (tw.div_ceil(2) * th.div_ceil(2) * 2) as usize,
+            "invalid reference dimensions"
+        );
+        let mut matches = 0;
+        let mut budget = 64_000_000u64;
+        let mut seen = std::collections::HashSet::new();
         let mut best = 0.0;
         let mut at = None;
-        let max_x = x + w - tw;
-        let max_y = y + h - th;
-        for yy in (y..=max_y).step_by(2) {
-            for xx in (x..=max_x).step_by(2) {
-                let score = reference.score(&Template::extract(image, [xx, yy, tw, th])?);
-                if score > best {
-                    best = score;
-                    at = Some([xx, yy, tw, th]);
+        let mut best_scale = 1.0;
+        for &scale in scales {
+            let cw = ((tw as f32 * scale).round() as u32).max(2);
+            let ch = ((th as f32 * scale).round() as u32).max(2);
+            if cw > w || ch > h || !seen.insert((cw, ch)) {
+                continue;
+            }
+            let cost = u64::from(w - cw + 1) * u64::from(h - ch + 1) * u64::from(tw * th);
+            ensure!(cost <= budget, "narrow template search area");
+            budget -= cost;
+            for yy in y..=y + h - ch {
+                for xx in x..=x + w - cw {
+                    let candidate = if (cw, ch) == (tw, th) {
+                        Self::extract(image, [xx, yy, tw, th])?
+                    } else {
+                        let crop = imageops::crop_imm(image, xx, yy, cw, ch).to_image();
+                        let resized = imageops::resize(&crop, tw, th, FilterType::Nearest);
+                        Self::extract(&resized, [0, 0, tw, th])?
+                    };
+                    let score = reference.score(&candidate);
+                    if score >= MIN_SCORE {
+                        matches += 1;
+                    }
+                    if score > best {
+                        best = score;
+                        at = Some([xx, yy, cw, ch]);
+                        best_scale = scale;
+                    }
                 }
             }
         }
+        ensure!(!seen.is_empty(), "template larger than search area");
         Ok(
-            json!({"region":at,"score":best,"min_score":MIN_SCORE,"matched":best>=MIN_SCORE,"input_authorized":false}),
+            json!({"region":at,"scale":best_scale,"score":best,"min_score":MIN_SCORE,"matched":matches==1,"ambiguous":matches>1,"input_authorized":false}),
         )
     }
 }
@@ -243,7 +292,11 @@ fn read_text(a: &RgbImage, b: &RgbImage, language: &str, white: bool) -> Result<
         Ok((text.trim().to_owned(), boxes))
     };
     let (first, first_boxes) = read(a)?;
-    let (second, _second_boxes) = read(b)?;
+    let (second, second_boxes) = read(b)?;
+    ensure!(
+        stable_words(&first_boxes, &second_boxes),
+        "unstable OCR position"
+    );
     ensure!(
         !first.is_empty() && first == second,
         "empty or unstable OCR text"
@@ -251,4 +304,60 @@ fn read_text(a: &RgbImage, b: &RgbImage, language: &str, white: bool) -> Result<
     Ok(
         json!({"ocr_language":language,"white_text":white,"text":first,"boxes":first_boxes,"reference_only":true}),
     )
+}
+
+#[cfg(any(windows, test))]
+fn stable_words(a: &[Value], b: &[Value]) -> bool {
+    !a.is_empty()
+        && a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a["text"].is_string()
+                && a["text"] == b["text"]
+                && (0..4).all(|i: usize| {
+                    a["rect"][i]
+                        .as_f64()
+                        .zip(b["rect"][i].as_f64())
+                        .is_some_and(|(x, y)| (x - y).abs() <= 2.0)
+                })
+        })
+}
+
+#[test]
+fn word_position_tolerance() {
+    let word = |x| [json!({"text":"ok","rect":[x,2,4,8]})];
+    assert!(stable_words(&word(0.0), &word(2.0)));
+    assert!(!stable_words(&word(0.0), &word(2.1)));
+    assert!(!stable_words(&[], &[]));
+}
+
+#[test]
+fn bounded_unique_search() -> Result<()> {
+    let patch = RgbImage::from_fn(16, 16, |x, y| {
+        image::Rgb([((x * 73 + y * 97 + x * y * 17) % 256) as u8; 3])
+    });
+    let t = Template::extract(&patch, [0, 0, 16, 16])?;
+    let mut img = RgbImage::new(40, 22);
+    imageops::replace(&mut img, &patch, 3, 5);
+    let search = |im: &RgbImage, area| Template::search_template(&t, im, [16, 16], area);
+    let found = search(&img, [0, 0, 40, 22])?;
+    assert_eq!(found["region"], json!([3, 5, 16, 16]));
+    assert_eq!(found["matched"], true);
+    imageops::replace(&mut img, &patch, 23, 5);
+    let duplicate = search(&img, [0, 0, 40, 22])?;
+    assert_eq!(duplicate["ambiguous"], true);
+    assert_eq!(duplicate["matched"], false);
+    assert!(search(&img, [0, 0, 15, 16]).is_err());
+    assert!(search(&img, [1, 0, 40, 22]).is_err());
+    assert!(
+        search(&RgbImage::new(520, 520), [0, 0, 520, 520])
+            .unwrap_err()
+            .to_string()
+            .contains("narrow")
+    );
+    let big = imageops::resize(&patch, 32, 32, FilterType::Nearest);
+    let scaled =
+        Template::search_template_multiscale(&t, &big, [16, 16], [0, 0, 32, 32], &[1.0, 2.0, 2.0])?;
+    assert_eq!(scaled["matched"], true);
+    assert_eq!(scaled["scale"], 2.0);
+    Ok(())
 }
