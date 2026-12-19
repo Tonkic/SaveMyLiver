@@ -17,7 +17,9 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 ## Quickstart
 
-**Windows x64 便携包无需安装 Rust、Cargo 或 Python。** 解压后双击 `savemyliver.exe`，在“插件库”中选择“离线示例”。要连接 PI，在“接入与设置”中选择“一键配置 MCP”，指定项目目录后重启宿主。只有源码时，先按[安装指南](INSTALL.md)构建。
+**Windows x64 便携包无需安装 Rust、Cargo 或 Python。** 解压后双击 `savemyliver.exe`，护肝酱会出现在桌面右下角。单击角色打开管理器，在“插件库”中选择“离线示例”。右键角色可直达插件库、社区目录、运行监控或接入与设置。按住左键拖动可移动桌宠。
+
+要连接 PI，在“接入与设置”中选择“一键配置 MCP”，指定项目目录后重启宿主。只想使用管理器时运行 `.\savemyliver.exe gui`。只有源码时，先按[安装指南](INSTALL.md)构建。
 
 一个活动包就是一个插件。支持导入旧的 `graph.json`，也可以把根图和固定版本的依赖一起导出为可编辑的 `.smlpack`。参见[插件、社区目录与修复](docs/plugins.md)。
 
@@ -63,6 +65,6 @@ Windows 默认使用 Yomori 的 D3D11 共享显存帧。运行时连续读取新
 
 运行 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked`。运行时无需 Python。文档审阅与镜像维护脚本不参与游戏执行。参见[文档工作流](docs/documentation-workflow.md)。
 
-本分支是 Rust 源码，旧桌宠、安装器、投稿服务和旧活动格式不再随源码运行。[Gitee 历史发行版](https://gitee.com/savemyliver/SaveMyLiver/releases) 不代表这个开发版本已发布。
+Rust 版内置护肝酱的分层 2D 模型与表情，不需要单独下载素材，也不加载 Live2D Cubism 模型。旧安装器、投稿服务和旧活动格式不再随源码运行。[Gitee 历史发行版](https://gitee.com/savemyliver/SaveMyLiver/releases) 不代表这个开发版本已发布。
 
 原创部分适用 [PolyForm Noncommercial 1.0.0](LICENSE)。

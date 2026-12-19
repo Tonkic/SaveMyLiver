@@ -11,17 +11,38 @@ use std::{
 const ACCENT: Color32 = Color32::from_rgb(96, 226, 193);
 const MUTED: Color32 = Color32::from_rgb(161, 177, 198);
 const NAV: [&str; 4] = ["插件库", "社区目录", "运行监控", "接入与设置"];
-pub fn open() -> Result<()> {
+mod pet;
+fn manager_window() -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title("护肝酱 · SaveMyLiver")
+        .with_inner_size([1020., 690.])
+        .with_min_inner_size([790., 540.])
+}
+pub fn open(companion: bool) -> Result<()> {
+    // Detach only a console created for this GUI process, never the calling shell.
+    unsafe {
+        use windows::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+        if GetConsoleProcessList(&mut [0; 2]) == 1 {
+            let _ = FreeConsole();
+        }
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1020., 690.])
-            .with_min_inner_size([790., 540.]),
+        viewport: if companion {
+            pet::window()
+        } else {
+            manager_window()
+        },
+        persist_window: false,
         ..Default::default()
     };
     eframe::run_native(
-        "护肝酱 · SaveMyLiver",
+        if companion {
+            "护肝酱 · 桌宠"
+        } else {
+            "护肝酱 · SaveMyLiver"
+        },
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             let ctx = &cc.egui_ctx;
             let mut fonts = egui::FontDefinitions::default();
             if let Some(data) = ["msyh.ttc", "simhei.ttf", "simsun.ttc"]
@@ -54,7 +75,12 @@ pub fn open() -> Result<()> {
                 f.size += 2.;
             }
             ctx.set_style(style);
-            Ok(Box::new(Desktop::new()))
+            let desktop = Desktop::new();
+            if companion {
+                Ok(Box::new(pet::Companion::new(ctx, desktop)?))
+            } else {
+                Ok(Box::new(desktop))
+            }
         }),
     )
     .map_err(|e| anyhow::anyhow!("GUI: {e}"))

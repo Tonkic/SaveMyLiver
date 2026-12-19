@@ -47,11 +47,11 @@ fn main() -> Result<()> {
         ),
         "--version" => println!("SaveMyLiver {} (Rust)", env!("CARGO_PKG_VERSION")),
         #[cfg(windows)]
-        "" | "gui" => desktop::open()?,
+        "" | "gui" | "pet" => desktop::open(command != "gui")?,
         #[cfg(not(windows))]
-        "" | "gui" => anyhow::bail!("Desktop requires Windows; use --help"),
+        "" | "gui" | "pet" => anyhow::bail!("Desktop requires Windows; use --help"),
         "--help" | "-h" => println!(
-            "savemyliver gui | setup [PROJECT] | compatibility [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
+            "savemyliver pet | gui | setup [PROJECT] | compatibility [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
         ),
         "tools" => println!("{}", serde_json::to_string_pretty(&service::tools())?),
         "mcp" => {
