@@ -1,11 +1,11 @@
 //! Window identity and lease ownership belong to Yomori, never to a pack.
+use crate::frames::{self, Transport};
 use crate::{
     event::Graph,
     packs, queue,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use image::RgbImage;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,26 +13,27 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     path::Path,
-    thread::sleep,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Target {
-    channel_id: String,
-    process_exe: String,
-    adapter_luid: String,
-    size: [u32; 2],
+pub struct Target {
+    pub channel_id: String,
+    pub process_exe: String,
+    pub adapter_luid: String,
+    pub size: [u32; 2],
+    #[serde(default)]
+    pub transport: Transport,
     port: u16,
     #[serde(default)]
     approved: std::collections::HashMap<String, String>,
 }
-struct Frame {
-    meta: Value,
-    pixels: RgbImage,
+pub struct Frame {
+    pub meta: Value,
+    pub pixels: RgbImage,
 }
-fn fresh(m: &Value) -> Result<()> {
+pub fn fresh(m: &Value) -> Result<()> {
     let t = m["capturedAtMs"].as_u64().context("missing timestamp")?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     ensure!(
@@ -40,45 +41,6 @@ fn fresh(m: &Value) -> Result<()> {
         "stale capture"
     );
     Ok(())
-}
-fn capture(api: &Local, t: &Target, live: bool, previous: Option<&Value>) -> Result<Frame> {
-    let access = if live { "control" } else { "observe" };
-    let r=api.capture(json!({"channel_id":t.channel_id,"process_exe":t.process_exe,"adapter_luid":t.adapter_luid,"access":access}))?;
-    let m = &r["structuredContent"];
-    fresh(m)?;
-    let [w, h] = t.size;
-    ensure!(
-        m["channelId"] == t.channel_id
-            && m["access"] == access
-            && m["forInput"] == live
-            && m["width"] == w
-            && m["height"] == h
-            && m["frameSeq"].as_u64().is_some_and(|s| s > 0)
-            && ["windowBinding", "sessionGeneration"]
-                .iter()
-                .all(|k| m[*k].as_str().is_some_and(|s| !s.is_empty())),
-        "invalid window frame"
-    );
-    if let Some(p) = previous {
-        ensure!(
-            p["sessionGeneration"] == m["sessionGeneration"]
-                && p["windowBinding"] == m["windowBinding"]
-                && p["frameSeq"].as_u64() < m["frameSeq"].as_u64(),
-            "window changed or reused frame"
-        );
-    }
-    let png = STANDARD.decode(r["content"][0]["data"].as_str().context("missing image")?)?;
-    let decoder =
-        image::io::Reader::with_format(std::io::Cursor::new(&png), image::ImageFormat::Png);
-    ensure!(
-        decoder.into_dimensions()? == (w, h),
-        "image dimensions changed"
-    );
-    let pixels = image::load_from_memory_with_format(&png, image::ImageFormat::Png)?.into_rgb8();
-    Ok(Frame {
-        meta: m.clone(),
-        pixels,
-    })
 }
 pub fn fingerprint(img: &RgbImage, [x, y, w, h]: [u32; 4]) -> Result<String> {
     ensure!(
@@ -95,12 +57,15 @@ pub fn fingerprint(img: &RgbImage, [x, y, w, h]: [u32; 4]) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-fn hit<'a>(g: &'a Graph, img: &RgbImage) -> Result<&'a crate::event::Node> {
+fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Result<bool> {
+    let [x, y, w, h] = n.region.context("missing region")?;
+    Ok(fingerprint(img, [x - area[0], y - area[1], w, h])?
+        == n.sha256.as_deref().context("no digest")?)
+}
+fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::event::Node> {
     let mut found = None;
     for n in &g.nodes {
-        if fingerprint(img, n.region.context("no region")?)?
-            == n.sha256.as_deref().context("no digest")?
-        {
+        if n.call.is_none() && matches_node(n, img, area)? {
             ensure!(found.is_none(), "ambiguous screen; handoff");
             found = Some(n)
         }
@@ -204,60 +169,87 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     );
     idle(&api, &t.channel_id, live)?;
     if !live {
-        let region = serde_json::from_value(args["region"].clone())?;
-        let a = capture(&api, &t, false, None)?;
-        sleep(Duration::from_millis(120));
-        let b = capture(&api, &t, false, Some(&a.meta))?;
-        let hash = fingerprint(&a.pixels, region)?;
-        ensure!(hash == fingerprint(&b.pixels, region)?, "unstable region");
-        return Ok(json!({"region":region,"sha256":hash,"size":t.size,"input_authorized":false}));
+        let region: [u32; 4] = serde_json::from_value(args["region"].clone())?;
+        let [_, _, w, h] = region;
+        ensure!(
+            (8..=512).contains(&w) && (8..=512).contains(&h),
+            "invalid region size"
+        );
+        return frames::with_source(&api, &t, false, region, |source| {
+            let start = Instant::now();
+            let hash = fingerprint(&source.next()?.pixels, [0, 0, w, h])?;
+            let first = start.elapsed().as_micros();
+            ensure!(
+                hash == fingerprint(&source.next()?.pixels, [0, 0, w, h])?,
+                "unstable region"
+            );
+            Ok(
+                json!({"region":region,"sha256":hash,"size":t.size,"input_authorized":false,"first_us":first,"second_us":start.elapsed().as_micros()-first}),
+            )
+        });
     }
-    let pack = packs::call("event_context", args)?;
     let key = queue::id(&args["pack"])?;
+    let program = crate::modules::Program::resolve(&packs::directory(), key)?;
     ensure!(
         args["confirm_input"] == true
-            && args["digest"] == pack["digest"]
-            && t.approved.get(key).is_some_and(|v| pack["digest"] == *v),
+            && args["digest"] == program.digest
+            && t.approved.get(key) == Some(&program.digest),
         "local digest approval required"
     );
-    let graph: Graph = serde_json::from_value(pack["graph"].clone())?;
+    let graph = &program.graphs[key];
     ensure!(
         graph.size == Some(t.size) && graph.budget <= 32,
         "visual pack or smaller budget required"
     );
-    let mut expected = std::slice::from_ref(&graph.entry);
-    let mut trace = vec![];
-    let mut last = None;
-    let start = Instant::now();
-    loop {
-        let a = capture(&api, &t, true, last.as_ref())?;
-        let node = hit(&graph, &a.pixels)?;
-        ensure!(
-            expected.contains(&node.id) && trace.last() != Some(&node.id),
-            "unexpected or unchanged state; handoff"
-        );
-        sleep(Duration::from_millis(120));
-        let b = capture(&api, &t, true, Some(&a.meta))?;
-        ensure!(
-            hit(&graph, &b.pixels)?.id == node.id,
-            "unstable screen; handoff"
-        );
-        let Some(point) = node.click else {
-            return Ok(
-                json!({"mode":"live","graph_terminal":node.id,"trace":trace,"rewards_verified":false}),
+    let area = program.area()?;
+    let mut cursor = crate::modules::Cursor::new(&program)?;
+    frames::with_source(&api, &t, true, area, |source| {
+        let mut previous = None;
+        let mut trace = vec![];
+        let start = Instant::now();
+        loop {
+            ensure!(
+                start.elapsed() < Duration::from_secs(60) && !root.join("STOP").try_exists()?,
+                "stopped or expired"
             );
-        };
-        idle(&api, &t.channel_id, true)?;
-        ensure!(
-            trace.len() < graph.budget
-                && start.elapsed() < Duration::from_secs(60)
-                && !root.join("STOP").try_exists()?,
-            "stopped or budget exhausted"
-        );
-        click(&api, &b.meta, point, &guard)?;
-        trace.push(node.id.clone());
-        expected = &node.next;
-        last = Some(b.meta);
-        sleep(Duration::from_millis(350));
-    }
+            let a = source.next()?;
+            if let Some((last, when)) = previous
+                && matches_node(last, &a.pixels, area)?
+            {
+                ensure!(
+                    Instant::now().duration_since(when) < Duration::from_secs(2),
+                    "unchanged screen; handoff"
+                );
+                continue;
+            }
+            let graph = cursor.graph();
+            let node = hit(graph, &a.pixels, area)?;
+            ensure!(cursor.accepts(&node.id), "unexpected state; handoff");
+            let b = source.next()?;
+            ensure!(
+                hit(graph, &b.pixels, area)?.id == node.id,
+                "unstable screen; handoff"
+            );
+            let Some(point) = node.click else {
+                previous = None;
+                if !cursor.finish()? {
+                    continue;
+                }
+                return Ok(
+                    json!({"mode":"live","graph_terminal":node.id,"trace":trace,"rewards_verified":false}),
+                );
+            };
+            idle(&api, &t.channel_id, true)?;
+            ensure!(
+                cursor.available()
+                    && start.elapsed() < Duration::from_secs(60)
+                    && !root.join("STOP").try_exists()?,
+                "stopped or budget exhausted"
+            );
+            click(&api, &b.meta, point, &guard)?;
+            trace.push(cursor.label(node));
+            previous = Some((node, Instant::now()));
+            cursor.advance(node)?;
+        }
+    })
 }

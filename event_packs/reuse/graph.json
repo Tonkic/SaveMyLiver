@@ -1,0 +1,9 @@
+{
+  "entry": "first",
+  "budget": 2,
+  "nodes": [
+    {"id":"first", "call":{"pack":"walkthrough","digest":"c6e305bb91a5ef1074c28ef12e4d7808aeb850fe80b6762d929b54d8394650f6"}, "next":["second"]},
+    {"id":"second", "call":{"pack":"walkthrough","digest":"c6e305bb91a5ef1074c28ef12e4d7808aeb850fe80b6762d929b54d8394650f6"}, "next":["done"]},
+    {"id":"done", "next":[]}
+  ]
+}

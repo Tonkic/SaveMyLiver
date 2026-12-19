@@ -88,7 +88,9 @@ impl Local {
         let status = self.call("yomori_status", json!({"log_lines":0}))?;
         let channels: Vec<_>=status["channels"].as_array().context("missing channels")?.iter().map(|c|json!({"id":c["id"],"state":c["state"],"ready":c["mcpReady"],"online":c["agentOnline"],"width":c["width"],"height":c["height"],"mode":c["clientMode"]})).collect();
         Ok(
-            json!({"channels":channels,"control_allowed":status["controlAllowed"],"queue_running":status["queue"]["isRunning"],"capabilities":{"conditional_queue":has("yomori_conditional_queue"),"group_snapshot":schema("yomori_conditional_queue","action","group_snapshot"),"settings_read":schema("yomori_config","section","script_settings"),"settings_edit":schema("yomori_config_edit","action","script_settings_update")},"login_verified":false}),
+            json!({"channels":channels,"control_allowed":status["controlAllowed"],"queue_running":status["queue"]["isRunning"],"capabilities":{
+                "window_d3d11":cfg!(windows) && has("yomori_window_frames_open") && has("yomori_frames") && status["frameProtocol"]=="direct_gpu_v1" && status["frameFormats"].as_array().is_some_and(|a|a.iter().any(|v|v=="d3d11")),
+                "conditional_queue":has("yomori_conditional_queue"),"group_snapshot":schema("yomori_conditional_queue","action","group_snapshot"),"settings_read":schema("yomori_config","section","script_settings"),"settings_edit":schema("yomori_config_edit","action","script_settings_update")},"login_verified":false}),
         )
     }
 }

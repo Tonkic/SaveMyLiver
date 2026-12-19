@@ -72,7 +72,7 @@ fn plain(path: &Path) -> Result<fs::Metadata> {
     }
     Ok(m)
 }
-pub fn load(root: &Path, name: &str) -> Result<Value> {
+pub fn read_graph(root: &Path, name: &str) -> Result<(Value, event::Graph, String)> {
     ensure!(
         queue::token(name) && name == name.to_ascii_lowercase(),
         "invalid pack id"
@@ -89,13 +89,19 @@ pub fn load(root: &Path, name: &str) -> Result<Value> {
         "a portable pack must contain only graph.json"
     );
     let graph: Value = serde_json::from_slice(&fs::read(file)?)?;
-    let checked = event::replay(json!({"graph":graph,"frames":[]}))?;
-    Ok(json!({"pack":name,"graph":graph,"digest":checked["graph_digest"]}))
+    let (parsed, digest) = event::validate(&graph)?;
+    Ok((graph, parsed, digest))
+}
+pub fn load(root: &Path, name: &str) -> Result<Value> {
+    Ok(crate::modules::Program::resolve(root, name)?.info())
+}
+pub fn directory() -> PathBuf {
+    env::var_os("SML_PACKS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("event_packs"))
 }
 pub fn call(name: &str, args: &Value) -> Result<Value> {
-    let root = env::var_os("SML_PACKS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("event_packs"));
+    let root = directory();
     if name == "event_catalog" {
         ensure!(plain(&root)?.is_dir(), "invalid pack root");
         let mut packs = vec![];
@@ -112,9 +118,9 @@ pub fn call(name: &str, args: &Value) -> Result<Value> {
         packs.sort_by(|a, b| a["pack"].as_str().cmp(&b["pack"].as_str()));
         return Ok(json!({"packs":packs}));
     }
-    let pack = load(&root, queue::id(&args["pack"])?)?;
+    let program = crate::modules::Program::resolve(&root, queue::id(&args["pack"])?)?;
     if name == "event_context" {
-        return Ok(pack);
+        return Ok(program.info());
     }
-    event::replay(json!({"graph":pack["graph"],"frames":args["frames"]}))
+    event::simulate(&program, &args["frames"])
 }

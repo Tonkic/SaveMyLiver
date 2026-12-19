@@ -1,17 +1,14 @@
-//! Pure replay of recognition results. A skill is a label, never executable code.
-use crate::queue::token;
+//! Validate declarative graphs and replay recognition results without input.
+use crate::{
+    modules::{Cursor, Program},
+    queue::token,
+};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Replay {
-    graph: Graph,
-    frames: Vec<Frame>,
-}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Graph {
@@ -28,7 +25,14 @@ pub struct Node {
     pub next: Vec<String>,
     pub region: Option<[u32; 4]>,
     pub sha256: Option<String>,
+    pub call: Option<Call>,
     pub click: Option<[u32; 2]>,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Call {
+    pub pack: String,
+    pub digest: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,19 +41,42 @@ struct Frame {
     hits: Vec<String>,
 }
 
-pub fn replay(input: Value) -> Result<Value> {
-    let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&input["graph"])?));
-    let Replay { graph, frames } = serde_json::from_value(input)?;
+pub fn validate(raw: &Value) -> Result<(Graph, String)> {
+    let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(raw)?));
+    let graph: Graph = serde_json::from_value(raw.clone())?;
     let nodes: HashMap<_, _> = graph.nodes.iter().map(|n| (&n.id, n)).collect();
     ensure!(
         nodes.len() == graph.nodes.len()
             && nodes.len() <= 256
             && nodes.contains_key(&graph.entry)
-            && graph.budget <= 512
-            && frames.len() <= 1024,
+            && graph.budget <= 512,
         "invalid graph limits or entry"
     );
     for n in nodes.values() {
+        ensure!(
+            token(&n.id)
+                && n.next.iter().all(|x| nodes.contains_key(x))
+                && (n.next.len() <= 1 || n.next.iter().all(|x| nodes[x].call.is_none())),
+            "invalid edge or conditional module call"
+        );
+        if let Some(call) = &n.call {
+            ensure!(
+                token(&call.pack)
+                    && call.pack == call.pack.to_ascii_lowercase()
+                    && call.digest.len() == 64
+                    && call
+                        .digest
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    && !n.next.is_empty()
+                    && n.skill.is_none()
+                    && n.click.is_none()
+                    && n.region.is_none()
+                    && n.sha256.is_none(),
+                "invalid module call"
+            );
+            continue;
+        }
         if let Some([width, height]) = graph.size {
             let [x, y, w, h] = n.region.ok_or_else(|| anyhow::anyhow!("missing region"))?;
             ensure!(
@@ -81,14 +108,37 @@ pub fn replay(input: Value) -> Result<Value> {
             );
         }
         ensure!(
-            token(&n.id)
-                && n.next.is_empty() == n.skill.is_none()
-                && n.skill.as_deref().is_none_or(token)
-                && n.next.iter().all(|x| nodes.contains_key(x)),
+            n.next.is_empty() == n.skill.is_none() && n.skill.as_deref().is_none_or(token),
             "invalid node or edge"
         );
     }
-    let mut expected = std::slice::from_ref(&graph.entry);
+    Ok((graph, digest))
+}
+
+pub fn replay(input: Value) -> Result<Value> {
+    ensure!(
+        input.as_object().is_some_and(|m| m.len() == 2),
+        "expected graph and frames"
+    );
+    let (graph, digest) = validate(&input["graph"])?;
+    ensure!(
+        graph.nodes.iter().all(|n| n.call.is_none()),
+        "use event_run to resolve module dependencies"
+    );
+    let program = Program {
+        name: String::new(),
+        raw: Value::Null,
+        digest,
+        graphs: std::collections::BTreeMap::from([(String::new(), graph)]),
+        dependencies: Default::default(),
+    };
+    simulate(&program, &input["frames"])
+}
+pub fn simulate(program: &Program, raw: &Value) -> Result<Value> {
+    let frames: Vec<Frame> = serde_json::from_value(raw.clone())?;
+    ensure!(frames.len() <= 1024, "too many frames");
+    let mut cursor = Cursor::new(program)?;
+    let digest = &program.digest;
     let mut terminal = None;
     let mut seen = HashSet::new();
     let mut trace = vec![];
@@ -102,29 +152,37 @@ pub fn replay(input: Value) -> Result<Value> {
             reason = "unknown_or_ambiguous";
             break;
         };
-        if let Some(last) = terminal {
-            reason = if last == hit {
-                "confirmed"
-            } else {
-                "terminal_changed"
-            };
-            break;
+        if let Some(last) = terminal.take() {
+            if last != hit {
+                reason = "terminal_changed";
+                break;
+            }
+            if cursor.finish()? {
+                reason = "confirmed";
+                break;
+            }
+            continue;
         }
-        if !expected.contains(hit) {
+        if !cursor.accepts(hit) {
             reason = "unexpected_state";
             break;
         }
-        let node = nodes[hit];
+        let node = cursor
+            .graph()
+            .nodes
+            .iter()
+            .find(|n| n.id == *hit)
+            .ok_or_else(|| anyhow::anyhow!("invalid state"))?;
         if node.skill.is_none() {
             terminal = Some(hit);
             continue;
         }
-        if trace.len() >= graph.budget {
+        if !cursor.available() {
             reason = "budget";
             break;
         }
-        trace.push(json!({"frame":f.id,"node":hit,"skill":node.skill}));
-        expected = &node.next;
+        trace.push(json!({"frame":f.id,"node":cursor.label(node),"skill":node.skill}));
+        cursor.advance(node)?;
     }
     Ok(
         json!({"mode":"simulation","graph_digest":digest,"trace":trace,"reason":reason,"handoff":reason!="confirmed","rewards_verified":false}),

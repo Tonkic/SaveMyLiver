@@ -1,5 +1,9 @@
 mod daily;
 mod event;
+mod frames;
+#[cfg(windows)]
+mod gpu;
+mod modules;
 mod packs;
 mod queue;
 mod service;

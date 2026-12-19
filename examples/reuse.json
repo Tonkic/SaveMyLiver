@@ -1,0 +1,13 @@
+{
+  "pack": "reuse",
+  "frames": [
+    {"id":"a1","hits":["lobby"]},
+    {"id":"a2","hits":["summary"]},
+    {"id":"a3","hits":["summary"]},
+    {"id":"b1","hits":["lobby"]},
+    {"id":"b2","hits":["summary"]},
+    {"id":"b3","hits":["summary"]},
+    {"id":"c1","hits":["done"]},
+    {"id":"c2","hits":["done"]}
+  ]
+}

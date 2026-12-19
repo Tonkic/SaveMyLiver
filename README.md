@@ -16,7 +16,11 @@ cargo run --locked -- tools
 
 `demo` 使用合成识别结果，不读取游戏窗口。打开 [示例活动包](event_packs/walkthrough/graph.json) 查看状态图。包只能描述状态、识别区域和有限动作，不允许携带代码、外部地址、程序路径、通道或凭据。每位用户单独登记目标并审阅包摘要。换机器不继承授权。
 
+要复用一段流程，可用 `call` 按包名和摘要调用另一个活动包。[复用示例](event_packs/reuse/graph.json)连续调用两次同一个模块。在 PowerShell 中运行 `Get-Content -Raw examples/reuse.json | cargo run --locked -- call event_run -` 查看轨迹。
+
 ## 接入本机
+
+Windows 默认使用 Yomori 的 D3D11 共享显存帧。运行时连续读取新帧，双帧之间和点击后都不固定延时。识别在本机完成，正常观察只返回区域摘要和计时，不向 Agent 传图。
 
 在可信源码目录运行 `cargo run --locked -- doctor` 检查主控。使用 `cargo run --locked -- mcp` 启动 stdio 服务。首次使用先读[接入步骤](docs/agent-quickstart.md)。本地任务必须由用户在主控中准备；没有条件队列时不回退到全局启动。窗口执行仅支持双帧精确区域匹配和受控左键点击，不是对任意游戏的兼容承诺。
 

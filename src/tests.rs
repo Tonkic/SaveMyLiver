@@ -248,3 +248,132 @@ fn journal_survives_lost_response() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn gpu_slot_and_release_identity() -> Result<()> {
+    let open = json!({"stream":"s","channelId":"c","sessionGeneration":"g","adapterLuid":"1","width":80,"height":40,"format":"d3d11"});
+    let mut frame = open.clone();
+    frame["slotGeneration"] = json!("s");
+    frame["sourceSeq"] = json!(12);
+    frame["capturedAtMs"] = json!(42);
+    frame["resource"] = json!(format!(r"Local\YomoriRead_{}", "c".repeat(32)));
+    frame["acquireKey"] = json!(1);
+    frame["releaseKey"] = json!(0);
+    let name = frames::check_frame(&open, &frame, 0, None)?;
+    assert!(frames::check_frame(&open, &frame, 12, Some(name)).is_err());
+    assert!(frames::check_frame(&open, &frame, 11, Some("different")).is_err());
+    frames::check_ack(&frame, &frame)?;
+    for k in [
+        "sourceSeq",
+        "sessionGeneration",
+        "stream",
+        "channelId",
+        "capturedAtMs",
+    ] {
+        let mut bad = frame.clone();
+        bad[k] = Value::Null;
+        assert!(frames::check_ack(&frame, &bad).is_err());
+    }
+    for k in [
+        "width",
+        "height",
+        "format",
+        "adapterLuid",
+        "slotGeneration",
+        "resource",
+        "acquireKey",
+        "releaseKey",
+    ] {
+        let mut bad = frame.clone();
+        bad[k] = Value::Null;
+        assert!(frames::check_frame(&open, &bad, 0, None).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn module_return_needs_confirmation_and_new_frames() -> Result<()> {
+    let program = modules::Program::resolve(std::path::Path::new("event_packs"), "reuse")?;
+    let mut args: Value = serde_json::from_str(include_str!("../examples/reuse.json"))?;
+    let r = event::simulate(&program, &args["frames"])?;
+    assert_eq!(r["reason"], "confirmed");
+    assert_eq!(r["trace"].as_array().unwrap().len(), 2);
+    assert_eq!(r["trace"][1]["node"], "walkthrough::lobby");
+    args["frames"][2]["hits"] = json!(["lobby"]);
+    assert_eq!(
+        event::simulate(&program, &args["frames"])?["reason"],
+        "terminal_changed"
+    );
+    Ok(())
+}
+
+#[test]
+fn module_limits_and_pins() -> Result<()> {
+    let tmp = Temp::new();
+    let write = |id: &str, graph: &Value| -> Result<()> {
+        let path = tmp.0.join(id);
+        fs::create_dir_all(&path)?;
+        fs::write(path.join("graph.json"), graph.to_string())?;
+        Ok(())
+    };
+    let mut parent: Value = serde_json::from_str(include_str!("../event_packs/reuse/graph.json"))?;
+    let mut child = fixture()["graph"].clone();
+    let args: Value = serde_json::from_str(include_str!("../examples/reuse.json"))?;
+    let resolve = || modules::Program::resolve(&tmp.0, "parent");
+    parent["budget"] = json!(1);
+    write("parent", &parent)?;
+    assert!(resolve().is_err());
+    write("walkthrough", &child)?;
+    let r = event::simulate(&resolve()?, &args["frames"])?;
+    assert_eq!(r["reason"], "budget");
+    assert_eq!(r["trace"].as_array().unwrap().len(), 1);
+    child["budget"] = json!(0);
+    write("walkthrough", &child)?;
+    assert!(resolve().is_err());
+    let digest = event::validate(&child)?.1;
+    for n in [0, 1] {
+        parent["nodes"][n]["call"]["digest"] = json!(digest);
+    }
+    write("parent", &parent)?;
+    assert_eq!(
+        event::simulate(&resolve()?, &args["frames"])?["trace"],
+        json!([])
+    );
+    parent["nodes"][0]["call"]["pack"] = json!("parent");
+    write("parent", &parent)?;
+    assert!(resolve().is_err());
+    parent["nodes"][0]["click"] = json!([1, 2]);
+    assert!(event::validate(&parent).is_err());
+    Ok(())
+}
+
+#[test]
+fn module_depth_and_dimensions() -> Result<()> {
+    let tmp = Temp::new();
+    let mut graph = json!({"entry":"done","budget":0,"nodes":[{"id":"done","next":[]}]});
+    for level in 1..=9 {
+        let name = format!("level{level}");
+        let dir = tmp.0.join(&name);
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("graph.json"), graph.to_string())?;
+        let result = modules::Program::resolve(&tmp.0, &name);
+        assert_eq!(result.is_ok(), level <= 8);
+        let digest = event::validate(&graph)?.1;
+        graph = json!({"entry":"invoke","budget":0,"nodes":[
+            {"id":"invoke","call":{"pack":name,"digest":digest},"next":["done"]},
+            {"id":"done","next":[]}]});
+    }
+    let mut child = json!({"entry":"done","budget":0,"size":[16,16],"nodes":[
+        {"id":"done","region":[0,0,8,8],"sha256":"0".repeat(64),"next":[]}]});
+    let pin = event::validate(&child)?.1;
+    fs::write(tmp.0.join("level1/graph.json"), child.to_string())?;
+    child["size"] = json!([32, 32]);
+    child["entry"] = json!("invoke");
+    child["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"invoke","call":{"pack":"level1","digest":pin},"next":["done"]}));
+    fs::write(tmp.0.join("level2/graph.json"), child.to_string())?;
+    assert!(modules::Program::resolve(&tmp.0, "level2").is_err());
+    Ok(())
+}
