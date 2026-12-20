@@ -47,7 +47,6 @@ def probe_https(username, token):
     opener = urllib.request.build_opener(
         NoRedirect(), urllib.request.ProxyHandler({})
     )
-    request = urllib.request.Request(url)
 
     def advertises_write(response):
         return (
@@ -56,27 +55,36 @@ def probe_https(username, token):
             and response.read(31) == b"001f# service=git-receive-pack\n"
         )
 
-    try:
-        with opener.open(request, timeout=20) as response:
-            if advertises_write(response):
-                raise MirrorError("Receive-pack is anonymous; this cannot verify the token.")
-            raise MirrorError("Unexpected response from unauthenticated receive-pack.")
-    except urllib.error.HTTPError as error:
-        if error.code not in (401, 403):
-            raise MirrorError(f"Anonymous HTTPS check returned HTTP {error.code}.") from None
-    except OSError:
-        raise MirrorError("Anonymous HTTPS check could not connect.") from None
+    for attempt in range(3):
+        try:
+            with opener.open(urllib.request.Request(url), timeout=30) as response:
+                if advertises_write(response):
+                    raise MirrorError("Receive-pack is anonymous; this cannot verify the token.")
+                raise MirrorError("Unexpected response from unauthenticated receive-pack.")
+        except urllib.error.HTTPError as error:
+            if error.code not in (401, 403):
+                raise MirrorError(f"Anonymous HTTPS check returned HTTP {error.code}.") from None
+            break
+        except OSError:
+            if attempt == 2:
+                raise MirrorError("Anonymous HTTPS check could not connect.") from None
+            time.sleep(3 * (attempt + 1))
 
     auth = base64.b64encode(f"{username}:{token}".encode()).decode("ascii")
-    request.add_header("Authorization", f"Basic {auth}")
-    try:
-        with opener.open(request, timeout=20) as response:
-            if not advertises_write(response):
-                raise MirrorError("Authenticated response is not a Git receive-pack advertisement.")
-    except urllib.error.HTTPError as error:
-        raise MirrorError(f"Authenticated receive-pack returned HTTP {error.code}.") from None
-    except OSError:
-        raise MirrorError("Authenticated HTTPS check could not connect.") from None
+    for attempt in range(3):
+        request = urllib.request.Request(url)
+        request.add_header("Authorization", f"Basic {auth}")
+        try:
+            with opener.open(request, timeout=30) as response:
+                if not advertises_write(response):
+                    raise MirrorError("Authenticated response is not a Git receive-pack advertisement.")
+            return
+        except urllib.error.HTTPError as error:
+            raise MirrorError(f"Authenticated receive-pack returned HTTP {error.code}.") from None
+        except OSError:
+            if attempt == 2:
+                raise MirrorError("Authenticated HTTPS check could not connect.") from None
+            time.sleep(3 * (attempt + 1))
 
 
 def approved_tags(path):
@@ -119,10 +127,18 @@ def ancestry(env, old, new, error):
 
 
 def remote_refs(env, remote, refs):
-    listing = git(
-        env, ["ls-remote", "--refs", remote, *refs], "Could not list mirror refs",
-        timeout=REF_READ_SECONDS, operation="Mirror ref readback",
-    )
+    listing = ""
+    for attempt in range(3):
+        try:
+            listing = git(
+                env, ["ls-remote", "--refs", remote, *refs], "Could not list mirror refs",
+                timeout=REF_READ_SECONDS, operation="Mirror ref readback",
+            )
+            break
+        except MirrorError:
+            if attempt == 2:
+                raise
+            time.sleep(3 * (attempt + 1))
     found = {}
     for line in listing.splitlines():
         fields = line.split("\t")
@@ -245,6 +261,8 @@ def synchronize(env, remote, tags, *, dry_run, release_commit=None):
     for ref, oid in expected.items():
         if ref != MAIN and ref in observed and observed[ref] != oid:
             raise MirrorError(f"Mirror tag mismatch at {ref}: Gitee {observed[ref]}, GitHub {oid}.")
+    if not dry_run and observed == expected:
+        return observed
 
     # No force, deletion, wildcard, tracking refs, or auto-follow tags.
     args = ["-c", f"http.{MIRROR}.postBuffer={GITEE_POST_BUFFER}"] if remote == MIRROR else []
