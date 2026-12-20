@@ -1,0 +1,60 @@
+name: Publish community catalog
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "event_packs/**"
+      - "tools/community_versions.json"
+      - "tools/build_community_catalog.py"
+      - ".github/workflows/community-catalog.yml"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: savemyliver-community-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Build SaveMyLiver CLI
+        run: cargo build --release --locked
+
+      - name: Build and verify community catalog
+        run: |
+          python3 tools/build_community_catalog.py \
+            --root . \
+            --out site \
+            --exe target/release/savemyliver
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

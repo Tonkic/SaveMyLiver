@@ -296,6 +296,42 @@ def evaluate_review_cap(
     }
 
 
+EVENT_PACK_PATH_RE = re.compile(r"^event_packs/[a-z0-9][a-z0-9_-]{0,63}/graph\.json$")
+
+
+def extract_diff_files(diff_text: str) -> list[str]:
+    """Extract normalized target file paths from unified diff headers."""
+    files: list[str] = []
+    seen: set[str] = set()
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            parts = line.split(" ")
+            if len(parts) >= 4:
+                b_path = parts[3]
+                if b_path.startswith("b/"):
+                    b_path = b_path[2:]
+                if b_path and b_path not in seen:
+                    seen.add(b_path)
+                    files.append(b_path)
+    return files
+
+
+def is_pure_event_pack_pr(diff_text: str) -> bool:
+    """Return True iff the PR only touches declarative event packs and optional community versions."""
+    files = extract_diff_files(diff_text)
+    if not files:
+        return False
+    has_pack = False
+    for path in files:
+        if EVENT_PACK_PATH_RE.fullmatch(path):
+            has_pack = True
+        elif path == "tools/community_versions.json":
+            continue
+        else:
+            return False
+    return has_pack
+
+
 def should_auto_merge(
     *,
     author: str,
@@ -303,10 +339,14 @@ def should_auto_merge(
     allowlist_raw: str,
     verdict: str,
     blocking_issues: list[str],
+    pure_event_pack: bool = False,
+    allow_event_pack_auto_merge: bool = False,
 ) -> bool:
-    """Only allow auto-merge for same-repo PRs by allowlisted authors with clean approval."""
+    """Allow auto-merge for allowlisted same-repo maintainers, or cleanly approved pure declarative event-pack PRs when enabled."""
     if verdict != "approve" or blocking_issues:
         return False
+    if pure_event_pack and allow_event_pack_auto_merge:
+        return True
     return is_allowlisted_maintainer(
         author=author,
         same_repo=same_repo,
@@ -344,14 +384,15 @@ def build_review_prompts(
         "You are the SaveMyLiver repository PR reviewer. "
         "Review the pull request diff pragmatically and concisely.",
         "Use blocking_issues ONLY for real, deterministic hard blockers:",
-        "1. Explicit plaintext credentials/secrets/tokens or unmasked game UIDs in text/logs.",
+        "1. Explicit plaintext credentials/secrets/tokens, emails, local paths, or unmasked game UIDs in text/logs/graphs.",
         "2. Malicious or out-of-bounds code: anti-cheat bypass, unauthorized network calls, "
-        "or host file exfiltration in event_packs/*/skills/*.py.",
+        "or executable scripts / non-JSON files placed under event_packs/<id>/ (SaveMyLiver event packs are pure declarative graph.json data only).",
         "3. Clear deterministic crashes, syntax errors, missing basic locking/validation on "
         "mutating paths, or clearly broken runtime contracts.",
         "Put everything else in suggestions (DO NOT block on them): "
-        "heuristic/threshold/naming tweaks in `status: draft` event packs, "
-        "binary PNG visual UID checks, hypothetical local symlink threat models, "
+        "heuristic/threshold/coordinate/naming tweaks in declarative event packs, "
+        "staged partial-coverage event packs that stop at a clear handoff point, "
+        "hypothetical local symlink threat models, "
         "requests for extra edge-case tests, or rare multi-process / slow-timeout / "
         "reentrancy interleaving races when basic locking and status checks already exist.",
     ]
@@ -608,12 +649,18 @@ def main() -> int:
         max_reviews=max_reviews,
         prior_blocking_issues=prior_blocking_issues if current_round >= CONVERGENCE_START_ROUND else None,
     )
+    pure_event_pack = is_pure_event_pack_pr(diff_text)
+    allow_event_pack_auto_merge = (
+        os.environ.get("EVENT_PACK_AUTO_MERGE", "").strip().lower() == "true"
+    )
     auto_merge = should_auto_merge(
         author=author,
         same_repo=same_repo,
         allowlist_raw=allowlist_raw,
         verdict=review["verdict"],
         blocking_issues=review["blocking_issues"],
+        pure_event_pack=pure_event_pack,
+        allow_event_pack_auto_merge=allow_event_pack_auto_merge,
     )
     approved = review["verdict"] == "approve" and not review["blocking_issues"]
     final_cap_verdict: str | None = None

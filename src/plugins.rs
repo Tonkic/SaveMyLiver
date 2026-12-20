@@ -211,7 +211,7 @@ pub fn command(args: &[String]) -> Result<Value> {
             "unpack ID NEW_DIR",
             "pack DIR VERSION FILE",
             "index DIR",
-            "community INDEX",
+            "community [INDEX]",
             "fetch INDEX ID SHA256",
             "candidate HASH",
             "promote HASH"
@@ -250,10 +250,11 @@ pub fn command(args: &[String]) -> Result<Value> {
             b.info()
         }
         ["index", dir] => crate::community::index(Path::new(dir)),
+        ["community"] => crate::community::list(crate::community::OFFICIAL_FEED),
         ["community", src] => crate::community::list(src),
         ["fetch", src, id, pin] => crate::community::fetch(src, id, pin),
         _ => bail!(
-            "plugin list | inspect/install/import/update FILE | uninstall/rollback ID | export ID FILE | unpack ID NEW_DIR | pack DIR VERSION FILE | index DIR | community INDEX | fetch INDEX ID SHA256"
+            "plugin list | inspect/install/import/update FILE | uninstall/rollback ID | export ID FILE | unpack ID NEW_DIR | pack DIR VERSION FILE | index DIR | community [INDEX] | fetch INDEX ID SHA256"
         ),
     }
 }

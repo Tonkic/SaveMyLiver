@@ -1281,7 +1281,17 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     continue;
                 }
                 let graph = cursor.graph();
-                let node = monitor.timed("recognition", || hit(graph, &a.pixels, area))?;
+                let node = match monitor.timed("recognition", || hit(graph, &a.pixels, area)) {
+                    Ok(node) => node,
+                    Err(err)
+                        if monitor.in_transition()
+                            && err.to_string() == "unknown screen; handoff" =>
+                    {
+                        monitor.transient_frame();
+                        continue;
+                    }
+                    Err(err) => return Err(err),
+                };
                 monitor.focus(node);
                 ensure!(cursor.accepts(&node.id), "unexpected state; handoff");
                 monitor.check_transition()?;

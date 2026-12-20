@@ -1,0 +1,188 @@
+name: Mail event-pack intake (AI review)
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check = IMAP connectivity only, dry_run = validate+AI without PR, pr = open sanitized PR, auto_publish = open PR and auto-merge"
+        required: true
+        default: check
+        type: choice
+        options:
+          - check
+          - dry_run
+          - pr
+          - auto_publish
+      max_messages:
+        description: "Max recent INBOX messages to peek (read-only)"
+        required: false
+        default: "20"
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: savemyliver-mail-intake
+  cancel-in-progress: false
+
+jobs:
+  intake:
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+    if: >-
+      github.repository == 'Tonkic/SaveMyLiver' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        vars.SML_MAIL_ENABLED == 'true'
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Resolve execution mode
+        id: cfg
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT"
+            echo "max_messages=${{ inputs.max_messages }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ vars.SML_MAIL_AUTO_PUBLISH }}" = "true" ]; then
+            echo "mode=auto_publish" >> "$GITHUB_OUTPUT"
+            echo "max_messages=20" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=pr" >> "$GITHUB_OUTPUT"
+            echo "max_messages=20" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: IMAP read-only connectivity check
+        env:
+          SML_MAIL_ADDRESS: ${{ vars.SML_MAIL_ADDRESS }}
+          SML_MAIL_IMAP_HOST: ${{ vars.SML_MAIL_IMAP_HOST }}
+          SML_MAIL_IMAP_PORT: ${{ vars.SML_MAIL_IMAP_PORT }}
+          SML_MAIL_FOLDER: ${{ vars.SML_MAIL_FOLDER }}
+          SML_MAIL_AUTH_CODE: ${{ secrets.SML_MAIL_AUTH_CODE }}
+        run: python3 -I tools/mail_pack_intake.py check
+
+      - name: Build SaveMyLiver CLI
+        if: steps.cfg.outputs.mode != 'check'
+        run: cargo build --release --locked
+
+      - name: Collect open mail-intake digests
+        if: steps.cfg.outputs.mode != 'check'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr list --state open --limit 100 --json body -q '.[].body' \
+            | grep -oE 'pack-digest:[0-9a-f]{64}' \
+            | cut -d: -f2 > /tmp/known_digests.txt || true
+
+      - name: Peek inbox, run Rust validation and TonKic AI review
+        if: steps.cfg.outputs.mode != 'check'
+        env:
+          SML_MAIL_ADDRESS: ${{ vars.SML_MAIL_ADDRESS }}
+          SML_MAIL_IMAP_HOST: ${{ vars.SML_MAIL_IMAP_HOST }}
+          SML_MAIL_IMAP_PORT: ${{ vars.SML_MAIL_IMAP_PORT }}
+          SML_MAIL_FOLDER: ${{ vars.SML_MAIL_FOLDER }}
+          SML_MAIL_AUTH_CODE: ${{ secrets.SML_MAIL_AUTH_CODE }}
+          TONKIC_API_KEY: ${{ secrets.TONKIC_API_KEY }}
+          TONKIC_API_BASE: ${{ vars.TONKIC_API_BASE }}
+          TONKIC_API_MODEL: gpt-6.2-sol
+        run: |
+          python3 -I tools/mail_pack_intake.py poll \
+            --root . \
+            --exe target/release/savemyliver \
+            --max-messages "${{ steps.cfg.outputs.max_messages }}" \
+            --known-digests-file /tmp/known_digests.txt \
+            --report-json /tmp/mail_intake_report.json
+
+      - name: Open sanitized PRs (and optionally auto-publish)
+        id: publish
+        if: steps.cfg.outputs.mode == 'pr' || steps.cfg.outputs.mode == 'auto_publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INTAKE_MODE: ${{ steps.cfg.outputs.mode }}
+        run: |
+          set -euo pipefail
+          echo "published=false" >> "$GITHUB_OUTPUT"
+          COUNT="$(python3 -c 'import json; d=json.load(open("/tmp/mail_intake_report.json", encoding="utf-8")); print(len(d.get("approved", [])))')"
+          if [ "$COUNT" -eq 0 ]; then
+            echo "No new approved event packs."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for ((i=0; i<COUNT; i++)); do
+            git checkout main
+            git reset --hard origin/main
+            git clean -fd event_packs tools/community_versions.json
+
+            python3 -I tools/mail_pack_intake.py apply-report /tmp/mail_intake_report.json \
+              --index "$i" \
+              --root . \
+              --meta-out /tmp/pack_meta.json
+
+            PACK_ID="$(python3 -c 'import json; print(json.load(open("/tmp/pack_meta.json", encoding="utf-8"))["id"])')"
+            DIGEST="$(python3 -c 'import json; print(json.load(open("/tmp/pack_meta.json", encoding="utf-8"))["digest"])')"
+            ACTIVITY="$(python3 -c 'import json; print(json.load(open("/tmp/pack_meta.json", encoding="utf-8"))["activity_name"])')"
+            GAME="$(python3 -c 'import json; print(json.load(open("/tmp/pack_meta.json", encoding="utf-8")).get("game_name") or "未分类")')"
+            SUMMARY="$(python3 -c 'import json; print(json.load(open("/tmp/pack_meta.json", encoding="utf-8")).get("review_summary") or "")')"
+            SHORT="${DIGEST:0:10}"
+            BRANCH="mail-intake/${PACK_ID}-${SHORT}"
+
+            python3 tools/build_community_catalog.py --root . --check --exe target/release/savemyliver
+
+            git checkout -B "$BRANCH"
+            git add event_packs tools/community_versions.json
+            if git diff --cached --quiet; then
+              echo "Pack ${PACK_ID} produced no diff; skipping."
+              continue
+            fi
+
+            git commit -m "feat(event-pack): add ${PACK_ID} via mail intake"
+            git push -f origin "$BRANCH"
+
+            cat > /tmp/pr_body.md <<EOF
+          <!-- pack-digest:${DIGEST} -->
+          ### 邮箱投稿自动审核入库（已剥离发件人及邮件原文）
+
+          - **活动 ID**：\`${PACK_ID}\`
+          - **活动名称**：${ACTIVITY}
+          - **游戏**：${GAME}
+          - **图摘要（SHA-256）**：\`${DIGEST}\`
+          - **Rust 校验**：\`plugin inspect\` + \`build_community_catalog.py --check\` 通过
+          - **TonKic AI 审阅结论**：通过 — ${SUMMARY}
+
+          > 本 PR 仅包含经 Rust 校验器验证的纯声明式 JSON 活动包，不包含任何发件人地址、邮件正文或私有数据。合并后将自动构建 \`.smlpack\` 并发布至官方社区目录。
+          EOF
+
+            PR_URL="$(gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "feat(event-pack): ${GAME} · ${ACTIVITY} (${PACK_ID})" \
+              --body-file /tmp/pr_body.md)"
+            echo "Created sanitized PR: ${PR_URL}"
+
+            if [ "$INTAKE_MODE" = "auto_publish" ]; then
+              gh pr merge "$PR_URL" --squash --delete-branch
+              git fetch origin main
+              echo "published=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+  publish-catalog:
+    needs: intake
+    if: needs.intake.outputs.published == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/community-catalog.yml

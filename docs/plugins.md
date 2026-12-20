@@ -35,9 +35,11 @@
 
 `.smlpack` 是最大 9 MiB 的 ZIP，内含 `manifest.json`（例如 `{"format":1,"id":"reuse","version":"1.1.0"}`）、`graph.json` 及 `modules/<id>/graph.json`。只接受已引用的模块和固定摘要，每个文件小于 256 KiB。没有可执行文件、路径配置、账号或输入授权。版本采用语义化版本，不带构建元数据。包内依赖独立解析，不因另一个同名插件升级而改变。
 
-## 社区目录
+## 社区目录与投稿上传
 
-“社区 → 发现”默认读取随包的离线目录。三个示例没有活动名，因此首次打开时列表为空。这不是已上线的商店。展开“社区来源”，选择本地 `index.json` 或输入可信 HTTPS 地址，然后选择“获取目录”。只在用户操作时联网，不跟随重定向。索引和包位于同一目录，每个 ID 对应一个 `<id>.smlpack`。摘要可验证内容一致，不能证明作者身份。
+官方社区目录由 `.github/workflows/community-catalog.yml` 自动构建并发布至 GitHub Pages：`https://tonkic.github.io/SaveMyLiver/community/index.json`。
+
+在“社区 → 发现”中，离线便携包默认先读取随包的 `community/index.json`（仅含三个无活动名示例），点击**“获取官方社区目录”**或在“社区来源”点击**“官方社区”**即可拉取线上已发布的活动包；也可切换为本地 `index.json` 或输入其他可信 HTTPS 地址。程序只在用户操作时联网，不跟随重定向。索引和包位于同一目录，每个 ID 对应一个 `<id>.smlpack`。摘要可验证内容一致，不能证明作者身份。
 
 在活动行右侧，将鼠标移到圆形下载按钮上，查看“下载并安装”或“下载并更新”。点击后会校验并安装活动包，不会启动活动。没有更新时，该位置显示“已安装”。
 
@@ -47,12 +49,21 @@
 
 ```powershell
 .\savemyliver.exe plugin index community
+# 不传地址时默认拉取官方社区目录
+.\savemyliver.exe plugin community
 .\savemyliver.exe plugin community community\index.json
 # 核对上一步的 sha256 后，将其作为最后一个参数。
-.\savemyliver.exe plugin fetch community\index.json reuse <sha256>
+.\savemyliver.exe plugin fetch https://tonkic.github.io/SaveMyLiver/community/index.json zzz-heartfelt-notes <sha256>
 ```
 
 `index` 重新生成目录索引，供维护者使用。`fetch` 检查索引、文件摘要、ID、版本和依赖后安装或升级。不要把归档 SHA-256 当成 `event_execute` 的图摘要。
+
+### 提交活动包到社区
+
+仓库支持两条纯数据声明式活动包投稿链路（仅接受合法 `graph.json` / `.smlpack`，不执行任何投稿代码）：
+
+1. **GitHub PR 投稿**：新增 `event_packs/<id>/graph.json`（可选在 `tools/community_versions.json` 指定语义化版本）并提交 PR。`offline-tests.yml` 会执行 Rust `event_catalog` 与 `tools/build_community_catalog.py --check` 确定性校验，`pr-review-tonkic.yml` 调用 TonKic AI 审阅活动包内容与隐私边界；合并至 `main` 后自动构建 `.smlpack` 并发布到官方 GitHub Pages 目录。
+2. **邮箱投稿（AI 自动审核入库）**：将包含中文 `activity_name` 的 `.smlpack`（不超过 9 MiB）或 `graph.json`（不超过 256 KiB）作为单一附件发送至 `savemyliver@163.com`。`.github/workflows/mail-pack-intake.yml`（由仓库变量 `SML_MAIL_ENABLED=true` 启用定时轮询，也支持维护者手动触发 `check` / `dry_run` / `pr` / `auto_publish`）通过只读 IMAP `EXAMINE` 与 `BODY.PEEK[]` 提取附件，**剥离发件人、主题、正文与邮件头（不写入日志、不传给模型、不进入 PR）**，经编译后的 Rust `savemyliver plugin inspect` 校验并通过 TonKic AI 语义审核后自动创建脱敏 PR（配置 `SML_MAIL_AUTO_PUBLISH=true` 或以 `auto_publish` 模式触发时自动合并并刷新社区目录）。
 
 ## 查看游戏资料
 

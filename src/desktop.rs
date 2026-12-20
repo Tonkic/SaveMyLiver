@@ -257,7 +257,7 @@ impl Desktop {
             feed: if feed.is_file() {
                 feed.display().to_string()
             } else {
-                String::new()
+                community::OFFICIAL_FEED.into()
             },
             online: vec![],
             message: String::new(),
@@ -275,7 +275,7 @@ impl Desktop {
     fn new() -> Self {
         let mut s = Self::initial();
         s.reload();
-        if !s.feed.is_empty() {
+        if !s.feed.is_empty() && !s.feed.starts_with("https://") {
             match community::list(&s.feed) {
                 Ok(Value::Array(items)) => s.online = items,
                 Err(e) => s.message = e.to_string(),
@@ -805,6 +805,19 @@ impl Desktop {
         let items = activities(&self.online, &self.filter);
         if items.is_empty() {
             self.no_activities(ui);
+            if self.filter.trim().is_empty() {
+                ui.add_space(6.);
+                ui.horizontal(|ui| {
+                    if ui.add(primary("获取官方社区目录")).clicked() {
+                        self.feed = community::OFFICIAL_FEED.into();
+                        self.online.clear();
+                        let src = self.feed.clone();
+                        self.start_kind(JobKind::CommunityFeed, false, move || {
+                            community::list(&src)
+                        });
+                    }
+                });
+            }
         }
         let mut group = "";
         for item in &items {
@@ -871,6 +884,14 @@ impl Desktop {
                     self.online.clear();
                 }
                 ui.horizontal(|ui| {
+                    if ui.button("官方社区").clicked() {
+                        self.feed = community::OFFICIAL_FEED.into();
+                        self.online.clear();
+                        let src = self.feed.clone();
+                        self.start_kind(JobKind::CommunityFeed, false, move || {
+                            community::list(&src)
+                        });
+                    }
                     if ui.button("本地目录").clicked()
                         && let Some(p) = rfd::FileDialog::new()
                             .add_filter("索引", &["json"])

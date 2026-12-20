@@ -33,7 +33,7 @@ Windows 桌面版默认以管理员身份启动，以便打开需要提升权限
 
 运行 `.\savemyliver.exe mcp-config all` 查看各客户端配置片段；运行 `.\savemyliver.exe install` 自动探测并注册已安装的宿主，或用 `install <pi|cursor|claude|antigravity|路径.json>` 指定配置文件；用 `.\savemyliver.exe setup <项目目录>` 生成通用 `.mcp.json`。只想使用管理器时运行 `.\savemyliver.exe gui`。只有源码时，先按[安装指南](INSTALL.md)构建。
 
-一个活动包就是一个插件。支持导入旧的 `graph.json`，也可以把根图和固定版本的依赖一起导出为可编辑的 `.smlpack`。参见[插件、社区目录与修复](docs/plugins.md)。
+一个活动包就是一个插件。支持导入旧的 `graph.json`，也可以把根图和固定版本的依赖一起导出为可编辑的 `.smlpack`，并可通过桌面端“获取官方社区目录”或 `.\savemyliver.exe plugin community` 拉取社区活动包、通过 PR 或 `savemyliver@163.com` 投稿上架。参见[插件、社区目录与修复](docs/plugins.md)。
 
 ### 一句话使用（OnePrompt）
 

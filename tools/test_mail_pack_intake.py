@@ -1,0 +1,273 @@
+"""Unit tests for email event-pack intake, community catalog builder, and PR review helpers."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from email.message import EmailMessage
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import build_community_catalog  # noqa: E402
+import mail_pack_intake  # noqa: E402
+import tonkic_pr_review  # noqa: E402
+
+
+def _find_exe() -> Path:
+    for rel in (
+        "target/release/savemyliver.exe",
+        "target/release/savemyliver",
+        "target/debug/savemyliver.exe",
+        "target/debug/savemyliver",
+    ):
+        p = ROOT / rel
+        if p.is_file():
+            return p
+    raise FileNotFoundError("Compiled savemyliver binary required for integration tests")
+
+
+def _sample_named_graph(activity_name: str = "测试活动", game_name: str = "绝区零") -> dict:
+    return {
+        "activity_name": activity_name,
+        "game_name": game_name,
+        "start_date": "2026-04-01",
+        "entry": "lobby",
+        "budget": 2,
+        "nodes": [
+            {"id": "lobby", "skill": "inspect", "next": ["summary"]},
+            {"id": "summary", "next": []},
+        ],
+    }
+
+
+def _make_smlpack_bytes(pack_id: str, version: str, graph: dict) -> bytes:
+    with tempfile.NamedTemporaryFile(suffix=".smlpack", delete=False) as tf:
+        path = Path(tf.name)
+    try:
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "manifest.json",
+                json.dumps({"format": 1, "id": pack_id, "version": version}),
+            )
+            zf.writestr("graph.json", json.dumps(graph, ensure_ascii=False))
+        return path.read_bytes()
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _make_eml(
+    *,
+    sender: str = "secret.user@example.com",
+    subject: str = "PRIVATE SUBJECT 12345",
+    body: str = "DO NOT LEAK THIS BODY OR MY UID 10001234",
+    attachments: list[tuple[str, bytes, str, str]],
+) -> bytes:
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = "savemyliver@163.com"
+    msg["Subject"] = subject
+    msg.set_content(body)
+    for filename, data, maintype, subtype in attachments:
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
+    return msg.as_bytes()
+
+
+class FakeImap:
+    def __init__(self, host: str, port: int, **kwargs):
+        self.host = host
+        self.port = port
+        self.commands: list[tuple] = []
+
+    def login(self, user: str, password: str):
+        self.commands.append(("login", user))
+        return "OK", [b"logged in"]
+
+    def _simple_command(self, name: str, *args):
+        self.commands.append((name, *args))
+        return "OK", [b"ok"]
+
+    def select(self, mailbox: str, readonly: bool = False):
+        self.commands.append(("select", mailbox, readonly))
+        assert readonly is True
+        return "OK", [b"1"]
+
+    def logout(self):
+        self.commands.append(("logout",))
+        return "BYE", [b"bye"]
+
+
+class MailPackIntakeTests(unittest.TestCase):
+    def test_imap_check_uses_readonly_examine_and_id(self) -> None:
+        created: list[FakeImap] = []
+
+        def connector(host: str, port: int, **kwargs):
+            inst = FakeImap(host, port, **kwargs)
+            created.append(inst)
+            return inst
+
+        env = {
+            "SML_MAIL_ADDRESS": "savemyliver@163.com",
+            "SML_MAIL_IMAP_HOST": "imap.163.com",
+            "SML_MAIL_IMAP_PORT": "993",
+            "SML_MAIL_FOLDER": "INBOX",
+            "SML_MAIL_AUTH_CODE": "valid-auth-code-token",
+        }
+        status = mail_pack_intake.check_imap_connection(env, connector=connector)
+        self.assertEqual(status, "ok")
+        self.assertEqual(len(created), 1)
+        cmds = created[0].commands
+        self.assertTrue(any(c[0] == "ID" for c in cmds))
+        self.assertIn(("select", "INBOX", True), cmds)
+
+    def test_extract_rejects_forbidden_script_attachments(self) -> None:
+        raw = _make_eml(
+            attachments=[
+                ("evil.py", b"print('pwn')", "text", "x-python"),
+            ]
+        )
+        kind, reason, payload = mail_pack_intake.extract_attachment_from_eml(raw)
+        self.assertIsNone(kind)
+        self.assertEqual(reason, "forbidden_attachment_type")
+        self.assertIsNone(payload)
+
+    def test_extract_rejects_multiple_pack_attachments(self) -> None:
+        pack = _make_smlpack_bytes("demo-pack", "1.0.0", _sample_named_graph())
+        raw = _make_eml(
+            attachments=[
+                ("a.smlpack", pack, "application", "octet-stream"),
+                ("b.smlpack", pack, "application", "octet-stream"),
+            ]
+        )
+        kind, reason, payload = mail_pack_intake.extract_attachment_from_eml(raw)
+        self.assertIsNone(kind)
+        self.assertEqual(reason, "multiple_pack_attachments")
+        self.assertIsNone(payload)
+
+    def test_end_to_end_smlpack_validation_and_zero_pii_leak(self) -> None:
+        exe = _find_exe()
+        pack_bytes = _make_smlpack_bytes("zzz-demo-event", "1.0.0", _sample_named_graph())
+        raw_eml = _make_eml(
+            sender="alice.private@secret.invalid",
+            subject="CONFIDENTIAL_SUBJECT_XYZ",
+            body="CONFIDENTIAL_BODY_TOKEN_999",
+            attachments=[("zzz-demo-event.smlpack", pack_bytes, "application", "octet-stream")],
+        )
+
+        seen_prompts: list[str] = []
+
+        def fake_ai(cand: dict) -> dict:
+            sys_p, usr_p = mail_pack_intake.build_ai_review_prompts(cand)
+            seen_prompts.append(sys_p + "\n" + usr_p)
+            return {
+                "verdict": "approve",
+                "summary": "纯声明式测试活动包审核通过。",
+                "blocking_issues": [],
+                "suggestions": [],
+            }
+
+        res = mail_pack_intake.process_raw_messages(
+            [raw_eml],
+            exe=exe,
+            repo_root=ROOT,
+            known_digests=set(),
+            ai_reviewer=fake_ai,
+        )
+        self.assertEqual(res["counts"]["approved"], 1)
+        self.assertEqual(len(res["approved"]), 1)
+        self.assertEqual(res["approved"][0]["id"], "zzz-demo-event")
+
+        serialized = json.dumps(res, ensure_ascii=False) + "\n".join(seen_prompts)
+        for secret in (
+            "alice.private@secret.invalid",
+            "CONFIDENTIAL_SUBJECT_XYZ",
+            "CONFIDENTIAL_BODY_TOKEN_999",
+        ):
+            self.assertNotIn(secret, serialized)
+
+    def test_rejects_unnamed_pack_missing_activity_name(self) -> None:
+        exe = _find_exe()
+        unnamed = _sample_named_graph()
+        del unnamed["activity_name"]
+        pack_bytes = _make_smlpack_bytes("unnamed-helper", "1.0.0", unnamed)
+        raw_eml = _make_eml(
+            attachments=[("unnamed-helper.smlpack", pack_bytes, "application", "octet-stream")]
+        )
+        res = mail_pack_intake.process_raw_messages(
+            [raw_eml],
+            exe=exe,
+            repo_root=ROOT,
+            known_digests=set(),
+            ai_reviewer=None,
+        )
+        self.assertEqual(res["counts"]["rejected_rust"], 1)
+        self.assertEqual(res["counts"]["approved"], 0)
+
+    def test_ai_rejection_blocks_approval(self) -> None:
+        exe = _find_exe()
+        pack_bytes = _make_smlpack_bytes("zzz-rejected", "1.0.0", _sample_named_graph())
+        raw_eml = _make_eml(
+            attachments=[("zzz-rejected.smlpack", pack_bytes, "application", "octet-stream")]
+        )
+
+        def reject_ai(_cand: dict) -> dict:
+            return {
+                "verdict": "request_changes",
+                "summary": "包含疑似广告文本。",
+                "blocking_issues": ["活动名疑似垃圾内容"],
+                "suggestions": [],
+            }
+
+        res = mail_pack_intake.process_raw_messages(
+            [raw_eml],
+            exe=exe,
+            repo_root=ROOT,
+            known_digests=set(),
+            ai_reviewer=reject_ai,
+        )
+        self.assertEqual(res["counts"]["rejected_ai"], 1)
+        self.assertEqual(res["counts"]["approved"], 0)
+
+    def test_build_community_catalog_check(self) -> None:
+        exe = _find_exe()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "site"
+            summary = build_community_catalog.build_catalog(
+                root=ROOT,
+                out_dir=out_dir,
+                exe=exe,
+                versions_file=ROOT / "tools" / "community_versions.json",
+            )
+            self.assertGreaterEqual(summary["inspected_count"], 3)
+            self.assertTrue((out_dir / "community" / "index.json").is_file())
+            self.assertTrue((out_dir / "index.html").is_file())
+
+    def test_pure_event_pack_pr_detection(self) -> None:
+        good_diff = (
+            "diff --git a/event_packs/zzz-sign-in/graph.json b/event_packs/zzz-sign-in/graph.json\n"
+            "+++ b/event_packs/zzz-sign-in/graph.json\n"
+            "diff --git a/tools/community_versions.json b/tools/community_versions.json\n"
+            "+++ b/tools/community_versions.json\n"
+        )
+        self.assertTrue(tonkic_pr_review.is_pure_event_pack_pr(good_diff))
+        self.assertTrue(
+            tonkic_pr_review.should_auto_merge(
+                author="external-contributor",
+                same_repo=False,
+                allowlist_raw="tonkic",
+                verdict="approve",
+                blocking_issues=[],
+                pure_event_pack=True,
+                allow_event_pack_auto_merge=True,
+            )
+        )
+        bad_diff = good_diff + "diff --git a/src/main.rs b/src/main.rs\n+++ b/src/main.rs\n"
+        self.assertFalse(tonkic_pr_review.is_pure_event_pack_pr(bad_diff))
+
+
+if __name__ == "__main__":
+    unittest.main()

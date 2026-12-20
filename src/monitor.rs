@@ -126,10 +126,17 @@ impl Run {
     }
     pub fn start_transition(&mut self, start: Instant, limit: u64, target: Value) {
         self.transition = Some((start, Duration::from_millis(limit)));
-        self.data["transition"] = json!({"from":self.data["node"],"target":target,"limit_ms":limit,"elapsed_ms":0,"old_frames":0,"state":"waiting"});
+        self.data["transition"] = json!({"from":self.data["node"],"target":target,"limit_ms":limit,"elapsed_ms":0,"old_frames":0,"transient_frames":0,"state":"waiting"});
+    }
+    pub fn in_transition(&self) -> bool {
+        self.transition.is_some()
     }
     pub fn old_frame(&mut self) {
         let count = &mut self.data["transition"]["old_frames"];
+        *count = json!(count.as_u64().unwrap_or_default() + 1);
+    }
+    pub fn transient_frame(&mut self) {
+        let count = &mut self.data["transition"]["transient_frames"];
         *count = json!(count.as_u64().unwrap_or_default() + 1);
     }
     pub fn check_transition(&mut self) -> Result<()> {
@@ -256,7 +263,9 @@ fn late_confirmation_cannot_finish_a_transition() {
         data: json!({"node":"before","actions":[{}]}),
     };
     run.start_transition(now, 15000, json!({"expected":["after"]}));
+    assert!(run.in_transition());
     run.old_frame();
+    run.transient_frame();
     run.check_transition().unwrap();
     run.transition = Some((now - Duration::from_secs(16), Duration::from_secs(15)));
     assert_eq!(
@@ -265,9 +274,11 @@ fn late_confirmation_cannot_finish_a_transition() {
             .to_string(),
         "transition timeout; handoff"
     );
+    assert!(!run.in_transition());
     let mut result = json!({});
     run.attach_transition(&mut result);
     assert_eq!(result["transition"]["state"], "timeout");
     assert_eq!(result["actions"][0]["transition"]["old_frames"], 1);
+    assert_eq!(result["actions"][0]["transition"]["transient_frames"], 1);
     assert!(result["transition"]["to"].is_null());
 }

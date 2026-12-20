@@ -41,6 +41,7 @@ jobs:
           TONKIC_API_MODEL: gpt-6.2-sol
           PR_MAX_REVIEWS: ${{ vars.SAVEMYLIVER_PR_MAX_REVIEWS }}
           AUTO_MERGE_ALLOWLIST: ${{ secrets.AUTO_MERGE_ALLOWLIST }}
+          EVENT_PACK_AUTO_MERGE: ${{ vars.SAVEMYLIVER_EVENT_PACK_AUTO_MERGE }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}

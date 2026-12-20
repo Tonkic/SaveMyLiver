@@ -8,6 +8,8 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, io::Read, path::Path, time::Duration};
+
+pub const OFFICIAL_FEED: &str = "https://tonkic.github.io/SaveMyLiver/community/index.json";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {

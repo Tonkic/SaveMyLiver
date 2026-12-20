@@ -22,5 +22,6 @@ jobs:
       - run: cargo test --locked
       - run: cargo run --locked -- call event_catalog
       - run: cargo run --locked -- demo
+      - run: python tools/build_community_catalog.py --root . --check
       - run: python tools/docs_sync.py links --root .
-      - run: python -m unittest tools/release/test_release_pipeline.py
+      - run: python -m unittest tools/release/test_release_pipeline.py tools/test_mail_pack_intake.py
