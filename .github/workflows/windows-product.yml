@@ -94,10 +94,6 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: savemyliver-windows-x64-offline
-          path: stage
-      - uses: actions/download-artifact@v4
-        with:
           name: savemyliver-windows-x64-dist
           path: dist
       - name: Create owner draft GitHub Release (publish manually to trigger Gitee sync)
@@ -114,16 +110,25 @@ jobs:
           if [[ "$RELEASE_TAG" == *-preview.* ]]; then
             FLAGS+=(--prerelease)
           fi
-          OFFLINE="stage/SaveMyLiver-${RELEASE_TAG}-offline-x64.zip"
-          SHA=$(awk '{print $1}' "${OFFLINE}.sha256")
+          SETUP_SHA=$(awk '{print $1}' dist/SaveMyLiver-Setup.exe.sha256)
+          PORTABLE_SHA=$(awk '{print $1}' dist/SaveMyLiver-windows-x64-portable.zip.sha256)
+          NOTES=$(cat <<EOF
+          SaveMyLiver ${RELEASE_TAG} (Windows x64 Rust)
+
+          ### 下载说明（二选一）
+          - **SaveMyLiver-Setup.exe**：Windows x64 一键安装程序，支持升级回滚与可选 Yomori 导入。
+          - **SaveMyLiver-windows-x64-portable.zip**：免安装绿色便携版，解压即用。
+
+          ### SHA-256 校验值
+          \`\`\`text
+          ${SETUP_SHA}  SaveMyLiver-Setup.exe
+          ${PORTABLE_SHA}  SaveMyLiver-windows-x64-portable.zip
+          \`\`\`
+          EOF
+          )
           gh release create "$RELEASE_TAG" \
             --repo Tonkic/SaveMyLiver \
             "${FLAGS[@]}" \
-            --notes "Windows x64 Rust build for ${RELEASE_TAG}. Offline ZIP SHA-256: \`${SHA}\`. Review and publish on GitHub to trigger automatic Gitee mirror & release sync." \
-            "$OFFLINE" \
-            "${OFFLINE}.sha256" \
-            "stage/windows-x64.candidate.json" \
+            --notes "$NOTES" \
             "dist/SaveMyLiver-Setup.exe" \
-            "dist/SaveMyLiver-Setup.exe.sha256" \
-            "dist/SaveMyLiver-windows-x64-portable.zip" \
-            "dist/SaveMyLiver-windows-x64-portable.zip.sha256"
+            "dist/SaveMyLiver-windows-x64-portable.zip"

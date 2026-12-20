@@ -1,4 +1,5 @@
 """Gate stable promotion on a reviewed main plan, an exact tag and a successful Windows run."""
+import hashlib
 import json
 import os
 import re
@@ -13,6 +14,8 @@ OWNER_ID = 68762263
 TAGS = ROOT / '.github/gitee-release-tags.txt'
 STABLE_TAG = re.compile(r'v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}')
 PREVIEW_TAG = re.compile(r'v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}-preview\.[1-9][0-9]{0,5}')
+DIRECT_ASSETS = ('SaveMyLiver-Setup.exe', 'SaveMyLiver-windows-x64-portable.zip')
+SHA256_LINE = re.compile(r'([0-9a-fA-F]{64})\s+\*?([^\s`]+)')
 
 
 def require(condition, message):
@@ -110,8 +113,15 @@ def github(plan, row, *, create):
         require((ROOT / 'readback' / local.name).read_bytes() == local.read_bytes(), 'GitHub readback mismatch')
 
 
+def parse_body_sha256(body):
+    found = {}
+    for digest, name in SHA256_LINE.findall(body or ''):
+        found[name] = digest.lower()
+    return found
+
+
 def prepare_owner_github_release(tag, commit, stage):
-    from domestic_publish import candidate
+    from domestic_publish import LIMIT, candidate
 
     require(bool(STABLE_TAG.fullmatch(tag) or PREVIEW_TAG.fullmatch(tag)),
             'Invalid release tag format')
@@ -122,13 +132,41 @@ def prepare_owner_github_release(tag, commit, stage):
     release = json.loads(run('gh', 'api', f'repos/{REPO}/releases/tags/{tag}'))
     check_owner_release_metadata(release, tag)
 
+    assets_by_name = {a['name']: a for a in release.get('assets', [])}
+    stage.mkdir(parents=True, exist_ok=True)
+
+    if all(name in assets_by_name for name in DIRECT_ASSETS):
+        body_sums = parse_body_sha256(release.get('body', ''))
+        approved_assets = []
+        for name in DIRECT_ASSETS:
+            run('gh', 'release', 'download', tag, '--pattern', name, '--dir', str(stage), '--clobber')
+            path = stage / name
+            require(path.is_file() and not path.is_symlink(), f'Missing downloaded asset {name}')
+            size = path.stat().st_size
+            require(0 < size <= LIMIT, f'Invalid asset size for {name}')
+            with path.open('rb') as stream:
+                sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+            gh_digest = assets_by_name[name].get('digest')
+            if isinstance(gh_digest, str) and gh_digest.startswith('sha256:'):
+                require(gh_digest[7:].lower() == sha, f'GitHub API digest mismatch for {name}')
+            if name in body_sums:
+                require(body_sums[name] == sha, f'Release notes SHA-256 mismatch for {name}')
+            approved_assets.append({'filename': name, 'size': size, 'sha256': sha})
+        payload = {
+            'version': tag,
+            'commit': commit,
+            'channel': 'preview' if '-preview.' in tag else 'stable',
+            'source': 'owner_github_release_direct',
+            'assets': approved_assets,
+        }
+        (stage / 'approved-plan.json').write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
+        return
+
     package_name = f'SaveMyLiver-{tag}-offline-x64.zip'
     required_assets = [package_name, package_name + '.sha256', 'windows-x64.candidate.json']
-    asset_names = {a['name'] for a in release.get('assets', [])}
-    missing = [name for name in required_assets if name not in asset_names]
-    require(not missing, f"Owner GitHub Release missing offline assets: {', '.join(missing)}")
+    missing = [name for name in required_assets if name not in assets_by_name]
+    require(not missing, f"Owner GitHub Release missing expected assets: {', '.join(missing)}")
 
-    stage.mkdir(parents=True, exist_ok=True)
     for name in required_assets:
         run('gh', 'release', 'download', tag, '--pattern', name, '--dir', str(stage), '--clobber')
 

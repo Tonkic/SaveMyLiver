@@ -209,6 +209,61 @@ class ReleasePipelineTests(unittest.TestCase):
             self.assertEqual(approved["sha256"], row["offline_package"]["sha256"])
             self.assertEqual(approved["source"], "owner_github_release")
 
+    def test_prepare_owner_github_release_direct_two_file_mode(self):
+        commit = "e" * 40
+        tag = "v0.1.0"
+        setup_bytes = b"MZ-direct-setup"
+        portable_bytes = b"PK\x03\x04direct-portable"
+        setup_sha = sha256_bytes(setup_bytes)
+        portable_sha = sha256_bytes(portable_bytes)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage = root / "stage"
+            remote = root / "remote"
+            remote.mkdir()
+            (remote / "SaveMyLiver-Setup.exe").write_bytes(setup_bytes)
+            (remote / "SaveMyLiver-windows-x64-portable.zip").write_bytes(portable_bytes)
+
+            def fake_run(*args):
+                if args[:2] == ("git", "rev-parse"):
+                    return commit
+                if args[:2] == ("git", "merge-base"):
+                    return ""
+                if args[:2] == ("gh", "api"):
+                    return json.dumps(
+                        {
+                            "tag_name": tag,
+                            "draft": False,
+                            "prerelease": False,
+                            "published_at": "2026-12-21T00:00:00Z",
+                            "author": {"id": release_plan.OWNER_ID},
+                            "body": f"{setup_sha}  SaveMyLiver-Setup.exe\n{portable_sha}  SaveMyLiver-windows-x64-portable.zip\n",
+                            "assets": [
+                                {"name": "SaveMyLiver-Setup.exe", "digest": f"sha256:{setup_sha}"},
+                                {
+                                    "name": "SaveMyLiver-windows-x64-portable.zip",
+                                    "digest": f"sha256:{portable_sha}",
+                                },
+                            ],
+                        }
+                    )
+                if args[:3] == ("gh", "release", "download"):
+                    pattern = args[args.index("--pattern") + 1]
+                    dest = Path(args[args.index("--dir") + 1])
+                    dest.mkdir(parents=True, exist_ok=True)
+                    (dest / pattern).write_bytes((remote / pattern).read_bytes())
+                    return ""
+                raise AssertionError(f"unexpected args: {args}")
+
+            with mock.patch.object(release_plan, "run", side_effect=fake_run):
+                release_plan.prepare_owner_github_release(tag, commit, stage)
+
+            approved = json.loads((stage / "approved-plan.json").read_text(encoding="utf-8"))
+            self.assertEqual(approved["source"], "owner_github_release_direct")
+            self.assertEqual(len(approved["assets"]), 2)
+            self.assertEqual(approved["assets"][0]["sha256"], setup_sha)
+            self.assertEqual(approved["assets"][1]["sha256"], portable_sha)
+
     def test_domestic_publish_dry_run_cli_validates_stage(self):
         commit = "d" * 40
         tag = "v0.1.0"

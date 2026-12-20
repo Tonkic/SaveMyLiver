@@ -107,9 +107,10 @@ def gitee(path, *, fields=None, archive=None, missing=False):
         else:
             boundary = secrets.token_hex(24)
             headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
+            ctype = 'application/zip' if archive.suffix.lower() == '.zip' else 'application/octet-stream'
             prefix = (f'--{boundary}\r\nContent-Disposition: form-data; name="access_token"\r\n\r\n'
                       f'{form["access_token"]}\r\n--{boundary}\r\nContent-Disposition: form-data; name="file"; '
-                      f'filename="{archive.name}"\r\nContent-Type: application/zip\r\n\r\n').encode()
+                      f'filename="{archive.name}"\r\nContent-Type: {ctype}\r\n\r\n').encode()
             suffix = f'\r\n--{boundary}--\r\n'.encode()
             headers['Content-Length'] = str(len(prefix) + archive.stat().st_size + len(suffix))
 
@@ -150,12 +151,11 @@ def gitee(path, *, fields=None, archive=None, missing=False):
         conn.close()
 
 
-def verify_public(row):
+def verify_public_asset(tag, asset):
     started = last = time.monotonic()
     progress('anonymous download', started)
-    asset = row['offline_package']
     name = asset['filename']
-    start = f"{BASE}/releases/download/{row['version']}/{name}"
+    start = f'{BASE}/releases/download/{tag}/{name}'
     url = start
     for _ in range(5):
         u = urlsplit(url)
@@ -180,13 +180,17 @@ def verify_public(row):
                 digest.update(chunk)
                 if time.monotonic() - last >= 30:
                     progress('downloading', started, size)
-                    last = time.monotonic()
+                    last = now if (now := time.monotonic()) else last
             require(size == asset['size'] and digest.hexdigest() == asset['sha256'], 'Public download mismatch')
             progress('verified', started, size)
             return start
         finally:
             conn.close()
     raise ValueError('Too many redirects')
+
+
+def verify_public(row):
+    return verify_public_asset(row['version'], row['offline_package'])
 
 
 def remote_tag(row):
@@ -245,6 +249,63 @@ def publish_gitee(row, path, write=False):
     return {'offline': verify_public(row)}
 
 
+def publish_gitee_assets(plan, folder, write=False):
+    tag = plan['version']
+    commit = plan['commit']
+    preview = plan.get('channel', 'preview' if '-preview.' in tag else 'stable') == 'preview'
+    assets = plan['assets']
+    require(isinstance(assets, list) and len(assets) >= 1, 'Missing release assets')
+    for asset in assets:
+        verify_file(folder / asset['filename'], asset)
+    check_tag({'version': tag, 'commit': commit})
+
+    sums = '\n'.join(f"{a['sha256']}  {a['filename']}" for a in assets)
+    release = gitee('/releases/tags/' + tag, missing=True)
+    if release is None:
+        require(write, 'Release not present')
+        body = (
+            f"SaveMyLiver {tag} (Windows x64 Rust)\n\n"
+            f"### 下载说明（二选一）\n"
+            f"- `SaveMyLiver-Setup.exe`：Windows x64 一键安装程序，支持升级回滚与可选 Yomori 导入。\n"
+            f"- `SaveMyLiver-windows-x64-portable.zip`：免安装绿色便携版，解压即用。\n\n"
+            f"### SHA-256 校验值\n"
+            f"```text\n{sums}\n```\n\n"
+            f"[安装指南]({BASE}/blob/main/INSTALL.md)"
+        )
+        release = gitee('/releases', fields={
+            'tag_name': tag,
+            'target_commitish': commit,
+            'name': 'SaveMyLiver ' + tag,
+            'prerelease': str(preview).lower(),
+            'body': body,
+        })
+    ident = release['id']
+    require(type(ident) is int and ident > 0 and release['tag_name'] == tag
+            and release['prerelease'] == preview, 'Release identity mismatch')
+
+    existing = [a['name'].casefold() for a in release.get('assets', [])]
+    results = {}
+    for asset in assets:
+        path = folder / asset['filename']
+        require(existing.count(path.name.casefold()) <= 1, 'Ambiguous Gitee attachments')
+        if path.name.casefold() not in existing:
+            require(write, 'Attachment missing')
+            verify_file(path, asset)
+            try:
+                gitee(f'/releases/{ident}/attach_files', fields={}, archive=path)
+            except (TimeoutError, ConnectionError, http.client.IncompleteRead) as exc:
+                print(f'Gitee {type(exc).__name__}; checking existing attachment only', file=sys.stderr, flush=True)
+                current = gitee('/releases/tags/' + tag)
+                require(current.get('id') == ident and current.get('tag_name') == tag
+                        and current.get('prerelease') is release['prerelease']
+                        and sum(a['name'].casefold() == path.name.casefold() for a in current.get('assets', [])) == 1,
+                        'Gitee attachment upload not confirmed; inspect the release before retrying')
+            existing.append(path.name.casefold())
+        results[asset['filename']] = verify_public_asset(tag, asset)
+    check_tag({'version': tag, 'commit': commit})
+    return results
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('mode', choices=['check-links', 'dry-run', 'gitee', 'verify', 'lanzou', 'login'])
@@ -267,6 +328,24 @@ def main():
         print(json.dumps(row['offline_package']))
         return
     plan = json.loads(args.plan.read_bytes())
+    if 'assets' in plan:
+        if args.mode == 'dry-run':
+            for asset in plan['assets']:
+                verify_file(args.folder / asset['filename'], asset)
+            print(json.dumps(plan['assets']))
+            return
+        require(args.mode in ('gitee', 'verify'), 'Direct asset plan only supports gitee/verify/dry-run')
+        result = publish_gitee_assets(plan, args.folder, args.mode == 'gitee')
+        report = {
+            'version': plan['version'],
+            'commit': plan['commit'],
+            'assets': plan['assets'],
+            'result': result,
+            'anonymous_verified': True,
+        }
+        Path('delivery.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf8')
+        print(json.dumps(report))
+        return
     row, path = candidate(args.folder, args.version or plan['version'], args.commit or plan['commit'])
     require((row['version'], row['commit'], row['offline_package']['sha256']) ==
             (plan['version'], plan['commit'], plan['sha256']), 'Unapproved release candidate')
