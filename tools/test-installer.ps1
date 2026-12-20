@@ -5,6 +5,53 @@ Set-StrictMode -Version Latest
 if (!$InstallerZip) { $InstallerZip=Join-Path $PSScriptRoot '..\dist\SaveMyLiver-windows-x64-installer.zip' }
 $InstallerZip=(Resolve-Path -LiteralPath $InstallerZip).Path
 $setup=Join-Path (Split-Path $InstallerZip) 'SaveMyLiver-Setup.exe'
+if (!('SmlTestShortcut' -as [type])) {
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+
+public static class SmlTestShortcut {
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLink {}
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+    private interface IShellLinkW {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
+        void GetIDList(out IntPtr ppidl);
+        void SetIDList(IntPtr pidl);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cch);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cch);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cch);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+        void GetHotkey(out short pwHotkey);
+        void SetHotkey(short wHotkey);
+        void GetShowCmd(out int piShowCmd);
+        void SetShowCmd(int iShowCmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cch, out int piIcon);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+        void Resolve(IntPtr hwnd, uint fFlags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+    }
+
+    public static string[] Read(string lnkPath) {
+        var link = (IShellLinkW)new ShellLink();
+        ((IPersistFile)link).Load(lnkPath, 0);
+        var path = new StringBuilder(1024);
+        var work = new StringBuilder(1024);
+        var args = new StringBuilder(2048);
+        link.GetPath(path, path.Capacity, IntPtr.Zero, 0);
+        link.GetWorkingDirectory(work, work.Capacity);
+        link.GetArguments(args, args.Capacity);
+        return new[] { path.ToString(), work.ToString(), args.ToString() };
+    }
+}
+'@
+}
 function Assert([bool]$Condition,[string]$Message) { if (!$Condition) { throw $Message } }
 function Expect-Failure([string]$Program,[string[]]$Arguments,[string]$Pattern) {
     $ErrorActionPreference='Continue'
@@ -43,8 +90,8 @@ try {
     $pi=[IO.File]::ReadAllText($config)
     $servers=($pi|ConvertFrom-Json).mcpServers
     Assert ($servers.other.command -eq 'keep' -and $servers.savemyliver.custom -eq 42 -and $servers.savemyliver.command -eq $exe) 'PI merge failed'
-    $shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut($link)
-    Assert ($shortcut.WorkingDirectory -eq $install -and $shortcut.Arguments.Contains($install)) 'wrong uninstall link'
+    $shortcut=[SmlTestShortcut]::Read($link)
+    Assert ($shortcut[1] -eq $install -and $shortcut[2].Contains($install)) 'wrong uninstall link'
     $reply='{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & $exe mcp | ConvertFrom-Json
     Assert ('event_record' -in $reply.result.tools.name -and 'game_analyze' -in $reply.result.tools.name) 'MCP discovery failed'
     $sample=Join-Path $install 'event_packs\reuse\graph.json'
