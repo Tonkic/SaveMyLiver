@@ -20,7 +20,7 @@ const ROSE: Color32 = Color32::from_rgb(255, 224, 220);
 pub(super) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(Color32::WHITE)
-        .stroke(Stroke::new(1., BORDER))
+        .stroke(Stroke::new(1_f32, BORDER))
         .shadow(egui::epaint::Shadow {
             offset: [0, 2],
             blur: 10,
@@ -123,7 +123,7 @@ pub(super) fn action_pill(
         .min_size(vec2(66., 34.))
         .corner_radius(17);
     if let Some(stroke_color) = border {
-        btn = btn.stroke(Stroke::new(1., stroke_color));
+        btn = btn.stroke(Stroke::new(1_f32, stroke_color));
     }
     let resp = ui.add_enabled(enabled, btn);
     let is_hovered = resp.hovered() || resp.has_focus();
@@ -256,7 +256,10 @@ pub(super) fn section(ui: &mut Ui, title: &str, glyph: &str, body: impl FnOnce(&
     let center = rect.right_center() - vec2(14., 0.);
     let rotate = egui::emath::Rot2::from_angle(t * std::f32::consts::FRAC_PI_2);
     let points = [vec2(-2., -5.), vec2(3., 0.), vec2(-2., 5.)].map(|v| center + rotate * v);
-    p.add(egui::Shape::line(points.to_vec(), Stroke::new(1.7, MUTED)));
+    p.add(egui::Shape::line(
+        points.to_vec(),
+        Stroke::new(1.7_f32, MUTED),
+    ));
     if open {
         ui.add_space(4.);
         ui.push_id(id, body);
@@ -266,7 +269,7 @@ pub(super) fn section(ui: &mut Ui, title: &str, glyph: &str, body: impl FnOnce(&
 pub(super) fn search(ui: &mut Ui, query: &mut String) {
     egui::Frame::new()
         .fill(Color32::WHITE)
-        .stroke(Stroke::new(1., BORDER))
+        .stroke(Stroke::new(1_f32, BORDER))
         .corner_radius(22)
         .inner_margin(egui::Margin::symmetric(12, 3))
         .show(ui, |ui| {
@@ -301,11 +304,11 @@ pub(super) fn empty(ui: &mut Ui, symbol: &str, title: &str, hint: &str) {
         let p = ui.painter();
         let k = if compact { 0.62 } else { 1. };
         let pt = |x, y| r.center() + vec2(x, y) * k;
-        let line = Stroke::new(1.7, INK);
+        let line = Stroke::new(1.7_f32, INK);
         if symbol == icon::MAGNIFYING_GLASS {
             p.circle_filled(pt(-9., -9.), 34. * k, SURFACE);
             p.circle_stroke(pt(-9., -9.), 29. * k, line);
-            p.line_segment([pt(12., 12.), pt(36., 36.)], Stroke::new(5., INK));
+            p.line_segment([pt(12., 12.), pt(36., 36.)], Stroke::new(5_f32, INK));
             p.circle_filled(pt(-17., -15.), 8. * k, SKY);
         } else {
             // A miniature desktop with a floating check mark and a signal trace.

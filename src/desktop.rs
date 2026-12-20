@@ -76,7 +76,7 @@ fn theme(ctx: &egui::Context) {
     v.window_fill = Color32::WHITE;
     v.extreme_bg_color = SURFACE;
     v.selection.bg_fill = controls::BLUE_BG;
-    v.selection.stroke = egui::Stroke::new(1., BLUE);
+    v.selection.stroke = egui::Stroke::new(1_f32, BLUE);
     v.window_corner_radius = 16.into();
     v.hyperlink_color = BLUE;
     let w = &mut v.widgets;
@@ -90,11 +90,11 @@ fn theme(ctx: &egui::Context) {
         state.weak_bg_fill = Color32::from_gray(shade);
         state.bg_fill = state.weak_bg_fill;
         state.bg_stroke = egui::Stroke::NONE;
-        state.fg_stroke = egui::Stroke::new(1.4, INK);
+        state.fg_stroke = egui::Stroke::new(1.4_f32, INK);
         state.corner_radius = 14.into();
         state.expansion = 0.;
     }
-    w.noninteractive.bg_stroke = egui::Stroke::new(1., controls::BORDER);
+    w.noninteractive.bg_stroke = egui::Stroke::new(1_f32, controls::BORDER);
     style.spacing.item_spacing = vec2(8., 10.);
     style.spacing.button_padding = vec2(12., 7.);
     style.spacing.interact_size.y = 32.;
@@ -966,7 +966,7 @@ impl Desktop {
                 ui.add_space(4.);
                 egui::Frame::new()
                     .fill(controls::DANGER_BG)
-                    .stroke(egui::Stroke::new(1., controls::DANGER_BORDER))
+                    .stroke(egui::Stroke::new(1_f32, controls::DANGER_BORDER))
                     .corner_radius(12)
                     .inner_margin(egui::Margin::symmetric(12, 9))
                     .show(ui, |ui| {
@@ -1503,7 +1503,7 @@ impl Desktop {
                 ui.painter().hline(
                     ui.max_rect().x_range(),
                     ui.cursor().top() - 7.,
-                    egui::Stroke::new(1., Color32::from_gray(236)),
+                    egui::Stroke::new(1_f32, Color32::from_gray(236)),
                 );
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
@@ -1533,7 +1533,7 @@ impl Desktop {
                     let mut show_result = false;
                     egui::Frame::new()
                         .fill(controls::BLUE_BG)
-                        .stroke(egui::Stroke::new(1., Color32::from_rgb(206, 223, 250)))
+                        .stroke(egui::Stroke::new(1_f32, Color32::from_rgb(206, 223, 250)))
                         .corner_radius(12)
                         .inner_margin(egui::Margin::symmetric(12, 7))
                         .show(ui, |ui| {

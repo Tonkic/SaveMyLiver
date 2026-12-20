@@ -145,8 +145,13 @@ impl Reader {
                 for (i, row) in rgb.as_mut().chunks_exact_mut(w as usize * 3).enumerate() {
                     let ptr = map.pData.cast::<u8>().add(i * map.RowPitch as usize);
                     let bgra = std::slice::from_raw_parts(ptr, w as usize * 4);
-                    for (out, p) in row.chunks_exact_mut(3).zip(bgra.chunks_exact(4)) {
-                        out.copy_from_slice(&[p[2], p[1], p[0]]);
+                    for (out, p) in row
+                        .as_chunks_mut::<3>()
+                        .0
+                        .iter_mut()
+                        .zip(bgra.as_chunks::<4>().0)
+                    {
+                        *out = [p[2], p[1], p[0]];
                     }
                 }
             }

@@ -262,7 +262,7 @@ fn read_text(a: &RgbImage, b: &RgbImage, language: &str, white: bool) -> Result<
         );
         let (width, height) = (scaled.width() + 2 * pad, scaled.height() + 2 * pad);
         let mut pixels = vec![0u8; (width * height * 4) as usize];
-        for px in pixels.chunks_exact_mut(4) {
+        for px in pixels.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
         for (x, y, p) in scaled.enumerate_pixels() {

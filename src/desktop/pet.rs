@@ -227,7 +227,7 @@ impl Companion {
                 ui.painter().hline(
                     panel.x_range().shrink(12.),
                     cell.top() - 2.,
-                    egui::Stroke::new(1., Color32::from_gray(60)),
+                    egui::Stroke::new(1_f32, Color32::from_gray(60)),
                 );
             }
             ui.painter().text(

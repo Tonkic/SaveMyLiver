@@ -80,7 +80,7 @@ pub(super) fn button(ui: &mut Ui, action: &str) -> bool {
                 center + vec2(10., 10.),
                 center + vec2(10., 4.),
             ],
-            Stroke::new(2., tray),
+            Stroke::new(2_f32, tray),
         ));
         let arrow = if active {
             Color32::WHITE.linear_multiply(slide)
@@ -88,7 +88,7 @@ pub(super) fn button(ui: &mut Ui, action: &str) -> bool {
             Color32::from_rgb(214, 178, 255)
         };
         let at = |x, y| center + vec2(x, y - 10. * (1. - slide));
-        let stroke = Stroke::new(1.8, arrow);
+        let stroke = Stroke::new(1.8_f32, arrow);
         p.line_segment([at(0., -9.), at(0., 1.)], stroke);
         p.add(Shape::line(
             vec![at(-4.5, -3.), at(0., 1.5), at(4.5, -3.)],
