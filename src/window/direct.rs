@@ -22,9 +22,16 @@ pub(crate) enum DirectAction {
         hold_ms: u64,
         steps: u32,
     },
+    Wheel {
+        point: [u32; 2],
+        delta: i64,
+    },
     Key {
         key: String,
         hold_ms: u64,
+    },
+    Type {
+        text: String,
     },
     Wait {
         ms: u64,
@@ -125,19 +132,42 @@ pub(crate) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAc
                     steps: steps as u32,
                 });
             }
+            "wheel" => {
+                let x = item["x"].as_u64().context("wheel.x required")? as u32;
+                let y = item["y"].as_u64().context("wheel.y required")? as u32;
+                let delta = item["delta"].as_i64().context("wheel.delta required")?;
+                ensure!(
+                    (-24..=24).contains(&delta) && delta != 0,
+                    "wheel.delta must be -24..=24 and non-zero"
+                );
+                out.push(DirectAction::Wheel {
+                    point: check_point([x, y], size)?,
+                    delta,
+                });
+            }
             "key" => {
                 let key = item["key"].as_str().context("key.key required")?;
                 ensure!(
                     (1..=32).contains(&key.len())
                         && key
                             .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+')),
                     "invalid key name"
                 );
                 let hold_ms = parse_hold(item.get("hold_ms").and_then(Value::as_u64))?;
                 out.push(DirectAction::Key {
                     key: key.to_owned(),
                     hold_ms,
+                });
+            }
+            "type" => {
+                let text = item["text"].as_str().context("type.text required")?;
+                ensure!(
+                    !text.is_empty() && text.chars().count() <= 2000,
+                    "type.text must be 1..=2000 chars"
+                );
+                out.push(DirectAction::Type {
+                    text: text.to_owned(),
                 });
             }
             "wait" => {
@@ -341,6 +371,9 @@ where
                         "ok": true
                     }));
                 }
+                DirectAction::Wheel { .. } | DirectAction::Type { .. } => {
+                    bail!("wheel and type actions require Yomori v2 yomori_input protocol");
+                }
                 DirectAction::Key { key, hold_ms } => {
                     let payload = json!({"lease_id":lease_id,"key":key});
                     input.uncertain = true;
@@ -389,6 +422,184 @@ where
     })
 }
 
+pub(crate) fn run_actions_v2<B: Backend>(
+    api: &B,
+    guard: &Path,
+    channel_id: &str,
+    origin: [u32; 2],
+    has_stop: bool,
+    actions: &[DirectAction],
+) -> Result<Vec<Value>> {
+    let mut results = Vec::with_capacity(actions.len());
+    let dispatch = |payload: Value| -> Result<Value> {
+        let marker = File::create_new(guard)?;
+        let sync = marker.sync_all();
+        drop(marker);
+        if let Err(e) = sync {
+            let _ = fs::remove_file(guard);
+            return Err(e.into());
+        }
+        match api.call("yomori_input", payload) {
+            Ok(reply) => {
+                let _ = fs::remove_file(guard);
+                Ok(reply)
+            }
+            Err(err) => {
+                if has_stop {
+                    let _ = api.call(
+                        "yomori_stop",
+                        json!({"channel":channel_id,"stop_queue":false}),
+                    );
+                }
+                Err(err)
+            }
+        }
+    };
+
+    for action in actions {
+        match action {
+            DirectAction::Click {
+                point,
+                button,
+                hold_ms,
+                preposition,
+                atomic,
+                double,
+            } => {
+                let dx = origin[0].saturating_add(point[0]);
+                let dy = origin[1].saturating_add(point[1]);
+                let mut receipts = vec![];
+                if *preposition {
+                    let r = dispatch(json!({
+                        "action": "move",
+                        "channel": channel_id,
+                        "x": dx,
+                        "y": dy
+                    }))?;
+                    receipts.push(r);
+                }
+                let kind = if *double { "double_click" } else { "click" };
+                let r = dispatch(json!({
+                    "action": kind,
+                    "channel": channel_id,
+                    "button": button,
+                    "x": dx,
+                    "y": dy,
+                    "hold_ms": hold_ms
+                }))?;
+                receipts.push(r);
+                results.push(json!({
+                    "type": "click",
+                    "point": point,
+                    "desktop_point": [dx, dy],
+                    "button": button,
+                    "double": double,
+                    "atomic": atomic,
+                    "receipts": receipts,
+                    "ok": true
+                }));
+            }
+            DirectAction::Move { point } => {
+                let dx = origin[0].saturating_add(point[0]);
+                let dy = origin[1].saturating_add(point[1]);
+                let reply = dispatch(json!({
+                    "action": "move",
+                    "channel": channel_id,
+                    "x": dx,
+                    "y": dy
+                }))?;
+                results.push(json!({"type":"move","point":point,"desktop_point":[dx,dy],"reply":reply,"ok":true}));
+            }
+            DirectAction::Drag {
+                from,
+                to,
+                button,
+                hold_ms,
+                steps,
+            } => {
+                let sx = origin[0].saturating_add(from[0]);
+                let sy = origin[1].saturating_add(from[1]);
+                let ex = origin[0].saturating_add(to[0]);
+                let ey = origin[1].saturating_add(to[1]);
+                let reply = dispatch(json!({
+                    "action": "drag",
+                    "channel": channel_id,
+                    "button": button,
+                    "x": sx,
+                    "y": sy,
+                    "end_x": ex,
+                    "end_y": ey,
+                    "hold_ms": hold_ms
+                }))?;
+                results.push(json!({
+                    "type": "drag",
+                    "from": from,
+                    "to": to,
+                    "button": button,
+                    "steps": steps,
+                    "reply": reply,
+                    "ok": true
+                }));
+            }
+            DirectAction::Wheel { point, delta } => {
+                let dx = origin[0].saturating_add(point[0]);
+                let dy = origin[1].saturating_add(point[1]);
+                let reply = dispatch(json!({
+                    "action": "wheel",
+                    "channel": channel_id,
+                    "x": dx,
+                    "y": dy,
+                    "delta": delta
+                }))?;
+                results.push(
+                    json!({"type":"wheel","point":point,"delta":delta,"reply":reply,"ok":true}),
+                );
+            }
+            DirectAction::Key { key, hold_ms } => {
+                let mapped = normalize_key_v2(key);
+                let reply = dispatch(json!({
+                    "action": "key",
+                    "channel": channel_id,
+                    "key": mapped,
+                    "hold_ms": hold_ms
+                }))?;
+                results.push(
+                    json!({"type":"key","key":mapped,"hold_ms":hold_ms,"reply":reply,"ok":true}),
+                );
+            }
+            DirectAction::Type { text } => {
+                let reply = dispatch(json!({
+                    "action": "type",
+                    "channel": channel_id,
+                    "text": text
+                }))?;
+                results.push(
+                    json!({"type":"type","len":text.chars().count(),"reply":reply,"ok":true}),
+                );
+            }
+            DirectAction::Wait { ms } => {
+                std::thread::sleep(Duration::from_millis(*ms));
+                results.push(json!({"type":"wait","ms":ms,"ok":true}));
+            }
+            DirectAction::Raw { action, params } => {
+                let mut payload = Value::Object(params.clone());
+                payload["action"] = json!(action);
+                if payload.get("channel").is_none() {
+                    payload["channel"] = json!(channel_id);
+                }
+                let reply = dispatch(payload)?;
+                results.push(json!({
+                    "type": "raw",
+                    "action": action,
+                    "reply": reply,
+                    "ok": true
+                }));
+            }
+        }
+    }
+    Ok(results)
+}
+
 pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Result<Value> {
     ensure!(
         crate::repair::is_full_access_in(root)?,
@@ -417,26 +628,51 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         }
     }
 
+    let proto = api.protocol()?;
     let start = Instant::now();
-    let area = [0, 0, t.size[0].min(16), t.size[1].min(16)];
-    let results = frames::with_source(api, t, true, area, |source| {
-        let executed = run_actions(api, &guard, &actions, |lease| {
-            Ok(source.next_with_lease(lease, None)?.meta)
+    let (protocol_name, results) = if proto.window_input_v1 {
+        let area = [0, 0, t.size[0].min(16), t.size[1].min(16)];
+        let executed = frames::with_source(api, t, true, area, |source| {
+            let out = run_actions(api, &guard, &actions, |lease| {
+                Ok(source.next_with_lease(lease, None)?.meta)
+            })?;
+            Ok(json!(out))
         })?;
-        Ok(json!(executed))
-    })?;
+        ("v1_lease", executed)
+    } else if proto.input_v2 {
+        if proto.window_v2
+            && let Some(exe) = t.process_exe.as_deref()
+        {
+            let _ = api.activate_window(&t.channel_id, exe, t.window_ref.as_deref());
+        }
+        let executed = run_actions_v2(
+            api,
+            &guard,
+            &t.channel_id,
+            t.client_origin,
+            proto.stop_v2,
+            &actions,
+        )?;
+        ("v2_stateless", json!(executed))
+    } else {
+        bail!("Yomori controller exposes neither yomori_window_input nor yomori_input");
+    };
 
     let mut out = json!({
         "mode": "direct_input",
-        "target": args["target"],
+        "input_protocol": protocol_name,
+        "target": t.alias,
+        "channel_id": t.channel_id,
+        "process_exe": t.process_exe,
         "window_size": t.size,
+        "client_origin": t.client_origin,
         "count": actions.len(),
         "results": results,
         "elapsed_us": start.elapsed().as_micros(),
         "rewards_verified": false
     });
     if args["include_image"] == true {
-        let mut shot_args = json!({"target": args["target"]});
+        let mut shot_args = json!({});
         if args["full_resolution"] == true {
             shot_args["full_resolution"] = json!(true);
         }
@@ -592,5 +828,64 @@ mod tests {
             .map(|c| c["action"].as_str().unwrap().to_owned())
             .collect();
         assert_eq!(names, vec!["acquire", "key_down", "key_up", "close"]);
+    }
+
+    #[test]
+    fn direct_input_v2_translates_origin_and_stops_on_error() {
+        struct V2Mock {
+            calls: RefCell<Vec<(String, Value)>>,
+            fail_on: Option<&'static str>,
+        }
+        impl Backend for V2Mock {
+            fn call(&self, name: &str, args: Value) -> Result<Value> {
+                self.calls
+                    .borrow_mut()
+                    .push((name.to_owned(), args.clone()));
+                if self.fail_on == args["action"].as_str() {
+                    bail!("simulated v2 failure");
+                }
+                Ok(json!({"dispatched": true, "executedAtMs": 12345}))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let guard = dir.path().join("input.pending");
+        let mock = V2Mock {
+            calls: RefCell::new(vec![]),
+            fail_on: None,
+        };
+        let actions = parse_actions(
+            &json!({"actions":[
+                {"type":"click","x":10,"y":20,"double":true},
+                {"type":"wheel","x":5,"y":6,"delta":-3},
+                {"type":"key","key":"alt+f4"},
+                {"type":"type","text":"hi"}
+            ]}),
+            [200, 200],
+        )
+        .unwrap();
+        let out = run_actions_v2(&mock, &guard, "ch1", [100, 50], true, &actions).unwrap();
+        assert_eq!(out.len(), 4);
+        assert!(!guard.exists());
+        let calls = mock.calls.borrow();
+        assert_eq!(calls[0].0, "yomori_input");
+        assert_eq!(calls[0].1["action"], "double_click");
+        assert_eq!(calls[0].1["x"], 110);
+        assert_eq!(calls[0].1["y"], 70);
+        assert_eq!(calls[1].1["action"], "wheel");
+        assert_eq!(calls[1].1["delta"], -3);
+        assert_eq!(calls[2].1["key"], "Alt+F4");
+        assert_eq!(calls[3].1["action"], "type");
+
+        let failing = V2Mock {
+            calls: RefCell::new(vec![]),
+            fail_on: Some("click"),
+        };
+        let err_actions =
+            parse_actions(&json!({"action":{"type":"click","x":1,"y":1}}), [50, 50]).unwrap();
+        assert!(run_actions_v2(&failing, &guard, "ch1", [0, 0], true, &err_actions).is_err());
+        assert!(guard.exists());
+        let fcalls = failing.calls.borrow();
+        assert_eq!(fcalls.len(), 2);
+        assert_eq!(fcalls[1].0, "yomori_stop");
     }
 }

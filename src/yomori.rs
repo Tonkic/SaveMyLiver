@@ -2,11 +2,64 @@ use crate::repair;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{blocking::Client, redirect, retry};
 use serde_json::{Value, json};
-use std::{env, io::Read, time::Duration};
+use std::{
+    env,
+    io::Read,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 pub trait Backend {
     fn call(&self, name: &str, args: Value) -> Result<Value>;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Protocol {
+    pub screenshot_v2: bool,
+    pub window_screenshot_v1: bool,
+    pub frames: bool,
+    pub frames_open_v2: bool,
+    pub window_frames_open_v1: bool,
+    pub input_v2: bool,
+    pub window_input_v1: bool,
+    pub window_v2: bool,
+    pub stop_v2: bool,
+    pub conditional_queue: bool,
+    pub tasks: bool,
+    pub scripts: bool,
+    pub config: bool,
+    pub connect: bool,
+}
+
+impl Protocol {
+    pub fn from_definitions(definitions: &[Value]) -> Self {
+        let has = |name: &str| definitions.iter().any(|d| d["name"] == name);
+        let schema = |name: &str, field: &str, key: &str| {
+            definitions.iter().any(|d| {
+                d["name"] == name
+                    && d["inputSchema"]["properties"][field]["enum"]
+                        .as_array()
+                        .is_some_and(|items| items.iter().any(|v| v == key))
+            })
+        };
+        Self {
+            screenshot_v2: has("yomori_screenshot"),
+            window_screenshot_v1: has("yomori_window_screenshot"),
+            frames: has("yomori_frames"),
+            frames_open_v2: schema("yomori_frames", "action", "open"),
+            window_frames_open_v1: has("yomori_window_frames_open"),
+            input_v2: has("yomori_input"),
+            window_input_v1: has("yomori_window_input"),
+            window_v2: has("yomori_window"),
+            stop_v2: has("yomori_stop"),
+            conditional_queue: has("yomori_conditional_queue"),
+            tasks: has("yomori_tasks"),
+            scripts: has("yomori_scripts"),
+            config: has("yomori_config"),
+            connect: has("yomori_connect"),
+        }
+    }
 }
 
 pub struct Local {
@@ -69,7 +122,10 @@ impl Local {
             response.status()
         );
         let mut bytes = Vec::new();
-        let limit = if params["name"] == "yomori_window_screenshot" {
+        let limit = if matches!(
+            params["name"].as_str(),
+            Some("yomori_window_screenshot" | "yomori_screenshot")
+        ) {
             32 * 1024 * 1024
         } else {
             8 * 1024 * 1024
@@ -147,6 +203,61 @@ impl Local {
         }
         Ok(out)
     }
+    pub fn protocol(&self) -> Result<Protocol> {
+        let list = self.rpc("tools/list", json!({}))?;
+        let definitions = list["tools"].as_array().context("missing tools")?;
+        Ok(Protocol::from_definitions(definitions))
+    }
+    pub fn screenshot(&self, args: Value) -> Result<(Value, String)> {
+        let r = self.rpc(
+            "tools/call",
+            json!({"name":"yomori_screenshot","arguments":args}),
+        )?;
+        if r.get("isError").is_some_and(|v| v != false) {
+            let detail = r["content"][0]["text"]
+                .as_str()
+                .map(compact_error)
+                .unwrap_or_else(|| "screenshot refused".into());
+            bail!("Yomori yomori_screenshot: {detail}");
+        }
+        let items = r["content"].as_array().context("missing content")?;
+        let image = items
+            .iter()
+            .find(|item| item["type"] == "image" && item["mimeType"] == "image/png")
+            .and_then(|item| item["data"].as_str())
+            .context("missing png screenshot")?
+            .to_owned();
+        let meta = if r["structuredContent"].is_object() {
+            r["structuredContent"].clone()
+        } else {
+            items
+                .iter()
+                .find_map(|item| item["text"].as_str())
+                .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({}))
+        };
+        Ok((meta, image))
+    }
+    pub fn windows(&self, channel: &str, process_exe: Option<&str>) -> Result<Value> {
+        let mut args = json!({"action":"list","channel":channel});
+        if let Some(exe) = process_exe {
+            args["process_exe"] = json!(exe);
+        }
+        self.call("yomori_window", args)
+    }
+    pub fn activate_window(
+        &self,
+        channel: &str,
+        process_exe: &str,
+        window_ref: Option<&str>,
+    ) -> Result<Value> {
+        let mut args = json!({"action":"activate","channel":channel,"process_exe":process_exe});
+        if let Some(r) = window_ref {
+            args["window_ref"] = json!(r);
+        }
+        self.call("yomori_window", args)
+    }
     pub fn capture(&self, args: Value) -> Result<Value> {
         let r = self.rpc(
             "tools/call",
@@ -161,9 +272,40 @@ impl Local {
         Ok(r)
     }
     pub fn targets(&self) -> Result<Value> {
+        self.targets_with_logs(0).map(|(v, _, _)| v)
+    }
+    pub fn targets_overview(&self) -> Result<Value> {
+        let (mut out, proto, recent_logs) = self.targets_with_logs(10)?;
+        let tasks = if proto.scripts {
+            self.call("yomori_scripts", json!({"action":"installed"}))
+                .ok()
+                .and_then(|v| v["tasks"].as_array().cloned())
+                .unwrap_or_default()
+        } else {
+            vec![]
+        };
+        let mut windows_by_channel = std::collections::HashMap::new();
+        if proto.window_v2
+            && let Some(channels) = out["channels"].as_array()
+        {
+            for c in channels {
+                if c["state"] == "Connected"
+                    && c["ready"] == true
+                    && c["online"] == true
+                    && let Some(id) = c["id"].as_str()
+                    && let Ok(reply) = self.windows(id, None)
+                {
+                    windows_by_channel.insert(id.to_owned(), reply);
+                }
+            }
+        }
+        enrich_overview(&mut out, &recent_logs, &tasks, &windows_by_channel);
+        Ok(out)
+    }
+    fn targets_with_logs(&self, log_lines: u32) -> Result<(Value, Protocol, Vec<String>)> {
         let list = self.rpc("tools/list", json!({}))?;
         let definitions = list["tools"].as_array().context("missing tools")?;
-        let has = |name: &str| definitions.iter().any(|d| d["name"] == name);
+        let proto = Protocol::from_definitions(definitions);
         let schema = |name: &str, field: &str, key: &str| {
             definitions.iter().any(|d| {
                 d["name"] == name
@@ -172,7 +314,16 @@ impl Local {
                         .is_some_and(|items| items.iter().any(|v| v == key))
             })
         };
-        let status = self.call("yomori_status", json!({"log_lines":0}))?;
+        let status = self.call("yomori_status", json!({"log_lines": log_lines}))?;
+        let recent_logs = status["recentLogs"]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         let channels: Vec<_> = status["channels"]
             .as_array()
             .context("missing channels")?
@@ -195,29 +346,306 @@ impl Local {
                 row
             })
             .collect();
-        Ok(json!({
+        let input_protocol = if proto.window_input_v1 {
+            "v1_lease"
+        } else if proto.input_v2 {
+            "v2_stateless"
+        } else {
+            "none"
+        };
+        let out = json!({
             "access_mode": repair::access_mode().unwrap_or("standard"),
+            "controller_version": status.get("controllerVersion").cloned().unwrap_or(Value::Null),
             "channels": channels,
             "control_allowed": status["controlAllowed"],
             "queue_running": status["queue"]["isRunning"],
+            "queue": status.get("queue").cloned().unwrap_or(Value::Null),
             "capabilities": {
-                "connect": has("yomori_connect"),
+                "connect": proto.connect,
                 "window_d3d11": cfg!(windows)
-                    && has("yomori_window_frames_open")
-                    && has("yomori_frames")
+                    && (proto.window_frames_open_v1 || proto.frames_open_v2)
+                    && proto.frames
                     && status["frameProtocol"] == "direct_gpu_v1"
                     && status["frameFormats"]
                         .as_array()
                         .is_some_and(|a| a.iter().any(|v| v == "d3d11")),
-                "conditional_queue": has("yomori_conditional_queue"),
+                "screenshot": proto.screenshot_v2 || proto.window_screenshot_v1,
+                "conditional_queue": proto.conditional_queue,
                 "group_snapshot": schema("yomori_conditional_queue", "action", "group_snapshot"),
-                "tasks": has("yomori_tasks"),
-                "scripts": has("yomori_scripts"),
-                "window_input": has("yomori_window_input"),
-                "settings_read": schema("yomori_config", "section", "script_settings"),
+                "tasks": proto.tasks,
+                "scripts": proto.scripts,
+                "config": proto.config,
+                "window_manage": proto.window_v2,
+                "stop": proto.stop_v2,
+                "window_input": proto.window_input_v1 || proto.input_v2,
+                "input_protocol": input_protocol,
+                "settings_read": schema("yomori_config", "section", "script_settings")
+                    || schema("yomori_config", "section", "settings"),
                 "settings_edit": schema("yomori_config_edit", "action", "script_settings_update")
+                    || schema("yomori_config", "action", "settings_update")
             },
             "login_verified": false
+        });
+        Ok((out, proto, recent_logs))
+    }
+}
+
+fn is_shell_window(exe: &str, class_name: &str) -> bool {
+    exe.eq_ignore_ascii_case("explorer.exe")
+        || matches!(
+            class_name,
+            "Shell_TrayWnd" | "Progman" | "WorkerW" | "Microsoft.UI.Content.PopupWindowSiteBridge"
+        )
+}
+
+fn summarize_windows(reply: &Value) -> (Vec<Value>, Vec<String>) {
+    let Some(rows) = reply["windows"].as_array() else {
+        return (vec![], vec![]);
+    };
+    let mut windows = vec![];
+    let mut active_apps = vec![];
+    for w in rows {
+        if w["visible"] == false {
+            continue;
+        }
+        let exe = w["process_exe"]
+            .as_str()
+            .or_else(|| w["processExe"].as_str())
+            .unwrap_or_default();
+        if exe.is_empty() {
+            continue;
+        }
+        let class_name = w["class_name"].as_str().unwrap_or_default();
+        let (width, height) = w["client_bounds"]
+            .as_array()
+            .or_else(|| w["bounds"].as_array())
+            .and_then(|b| {
+                if b.len() != 4 {
+                    return None;
+                }
+                let width = b[2].as_i64()? - b[0].as_i64()?;
+                let height = b[3].as_i64()? - b[1].as_i64()?;
+                (width > 0 && height > 0).then_some((width as u64, height as u64))
+            })
+            .unwrap_or((0, 0));
+        let shell = is_shell_window(exe, class_name);
+        let foreground = w["foreground"] == true;
+        if !shell && !active_apps.iter().any(|item| item == exe) {
+            active_apps.push(exe.to_owned());
+        }
+        windows.push(json!({
+            "process_exe": exe,
+            "foreground": foreground,
+            "width": width,
+            "height": height,
+            "shell": shell
+        }));
+    }
+    windows.sort_by_key(|w| (w["shell"] == true, w["foreground"] != true));
+    windows.truncate(8);
+    (windows, active_apps)
+}
+
+fn enrich_overview(
+    out: &mut Value,
+    recent_logs: &[String],
+    tasks: &[Value],
+    windows_by_channel: &std::collections::HashMap<String, Value>,
+) {
+    let queue = out["queue"].clone();
+    let queue_running = queue["isRunning"] == true;
+    let current_task = queue["currentTask"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let matched_task = current_task.and_then(|name| {
+        tasks
+            .iter()
+            .find(|t| t["name"].as_str().is_some_and(|n| n.trim() == name))
+    });
+    let mut running_channel_id = matched_task
+        .and_then(|t| t["channelId"].as_str())
+        .map(str::to_owned);
+
+    if queue_running
+        && running_channel_id.is_none()
+        && let Some(channels) = out["channels"].as_array()
+    {
+        for line in recent_logs.iter().rev() {
+            if let Some(ch) = channels.iter().find(|c| {
+                c["name"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .is_some_and(|name| line.contains(&format!("[通道：{name}]")))
+            }) {
+                running_channel_id = ch["id"].as_str().map(str::to_owned);
+                break;
+            }
+        }
+    }
+
+    if let Some(ch_id) = running_channel_id.as_deref()
+        && let Some(q) = out["queue"].as_object_mut()
+    {
+        q.insert("channelId".into(), json!(ch_id));
+    }
+
+    let Some(channels) = out["channels"].as_array_mut() else {
+        return;
+    };
+    for c in channels.iter_mut() {
+        let ch_id = c["id"].as_str().unwrap_or_default().to_owned();
+        let ready = c["state"] == "Connected" && c["ready"] == true && c["online"] == true;
+
+        let mut ch_tasks: Vec<&Value> = tasks
+            .iter()
+            .filter(|t| t["channelId"].as_str() == Some(ch_id.as_str()) && t["enabled"] == true)
+            .collect();
+        ch_tasks.sort_by_key(|t| t["order"].as_u64().unwrap_or(u64::MAX));
+        let enabled_tasks: Vec<Value> = ch_tasks
+            .into_iter()
+            .map(|t| {
+                json!({
+                    "name": t["name"],
+                    "task_id": t["taskId"],
+                    "order": t["order"],
+                    "type": t["type"],
+                    "game": t["game"],
+                    "script": t["script"]
+                })
+            })
+            .collect();
+        c["enabled_tasks"] = json!(enabled_tasks);
+
+        let running_here = queue_running && running_channel_id.as_deref() == Some(ch_id.as_str());
+        if running_here {
+            c["running_task"] = json!({
+                "name": current_task.unwrap_or("队列任务"),
+                "progress": queue["progress"],
+                "elapsed": queue["elapsed"],
+                "status": queue["statusText"],
+                "type": matched_task.and_then(|t| t["type"].as_str()),
+                "task_id": matched_task.and_then(|t| t["taskId"].as_str())
+            });
+        }
+
+        let (windows, active_apps) = windows_by_channel
+            .get(&ch_id)
+            .map(summarize_windows)
+            .unwrap_or_default();
+        c["windows"] = json!(windows);
+        c["active_apps"] = json!(active_apps);
+
+        let summary = if !ready {
+            if c["state"] == "Connected" {
+                "连接中".to_owned()
+            } else {
+                "未连接".to_owned()
+            }
+        } else if running_here {
+            let name = current_task.unwrap_or("队列任务");
+            let progress = queue["progress"].as_str().unwrap_or_default();
+            let elapsed = queue["elapsed"].as_str().unwrap_or_default();
+            match (progress.is_empty(), elapsed.is_empty()) {
+                (false, false) => format!("队列任务：{name}（{progress} · 已耗时 {elapsed}）"),
+                (true, false) => format!("队列任务：{name}（已耗时 {elapsed}）"),
+                _ => format!("队列任务：{name}"),
+            }
+        } else if let Some(app) = active_apps.first() {
+            format!("运行中窗口：{app}")
+        } else {
+            "当前空闲（桌面）".to_owned()
+        };
+        c["activity_summary"] = json!(summary);
+    }
+}
+
+pub fn discover_yomori_exe() -> Option<PathBuf> {
+    if let Some(custom) = env::var_os("SML_YOMORI_EXE") {
+        let path = PathBuf::from(custom);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let mut candidates = vec![];
+    for var in ["ProgramFiles", "LOCALAPPDATA", "ProgramFiles(x86)"] {
+        if let Some(base) = env::var_os(var) {
+            candidates.push(PathBuf::from(base).join("Yomori").join("Yomori.exe"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+pub fn launch_controller(timeout_secs: Option<u64>) -> Result<Value> {
+    let api = Local::new()?;
+    if let Ok(status) = api.call("yomori_status", json!({"log_lines":0})) {
+        return Ok(json!({
+            "running": true,
+            "already_running": true,
+            "launched": false,
+            "port": api.port,
+            "controller_version": status.get("controllerVersion").cloned().unwrap_or(Value::Null),
+            "channels": status.get("channels").cloned().unwrap_or_else(|| json!([]))
+        }));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = timeout_secs;
+        Ok(json!({
+            "running": false,
+            "installed": false,
+            "launched": false,
+            "port": api.port,
+            "hint": "Yomori controller requires Windows."
+        }))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let Some(exe) = discover_yomori_exe() else {
+            return Ok(json!({
+                "running": false,
+                "installed": false,
+                "launched": false,
+                "port": api.port,
+                "hint": "Yomori.exe not found in standard directories (Program Files\\Yomori or %LOCALAPPDATA%\\Yomori). Install Yomori or set SML_YOMORI_EXE, then create channels in Yomori."
+            }));
+        };
+        let work_dir = exe.parent().context("missing Yomori directory")?;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        Command::new(&exe)
+            .current_dir(work_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NEW_PROCESS_GROUP)
+            .spawn()
+            .with_context(|| format!("failed to start {}", exe.display()))?;
+        let limit = Duration::from_secs(timeout_secs.unwrap_or(20).clamp(1, 60));
+        let start = Instant::now();
+        while start.elapsed() < limit {
+            std::thread::sleep(Duration::from_millis(500));
+            if let Ok(status) = api.call("yomori_status", json!({"log_lines":0})) {
+                return Ok(json!({
+                    "running": true,
+                    "already_running": false,
+                    "launched": true,
+                    "exe": exe.display().to_string(),
+                    "port": api.port,
+                    "controller_version": status.get("controllerVersion").cloned().unwrap_or(Value::Null),
+                    "channels": status.get("channels").cloned().unwrap_or_else(|| json!([]))
+                }));
+            }
+        }
+        Ok(json!({
+            "running": false,
+            "installed": true,
+            "launched": true,
+            "exe": exe.display().to_string(),
+            "port": api.port,
+            "hint": "Yomori.exe was launched but its MCP endpoint did not respond in time. Verify MCP is enabled in Yomori Settings -> Developer."
         }))
     }
 }
@@ -241,5 +669,71 @@ impl Backend for Local {
             return Ok(parsed);
         }
         bail!("missing structuredContent")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enrich_overview_maps_running_task_enabled_tasks_and_windows() {
+        let mut out = json!({
+            "queue": {
+                "isRunning": true,
+                "statusText": "运行中",
+                "currentTask": "崩铁货币战争 cwagent",
+                "progress": "1 / 2",
+                "elapsed": "02:47:17"
+            },
+            "channels": [
+                {"id": "ch1", "name": "Gamer", "state": "Connected", "ready": true, "online": true},
+                {"id": "ch2", "name": "Gamer2", "state": "Connected", "ready": true, "online": true},
+                {"id": "ch3", "name": "gamer3", "state": "Disconnected", "ready": false, "online": false}
+            ]
+        });
+        let tasks = vec![
+            json!({"taskId": "t1", "channelId": "ch1", "order": 1, "name": "终末地日常", "enabled": true, "type": "executable"}),
+            json!({"taskId": "t2", "channelId": "ch2", "order": 2, "name": "崩铁每日", "enabled": true, "type": "executable"}),
+            json!({"taskId": "t3", "channelId": "ch2", "order": 1, "name": "绝区零日常", "enabled": true, "type": "executable"}),
+            json!({"taskId": "t4", "channelId": "ch2", "order": 10, "name": "崩铁货币战争 cwagent", "enabled": false, "type": "wrapper"}),
+        ];
+        let mut windows = std::collections::HashMap::new();
+        windows.insert(
+            "ch1".into(),
+            json!({"windows": [{"process_exe": "explorer.exe", "class_name": "Progman", "visible": true, "foreground": true, "client_bounds": [0,0,1920,1080]}]}),
+        );
+        windows.insert(
+            "ch2".into(),
+            json!({"windows": [
+                {"process_exe": "explorer.exe", "class_name": "Shell_TrayWnd", "visible": true, "foreground": false, "client_bounds": [0,1032,1920,1080]},
+                {"process_exe": "StarRail.exe", "class_name": "UnityWndClass", "visible": true, "foreground": true, "client_bounds": [0,0,1920,1080]},
+                {"process_exe": "cmd.exe", "class_name": "ConsoleWindowClass", "visible": true, "foreground": false, "client_bounds": [60,83,1020,563]}
+            ]}),
+        );
+
+        enrich_overview(&mut out, &[], &tasks, &windows);
+
+        assert_eq!(out["queue"]["channelId"], "ch2");
+        assert_eq!(out["channels"][0]["activity_summary"], "当前空闲（桌面）");
+        assert_eq!(
+            out["channels"][0]["enabled_tasks"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            out["channels"][1]["running_task"]["name"],
+            "崩铁货币战争 cwagent"
+        );
+        assert_eq!(out["channels"][1]["running_task"]["type"], "wrapper");
+        assert_eq!(
+            out["channels"][1]["active_apps"],
+            json!(["StarRail.exe", "cmd.exe"])
+        );
+        assert_eq!(out["channels"][1]["enabled_tasks"][0]["name"], "绝区零日常");
+        assert_eq!(out["channels"][1]["enabled_tasks"][1]["name"], "崩铁每日");
+        assert_eq!(out["channels"][2]["activity_summary"], "未连接");
     }
 }

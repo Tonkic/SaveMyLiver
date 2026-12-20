@@ -59,27 +59,42 @@ pub(crate) fn target_save_in(root: &Path, args: &Value, default_port: u16) -> Re
         "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
     );
     let alias = queue::id(&args["target"])?;
-    let channel_id = queue::id(&args["channel_id"])?;
-    let process_exe = args["process_exe"]
-        .as_str()
-        .context("process_exe required")?;
-    ensure!(
-        process_exe.to_ascii_lowercase().ends_with(".exe")
-            && !process_exe.contains(['/', ':', '\\']),
-        "process_exe must be a plain .exe filename"
-    );
-    let adapter_luid = args["adapter_luid"]
-        .as_str()
-        .context("adapter_luid required")?;
-    ensure!(
-        adapter_luid.parse::<i64>().is_ok_and(|v| v != 0),
-        "adapter_luid must be a non-zero decimal integer string"
-    );
-    let size: [u32; 2] = serde_json::from_value(args["size"].clone())?;
-    ensure!(
-        size.iter().all(|n| (8..=8192).contains(n)),
-        "size must be [width, height] within 8..=8192"
-    );
+    let channel_val = args
+        .get("channel_id")
+        .or_else(|| args.get("channel"))
+        .context("channel_id or channel required")?;
+    let channel_id = queue::id(channel_val)?;
+    let process_exe = match args.get("process_exe").and_then(Value::as_str) {
+        Some(exe) if !exe.is_empty() => {
+            ensure!(
+                exe.to_ascii_lowercase().ends_with(".exe") && !exe.contains(['/', ':', '\\']),
+                "process_exe must be a plain .exe filename"
+            );
+            Some(exe.to_owned())
+        }
+        _ => None,
+    };
+    let adapter_luid = match args.get("adapter_luid").and_then(Value::as_str) {
+        Some(luid) if !luid.is_empty() => {
+            ensure!(
+                luid.parse::<i64>().is_ok_and(|v| v != 0),
+                "adapter_luid must be a non-zero decimal integer string"
+            );
+            Some(luid.to_owned())
+        }
+        _ => None,
+    };
+    let size: Option<[u32; 2]> = match args.get("size") {
+        Some(v) if !v.is_null() => {
+            let parsed: [u32; 2] = serde_json::from_value(v.clone())?;
+            ensure!(
+                parsed.iter().all(|n| (8..=8192).contains(n)),
+                "size must be [width, height] within 8..=8192"
+            );
+            Some(parsed)
+        }
+        _ => None,
+    };
     let port = match args.get("port") {
         Some(v) => {
             let p = v.as_u64().context("port must be an integer")?;
@@ -91,12 +106,12 @@ pub(crate) fn target_save_in(root: &Path, args: &Value, default_port: u16) -> Re
     let transport = match args.get("transport").and_then(Value::as_str) {
         Some(t) => {
             ensure!(
-                matches!(t, "d3d11" | "png"),
-                "transport must be d3d11 or png"
+                matches!(t, "auto" | "d3d11" | "png"),
+                "transport must be auto, d3d11, or png"
             );
             t
         }
-        None => "d3d11",
+        None => "auto",
     };
 
     let mut map = load_targets(root)?;
@@ -115,22 +130,28 @@ pub(crate) fn target_save_in(root: &Path, args: &Value, default_port: u16) -> Re
         json!({})
     };
 
-    let entry = json!({
-        "port": port,
-        "channel_id": channel_id,
-        "process_exe": process_exe,
-        "adapter_luid": adapter_luid,
-        "size": size,
-        "transport": transport,
-        "approved": approved
-    });
-    map.insert(alias.to_owned(), entry.clone());
+    let mut entry = Map::new();
+    entry.insert("port".into(), json!(port));
+    entry.insert("channel_id".into(), json!(channel_id));
+    if let Some(exe) = process_exe {
+        entry.insert("process_exe".into(), json!(exe));
+    }
+    if let Some(luid) = adapter_luid {
+        entry.insert("adapter_luid".into(), json!(luid));
+    }
+    if let Some(sz) = size {
+        entry.insert("size".into(), json!(sz));
+    }
+    entry.insert("transport".into(), json!(transport));
+    entry.insert("approved".into(), approved);
+    let entry_val = Value::Object(entry);
+    map.insert(alias.to_owned(), entry_val.clone());
     let path = targets_path(root)?;
     plugins::atomic(&path, &serde_json::to_vec_pretty(&map)?)?;
     Ok(json!({
         "saved": true,
         "target": alias,
-        "config": entry
+        "config": entry_val
     }))
 }
 

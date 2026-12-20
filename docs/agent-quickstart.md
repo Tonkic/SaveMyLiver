@@ -2,7 +2,11 @@
 
 ## 先离线验证
 
-用 PI 打开便携包的 `SaveMyLiver` 文件夹时，随包 `.pi/mcp.json` 指向同目录的 EXE。双击 `Install-PI.cmd` 或运行 `.\savemyliver.exe install` 可安装到当前用户的 `~/.pi/agent/mcp.json`，自动备份并合并已有配置，重启 PI 生效。只配置单个其他项目时，用“设置 → 高级”或 `.\savemyliver.exe setup <项目目录>`。其他宿主可使用 [stdio 模板](../.agents/servers/savemyliver.json)。以下示例在解压目录执行；源码用户参见[安装指南](../INSTALL.md)。
+SaveMyLiver 提供标准 stdio MCP 服务（`savemyliver.exe mcp`），任意支持 MCP 的 AI Agent 均可直接调用，不绑定特定宿主：
+
+- 运行 `.\savemyliver.exe mcp-config all` 打印通用 `mcpServers` JSON（Claude Desktop、Cursor、Antigravity 等）、Claude Code CLI 命令、Codex TOML 与 PI 片段。
+- 运行 `.\savemyliver.exe install` 自动探测并合并本机已存在的 MCP 宿主配置（不为空白机器额外建目录）；也可用 `.\savemyliver.exe install <pi|cursor|claude|antigravity|任意路径.json>` 显式写入。
+- 运行 `.\savemyliver.exe setup <项目目录>` 在项目根目录生成标准 `.mcp.json`（若已有 `.pi` 则同步更新）。通用模板见 [savemyliver.json](../.agents/servers/savemyliver.json)。以下示例在解压目录执行；源码用户参见[安装指南](../INSTALL.md)。
 
 ```powershell
 Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
@@ -23,13 +27,12 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 
 默认用户目录：Windows 为 `%LOCALAPPDATA%\SaveMyLiver`，其他平台为 `$XDG_DATA_HOME/savemyliver` 或 `~/.local/share/savemyliver`。可在宿主环境设置绝对路径 `SML_HOME`。以下 `local/` 和 `runs/` 都相对用户目录，不在源码树内。用 UTF-8 无 BOM 保存 JSON。只允许自己写入这些目录，所有并发客户端应使用同一用户目录。
 
-1. 启动 Yomori 主控并开启本机 MCP。护肝酱会通过回环 MCP 读取已配置通道；不读取账号密码、不修改 Yomori 配置。运行 `savemyliver doctor` 检查能力。默认访问本机回环端口 23100，可用 `SML_YOMORI_PORT` 覆盖。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
-2. 仅在首次接入或目标变化时，在 `local/targets.json` 中以自定义别名登记窗口。值包含 `port`（整数）、`channel_id`、`process_exe`（仅文件名）、`adapter_luid`（非零十进制字符串）、`size`（客户区宽高数组）和 `approved`（初始为空对象）。通过本机主控和图形设备信息核实这些值。只支持已连接的 `direct_gpu` 通道。
-Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilities.window_d3d11`。如果需要兼容截图接口，请在目标中显式设置 `"transport":"png"`；显存读取失败不会自动切换。
-3. `game_targets` 始终只读，返回主控能力和脱敏通道状态。`game_connect` 可按需连接一个已配置的副会话：优先传已登记的 `target`，也可传 `channel_id`；二者不能同时传，只有一条通道时可省略。已就绪通道只复用，断开或连接中的通道不会盲目重试。连接成功不等于窗口已登记，也不等于活动摘要已批准。
-4. `game_observe` 传 `target` 别名和 `region`，采两帧并返回稳定区域摘要，不返回截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`。先检查每个落点、预算及可能的资源消耗，再由本人将包 ID 与摘要写入目标的 `approved`。
-5. 向 `event_watch` 传 `target`、`pack`、`digest`，只读演练。`before_click` 或 `before_key` 表示已识别候选输入；核对 `click` 或 `key`。`confirmed` 只表示无输入路径到达终点。`frames` 和 `elapsed_us` 不含开关流开销。
-6. 在窗口已就绪且允许自动化时，向 `event_execute` 传 `target`、`pack`、`digest` 和 `confirm_input: true`。这会发送真实输入。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。不要据此继续抽取或判断活动已经开始。遇到意外请遵循[恢复步骤](evidence-memory.md)。
+1. 在 Yomori 主控中人工创建副会话通道并开启本机 MCP（设置 → 开发者）。如果主控尚未启动，可调用 `yomori_launch`（或运行 `.\savemyliver.exe yomori-launch`）从标准安装路径拉起主控并等待回环端口 `23100`（可用 `SML_YOMORI_PORT` 覆盖）就绪。运行 `savemyliver doctor` 或 `game_targets` 核对主控协议与通道状态。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
+2. **窗口目标无需强制预先登记**：`game_view`、`game_inspect`、`game_observe`、`game_analyze`、`game_input`、`event_record`、`event_watch`、`event_execute` 和 `event_handoff` 均支持不查 `local/targets.json`，直接传 `channel`（通道名或 ID）和可选 `process_exe`（单通道在线时甚至可省略），自动识别通道分辨率、窗口客户区偏移与尺寸；可先用 `game_windows` 列出副会话中的可见窗口。如果希望复用固定别名或在 `standard` 模式下保存 `approved` 摘要，可用 `game_target_save` 登记，其中 `process_exe`、`adapter_luid`、`size`、`port` 和 `transport`（默认 `auto`）均为可选字段。
+3. `game_targets` 始终只读，返回新旧两代 Yomori 能力探测（包括 `screenshot`、`window_input`、`input_protocol`、`window_manage`、`scripts` 等）和通道状态。`game_connect` 支持传 `target`、`channel`（名称或 ID）或 `channel_id` 连接或（`full` 模式下）断开副会话。
+4. **自动装日常脚本（Yomori 脚本管理）**：在用户于 Yomori 中建好通道后，可用 `script_catalog` 按 `query` 搜索 Yomori 脚本目录与安装状态；在 `full` 模式下调用 `script_setup`（传 `project_id` 或 `query` 或本地 `path`，以及 `channel`），即可自动完成下载/更新/导入并绑定为该通道的脚本任务。
+5. `game_observe` 采双帧并返回稳定区域摘要，不返回截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`；`standard` 模式需将包 ID 与摘要写入目标的 `approved`，`full` 模式可直接运行。
+6. 用 `event_watch` 只读演练（`full` 模式可省略 `digest`），用 `event_execute` 发送真实输入（同时兼容旧版租约协议 `yomori_window_input` 与新版无状态协议 `yomori_input`）。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。遇到意外请遵循[恢复步骤](evidence-memory.md)。
 
 ### 验证列表选择
 
@@ -50,13 +53,17 @@ Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilitie
 | `game_observe` 模板 | 传 `template_reference`、`template_size`、`search_region`，可选 `template_scales`。多尺度搜索有预算限制，双帧位置必须一致且唯一。 | 无 |
 | `event_record` | 逐站采集 4 张观察帧，按调用方给出的 `action` 生成待审活动草稿；不监听输入、不执行输入。 | 无 |
 | `event_handoff` 历史帧 | 演练或执行时先传 `cache_frames:true`。在同一 MCP 进程传 `target`、`include_image:true`、`run_id` 和 `frame`，可加 `auto_annotate:true`。最多缓存 8 帧，退出进程即失效。 | 按需 |
-| `game_targets` | 只读能力、当前访问模式和通道状态检查 | 无 |
-| `game_target_list` | 只读列出已登记的 `local/targets.json` 目标 | 无 |
-| `game_target_save` / `remove` | `full` 模式：新增、更新或删除本地窗口目标登记 | 无 |
-| `game_connect` | 按需连接已有通道；`full` 模式支持非 `Disconnected` 重连及 `disconnect: true` | 无 |
+| `yomori_launch` | 检查主控是否在线；未启动时从标准路径拉起 `Yomori.exe` 并等待回环 MCP 就绪 | 无 |
+| `game_targets` | 只读能力探测（兼容新旧 Yomori 协议）、当前访问模式、队列运行详情（`queue`）以及各通道状态、实时运行窗口与已启用日常任务 | 无 |
+| `game_windows` | 只读枚举指定通道副会话中的可见窗口、进程名、客户区坐标与桌面分辨率 | 无 |
+| `script_catalog` | 只读查询 Yomori 脚本目录与安装状态，支持 `query` 模糊筛选 | 无 |
+| `script_setup` | `full` 模式：自动下载/更新/导入 Yomori 脚本并绑定为指定通道的日常任务 | 无 |
+| `game_target_list` | 只读列出已登记的 `local/targets.json` 目标（可选，不登记也可直接用 `channel`/`process_exe`） | 无 |
+| `game_target_save` / `remove` | `full` 模式：新增、更新或删除可选目标别名（`adapter_luid`/`size`/`process_exe`/`transport` 均可选） | 无 |
+| `game_connect` | 按需连接已有通道（支持 `target`、`channel` 名称/ID、`channel_id`）；`full` 模式支持重连及 `disconnect: true` | 无 |
 | `yomori_tools` | 只读列出本机 Yomori 暴露的全部 MCP 工具 | 无 |
 | `yomori_call` | `full` 模式：直调本机 Yomori 任意 MCP 工具并透传完整响应 | 按需 |
-| `game_input` | `full` 模式：通过副会话租约直接发送单步/批量键鼠动作（`click`/`move`/`drag`/`key`/`wait`/`raw`），`include_image: true` 立即返回结果画面 | 按需 |
+| `game_input` | `full` 模式：兼容新旧 Yomori 协议，直接发送单步/批量键鼠与文本动作（`click`/`move`/`drag`/`wheel`/`key`/`type`/`wait`/`raw`），`include_image: true` 立即返回结果画面 | 按需 |
 | `plugin_save` / `promote` / `manage` | `full` 模式：安装/更新声明式活动包、启用修复候选、回滚或卸载 | 无 |
 | `admin_state` | 查看本机 `STOP` 与 `pending` 标记；`full` 模式可传 `clear` 或 `set_stop` 清理或设置 | 无 |
 | `game_view` | `target`，默认缩略图最大 960 × 540；传 `full_resolution: true` 返回原始分辨率。队列运行中也可只读查看 | PNG |

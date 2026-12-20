@@ -5,13 +5,22 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-fn channel<'a>(snapshot: &'a Value, id: &str) -> Result<&'a Value> {
+fn channel<'a>(snapshot: &'a Value, id_or_name: &str) -> Result<&'a Value> {
     let rows = snapshot["channels"]
         .as_array()
         .context("missing Yomori channels")?;
-    let mut found = rows.iter().filter(|row| row["id"] == id);
-    let row = found.next().context("channel not found")?;
-    ensure!(found.next().is_none(), "duplicate channel identity");
+    let mut found = rows.iter().filter(|row| row["id"] == id_or_name);
+    if let Some(row) = found.next() {
+        ensure!(found.next().is_none(), "duplicate channel identity");
+        return Ok(row);
+    }
+    let mut by_name = rows.iter().filter(|row| {
+        row["name"]
+            .as_str()
+            .is_some_and(|n| n.eq_ignore_ascii_case(id_or_name))
+    });
+    let row = by_name.next().context("channel not found")?;
+    ensure!(by_name.next().is_none(), "duplicate channel identity");
     Ok(row)
 }
 
@@ -25,8 +34,12 @@ fn choose(snapshot: &Value, requested: Option<&str>) -> Result<String> {
         .context("missing Yomori channels")?;
     if let Some(id) = requested {
         ensure!(!id.is_empty(), "channel_id must not be empty");
-        let _ = channel(snapshot, id)?;
-        return Ok(id.to_owned());
+        let row = channel(snapshot, id)?;
+        return row["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .context("configured channel has no safe identity");
     }
     ensure!(!rows.is_empty(), "no configured Yomori channels");
     ensure!(rows.len() == 1, "select a channel in SaveMyLiver");
@@ -79,7 +92,10 @@ pub(crate) fn prepare_mode(api: &Local, channel_id: &str, full: bool) -> Result<
 
 pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
     let target = args.get("target").and_then(Value::as_str);
-    let channel_id = args.get("channel_id").and_then(Value::as_str);
+    let channel_id = args
+        .get("channel_id")
+        .or_else(|| args.get("channel"))
+        .and_then(Value::as_str);
     let disconnect = args["disconnect"] == true;
     ensure!(
         !(target.is_some() && channel_id.is_some()),

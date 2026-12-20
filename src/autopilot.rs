@@ -5,6 +5,10 @@ use std::{thread, time::Duration};
 use uuid::Uuid;
 
 fn resolve_channels(api: &impl Backend, args: &Value) -> Result<Vec<String>> {
+    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    let status_rows = status["channels"]
+        .as_array()
+        .context("missing Yomori channels")?;
     if let Some(value) = args.get("channels") {
         let rows = value.as_array().context("channels must be an array")?;
         ensure!(
@@ -13,22 +17,38 @@ fn resolve_channels(api: &impl Backend, args: &Value) -> Result<Vec<String>> {
         );
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
-            let id = row.as_str().context("channel id must be a string")?;
-            ensure!(!id.is_empty() && id.len() <= 128, "invalid channel id");
+            let raw = row.as_str().context("channel id must be a string")?;
+            ensure!(!raw.is_empty() && raw.len() <= 128, "invalid channel id");
+            let resolved = if status_rows.iter().any(|c| c["id"].as_str() == Some(raw)) {
+                raw.to_owned()
+            } else {
+                let matches: Vec<_> = status_rows
+                    .iter()
+                    .filter(|c| {
+                        c["name"]
+                            .as_str()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(raw))
+                            || c["user"]
+                                .as_str()
+                                .is_some_and(|u| u.eq_ignore_ascii_case(raw))
+                    })
+                    .collect();
+                if matches.len() == 1 {
+                    matches[0]["id"].as_str().unwrap_or(raw).to_owned()
+                } else {
+                    raw.to_owned()
+                }
+            };
             ensure!(
-                !out.iter().any(|existing| existing == id),
+                !out.iter().any(|existing| existing == &resolved),
                 "duplicate channel"
             );
-            out.push(id.to_owned());
+            out.push(resolved);
         }
         return Ok(out);
     }
-    let status = api.call("yomori_status", json!({"log_lines":0}))?;
-    let rows = status["channels"]
-        .as_array()
-        .context("missing Yomori channels")?;
     let mut out = vec![];
-    for row in rows {
+    for row in status_rows {
         if let Some(id) = row["id"].as_str()
             && !id.is_empty()
             && id.len() <= 128
@@ -149,8 +169,14 @@ pub(crate) fn selected_task_ids(inventory: &Value) -> Vec<String> {
         .collect()
 }
 
-fn direct_start(api: &impl Backend, channel: &str) -> Value {
-    match api.call("yomori_tasks", json!({"action":"start","channel":channel})) {
+fn direct_start(api: &impl Backend, channel: &str, explicit_tasks: Option<&[String]>) -> Value {
+    let mut req = json!({"action":"start","channel":channel});
+    if let Some(tasks) = explicit_tasks
+        && !tasks.is_empty()
+    {
+        req["tasks"] = json!(tasks);
+    }
+    match api.call("yomori_tasks", req) {
         Ok(reply) => json!({
             "start_method": "direct_tasks",
             "started": true,
@@ -171,25 +197,27 @@ fn conditional_start(
     api: &impl Backend,
     channel: &str,
     task_ids: &[String],
+    explicit_tasks: Option<&[String]>,
     fallback_direct: bool,
 ) -> Result<Value> {
-    if task_ids.is_empty() {
+    if task_ids.is_empty() && explicit_tasks.is_none_or(<[String]>::is_empty) {
         if fallback_direct {
-            return Ok(direct_start(api, channel));
+            return Ok(direct_start(api, channel, explicit_tasks));
         }
         anyhow::bail!("no enabled script tasks");
     }
+    let selected = explicit_tasks.filter(|t| !t.is_empty()).unwrap_or(task_ids);
     let snapshot = match api.call(
         "yomori_conditional_queue",
         json!({
             "action":"snapshot_selected",
             "scope_channel":channel,
-            "task_ids":task_ids
+            "task_ids":selected
         }),
     ) {
         Ok(snap) => snap,
         Err(error) if fallback_direct => {
-            let mut out = direct_start(api, channel);
+            let mut out = direct_start(api, channel, explicit_tasks);
             out["conditional_error"] = json!(error.to_string());
             return Ok(out);
         }
@@ -276,6 +304,20 @@ pub(crate) fn run_with_mode(api: &impl Backend, args: &Value, full: bool) -> Res
         None => full,
     };
 
+    let explicit_tasks: Option<Vec<String>> = match args.get("tasks") {
+        Some(v) => {
+            let arr = v.as_array().context("tasks must be an array")?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let s = item.as_str().context("task selector must be a string")?;
+                ensure!(!s.is_empty() && s.len() <= 128, "invalid task selector");
+                out.push(s.to_owned());
+            }
+            Some(out)
+        }
+        None => None,
+    };
+
     let initial_status = api.call("yomori_status", json!({"log_lines":0}))?;
     let mut connected = vec![];
     let mut reports = vec![];
@@ -311,7 +353,13 @@ pub(crate) fn run_with_mode(api: &impl Backend, args: &Value, full: bool) -> Res
             && status["queue"]["isRunning"] != true
             && status["queue"]["hasAbnormal"] != true
         {
-            start = conditional_start(api, channel, &task_ids, fallback_direct)?;
+            start = conditional_start(
+                api,
+                channel,
+                &task_ids,
+                explicit_tasks.as_deref(),
+                fallback_direct,
+            )?;
             started = start["started"] == true;
             any_started |= started;
         }

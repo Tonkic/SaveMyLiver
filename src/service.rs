@@ -1,4 +1,6 @@
-use crate::{admin, autopilot, daily::Journal, event, packs, queue, repair, yomori::Local};
+use crate::{
+    admin, autopilot, daily::Journal, event, packs, queue, repair, scripts, yomori::Local,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
@@ -31,6 +33,13 @@ pub fn tools() -> Vec<Value> {
         false,
     );
     add(
+        "yomori_launch",
+        "检查本机 Yomori 主控是否在线；未启动时自动从标准安装路径启动 Yomori 并等待回环 MCP 就绪。",
+        json!({"timeout_secs":{"type":"integer","minimum":1,"maximum":60}}),
+        &[],
+        false,
+    );
+    add(
         "yomori_tools",
         "只读列出本机 Yomori 主控当前暴露的全部 MCP 工具和 schema，便于 Agent 发现全部可用能力。",
         json!({}),
@@ -45,30 +54,45 @@ pub fn tools() -> Vec<Value> {
         false,
     );
     add(
+        "script_catalog",
+        "只读查询 Yomori 脚本目录与已安装脚本状态，支持按 query 模糊筛选游戏/脚本名或只看已安装项。",
+        json!({"query":text,"installed_only":flag,"limit":{"type":"integer","minimum":1,"maximum":100}}),
+        &[],
+        true,
+    );
+    add(
+        "script_setup",
+        "仅 full 模式可用：自动在 Yomori 中下载/更新或导入脚本，并绑定为指定通道的每日脚本任务（建通道由人工在 Yomori 内完成）。",
+        json!({"project_id":text,"query":text,"path":text,"channel":text,"channel_id":text,"preset_id":text,"args":text,"name":text,"enabled":flag,"bind_task":flag,"update":flag,"wait_seconds":{"type":"integer","minimum":0,"maximum":300}}),
+        &[],
+        false,
+    );
+    add(
         "game_targets",
-        "只读检查主控能力、当前访问模式和通道状态。通道未连接时可用 game_connect，无需切换窗口。",
+        "只读检查主控能力（同时兼容新旧 Yomori 协议）、当前访问模式和通道状态。通道未连接时可用 game_connect。",
         json!({}),
         &[],
         true,
     );
     add(
+        "game_windows",
+        "只读枚举指定通道副会话中的可见窗口、进程文件名、客户区坐标与桌面分辨率，便于免配置直接定位窗口。",
+        json!({"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag}),
+        &[],
+        true,
+    );
+    add(
         "game_target_list",
-        "只读列出本机已登记的游戏窗口目标（local/targets.json）。",
+        "只读列出本机已登记的游戏窗口目标（local/targets.json）。窗口工具也支持不登记直接传 channel/process_exe。",
         json!({}),
         &[],
         true,
     );
     add(
         "game_target_save",
-        "仅 full 模式可用：新增或更新 local/targets.json 中的游戏窗口目标登记，支持 Agent 自动完成窗口接入。",
-        json!({"target":text,"channel_id":text,"process_exe":text,"adapter_luid":text,"size":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},"port":{"type":"integer","minimum":1,"maximum":65535},"transport":{"type":"string","enum":["d3d11","png"]},"approved":{"type":"object"}}),
-        &[
-            "target",
-            "channel_id",
-            "process_exe",
-            "adapter_luid",
-            "size",
-        ],
+        "仅 full 模式可用：新增或更新 local/targets.json 中的可选目标别名；process_exe、adapter_luid、size 和 transport 均可省略并按需自动识别。",
+        json!({"target":text,"channel_id":text,"channel":text,"process_exe":text,"adapter_luid":text,"size":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},"port":{"type":"integer","minimum":1,"maximum":65535},"transport":{"type":"string","enum":["auto","d3d11","png"]},"approved":{"type":"object"}}),
+        &["target"],
         false,
     );
     add(
@@ -80,16 +104,16 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_connect",
-        "连接或（full 模式下）断开已有副会话。传 target 或 channel_id 二选一，单通道可省略。已就绪时直接复用。",
-        json!({"target":text,"channel_id":text,"disconnect":flag}),
+        "连接或（full 模式下）断开已有副会话。可传 target、channel（名称或 ID）或 channel_id，单通道可省略。已就绪时直接复用。",
+        json!({"target":text,"channel":text,"channel_id":text,"disconnect":flag}),
         &[],
         false,
     );
     add(
         "game_input",
-        "仅 full 模式可用：通过 Yomori 独立副会话直接向目标窗口发送单步或批量键鼠操作（click、move、drag、key、wait、raw），不需预先编写 graph.json；传 include_image:true 可在动作后立即返回当前画面。",
-        json!({"target":text,"action":{"type":"object"},"actions":{"type":"array","minItems":1,"maxItems":64},"include_image":flag,"full_resolution":flag,"auto_connect":flag,"allow_busy_queue":flag,"force":flag}),
-        &["target"],
+        "仅 full 模式可用：通过 Yomori 独立副会话直接发送单步或批量键鼠/文本操作（click、move、drag、wheel、key、type、wait、raw），兼容新旧 Yomori 协议且无需预先登记 targets.json；传 include_image:true 可立即返回动作后画面。",
+        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"action":{"type":"object"},"actions":{"type":"array","minItems":1,"maxItems":64},"include_image":flag,"full_resolution":flag,"auto_connect":flag,"allow_busy_queue":flag,"force":flag}),
+        &[],
         false,
     );
     add(
@@ -129,8 +153,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "daily_autopilot",
-        "一句话每日自动驾驶：自动发现并连接通道、核查恢复记录、启动任务队列并持续观察。channels 可省略（默认全部已配置通道）；full 模式下默认自动确认恢复并允许在条件队列不可用时回退直接启动。",
-        json!({"channels":{"type":"array","items":text,"minItems":1,"maxItems":16,"uniqueItems":true},"confirm_scope":yes,"confirm_recovery":flag,"continue_on_unknown":flag,"auto_start":flag,"fallback_direct_start":flag,"wait_seconds":{"type":"integer","minimum":0,"maximum":300}}),
+        "一句话每日自动驾驶：自动发现并连接通道（支持通道名或 ID）、核查恢复记录、启动任务队列并持续观察。channels 与 tasks 均可省略；full 模式下默认自动确认恢复并允许在条件队列不可用时回退直接启动。",
+        json!({"channels":{"type":"array","items":text,"minItems":1,"maxItems":16,"uniqueItems":true},"tasks":{"type":"array","items":text,"minItems":1,"maxItems":64},"confirm_scope":yes,"confirm_recovery":flag,"continue_on_unknown":flag,"auto_start":flag,"fallback_direct_start":flag,"wait_seconds":{"type":"integer","minimum":0,"maximum":300}}),
         &[],
         false,
     );
@@ -164,58 +188,58 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_observe",
-        "双帧只读采样。auto 自动评测；base_size 映射参考区域；template_scales 多尺度局部搜索；ocr_language 返回文字与窗口词框。",
-        json!({"target":text,"auto":flag,"auto_connect":flag,"base_size":{"type":"array"},"white_text":flag,"template":flag,"template_reference":{"type":"object"},"template_size":{"type":"array","minItems":2,"maxItems":2},"template_scales":{"type":"array","items":{"type":"number","minimum":0.5,"maximum":2.0},"minItems":1,"maxItems":8},"search_region":{"type":"array","minItems":4,"maxItems":4},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
-        &["target", "region"],
+        "双帧只读采样。支持已登记 target 或直接传 channel/process_exe（单通道可省略）。auto 自动评测；base_size 映射参考区域；template_scales 多尺度局部搜索；ocr_language 返回文字与窗口词框。",
+        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto":flag,"auto_connect":flag,"base_size":{"type":"array"},"white_text":flag,"template":flag,"template_reference":{"type":"object"},"template_size":{"type":"array","minItems":2,"maxItems":2},"template_scales":{"type":"array","items":{"type":"number","minimum":0.5,"maximum":2.0},"minItems":1,"maxItems":8},"search_region":{"type":"array","minItems":4,"maxItems":4},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
+        &["region"],
         true,
     );
     add(
         "game_view",
-        "获取当前窗口画面（默认最大 960×540，传 full_resolution:true 返回原始分辨率）。队列运行时也可只读查看。",
-        json!({"target":text,"if_changed_since":text,"full_resolution":flag,"auto_connect":flag,"annotate":flag,"auto_annotate":flag,"filter":{"type":"object"},"annotations":{"type":"array"},"point":{"type":"array","minItems":2,"maxItems":2}}),
-        &["target"],
+        "获取当前窗口或通道桌面画面（默认最大 960×540，传 full_resolution:true 返回原始分辨率）。无需预登记 targets.json，可直接传 channel/process_exe（单通道可省略）。队列运行时也可只读查看。",
+        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"if_changed_since":text,"full_resolution":flag,"auto_connect":flag,"annotate":flag,"auto_annotate":flag,"filter":{"type":"object"},"annotations":{"type":"array"},"point":{"type":"array","minItems":2,"maxItems":2}}),
+        &[],
         true,
     );
     add(
         "game_analyze",
-        "只读采集 2–32 张新帧，分析动态区域与稳定帧比例，并推荐 RGB、模板或 OCR。",
-        json!({"target":text,"auto_connect":flag,"region":{"type":"array","minItems":4,"maxItems":4},"base_size":{"type":"array","minItems":2,"maxItems":2},"ocr_language":text,"frames":{"type":"integer","minimum":2,"maximum":32}}),
-        &["target"],
+        "只读采集 2–32 张新帧，分析动态区域与稳定帧比例，并推荐 RGB、模板或 OCR。支持直接传 channel/process_exe。",
+        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"region":{"type":"array","minItems":4,"maxItems":4},"base_size":{"type":"array","minItems":2,"maxItems":2},"ocr_language":text,"frames":{"type":"integer","minimum":2,"maximum":32}}),
+        &[],
         true,
     );
     add(
         "event_record",
-        "只读采样一站并生成活动草稿。action 为 click、wait、click_handoff、key_handoff 或 finish。",
-        json!({"target":text,"auto_connect":flag,"region":region,"base_size":{"type":"array"},"action":text,"click":{"type":"array"},"key":text,"draft":{"type":"object"}}),
-        &["target", "region"],
+        "只读采样一站并生成活动草稿。action 为 click、wait、click_handoff、key_handoff 或 finish。支持直接传 channel/process_exe。",
+        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"region":region,"base_size":{"type":"array"},"action":text,"click":{"type":"array"},"key":text,"draft":{"type":"object"}}),
+        &["region"],
         true,
     );
     add(
         "game_inspect",
-        "原始分辨率裁剪 [x,y,w,h]，每边最多 4096 像素。队列运行时也可只读查看。",
-        json!({"target":text,"auto_connect":flag,"region":region,"if_changed_since":text}),
-        &["target", "region"],
+        "原始分辨率裁剪 [x,y,w,h]，每边最多 4096 像素。无需预登记 targets.json，可直接传 channel/process_exe。队列运行时也可只读查看。",
+        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"region":region,"if_changed_since":text}),
+        &["region"],
         true,
     );
     add(
         "event_handoff",
-        "读取运行诊断。include_image:true 默认重新取图；指定 run_id 和 frame 读取同进程 cache_frames 缓存。",
-        json!({"target":text,"auto_connect":flag,"include_image":flag,"full_resolution":flag,"region":region,"if_changed_since":text,"run_id":text,"frame":{"type":"integer"},"auto_annotate":flag}),
-        &["target"],
+        "读取运行诊断。include_image:true 默认重新取图；指定 run_id 和 frame 读取同进程 cache_frames 缓存。支持直接传 channel/process_exe。",
+        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"include_image":flag,"full_resolution":flag,"region":region,"if_changed_since":text,"run_id":text,"frame":{"type":"integer"},"auto_annotate":flag}),
+        &[],
         true,
     );
     add(
         "event_watch",
-        "用真实观察帧演练活动包，在首次点击或按键前停止。full 模式可省略 digest。",
-        json!({"target":text,"pack":text,"digest":text,"candidate":text,"cache_frames":flag}),
-        &["target", "pack"],
+        "用真实观察帧演练活动包，在首次点击或按键前停止。支持直接传 channel/process_exe；full 模式可省略 digest。",
+        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"pack":text,"digest":text,"candidate":text,"cache_frames":flag}),
+        &["pack"],
         true,
     );
     add(
         "event_execute",
-        "执行活动包。standard 模式需本机批准摘要与 confirm_input:true；full 模式可省略 digest/confirm_input，支持候选包、最高 512 步预算、最长 600 秒超时与 ignore_loop。",
-        json!({"target":text,"pack":text,"digest":text,"candidate":text,"confirm_input":yes,"cache_frames":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":600},"ignore_loop":flag,"allow_busy_queue":flag}),
-        &["target", "pack"],
+        "执行活动包（兼容新旧 Yomori 协议，支持免 targets.json 直接传 channel/process_exe）。standard 模式需本机批准摘要与 confirm_input:true；full 模式可省略 digest/confirm_input，支持候选包、最高 512 步预算、最长 600 秒超时与 ignore_loop。",
+        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"pack":text,"digest":text,"candidate":text,"confirm_input":yes,"cache_frames":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":600},"ignore_loop":flag,"allow_busy_queue":flag}),
+        &["pack"],
         false,
     );
     add(
@@ -363,15 +387,25 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     if name == "event_replay" {
         return event::replay(args);
     }
+    if name == "yomori_launch" {
+        return crate::yomori::launch_controller(args.get("timeout_secs").and_then(Value::as_u64));
+    }
     if matches!(name, "game_analyze" | "event_record" | "game_input") {
         return crate::window::run(name, &args);
     }
     if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
-        let target = queue::id(&args["target"])?;
         if let Some(hash) = args.get("if_changed_since") {
             ensure!(queue::digest(hash), "invalid image digest");
         }
         if name == "event_handoff" {
+            let alias = if let Some(t) = args.get("target") {
+                queue::id(t)?.to_owned()
+            } else {
+                let root = packs::home()?;
+                let full = repair::is_full_access_in(&root)?;
+                let api = Local::new()?;
+                crate::window::resolve_target(&root, &api, &args, full)?.alias
+            };
             let picture = args["include_image"] == true;
             if let Some(frame) = args.get("frame") {
                 ensure!(
@@ -380,7 +414,7 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
                         && args.get("if_changed_since").is_none(),
                     "historical frame requires include_image without crop or digest"
                 );
-                let run = crate::monitor::latest(target)?;
+                let run = crate::monitor::latest(&alias)?;
                 ensure!(
                     args["run_id"].is_string() && args["run_id"] == run["id"],
                     "run changed"
@@ -400,7 +434,7 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
             } else {
                 json!({"input_authorized":false})
             };
-            out["run"] = crate::monitor::latest(target)?;
+            out["run"] = crate::monitor::latest(&alias)?;
             return Ok(out);
         }
         return crate::window::run(name, &args);
@@ -430,7 +464,13 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         port: api.port,
     };
     match name {
-        "game_targets" => api.targets(),
+        "game_targets" => api.targets_overview(),
+        "game_windows" => crate::window::list_windows(&api, &args, full),
+        "script_catalog" => scripts::catalog(&api, &args),
+        "script_setup" => {
+            repair::require_full_access()?;
+            scripts::setup(&api, &args)
+        }
         "game_connect" => crate::channel::connect(&api, &args),
         "daily_plan" => journal.plan(&api, &args["channels"]),
         "daily_autopilot" => autopilot::run_with_mode(&api, &args, full),

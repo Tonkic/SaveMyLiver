@@ -21,11 +21,11 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 活动运行或演练时，在监控页选择“停止本次”。此操作不会关闭游戏、取消日常队列或锁定下次运行。可修复的中断出现后，选择“让 AI 修复”生成活动副本，或将修复请求交给已接入的 AI。先只读复验，再决定是否启用。
 
-在“设置 → Yomori”检查主控连接和就绪通道数。检查到已选择且已登记的唯一目标时，护肝酱会自动请求连接已有通道并复核；多个通道且目标不明确时，只需在护肝酱内点选“连接通道 N”，不用切换到 Yomori。连接不会读取凭据、修改配置、登记窗口或批准输入。在“设置 → 辅助脚本”按游戏查看界面和键位资料。资料仅供识别参考，不会触发输入。
+打开桌面管理器时会自动检测本机 Yomori 主控与全部通道，并每 5 秒自动刷新，无需手动下拉选择通道。“运行监控”会直接平铺展示所有已就绪通道的实时状态（当前正在运行的队列任务与耗时、副会话前台/后台应用窗口、SML 活动进度以及该通道已启用的待跑日常任务），并提供“启动 Yomori”、“连接”、“一键每日”、“跑日常”和“停止 Yomori 队列 / 停止此通道”快捷按钮；在“设置 → Yomori 脚本库”可按需浏览或（完全访问模式下）安装并绑定 Yomori 脚本，在“设置 → 高级”可一键自动注册本机 AI 客户端或复制通用/全套 MCP 配置。连接不会读取凭据、修改主控凭据或批准输入。在“设置 → 辅助脚本”按游戏查看界面和键位资料。资料仅供识别参考，不会触发输入。
 
 首次试用请选择“设置 → 辅助脚本 → 离线示例”。随包示例不占用活动列表。也可以请 AI 整理本机活动名称，不必逐个管理脚本。
 
-用 PI 打开解压后的 `SaveMyLiver` 文件夹即可使用随包的项目配置。要在其他项目中使用，双击 `Install-PI.cmd`，重启 PI。只想使用管理器时运行 `.\savemyliver.exe gui`。只有源码时，先按[安装指南](INSTALL.md)构建。
+任意支持标准 stdio MCP 的 AI 客户端（Claude Code、Codex、Cursor、Antigravity、PI 等）均直接运行 `savemyliver.exe mcp` 接入。运行 `.\savemyliver.exe mcp-config all` 查看各客户端标准配置片段；运行 `.\savemyliver.exe install` 自动探测并注册已安装的宿主，或用 `install <pi|cursor|claude|antigravity|路径.json>` 指定配置文件；用 `.\savemyliver.exe setup <项目目录>` 生成通用 `.mcp.json`。只想使用管理器时运行 `.\savemyliver.exe gui`。只有源码时，先按[安装指南](INSTALL.md)构建。
 
 一个活动包就是一个插件。支持导入旧的 `graph.json`，也可以把根图和固定版本的依赖一起导出为可编辑的 `.smlpack`。参见[插件、社区目录与修复](docs/plugins.md)。
 
@@ -61,12 +61,12 @@ Get-Content -Raw examples/reuse.json | .\savemyliver.exe call event_run -
 
 Windows 默认使用 Yomori 的 D3D11 共享显存帧。左键和功能键在按下确认后保持 60 毫秒再松开。双帧复核和松开后的观察不加固定延时。识别在本机完成，正常观察只返回区域摘要和计时，不向 Agent 传图。
 
-运行 `.\savemyliver.exe doctor` 检查主控，使用 `.\savemyliver.exe mcp` 启动 stdio 服务。首次使用先读[接入步骤](docs/agent-quickstart.md)。本地日常任务由用户在主控中准备，没有条件队列时不回退到全局启动。窗口执行支持精确区域识别、受控左键和单个功能键。
+运行 `.\savemyliver.exe doctor` 检查主控（同时兼容旧版租约协议与新版 Yomori 10 工具协议），未启动 Yomori 时可用 `yomori_launch`（或 `.\savemyliver.exe yomori-launch`）从标准安装目录拉起主控。窗口观察、录制、执行与输入工具均无需预先登记 `local/targets.json` 或填写 `adapter_luid`：可直接传 `channel`（通道名或 ID）和可选 `process_exe`（单通道时可省略），也可按需用 `game_windows` 枚举可见窗口或用 `game_target_save` 保存简化别名。日常脚本可在 `full` 模式下通过 `script_catalog` 和 `script_setup` 自动在 Yomori 中下载/导入并绑定到人类建好的通道。首次使用先读[接入步骤](docs/agent-quickstart.md)。
 
 需要先悬停的按钮可在点击节点设置 `preposition: true`。鼠标移到目标后，只有连续两帧仍匹配才会按下。只读演练不会移动鼠标。
 配合 Yomori 窗口输入 v2，可同时设置 `preposition: true` 和 `atomic_click: true`，由代理核对落点并完成原位按放。能力不足时停止，不降级重试。旧图仍使用独立按放。
 
-在“设置”中打开“完全访问模式”，或运行 `.\savemyliver.exe access-mode full`，即可将本机控制权放权给已接入的 Agent：跳过本机每日白名单与活动摘要批准、省略确认开关，并解锁 `yomori_call`（直调 Yomori 任意 MCP 工具）、`game_input`（通过副会话直接发送键鼠动作）、`game_target_save`/`remove`（窗口目标管理）、`plugin_save`/`promote`/`manage`（插件安装与启用）及 `admin_state`（查看和清理本地 `STOP`/`pending` 标记）。默认使用 `standard`，恢复时运行 `.\savemyliver.exe access-mode standard`。所有输入仍只通过 Yomori 独立副会话发送，不回退主桌面全局键鼠，详见[访问模式](docs/agent-quickstart.md#sml-访问模式)。
+在“设置”中打开“完全访问模式”，或运行 `.\savemyliver.exe access-mode full`，即可将本机控制权放权给已接入的 Agent：跳过本机每日白名单与活动摘要批准、省略确认开关，并解锁 `yomori_call`（直调 Yomori 任意 MCP 工具）、`script_setup`（自动下载/导入脚本并绑定任务）、`game_input`（通过副会话直接发送 click/move/drag/wheel/key/type/wait/raw，兼容新旧 Yomori 协议）、`game_target_save`/`remove`（可选窗口别名管理）、`plugin_save`/`promote`/`manage`（插件安装与启用）及 `admin_state`（查看和清理本地 `STOP`/`pending` 标记）。默认使用 `standard`，恢复时运行 `.\savemyliver.exe access-mode standard`。所有输入仍只通过 Yomori 独立副会话发送，不回退主桌面全局键鼠，详见[访问模式](docs/agent-quickstart.md#sml-访问模式)。
 
 用 `game_observe` 分别采样按钮和页面特有信息。可用 `anchors` 要求它们在同一帧全部命中，用 `mask` 排除 RGB 区域内的小块动画，或用 `white_text: true` 匹配白字轮廓。旧包无需修改；更改图后须重新审阅并批准摘要。
 

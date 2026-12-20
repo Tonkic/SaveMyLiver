@@ -48,15 +48,21 @@ pub(super) fn sample(api: &Local, t: &Target, args: &Value) -> Result<Value> {
             .map(|_| s.next().map(|f| f.pixels))
             .collect::<Result<Vec<_>>>()?;
         let selected = crate::analysis::analyze(&frames, None)?["selected"].clone();
-        append(args, t.size, r, selected)
+        append(args, &t.alias, t.size, r, selected)
     })
 }
-fn append(args: &Value, size: [u32; 2], region: [u32; 4], mut node: Value) -> Result<Value> {
+fn append(
+    args: &Value,
+    target_alias: &str,
+    size: [u32; 2],
+    region: [u32; 4],
+    mut node: Value,
+) -> Result<Value> {
     ensure!(node["sha256"].is_string(), "no stable anchor");
     let mut nodes = vec![];
     if let Some(d) = args.get("draft") {
         ensure!(
-            d["target"] == args["target"] && d["size"] == json!(size),
+            d["target"] == target_alias && d["size"] == json!(size),
             "recording target changed"
         );
         nodes = d["nodes"].as_array().context("invalid draft")?.clone();
@@ -121,7 +127,7 @@ fn append(args: &Value, size: [u32; 2], region: [u32; 4], mut node: Value) -> Re
     );
     let (_, digest) = crate::event::validate(&graph)?;
     Ok(if pending {
-        json!({"draft":{"target":args["target"],"size":size,"nodes":nodes},"input_authorized":false})
+        json!({"draft":{"target":target_alias,"size":size,"nodes":nodes},"input_authorized":false})
     } else {
         json!({"graph":graph,"digest":digest,"review_required":true,"input_authorized":false})
     })
@@ -133,9 +139,10 @@ fn record_and_map() -> Result<()> {
     let size = [64, 64];
     let r = map_region(&args, size)?;
     assert_eq!(r, [2, 4, 16, 16]);
-    let a = append(&args, size, r, json!({"sha256":"a".repeat(64)}))?;
+    let a = append(&args, "test", size, r, json!({"sha256":"a".repeat(64)}))?;
     let b = append(
         &json!({"target":"test","draft":a["draft"]}),
+        "test",
         size,
         r,
         json!({"sha256":"b".repeat(64)}),
@@ -153,6 +160,7 @@ fn record_and_map() -> Result<()> {
         assert!(
             append(
                 &json!({"target":target,"action":action,"draft":a["draft"]}),
+                target,
                 size,
                 r,
                 json!({"sha256":hash.repeat(64)})

@@ -18,16 +18,33 @@ use std::{
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Target {
-    pub channel_id: String,
-    pub process_exe: String,
-    pub adapter_luid: String,
-    pub size: [u32; 2],
+struct StoredTarget {
+    channel_id: String,
     #[serde(default)]
-    pub transport: Transport,
-    port: u16,
+    process_exe: Option<String>,
+    #[serde(default)]
+    adapter_luid: Option<String>,
+    #[serde(default)]
+    size: Option<[u32; 2]>,
+    #[serde(default)]
+    transport: Transport,
+    #[serde(default)]
+    port: Option<u16>,
     #[serde(default)]
     approved: std::collections::HashMap<String, String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub alias: String,
+    pub channel_id: String,
+    pub process_exe: Option<String>,
+    pub adapter_luid: Option<String>,
+    pub size: [u32; 2],
+    pub client_origin: [u32; 2],
+    pub transport: Transport,
+    pub approved: std::collections::HashMap<String, String>,
+    pub window_ref: Option<String>,
 }
 pub struct Frame {
     pub meta: Value,
@@ -198,7 +215,7 @@ fn idle(api: &impl Backend, ch: &str, live: bool) -> Result<()> {
 fn require_atomic(caps: &Value, transport: &Transport) -> Result<()> {
     let path = match transport {
         Transport::D3d11 => "yomori_frames:control",
-        Transport::Png => "yomori_window_screenshot:gpu_control",
+        Transport::Png | Transport::Auto => "yomori_window_screenshot:gpu_control",
     };
     ensure!(
         caps["window_input_version"] == 2
@@ -275,6 +292,38 @@ fn hold_press(down: &Result<Value>) {
     }
 }
 
+pub(crate) fn normalize_key_v2(raw: &str) -> String {
+    let mut parts = vec![];
+    for part in raw.split('+') {
+        let trimmed = part.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let mapped = match lower.as_str() {
+            "esc" | "escape" => "Esc".to_owned(),
+            "enter" | "return" => "Enter".to_owned(),
+            "space" => "Space".to_owned(),
+            "tab" => "Tab".to_owned(),
+            "backspace" => "Backspace".to_owned(),
+            "up" => "Up".to_owned(),
+            "down" => "Down".to_owned(),
+            "left" => "Left".to_owned(),
+            "right" => "Right".to_owned(),
+            "ctrl" | "control" => "Ctrl".to_owned(),
+            "alt" => "Alt".to_owned(),
+            "shift" => "Shift".to_owned(),
+            "win" | "meta" | "super" => "Win".to_owned(),
+            s if s.starts_with('f')
+                && s.len() >= 2
+                && s[1..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                s.to_ascii_uppercase()
+            }
+            _ => trimmed.to_owned(),
+        };
+        parts.push(mapped);
+    }
+    parts.join("+")
+}
+
 // Closing a Yomori lease advances the input epoch and invalidates the frame source.
 // Release each press before observing, but keep the lease until the last observation.
 struct Input<'a, B> {
@@ -284,11 +333,25 @@ struct Input<'a, B> {
     uncertain: bool,
     last_click: Option<u64>,
     fence: Option<u64>,
+    v2: Option<V2InputTarget>,
 }
+
+#[derive(Clone, Debug)]
+struct V2InputTarget {
+    channel_id: String,
+    process_exe: Option<String>,
+    window_ref: Option<String>,
+    client_origin: [u32; 2],
+    has_window_tool: bool,
+    has_stop_tool: bool,
+    activated: bool,
+}
+
 impl<B: Backend> Input<'_, B> {
     fn frame(&mut self, source: &mut frames::Source) -> Result<Frame> {
         let f = source.next_with_lease(self.lease.as_ref().map(|l| l.0.as_str()), self.fence)?;
-        if let Some((key, _, since)) = &mut self.lease
+        if self.v2.is_none()
+            && let Some((key, _, since)) = &mut self.lease
             && since.elapsed() >= Duration::from_secs(2)
         {
             let now = Instant::now();
@@ -297,7 +360,57 @@ impl<B: Backend> Input<'_, B> {
         }
         Ok(f)
     }
+    fn ensure_v2_window(&mut self) -> Result<()> {
+        if let Some(v2) = &mut self.v2
+            && !v2.activated
+            && v2.has_window_tool
+            && let Some(exe) = v2.process_exe.as_deref()
+        {
+            let mut req = json!({"action":"activate","channel":v2.channel_id,"process_exe":exe});
+            if let Some(wref) = v2.window_ref.as_deref() {
+                req["window_ref"] = json!(wref);
+            }
+            let _ = self.api.call("yomori_window", req);
+            v2.activated = true;
+        }
+        Ok(())
+    }
+    fn v2_dispatch(&mut self, payload: Value) -> Result<Value> {
+        self.ensure_v2_window()?;
+        let Some(v2) = self.v2.clone() else {
+            anyhow::bail!("missing v2 target");
+        };
+        let marker = File::create_new(self.guard)?;
+        let sync = marker.sync_all();
+        drop(marker);
+        if let Err(e) = sync {
+            let _ = fs::remove_file(self.guard);
+            return Err(e.into());
+        }
+        self.uncertain = true;
+        let res = self.api.call("yomori_input", payload);
+        match res {
+            Ok(reply) => {
+                self.uncertain = false;
+                let _ = fs::remove_file(self.guard);
+                Ok(reply)
+            }
+            Err(err) => {
+                if v2.has_stop_tool {
+                    let _ = self.api.call(
+                        "yomori_stop",
+                        json!({"channel":v2.channel_id,"stop_queue":false}),
+                    );
+                }
+                Err(err)
+            }
+        }
+    }
     fn acquire(&mut self, m: &Value) -> Result<()> {
+        if self.v2.is_some() {
+            fresh(m)?;
+            return Ok(());
+        }
         if self.lease.is_none() {
             let marker = File::create_new(self.guard)?;
             // Before the first RPC, a local failure cannot imply uncertain delivery.
@@ -321,6 +434,17 @@ impl<B: Backend> Input<'_, B> {
         Ok(())
     }
     fn tap(&mut self, m: &Value, name: &str) -> Result<()> {
+        if let Some(v2) = &self.v2 {
+            fresh(m)?;
+            let channel = v2.channel_id.clone();
+            self.v2_dispatch(json!({
+                "action": "key",
+                "channel": channel,
+                "key": normalize_key_v2(name),
+                "hold_ms": 60
+            }))?;
+            return Ok(());
+        }
         let (key, _, _) = self.lease.as_ref().context("missing lease")?;
         let args = json!({"lease_id":key,"key":name});
         self.uncertain = true;
@@ -333,6 +457,19 @@ impl<B: Backend> Input<'_, B> {
         Ok(())
     }
     fn position(&mut self, m: &Value, [x, y]: [u32; 2], atomic: bool) -> Result<()> {
+        if let Some(v2) = &self.v2 {
+            fresh(m)?;
+            let dx = v2.client_origin[0].saturating_add(x);
+            let dy = v2.client_origin[1].saturating_add(y);
+            let channel = v2.channel_id.clone();
+            self.v2_dispatch(json!({
+                "action": "move",
+                "channel": channel,
+                "x": dx,
+                "y": dy
+            }))?;
+            return Ok(());
+        }
         let (key, _, _) = self.lease.as_ref().context("missing lease")?;
         self.uncertain = true;
         let r = send(self.api, m, "move", json!({"lease_id":key,"x":x,"y":y}))?;
@@ -348,6 +485,26 @@ impl<B: Backend> Input<'_, B> {
         Ok(())
     }
     fn atomic(&mut self, m: &Value, point: [u32; 2]) -> Result<Value> {
+        if let Some(v2) = &self.v2 {
+            fresh(m)?;
+            let dx = v2.client_origin[0].saturating_add(point[0]);
+            let dy = v2.client_origin[1].saturating_add(point[1]);
+            let channel = v2.channel_id.clone();
+            let r = self.v2_dispatch(json!({
+                "action": "click",
+                "channel": channel,
+                "button": "left",
+                "x": dx,
+                "y": dy,
+                "hold_ms": 60
+            }))?;
+            return Ok(json!({
+                "protocol": "v2_stateless",
+                "dispatched": r["dispatched"],
+                "executed_at_ms": r["executedAtMs"],
+                "desktop_point": [dx, dy]
+            }));
+        }
         let (key, _, _) = self.lease.as_ref().context("missing lease")?;
         self.uncertain = true;
         let r = send(
@@ -365,6 +522,21 @@ impl<B: Backend> Input<'_, B> {
         )
     }
     fn press(&mut self, m: &Value, [x, y]: [u32; 2]) -> Result<()> {
+        if let Some(v2) = &self.v2 {
+            fresh(m)?;
+            let dx = v2.client_origin[0].saturating_add(x);
+            let dy = v2.client_origin[1].saturating_add(y);
+            let channel = v2.channel_id.clone();
+            self.v2_dispatch(json!({
+                "action": "click",
+                "channel": channel,
+                "button": "left",
+                "x": dx,
+                "y": dy,
+                "hold_ms": 60
+            }))?;
+            return Ok(());
+        }
         let (key, _, _) = self.lease.as_ref().context("missing lease")?;
         self.uncertain = true;
         let down = send(
@@ -391,6 +563,15 @@ fn with_input<B: Backend, T>(
     guard: &Path,
     work: impl FnOnce(&mut Input<B>) -> Result<T>,
 ) -> Result<T> {
+    with_input_mode(api, guard, None, work)
+}
+
+fn with_input_mode<B: Backend, T>(
+    api: &B,
+    guard: &Path,
+    v2: Option<V2InputTarget>,
+    work: impl FnOnce(&mut Input<B>) -> Result<T>,
+) -> Result<T> {
     let mut input = Input {
         api,
         guard,
@@ -398,6 +579,7 @@ fn with_input<B: Backend, T>(
         uncertain: false,
         last_click: None,
         fence: None,
+        v2,
     };
     let result = work(&mut input);
     if let Some((key, m, _)) = input.lease {
@@ -416,29 +598,349 @@ pub fn click(api: &impl Backend, m: &Value, point: [u32; 2], guard: &Path) -> Re
         input.press(m, point)
     })
 }
+fn sanitize_alias(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(96)
+        .collect();
+    if cleaned.is_empty() {
+        "default".into()
+    } else {
+        cleaned
+    }
+}
+
+fn validate_exe_name(exe: &str) -> Result<()> {
+    ensure!(
+        exe.to_ascii_lowercase().ends_with(".exe") && !exe.contains(['/', ':', '\\']),
+        "process_exe must be a plain .exe filename"
+    );
+    Ok(())
+}
+
+fn resolve_channel_from_status(
+    status: &Value,
+    requested: Option<&str>,
+) -> Result<(String, [u32; 2])> {
+    let rows = status["channels"]
+        .as_array()
+        .context("missing Yomori channels")?;
+    ensure!(!rows.is_empty(), "no configured Yomori channels");
+    let extract = |row: &Value| -> Result<(String, [u32; 2])> {
+        let id = row["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .context("channel missing id")?
+            .to_owned();
+        let w = row["width"].as_u64().unwrap_or(1920).clamp(8, 8192) as u32;
+        let h = row["height"].as_u64().unwrap_or(1080).clamp(8, 8192) as u32;
+        Ok((id, [w, h]))
+    };
+    if let Some(req) = requested {
+        ensure!(!req.is_empty(), "channel must not be empty");
+        if let Some(row) = rows.iter().find(|r| r["id"].as_str() == Some(req)) {
+            return extract(row);
+        }
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|r| {
+                r["name"]
+                    .as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(req))
+                    || r["user"]
+                        .as_str()
+                        .is_some_and(|u| u.eq_ignore_ascii_case(req))
+            })
+            .collect();
+        ensure!(
+            matches.len() == 1,
+            if matches.is_empty() {
+                "channel not found"
+            } else {
+                "ambiguous channel name; specify channel_id"
+            }
+        );
+        return extract(matches[0]);
+    }
+    let ready: Vec<_> = rows
+        .iter()
+        .filter(|r| r["state"] == "Connected" && r["agentOnline"] == true && r["mcpReady"] == true)
+        .collect();
+    if ready.len() == 1 {
+        return extract(ready[0]);
+    }
+    if rows.len() == 1 {
+        return extract(&rows[0]);
+    }
+    anyhow::bail!("multiple channels configured; specify channel, channel_id, or target")
+}
+
+fn parse_bounds(v: &Value) -> Option<([u32; 2], [u32; 2])> {
+    let arr = v.as_array()?;
+    if arr.len() != 4 {
+        return None;
+    }
+    let l = arr[0].as_i64()?;
+    let t = arr[1].as_i64()?;
+    let r = arr[2].as_i64()?;
+    let b = arr[3].as_i64()?;
+    let w = r.checked_sub(l)?;
+    let h = b.checked_sub(t)?;
+    if (8..=8192).contains(&w) && (8..=8192).contains(&h) {
+        Some(([l.max(0) as u32, t.max(0) as u32], [w as u32, h as u32]))
+    } else {
+        None
+    }
+}
+
+fn probe_window_bounds(
+    api: &Local,
+    proto: &crate::yomori::Protocol,
+    channel_id: &str,
+    process_exe: &str,
+) -> Option<([u32; 2], [u32; 2], Option<String>)> {
+    struct Candidate {
+        foreground: bool,
+        area: u64,
+        origin: [u32; 2],
+        size: [u32; 2],
+        window_ref: Option<String>,
+    }
+    if !proto.window_v2 {
+        return None;
+    }
+    let list = api.windows(channel_id, Some(process_exe)).ok()?;
+    let windows = list["windows"].as_array()?;
+    let mut best: Option<Candidate> = None;
+    for w in windows {
+        if w["visible"] == false {
+            continue;
+        }
+        let Some((origin, size)) =
+            parse_bounds(&w["client_bounds"]).or_else(|| parse_bounds(&w["bounds"]))
+        else {
+            continue;
+        };
+        let foreground = w["foreground"] == true;
+        let area = u64::from(size[0]) * u64::from(size[1]);
+        let window_ref = w["window_ref"].as_str().map(str::to_owned);
+        let better = match &best {
+            None => true,
+            Some(prev) => {
+                (foreground && !prev.foreground)
+                    || (foreground == prev.foreground && area > prev.area)
+            }
+        };
+        if better {
+            best = Some(Candidate {
+                foreground,
+                area,
+                origin,
+                size,
+                window_ref,
+            });
+        }
+    }
+    best.map(|c| (c.origin, c.size, c.window_ref))
+}
+
 pub(crate) fn registered(root: &Path, api: &Local, alias: &Value) -> Result<Target> {
+    let key = queue::id(alias)?;
     let targets: Value = serde_json::from_reader(
         File::open(root.join("local/targets.json"))
             .context("local target registration required")?,
     )?;
-    let t: Target = serde_json::from_value(targets[queue::id(alias)?].clone())?;
+    let stored: StoredTarget = serde_json::from_value(targets[key].clone())?;
+    stored_to_target(key, stored, api, None, false)
+}
+
+fn stored_to_target(
+    alias: &str,
+    stored: StoredTarget,
+    api: &Local,
+    exe_override: Option<&str>,
+    probe_live: bool,
+) -> Result<Target> {
+    let port = stored.port.unwrap_or(api.port);
     ensure!(
-        t.port == api.port
-            && queue::token(&t.channel_id)
-            && t.size.iter().all(|n| (8..=8192).contains(n))
-            && t.process_exe.to_ascii_lowercase().ends_with(".exe")
-            && !t.process_exe.contains(['/', ':', '\\'])
-            && t.adapter_luid.parse::<i64>()? != 0,
+        port == api.port && queue::token(&stored.channel_id),
         "invalid target"
     );
-    Ok(t)
+    let process_exe = match exe_override {
+        Some(exe) => {
+            validate_exe_name(exe)?;
+            Some(exe.to_owned())
+        }
+        None => {
+            if let Some(exe) = &stored.process_exe {
+                validate_exe_name(exe)?;
+            }
+            stored.process_exe
+        }
+    };
+    if let Some(luid) = &stored.adapter_luid {
+        ensure!(
+            luid.parse::<i64>().is_ok_and(|v| v != 0),
+            "invalid adapter_luid"
+        );
+    }
+    if let Some(size) = stored.size {
+        ensure!(
+            size.iter().all(|n| (8..=8192).contains(n)),
+            "invalid target size"
+        );
+    }
+    let mut size = stored.size;
+    let mut client_origin = [0, 0];
+    let mut window_ref = None;
+    if probe_live {
+        if let (Some(exe), Ok(proto)) = (process_exe.as_deref(), api.protocol())
+            && let Some((origin, wsize, wref)) =
+                probe_window_bounds(api, &proto, &stored.channel_id, exe)
+        {
+            client_origin = origin;
+            if size.is_none() {
+                size = Some(wsize);
+            }
+            window_ref = wref;
+        }
+        if size.is_none()
+            && let Ok(status) = api.call("yomori_status", json!({"log_lines":0}))
+            && let Ok((_, desktop)) = resolve_channel_from_status(&status, Some(&stored.channel_id))
+        {
+            size = Some(desktop);
+        }
+    }
+    let final_size = size.unwrap_or([1920, 1080]);
+    Ok(Target {
+        alias: alias.to_owned(),
+        channel_id: stored.channel_id,
+        process_exe,
+        adapter_luid: stored.adapter_luid,
+        size: final_size,
+        client_origin,
+        transport: stored.transport,
+        approved: stored.approved,
+        window_ref,
+    })
 }
+
+pub(crate) fn resolve_target(root: &Path, api: &Local, args: &Value, full: bool) -> Result<Target> {
+    let auto_connect = args
+        .get("auto_connect")
+        .and_then(Value::as_bool)
+        .unwrap_or(full);
+    let exe_arg = args.get("process_exe").and_then(Value::as_str);
+    if let Some(exe) = exe_arg {
+        validate_exe_name(exe)?;
+    }
+
+    let targets_file = root.join("local/targets.json");
+    if let Some(raw_target) = args.get("target").and_then(Value::as_str)
+        && targets_file.try_exists()?
+        && let Ok(targets) = File::open(&targets_file)
+            .ok()
+            .and_then(|f| serde_json::from_reader::<_, Value>(f).ok())
+            .context("targets")
+        && let Some(entry) = targets.get(raw_target).filter(|v| v.is_object())
+    {
+        let stored: StoredTarget = serde_json::from_value(entry.clone())?;
+        if auto_connect {
+            let _ = crate::channel::prepare_mode(api, &stored.channel_id, full);
+        }
+        return stored_to_target(raw_target, stored, api, exe_arg, true);
+    }
+
+    let mut requested_channel = args
+        .get("channel")
+        .or_else(|| args.get("channel_id"))
+        .and_then(Value::as_str);
+    let mut process_exe = exe_arg.map(str::to_owned);
+    let raw_target = args.get("target").and_then(Value::as_str);
+    if let Some(t) = raw_target {
+        if t.to_ascii_lowercase().ends_with(".exe") && process_exe.is_none() {
+            validate_exe_name(t)?;
+            process_exe = Some(t.to_owned());
+        } else if requested_channel.is_none() {
+            requested_channel = Some(t);
+        }
+    }
+
+    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    let (channel_id, desktop_size) = resolve_channel_from_status(&status, requested_channel)?;
+    if auto_connect {
+        let _ = crate::channel::prepare_mode(api, &channel_id, full);
+    }
+
+    let proto = api.protocol()?;
+    let (client_origin, size, window_ref) = if let Some(exe) = process_exe.as_deref() {
+        if let Some((origin, wsize, wref)) = probe_window_bounds(api, &proto, &channel_id, exe) {
+            (origin, wsize, wref)
+        } else {
+            ([0, 0], desktop_size, None)
+        }
+    } else {
+        ([0, 0], desktop_size, None)
+    };
+
+    let alias_seed = raw_target
+        .map(str::to_owned)
+        .or_else(|| {
+            process_exe
+                .as_deref()
+                .map(|exe| format!("{channel_id}_{exe}"))
+        })
+        .unwrap_or_else(|| channel_id.clone());
+
+    Ok(Target {
+        alias: sanitize_alias(&alias_seed),
+        channel_id,
+        process_exe,
+        adapter_luid: None,
+        size,
+        client_origin,
+        transport: Transport::Auto,
+        approved: Default::default(),
+        window_ref,
+    })
+}
+
+pub fn list_windows(api: &Local, args: &Value, full: bool) -> Result<Value> {
+    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    let requested = args
+        .get("channel")
+        .or_else(|| args.get("channel_id"))
+        .and_then(Value::as_str);
+    let (channel_id, desktop_size) = resolve_channel_from_status(&status, requested)?;
+    let auto_connect = args
+        .get("auto_connect")
+        .and_then(Value::as_bool)
+        .unwrap_or(full);
+    if auto_connect {
+        let _ = crate::channel::prepare_mode(api, &channel_id, full);
+    }
+    let exe = args.get("process_exe").and_then(Value::as_str);
+    if let Some(e) = exe {
+        validate_exe_name(e)?;
+    }
+    let mut reply = api.windows(&channel_id, exe)?;
+    reply["desktop_size"] = json!(desktop_size);
+    Ok(reply)
+}
+
 pub fn run(name: &str, args: &Value) -> Result<Value> {
     let live = name == "event_execute";
     let root = packs::home()?;
     let full = crate::repair::is_full_access_in(&root)?;
     let api = Local::new()?;
-    let t = registered(&root, &api, &args["target"])?;
+    let t = resolve_target(&root, &api, args, full)?;
     if name == "game_input" {
         return direct::execute(&root, &api, &t, args);
     }
@@ -452,9 +954,6 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             | "event_record"
     );
     if read_only {
-        if full && args.get("auto_connect").is_none_or(|v| v == true) {
-            let _ = crate::channel::prepare_mode(&api, &t.channel_id, true);
-        }
         channel_ready(&api, &t.channel_id, false, false)?;
         if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
             return crate::vision::capture(&api, &t, args);
@@ -483,7 +982,16 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         ensure!(
             args.as_object().unwrap().keys().all(|k| matches!(
                 k.as_str(),
-                "target" | "frames" | "region" | "auto" | "ocr_language" | "base_size"
+                "target"
+                    | "channel"
+                    | "channel_id"
+                    | "process_exe"
+                    | "auto_connect"
+                    | "frames"
+                    | "region"
+                    | "auto"
+                    | "ocr_language"
+                    | "base_size"
             )),
             "conflicting auto mode"
         );
@@ -696,8 +1204,21 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         crate::channel::prepare_mode(&api, &t.channel_id, full)?;
         channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
     }
-    let mut monitor =
-        crate::monitor::Run::begin(queue::id(&args["target"])?, name, key, &program.digest)?;
+    let proto = api.protocol()?;
+    let v2_target = if live && !proto.window_input_v1 && proto.input_v2 {
+        Some(V2InputTarget {
+            channel_id: t.channel_id.clone(),
+            process_exe: t.process_exe.clone(),
+            window_ref: t.window_ref.clone(),
+            client_origin: t.client_origin,
+            has_window_tool: proto.window_v2,
+            has_stop_tool: proto.stop_v2,
+            activated: false,
+        })
+    } else {
+        None
+    };
+    let mut monitor = crate::monitor::Run::begin(&t.alias, name, key, &program.digest)?;
     monitor.set_cache_frames(args["cache_frames"] == true);
     monitor.area(area);
     let cancel = monitor.cancel_path()?;
@@ -715,7 +1236,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             );
             Ok(())
         };
-        with_input(&api, &guard, |input| {
+        with_input_mode(&api, &guard, v2_target.clone(), |input| {
             loop {
                 check()?;
                 monitor.position(cursor.position());
@@ -798,7 +1319,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     check()?;
                     let mut control = b.meta;
                     if node.preposition {
-                        if node.atomic_click {
+                        if node.atomic_click && input.v2.is_none() {
                             let caps = send(&api, &control, "capabilities", json!({}))?;
                             require_atomic(&caps, &t.transport)?;
                             check()?;

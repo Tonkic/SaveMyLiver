@@ -34,7 +34,7 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
         }
         let mut debug = Value::Null;
         if args["auto_annotate"] == true {
-            let run = crate::monitor::latest(crate::queue::id(&args["target"])?)?;
+            let run = crate::monitor::latest(&t.alias)?;
             debug = json!({"run_id":run["id"],"focus":run["focus"],"diagnosis":run["diagnosis"]});
             frame.pixels = overlay(frame.pixels, &run["focus"], region)?;
         }
@@ -71,7 +71,7 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
         let unchanged = suppress
             || args["if_changed_since"] == hash
             || args["if_changed_since"] == change_digest;
-        let mut out = json!({"input_authorized":false,"captured_at_ms":frame.meta["capturedAtMs"],"window_size":t.size,"region":region,"image_size":[image.width(),image.height()],"image_digest":hash,"change_digest":change_digest,"unchanged":unchanged});
+        let mut out = json!({"input_authorized":false,"target":t.alias,"channel_id":t.channel_id,"process_exe":t.process_exe,"captured_at_ms":frame.meta["capturedAtMs"],"window_size":t.size,"client_origin":t.client_origin,"region":region,"image_size":[image.width(),image.height()],"image_digest":hash,"change_digest":change_digest,"unchanged":unchanged});
         out["filter"] = changes;
         out["debug"] = debug;
         if !unchanged {

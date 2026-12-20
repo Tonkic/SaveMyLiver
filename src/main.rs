@@ -20,6 +20,7 @@ mod plugins;
 mod queue;
 mod recognition;
 mod repair;
+mod scripts;
 mod service;
 mod vision;
 mod window;
@@ -54,13 +55,46 @@ fn main() -> Result<()> {
             println!("{state}");
         }
         "install" => {
-            ensure!(args.next().is_none(), "install takes no arguments");
-            println!("{}", connect::install()?);
+            let target = args.next();
+            ensure!(args.next().is_none(), "install [TARGET|PATH.json]");
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&connect::install_target(target.as_deref())?)?
+            );
+        }
+        "mcp-config" => {
+            let format = args.next();
+            ensure!(
+                args.next().is_none(),
+                "mcp-config [standard|pi|claude|codex|cursor|antigravity|all]"
+            );
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&connect::mcp_config(format.as_deref())?)?
+            );
+        }
+        "yomori-launch" => {
+            let timeout = match args.next() {
+                Some(raw) => Some(raw.parse::<u64>()?),
+                None => None,
+            };
+            ensure!(args.next().is_none(), "yomori-launch [TIMEOUT_SECS]");
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&yomori::launch_controller(timeout)?)?
+            );
         }
         "setup" => {
             let project = args.next().unwrap_or_else(|| ".".into());
-            ensure!(args.next().is_none(), "setup [PROJECT]");
-            println!("{}", connect::setup(std::path::Path::new(&project))?);
+            let host = args.next();
+            ensure!(args.next().is_none(), "setup [PROJECT] [auto|standard|pi]");
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&connect::setup_with_host(
+                    std::path::Path::new(&project),
+                    host.as_deref()
+                )?)?
+            );
         }
         "plugin" => println!(
             "{}",
@@ -72,7 +106,7 @@ fn main() -> Result<()> {
         #[cfg(not(windows))]
         "" | "gui" | "pet" => anyhow::bail!("Desktop requires Windows; use --help"),
         "--help" | "-h" => println!(
-            "savemyliver pet | gui | install | setup [PROJECT] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
+            "savemyliver pet | gui | install [TARGET|PATH.json] | mcp-config [FORMAT] | setup [PROJECT] [HOST] | yomori-launch [SECS] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
         ),
         "tools" => println!("{}", serde_json::to_string_pretty(&service::tools())?),
         "mcp" => {

@@ -459,9 +459,17 @@ fn admin_targets_and_markers_require_full_access() -> Result<()> {
     let saved = admin::target_save_in(&tmp.0, &save_args, 23100)?;
     assert_eq!(saved["saved"], true);
     assert_eq!(saved["config"]["port"], 23100);
-    assert_eq!(saved["config"]["transport"], "d3d11");
+    assert_eq!(saved["config"]["transport"], "auto");
+    let minimal = admin::target_save_in(
+        &tmp.0,
+        &json!({"target":"desktop_only","channel":"ch1"}),
+        23100,
+    )?;
+    assert_eq!(minimal["saved"], true);
+    assert!(minimal["config"].get("adapter_luid").is_none());
+    assert!(minimal["config"].get("size").is_none());
     let listed = admin::targets_list_in(&tmp.0)?;
-    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["count"], 2);
     assert_eq!(listed["targets"]["demo_game"]["process_exe"], "game.exe");
 
     fs::create_dir_all(tmp.0.join("runs/rust-daily"))?;
@@ -479,6 +487,7 @@ fn admin_targets_and_markers_require_full_access() -> Result<()> {
 
     let removed = admin::target_remove_in(&tmp.0, &json!({"target":"demo_game"}))?;
     assert_eq!(removed["removed"], true);
+    let _ = admin::target_remove_in(&tmp.0, &json!({"target":"desktop_only"}))?;
     assert_eq!(admin::targets_list_in(&tmp.0)?["count"], 0);
     Ok(())
 }
@@ -567,8 +576,12 @@ fn full_access_tools_are_registered() {
     for expected in [
         "access_mode",
         "admin_state",
+        "yomori_launch",
         "yomori_tools",
         "yomori_call",
+        "script_catalog",
+        "script_setup",
+        "game_windows",
         "game_target_list",
         "game_target_save",
         "game_target_remove",
@@ -604,4 +617,30 @@ fn event_accepts_common_game_keys_in_key_handoff() {
         });
         assert!(event::validate(&g).is_ok(), "key {key} should be valid");
     }
+}
+
+#[test]
+fn protocol_detects_v1_and_v2_yomori_surfaces() {
+    let v2 = yomori::Protocol::from_definitions(&[
+        json!({"name":"yomori_screenshot"}),
+        json!({"name":"yomori_frames","inputSchema":{"properties":{"action":{"enum":["open","acquire","release","close"]}}}}),
+        json!({"name":"yomori_input"}),
+        json!({"name":"yomori_window"}),
+        json!({"name":"yomori_stop"}),
+        json!({"name":"yomori_tasks"}),
+        json!({"name":"yomori_scripts"}),
+        json!({"name":"yomori_config"}),
+        json!({"name":"yomori_connect"}),
+    ]);
+    assert!(v2.screenshot_v2);
+    assert!(v2.frames_open_v2);
+    assert!(v2.input_v2);
+    assert!(v2.window_v2);
+    assert!(v2.stop_v2);
+    assert!(!v2.window_input_v1);
+    assert!(!v2.conditional_queue);
+
+    assert_eq!(window::normalize_key_v2("esc"), "Esc");
+    assert_eq!(window::normalize_key_v2("f4"), "F4");
+    assert_eq!(window::normalize_key_v2("alt+f4"), "Alt+F4");
 }

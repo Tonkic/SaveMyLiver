@@ -132,9 +132,9 @@ try {
         $link.Save()
         Put-File $path (Join-Path $menu $name)
     }
-    # The final fallible operation is the application's atomic PI merge.
+    # Optional auto-merge for any detected MCP host configs.
     & $exe install | Out-Null
-    if ($LASTEXITCODE) { throw 'PI registration failed' }
+    if ($LASTEXITCODE) { throw 'MCP registration failed' }
 } catch {
     $failure=$_
     while ($journal.Count) {
@@ -149,4 +149,4 @@ try {
 } finally {
     if (!$keep -and [IO.Directory]::Exists($work) -and (Split-Path $work -Leaf) -match '^sml-install-[0-9a-f]{32}$') { [IO.Directory]::Delete($work,$true) }
 }
-Write-Host "Installed to $InstallDir. Restart PI to load MCP."
+Write-Host "Installed to $InstallDir. Any MCP host can run '$exe mcp' (run 'savemyliver.exe mcp-config all' for config snippets)."

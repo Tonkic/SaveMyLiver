@@ -9,9 +9,9 @@
 | [CLI](../src/main.rs) 和 [MCP](../src/service.rs) | 统一参数校验、工具发现和 JSON 返回 | 不推断游戏名称和账号 |
 | Windows 桌宠与管理器 | egui 绘制原生界面，egui-phosphor 提供操作图标，winresource 在构建时嵌入原版 ICO | 不从插件加载界面代码或应用图标 |
 | [活动目录](../src/packs.rs) 和 [状态图](../src/event.rs) | 校验纯数据、生成摘要、离线回放 | 不加载包内程序 |
-| [窗口执行](../src/window.rs) | 双帧识别、预算、租约、释放和复查 | 不使用主桌面输入 |
-| [日常编排](../src/daily.rs) 和 [队列契约](../src/queue.rs) | 本机审阅、冻结快照、条件启动、未决操作和回执 | 不创建第三方脚本或更改参数 |
-| [Yomori 回环客户端](../src/yomori.rs) | HTTP JSON-RPC、能力探测、帧请求 | 不判定业务成功 |
+| [窗口执行](../src/window.rs) | 动态/别名目标解析、双帧识别、预算、输入协议适配、释放和复查 | 不使用主桌面输入 |
+| [日常编排](../src/daily.rs)、[脚本装配](../src/scripts.rs) 和 [队列契约](../src/queue.rs) | 本机审阅、条件队列/直接任务调度、Yomori 脚本目录查询与自动安装绑定 | 不内置游戏专用适配器或账号凭据 |
+| [Yomori 回环客户端](../src/yomori.rs) | HTTP JSON-RPC、新旧双协议能力探测、主控拉起与帧请求 | 不判定业务成功 |
 
 Agent 负责不确定的部分：理解目标、规划流程、观察画面、执行或修复活动；执行器负责确定性的活动图匹配与租约回收。新增游戏不应修改 Rust 匹配分支，活动包保持纯数据声明，不携带可执行代码。`standard` 模式下所有目标、摘要和每日任务均需本机显式审阅授权；用户开启 `full`（完全访问模式）后，SML 向 Agent 开放 Yomori 直通调用、副会话直接键鼠输入、本机目标/插件管理和阻塞标记清理，仍保持副会话隔离、租约释放和反作弊/凭据边界。
 
@@ -19,7 +19,7 @@ Agent 负责不确定的部分：理解目标、规划流程、观察画面、�
 
 共享源码使用目录图，分发使用可编辑的 [.smlpack 插件](plugins.md)。[插件仓库](../src/plugins.rs)写入用户目录并原子切换索引；[解包器](../src/bundle.rs)只在内存中解析白名单成员。管理器与 MCP 复用同一个执行器。[运行监控](../src/monitor.rs)记录最近五步和阶段时间线；只有显式传 `cache_frames:true` 才在进程内缓存最近 8 张识别区图像，不写入磁盘。[兼容模式](../src/repair.rs)把可恢复的识别异常交给调用方，修复候选隔离存放。
 
-管理器默认打开监控。社区的“发现”按索引中的 `activity_name` 展示活动，“我的活动”优先采用本机名称。发布名称属于根图，修改它会改变图摘要。本机名称按包 ID 和图摘要保存，不随归档导出。监控仅在二者均匹配时使用当前名称。无名脚本仍可由 `event_catalog` 枚举和作为模块调用。
+管理器默认打开监控，启动时自动异步检测本机 Yomori 主控与通道并每 5 秒后台刷新。监控页无需手动选择通道，直接自动平铺展示所有已就绪通道的实时状态（当前执行的队列任务/进度/耗时、副会话可见应用窗口、SML 活动记录以及已启用的待跑日常列表）与未连接通道，并在顶部及单通道卡片提供“启动 Yomori”、“连接”、“一键每日”、“跑日常”与“停止 Yomori 队列 / 停止此通道”操作（标准模式下启动/停止队列与活动执行仍弹出确认窗口）。实时通道会与 `local/targets.json` 中已登记的别名合并进入活动目标选择器，无需预先登记即可选择在线通道。“设置”提供“Yomori 脚本库”（实时调用 `script_catalog`，完全访问模式下可一键 `script_setup` 安装并绑定任务）和“高级”通用 MCP 配置入口（自动注册已安装 AI 客户端、复制通用/全套 MCP 配置、为项目写入 `.mcp.json`）。社区的“发现”按索引中的 `activity_name` 展示活动，“我的活动”优先采用本机名称。发布名称属于根图，修改它会改变图摘要。本机名称按包 ID 和图摘要保存，不随归档导出。监控仅在二者均匹配时使用当前名称。无名脚本仍可由 `event_catalog` 枚举和作为模块调用。
 
 社区按 `game_name` 分组，按 `start_date` 降序显示。两个字段均为可选的发布元数据，不参与窗口选择。监控只为支持取消、仍在运行且未过期的记录提供“停止本次”。执行器按运行 UUID 检查取消请求，保留输入释放、流关闭和异常回执检查，不通过本次取消触发慢系统重试。
 
@@ -59,15 +59,14 @@ Agent 负责不确定的部分：理解目标、规划流程、观察画面、�
 
 ## Yomori 对接
 
-Windows 默认通过 `yomori_window_frames_open` 打开单槽 D3D11 窗口流，用 `yomori_frames` 获取、归还和关闭。[显存读取器](../src/gpu.rs)在指定显卡上读取共享 BGRA8 纹理，仅将观察区域或所有模块识别区域的最小外接矩形复制到暂存纹理，再由 CPU 转为 RGB 并计算摘要。不是全显存推理。
+SML 通过实时探测运行中 Yomori 主控的 `tools/list`，同时兼容**旧版租约协议**（`yomori_window_frames_open`、`yomori_window_screenshot`、`yomori_window_input`、`yomori_conditional_queue`）与**新版 10 工具协议**（`yomori_screenshot`、`yomori_frames(action="open")`、`yomori_input`、`yomori_window`、`yomori_stop`、`yomori_tasks`、`yomori_scripts`、`yomori_config`）：
 
-[帧源](../src/frames.rs)用递增的 `sourceSeq` 请求新帧，不将它当作输入凭据。观察使用 `observe`。实机输入使用 `control` 流归还确认中的 `sessionGeneration`、`windowBinding` 和 `frameSeq`。绑定变化、帧过期或归还未确认时停止，不自动切换到 PNG。
+- **抓帧与动态目标解析**：[帧源](../src/frames.rs) 默认使用 `transport: "auto"`。当主控支持新版 `yomori_screenshot` 时，优先按目标窗口（`process_exe`）或客户区偏移裁剪（`xywh`）走 GPU 直连 PNG 截图，免填 `adapter_luid` 且在静态画面下也能稳定获取递增帧；若目标显式指定 `d3d11`，则按主控协议调用 `yomori_window_frames_open` 或 `yomori_frames(action="open")`，并自动从返回结果读取 `adapterLuid` 初始化 [显存读取器](../src/gpu.rs)。所有窗口工具均支持免 `local/targets.json` 直接按 `channel`（名称或 ID）与可选 `process_exe` 解析目标并通过 `yomori_window(action="list")` 自动获取客户区坐标和尺寸。
+- **双协议输入与安全释放**：旧版主控走 `yomori_window_input` 独占租约与控制帧绑定；新版主控走无状态原子输入 `yomori_input`（发送前按需 `yomori_window(action="activate")` 置前目标窗口并自动换算客户区坐标偏移），任意步骤出错时立即调用 `yomori_stop` 释放全部按键与鼠标状态并保留 `input.pending` 告警标记。
+- **脚本自动化与主控拉起**：副会话通道仍由用户在 Yomori 主控中人工创建；未启动主控时可通过 `yomori_launch` 自动从标准安装路径拉起。`script_catalog` 与 `script_setup` 直接复用 Yomori 的 `yomori_scripts` 接口实现脚本搜索、下载/更新/导入与任务绑定，不向仓库引入游戏专用预设或程序路径。
+- **通用 MCP 接入**：[MCP 配置模块](../src/connect.rs) 以标准 stdio `savemyliver mcp` 为核心，通过 `mcp-config` 输出通用 `mcpServers` JSON / Claude / Codex / PI 片段，`install` 仅合并已探测到的宿主或显式指定配置文件，`setup` 默认生成项目级通用 `.mcp.json`。
 
-契约依据 Tonkic/Yomori `676b7b2`。发现能力以运行中的 `tools/list` 为准。`yomori_window_screenshot` 使用 v2 访问模式，`yomori_window_input` 只执行绑定帧的租约动作。`yomori_conditional_queue` 使用 `snapshot/start` 或 `group_snapshot/group_start`；双通道要求上游验证不同会话。操作按 `receipt/cancel` 定向查询或取消。设置修订由主控纳入 `binding_digest`，SML 不解析任何具体游戏设置。
-`game_targets` 是只读能力探测；`game_connect` 只接受一个已存在的通道，优先用已登记 `target`，其次用明确 `channel_id`，仅在通道唯一时允许省略。已就绪只复用，断开只发一次连接请求，随后重新读取状态确认 `Connected`、`mcpReady` 和 `agentOnline`；连接中的、异常的或状态不明确的通道不自动重试。连接不改变窗口登记、活动摘要批准或输入租约。桌面端在唯一目标明确时自动执行这一步，多通道时只在护肝酱内提供一次性选择。
-实现上沿用“只读检查 → 明确连接 → 二次复核”的 dry-run 闸门，以及脱敏的阶段状态反馈；外部参考项目中的游戏专用脚本、截图桥接和任意输入能力不进入本框架。
-
-实机执行在首次点击或按键时获取独占租约。松开鼠标或功能键后保留租约，以便继续观察同一个窗口。距申请或续租满 2 秒后，执行器使用下一张已确认的控制帧续租，不为续租暂停取帧。PNG 控制截图随请求携带租约；D3D11 使用原流。正常结束或出错时先关闭租约，再关闭帧流。关闭租约会使原采集源失效，不能在每次点击后关闭再沿用原流。
+`game_targets` 是只读能力探测；`game_connect` 支持传 `target`、`channel`（名称或 ID）或 `channel_id`，单通道可省略。已就绪只复用，断开只发一次连接请求，随后重新读取状态确认 `Connected`、`mcpReady` 和 `agentOnline`。
 
 SML 默认使用 `standard` 模式，提交前核对本机每日白名单，活动执行前核对目标批准的摘要与确认参数，并拒绝通过 MCP 修改目标登记、插件安装、阻塞标记或直调 Yomori。
 

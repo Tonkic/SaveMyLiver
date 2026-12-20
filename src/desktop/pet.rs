@@ -287,6 +287,7 @@ impl eframe::App for Companion {
         [0.; 4]
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.desktop.poll();
         if !self.positioned
             && let Some(size) = ctx.input(|i| i.viewport().monitor_size)
         {
