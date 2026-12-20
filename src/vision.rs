@@ -12,8 +12,8 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
     let region = if let Some(v) = args.get("region") {
         let r: [u32; 4] = serde_json::from_value(v.clone())?;
         ensure!(
-            (1..=1024).contains(&r[2]) && (1..=1024).contains(&r[3]),
-            "crop must be 1..1024 pixels per side"
+            (1..=4096).contains(&r[2]) && (1..=4096).contains(&r[3]),
+            "crop must be 1..4096 pixels per side"
         );
         r
     } else {
@@ -58,7 +58,10 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
                 point,
             )?);
         }
-        if args.get("region").is_none() && (width > 960 || height > 540) {
+        if args.get("region").is_none()
+            && args["full_resolution"] != true
+            && (width > 960 || height > 540)
+        {
             image = image.thumbnail(960, 540);
         }
         let mut bytes = Cursor::new(Vec::new());

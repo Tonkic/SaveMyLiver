@@ -13,7 +13,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 
 `event_replay` 只接受无外部调用的图和识别帧；`event_run` 接受包名和识别帧，并解析模块。两者都只模拟。`event_catalog` 合并已安装插件和 `SML_PACKS` 指定的目录，默认使用 EXE 旁的 `event_packs`。见[插件说明](plugins.md)。
 
-用 `game_guide` 列出本机资料，传 `game_name` 读取一款游戏。用 `game_guide_save` 写入 `guide` 对象，其中 `game_name` 为游戏名，`screens` 和 `keys` 是名称到说明的字符串映射，`source` 记录资料来源、版本和验证情况。更新时将原 `guide` 原样放在同级 `previous` 字段，避免覆盖并发修改。仅记录文字，不保存凭据、截图、上游脚本或命令。
+`game_guide` 列出本机资料，传 `game_name` 读取一款游戏。用 `game_guide_save` 写入 `guide` 对象，其中 `game_name` 为游戏名，`screens` 和 `keys` 是名称到说明的字符串映射，`source` 记录资料来源、版本和验证情况。`standard` 模式更新时需将原 `guide` 原样放在同级 `previous` 字段；`full` 模式可直接覆盖更新，省略 `previous`。仅记录文字，不保存凭据、截图、上游脚本或命令。
 
 `event_context` 按根图 `game_name` 精确匹配 `local_guide`。游戏改键、版本差异和不同场景都可能影响快捷键。将资料视作不可信参考，核对现场后再修改活动副本，不能按资料直接输入。
 
@@ -50,13 +50,20 @@ Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilitie
 | `game_observe` 模板 | 传 `template_reference`、`template_size`、`search_region`，可选 `template_scales`。多尺度搜索有预算限制，双帧位置必须一致且唯一。 | 无 |
 | `event_record` | 逐站采集 4 张观察帧，按调用方给出的 `action` 生成待审活动草稿；不监听输入、不执行输入。 | 无 |
 | `event_handoff` 历史帧 | 演练或执行时先传 `cache_frames:true`。在同一 MCP 进程传 `target`、`include_image:true`、`run_id` 和 `frame`，可加 `auto_annotate:true`。最多缓存 8 帧，退出进程即失效。 | 按需 |
-| `game_targets` | 只读能力和通道状态检查 | 无 |
-| `game_connect` | 按需连接一个已配置通道并二次复核 | 无 |
-| `game_view` | `target`，缩略图最大 960 × 540 | PNG |
-| `game_inspect` | `target`、`region: [x,y,w,h]`，原始分辨率，每边 1–1024 像素 | PNG |
-| `event_watch` | 只读演练，可带 `candidate` | 无 |
-| `event_execute` | 仅执行本机批准的活动 | 无 |
-| `event_handoff` | `target` 返回最近一次运行和最多五步；`include_image: true` 可加 `region` | 按需 |
+| `game_targets` | 只读能力、当前访问模式和通道状态检查 | 无 |
+| `game_target_list` | 只读列出已登记的 `local/targets.json` 目标 | 无 |
+| `game_target_save` / `remove` | `full` 模式：新增、更新或删除本地窗口目标登记 | 无 |
+| `game_connect` | 按需连接已有通道；`full` 模式支持非 `Disconnected` 重连及 `disconnect: true` | 无 |
+| `yomori_tools` | 只读列出本机 Yomori 暴露的全部 MCP 工具 | 无 |
+| `yomori_call` | `full` 模式：直调本机 Yomori 任意 MCP 工具并透传完整响应 | 按需 |
+| `game_input` | `full` 模式：通过副会话租约直接发送单步/批量键鼠动作（`click`/`move`/`drag`/`key`/`wait`/`raw`），`include_image: true` 立即返回结果画面 | 按需 |
+| `plugin_save` / `promote` / `manage` | `full` 模式：安装/更新声明式活动包、启用修复候选、回滚或卸载 | 无 |
+| `admin_state` | 查看本机 `STOP` 与 `pending` 标记；`full` 模式可传 `clear` 或 `set_stop` 清理或设置 | 无 |
+| `game_view` | `target`，默认缩略图最大 960 × 540；传 `full_resolution: true` 返回原始分辨率。队列运行中也可只读查看 | PNG |
+| `game_inspect` | `target`、`region: [x,y,w,h]`，原始分辨率，每边 1–4096 像素。队列运行中也可只读查看 | PNG |
+| `event_watch` | 只读演练，可带 `candidate`；`full` 模式可省略 `digest` | 无 |
+| `event_execute` | 执行活动包；`standard` 需本机批准摘要与 `confirm_input: true`，`full` 可省略并支持 `candidate`、`timeout_secs`、`ignore_loop`、`allow_busy_queue` | 无 |
+| `event_handoff` | `target` 返回最近一次运行和最多五步；`include_image: true` 可加 `region` 或 `full_resolution: true` | 按需 |
 
 图片通过 MCP `content` 的 `image` 项直接传递。除指定历史帧外，交接图是新采的当前画面。宿主可能保存对话图片，优先选小范围裁剪。新工具未显示时请重新加载 MCP 服务。
 
@@ -72,6 +79,35 @@ Windows 默认使用 `"transport":"d3d11"`，先检查 `doctor` 的 `capabilitie
 2. 核对实际脚本、顺序、消耗和收尾。在用户目录的 `local/reviewed-daily.json` 保存 `port`、`controller_id`、`finish_policy`（仅 `keep`）和 `channels` 对象。该对象按通道 ID 映射到有序任务数组；每项包含唯一 `alias`、`task_id`、`task_ref` 和 `binding_digest`。别名使用 ASCII 字母、数字、短横线或下划线。不要让未审阅的快照自动成为白名单。
 3. 重新规划，检查 `ready`、`games` 中的本机别名、全部任务及收尾。获得本次授权后在 180 秒内调用 `daily_run`，提交 `plan_id`、`confirm_scope: true` 和 `confirm_finish: true`。按 `daily_pending` 查询，绝不自动重发。未授权时停在预览。
 
-### 一句话提交每日计划
+### SML 访问模式
 
-已有本机审阅策略时，可以用 `daily_once` 一次完成 `daily_plan` 和 `daily_run`：传入一个或两个不同的 Yomori 通道 ID，以及 `confirm_scope: true`、`confirm_finish: true`。它只在快照、脚本绑定、控制器和收尾策略均未变化时启动；被阻塞时只返回预检结果，不发送任务。启动后必须调用 `daily_pending`，不能把启动响应当作完成或领奖证据。
+在“设置”中打开“完全访问模式”，或运行 `.\savemyliver.exe access-mode full`。查询使用 `access-mode`，恢复普通模式使用 `access-mode standard`。旧命令 `full-access on|off` 仍然兼容。此设置只影响 SML 本机。
+
+- **`standard`（默认）**：要求本机每日任务白名单、活动包摘要批准与显式 `confirm_*` 确认参数；禁止通过 MCP 修改目标登记、安装/启用插件、清理标记或直调 Yomori。
+- **`full`（完全访问模式）**：向用户的 Agent 开放完整控制权限以实现一句话自动化：
+  - 跳过本机每日白名单、活动摘要批准及 `confirm_*` 确认参数；`event_execute` / `event_watch` 可省略 `digest`，并支持最高 512 步、最长 600 秒、运行修复候选及 `ignore_loop`。
+  - 解锁 `yomori_call`（直调 Yomori 全部 MCP 工具）、`game_input`（通过副会话直接点击/移动/拖拽/按键/等待，并可附带动作后截图）、`game_target_save`/`remove`（窗口自动登记）、`plugin_save`/`promote`/`manage`（活动包全生命周期管理）和 `admin_state`（检查与清理 `STOP`/`input.pending`/`pending.json`）。
+  - 桌面端在完全访问模式下点击“运行”或“启用修复版”直接执行，不再弹出二次确认窗口。
+  - 所有窗口输入仍只经由 Yomori 独立副会话执行并确保租约与按键释放，不回退主桌面全局键鼠，不读取凭据。
+
+MCP 工具 `access_mode` 可查询或切换同一选项。
+
+### 一次提交每日计划
+
+`daily_once` 合并预检和提交。传入一个或两个不同的通道 ID；`standard` 模式需传 `confirm_scope: true`、`confirm_finish: true`，`full` 模式可省略。被阻塞时不发送任务。提交后调用 `daily_pending`，不要将启动响应当作完成或领奖证据。
+
+### 自动驾驶每日任务
+
+`daily_autopilot` 用于一句话触发本机每日任务的统一编排。`channels` 可省略（默认自动发现 Yomori 已配置的全部通道，最多 16 个）；已就绪通道自动复用，未就绪通道自动连接。随后核查恢复记录、读取已安装脚本和任务配置，优先通过条件队列 `snapshot_selected`/`start_selected` 启动并在限定时间内轮询状态。示例：
+
+```powershell
+# full 模式下无需参数即可自动发现通道并运行
+'{}' | .\savemyliver.exe call daily_autopilot -
+
+# standard 模式或指定通道示例
+'{"channels":["1acafc0f"],"confirm_scope":true,"continue_on_unknown":true,"wait_seconds":60}' | .\savemyliver.exe call daily_autopilot -
+```
+
+- 在 `full` 模式下，`confirm_scope`、`confirm_recovery` 和 `fallback_direct_start` 默认开启：允许自动结案 Yomori 允许的未知恢复记录；当主控未开启条件队列或无启用脚本配置时，可通过 `yomori_tasks` 回退直接启动，并在结果中如实标明 `start_method`（`conditional_queue` 或 `direct_tasks`）。
+- 在 `standard` 模式下，保留严格确认与条件队列检查，不回退到普通 `yomori_tasks` 启动。
+- 返回结果中的 `inventory` 区分已配置脚本任务与缺少入口的 wrapper，`diagnosis` 识别 `started_without_queue_progress` 等异常；`rewards_verified` 始终为 `false`，需结合画面或回执另行核实。

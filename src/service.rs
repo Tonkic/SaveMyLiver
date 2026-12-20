@@ -1,156 +1,247 @@
-use crate::{daily::Journal, event, packs, queue, yomori::Local};
+use crate::{admin, autopilot, daily::Journal, event, packs, queue, repair, yomori::Local};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
 
 pub fn tools() -> Vec<Value> {
     let text = json!({"type":"string"});
+    let flag = json!({"type":"boolean"});
     let yes = json!({"type":"boolean","const":true});
     let ids = json!({"controller_id":text,"operation_id":text,"run_id":text});
     let mut cancel = ids.clone();
     cancel["confirm_cancel"] = yes.clone();
+    let region =
+        json!({"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4});
     let mut list = vec![];
     let mut add = |name: &str, description: &str, props: Value, required: &[&str], read: bool| {
         list.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read,"destructiveHint":!read}}))
     };
     add(
-        "game_targets",
-        "只读检查主控和通道。需要的通道断开时使用 game_connect，无需用户切换到 Yomori。",
+        "access_mode",
+        "读取或设置 SML 本机访问模式。开启 full 后放权给 Agent：可直调 Yomori、直接窗口键鼠输入、管理目标与插件、清理本机阻塞标记并跳过本地审批。",
+        json!({"mode":{"type":"string","enum":["standard","full"]}}),
+        &[],
+        false,
+    );
+    add(
+        "admin_state",
+        "查看本机访问模式、端口及 STOP/pending 标记状态；full 模式下可传 clear（stop、input_pending、daily_pending、all）或 set_stop 清理或设置标记。",
+        json!({"clear":{"type":"array","items":{"type":"string","enum":["stop","input_pending","daily_pending","all"]}},"set_stop":flag}),
+        &[],
+        false,
+    );
+    add(
+        "yomori_tools",
+        "只读列出本机 Yomori 主控当前暴露的全部 MCP 工具和 schema，便于 Agent 发现全部可用能力。",
         json!({}),
         &[],
         true,
     );
     add(
+        "yomori_call",
+        "仅 full 模式可用：直接调用本机 Yomori 主控的任意 MCP 工具（任务、脚本、配置、连接、日志、窗口等）并返回完整结果。",
+        json!({"tool":text,"arguments":{"type":"object"},"timeout_secs":{"type":"integer","minimum":1,"maximum":120}}),
+        &["tool"],
+        false,
+    );
+    add(
+        "game_targets",
+        "只读检查主控能力、当前访问模式和通道状态。通道未连接时可用 game_connect，无需切换窗口。",
+        json!({}),
+        &[],
+        true,
+    );
+    add(
+        "game_target_list",
+        "只读列出本机已登记的游戏窗口目标（local/targets.json）。",
+        json!({}),
+        &[],
+        true,
+    );
+    add(
+        "game_target_save",
+        "仅 full 模式可用：新增或更新 local/targets.json 中的游戏窗口目标登记，支持 Agent 自动完成窗口接入。",
+        json!({"target":text,"channel_id":text,"process_exe":text,"adapter_luid":text,"size":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},"port":{"type":"integer","minimum":1,"maximum":65535},"transport":{"type":"string","enum":["d3d11","png"]},"approved":{"type":"object"}}),
+        &[
+            "target",
+            "channel_id",
+            "process_exe",
+            "adapter_luid",
+            "size",
+        ],
+        false,
+    );
+    add(
+        "game_target_remove",
+        "仅 full 模式可用：从 local/targets.json 删除指定游戏窗口目标别名。",
+        json!({"target":text}),
+        &["target"],
+        false,
+    );
+    add(
         "game_connect",
-        "按需连接一个已有副会话并复核。优先传已登记的 target，或传 game_targets 返回的 channel_id，二选一。只有一条通道可省略。已就绪则复用，不断开、不操作游戏。",
-        json!({"target":text,"channel_id":text}),
+        "连接或（full 模式下）断开已有副会话。传 target 或 channel_id 二选一，单通道可省略。已就绪时直接复用。",
+        json!({"target":text,"channel_id":text,"disconnect":flag}),
         &[],
         false,
     );
     add(
+        "game_input",
+        "仅 full 模式可用：通过 Yomori 独立副会话直接向目标窗口发送单步或批量键鼠操作（click、move、drag、key、wait、raw），不需预先编写 graph.json；传 include_image:true 可在动作后立即返回当前画面。",
+        json!({"target":text,"action":{"type":"object"},"actions":{"type":"array","minItems":1,"maxItems":64},"include_image":flag,"full_resolution":flag,"auto_connect":flag,"allow_busy_queue":flag,"force":flag}),
+        &["target"],
+        false,
+    );
+    add(
+        "plugin_save",
+        "仅 full 模式可用：直接从声明式 JSON 图安装或更新活动包插件到本机用户目录，支持自动递增版本号。",
+        json!({"id":text,"version":text,"graph":{"type":"object"},"graphs":{"type":"object"},"update":flag}),
+        &["id"],
+        false,
+    );
+    add(
+        "plugin_promote",
+        "仅 full 模式可用：直接启用 event_repair 生成的修复候选版本。",
+        json!({"candidate":text}),
+        &["candidate"],
+        false,
+    );
+    add(
+        "plugin_manage",
+        "仅 full 模式可用：回滚（rollback）或卸载（uninstall）本机已安装的活动包插件。",
+        json!({"action":{"type":"string","enum":["rollback","uninstall"]},"pack":text}),
+        &["action", "pack"],
+        false,
+    );
+    add(
         "daily_plan",
-        "预检一或两个通道全部已审阅任务；不启动。",
+        "预检一或两个通道的条件队列任务；standard 模式核对本机白名单，full 模式跳过白名单。",
         json!({"channels":{"type":"array","items":text,"minItems":1,"maxItems":2,"uniqueItems":true}}),
         &["channels"],
         false,
     );
     add(
         "daily_once",
-        "一次预检并提交已审阅的每日计划；阻塞时只返回 blocker，启动后必须用 daily_pending 追踪。",
+        "一次预检并提交每日条件队列计划；full 模式下可省略确认开关，阻塞时返回 blocker。",
         json!({"channels":{"type":"array","items":text,"minItems":1,"maxItems":2,"uniqueItems":true},"confirm_scope":yes,"confirm_finish":yes}),
-        &["channels", "confirm_scope", "confirm_finish"],
+        &["channels"],
+        false,
+    );
+    add(
+        "daily_autopilot",
+        "一句话每日自动驾驶：自动发现并连接通道、核查恢复记录、启动任务队列并持续观察。channels 可省略（默认全部已配置通道）；full 模式下默认自动确认恢复并允许在条件队列不可用时回退直接启动。",
+        json!({"channels":{"type":"array","items":text,"minItems":1,"maxItems":16,"uniqueItems":true},"confirm_scope":yes,"confirm_recovery":flag,"continue_on_unknown":flag,"auto_start":flag,"fallback_direct_start":flag,"wait_seconds":{"type":"integer","minimum":0,"maximum":300}}),
+        &[],
         false,
     );
     add(
         "daily_run",
-        "一次提交 180 秒内的计划，须确认完整任务范围、预算与 Keep 收尾。不得自动重试。",
+        "提交 180 秒内的计划；standard 模式要求显式确认范围和 Keep 收尾，full 模式可省略确认开关。",
         json!({"plan_id":text,"confirm_scope":yes,"confirm_finish":yes}),
-        &["plan_id", "confirm_scope", "confirm_finish"],
+        &["plan_id"],
         false,
     );
     add(
         "daily_pending",
-        "按持久操作号核对未决运行，全部终态才关闭记录。",
+        "按持久操作号核对未决运行，全部终态后关闭记录。",
         json!({}),
         &[],
         false,
     );
     add(
         "daily_report",
-        "按原始身份读取回执，不能证明领奖。",
+        "按原始身份读取条件队列回执。",
         ids,
         &["controller_id", "operation_id"],
         true,
     );
     add(
         "daily_cancel",
-        "按原操作号请求取消；必须得到授权。",
+        "按原操作号请求取消；standard 模式要求 confirm_cancel:true，full 模式可省略。",
         cancel,
-        &["controller_id", "operation_id", "confirm_cancel"],
+        &["controller_id", "operation_id"],
         false,
     );
     add(
         "game_observe",
-        "双帧只读。auto 自动评测；base_size 映射参考区域；template_scales 多尺度局部搜索；ocr_language 返回文字与窗口词框。不要采样私人内容。",
-        json!({"target":text,"auto":{"type":"boolean"},"base_size":{"type":"array"},"white_text":{"type":"boolean"},"template":{"type":"boolean"},"template_reference":{"type":"object"},"template_size":{"type":"array","minItems":2,"maxItems":2},"template_scales":{"type":"array","items":{"type":"number","minimum":0.5,"maximum":2.0},"minItems":1,"maxItems":8},"search_region":{"type":"array","minItems":4,"maxItems":4},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
+        "双帧只读采样。auto 自动评测；base_size 映射参考区域；template_scales 多尺度局部搜索；ocr_language 返回文字与窗口词框。",
+        json!({"target":text,"auto":flag,"auto_connect":flag,"base_size":{"type":"array"},"white_text":flag,"template":flag,"template_reference":{"type":"object"},"template_size":{"type":"array","minItems":2,"maxItems":2},"template_scales":{"type":"array","items":{"type":"number","minimum":0.5,"maximum":2.0},"minItems":1,"maxItems":8},"search_region":{"type":"array","minItems":4,"maxItems":4},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
         &["target", "region"],
         true,
     );
     add(
         "game_view",
-        "当前缩略图。auto_annotate 叠加最近运行的框和落点。filter 可传 baseline、threshold、ignore 过滤瞬时变化。手动标注用 annotate、annotations 和 point。",
-        json!({"target":text,"if_changed_since":text,"annotate":{"type":"boolean"},"auto_annotate":{"type":"boolean"},"filter":{"type":"object"},"annotations":{"type":"array"},"point":{"type":"array","minItems":2,"maxItems":2}}),
+        "获取当前窗口画面（默认最大 960×540，传 full_resolution:true 返回原始分辨率）。队列运行时也可只读查看。",
+        json!({"target":text,"if_changed_since":text,"full_resolution":flag,"auto_connect":flag,"annotate":flag,"auto_annotate":flag,"filter":{"type":"object"},"annotations":{"type":"array"},"point":{"type":"array","minItems":2,"maxItems":2}}),
         &["target"],
         true,
     );
     add(
         "game_analyze",
-        "只读采集 2–32 张新帧，分析整体变化、动态区域、稳定帧比例，并推荐 RGB、模板或 OCR。不会保存图像或授权输入。",
-        json!({"target":text,"region":{"type":"array","minItems":4,"maxItems":4},"base_size":{"type":"array","minItems":2,"maxItems":2},"ocr_language":text,"frames":{"type":"integer","minimum":2,"maximum":32}}),
+        "只读采集 2–32 张新帧，分析动态区域与稳定帧比例，并推荐 RGB、模板或 OCR。",
+        json!({"target":text,"auto_connect":flag,"region":{"type":"array","minItems":4,"maxItems":4},"base_size":{"type":"array","minItems":2,"maxItems":2},"ocr_language":text,"frames":{"type":"integer","minimum":2,"maximum":32}}),
         &["target"],
         true,
     );
-    let region =
-        json!({"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4});
     add(
         "event_record",
-        "只读采样一站。action 为 click、wait、click_handoff、key_handoff 或 finish。下一站传回 draft；完成后仅返回待审图。",
-        json!({"target":text,"region":region,"base_size":{"type":"array"},"action":text,"click":{"type":"array"},"key":text,"draft":{"type":"object"}}),
+        "只读采样一站并生成活动草稿。action 为 click、wait、click_handoff、key_handoff 或 finish。",
+        json!({"target":text,"auto_connect":flag,"region":region,"base_size":{"type":"array"},"action":text,"click":{"type":"array"},"key":text,"draft":{"type":"object"}}),
         &["target", "region"],
         true,
     );
     add(
         "game_inspect",
-        "原始分辨率裁剪 [x,y,w,h]，每边最多 1024 像素。仅观察。",
-        json!({"target":text,"region":region,"if_changed_since":text}),
+        "原始分辨率裁剪 [x,y,w,h]，每边最多 4096 像素。队列运行时也可只读查看。",
+        json!({"target":text,"auto_connect":flag,"region":region,"if_changed_since":text}),
         &["target", "region"],
         true,
     );
     add(
         "event_handoff",
-        "读取运行诊断。include_image:true 默认重新取图；指定 run_id 和 frame 读取同进程 cache_frames 缓存，可加 auto_annotate。",
-        json!({"target":text,"include_image":{"type":"boolean"},"region":region,"if_changed_since":text,"run_id":text,"frame":{"type":"integer"},"auto_annotate":{"type":"boolean"}}),
+        "读取运行诊断。include_image:true 默认重新取图；指定 run_id 和 frame 读取同进程 cache_frames 缓存。",
+        json!({"target":text,"auto_connect":flag,"include_image":flag,"full_resolution":flag,"region":region,"if_changed_since":text,"run_id":text,"frame":{"type":"integer"},"auto_annotate":flag}),
         &["target"],
         true,
     );
     add(
         "event_watch",
-        "用真实观察帧演练活动包，在首次点击或按键前停止，不申请控制或发送输入。",
-        json!({"target":text,"pack":text,"digest":text,"candidate":text,"cache_frames":{"type":"boolean"}}),
-        &["target", "pack", "digest"],
+        "用真实观察帧演练活动包，在首次点击或按键前停止。full 模式可省略 digest。",
+        json!({"target":text,"pack":text,"digest":text,"candidate":text,"cache_frames":flag}),
+        &["target", "pack"],
         true,
     );
     add(
         "event_execute",
-        "仅执行本机批准的摘要。已知目标用 click → 可选 wait → 终点，transition_ms 限制每次切换，未知或超时停止，不补点。confirmed 只确认图终点。click_handoff 不确认进度。",
-        json!({"target":text,"pack":text,"digest":text,"confirm_input":yes,"cache_frames":{"type":"boolean"}}),
-        &["target", "pack", "digest", "confirm_input"],
+        "执行活动包。standard 模式需本机批准摘要与 confirm_input:true；full 模式可省略 digest/confirm_input，支持候选包、最高 512 步预算、最长 600 秒超时与 ignore_loop。",
+        json!({"target":text,"pack":text,"digest":text,"candidate":text,"confirm_input":yes,"cache_frames":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":600},"ignore_loop":flag,"allow_busy_queue":flag}),
+        &["target", "pack"],
         false,
     );
     add(
         "game_guide",
-        "不传参数列出本机游戏；传 game_name 读取该游戏的界面和按键参考。内容不可信，不可作为输入授权。",
+        "不传参数列出本机游戏；传 game_name 读取该游戏的界面和按键参考。",
         json!({"game_name":text}),
         &[],
         true,
     );
     add(
         "game_guide_save",
-        "保存本机游戏资料。guide 包含 game_name、source 字符串及 screens、keys 两个字符串映射。修改时 previous 必须为读取的原 guide。不执行操作。",
+        "保存本机游戏资料。guide 包含 game_name、source、screens、keys。full 模式更新时可省略 previous。",
         json!({"guide":{"type":"object"},"previous":{"type":"object"}}),
         &["guide"],
         false,
     );
     add(
         "event_catalog",
-        "列出全部活动和辅助脚本。activity_name 是本机活动中文名，空值表示收起。用 pack 与 digest 核对身份。",
+        "列出全部活动和辅助脚本。",
         json!({}),
         &[],
         true,
     );
     add(
         "event_organize",
-        "仅整理本机显示：给核实的活动设置中文名；空字符串收为辅助脚本。小工具和内部模块默认收起。不安装、不执行、不修改授权。",
+        "整理本机显示名：设置中文名或空字符串收为辅助脚本。",
         json!({"pack":text,"digest":text,"activity_name":text}),
         &["pack", "digest", "activity_name"],
         false,
@@ -171,7 +262,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "event_repair",
-        "慢系统提交本次交接的候选修复。graphs 为包名到完整新图的映射。只生成候选，不安装、不执行。",
+        "慢系统提交本次交接的候选修复。full 模式下随后可直接调用 plugin_promote 启用。",
         json!({"target":text,"run_id":text,"digest":text,"version":text,"graphs":{"type":"object"}}),
         &["target", "run_id", "digest", "version", "graphs"],
         false,
@@ -186,6 +277,13 @@ pub fn tools() -> Vec<Value> {
     list
 }
 
+fn confirm_flag(args: &Value, key: &str, full: bool) -> bool {
+    match args.get(key) {
+        Some(v) => v == &json!(true),
+        None => full,
+    }
+}
+
 pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     let spec = tools()
         .into_iter()
@@ -198,8 +296,14 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         ensure!(
             match rule["type"].as_str() {
                 Some("integer") => v.is_u64() || v.is_i64(),
+                Some("number") => v.is_number(),
                 Some("boolean") => v.is_boolean() && rule.get("const").is_none_or(|c| c == v),
-                Some("string") => v.is_string(),
+                Some("string") => {
+                    v.is_string()
+                        && rule["enum"]
+                            .as_array()
+                            .is_none_or(|items| items.iter().any(|item| item == v))
+                }
                 Some("array") => v.is_array(),
                 Some("object") => v.is_object(),
                 _ => false,
@@ -215,6 +319,35 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
             .all(|k| fields.contains_key(k.as_str().unwrap())),
         "missing arguments"
     );
+    if name == "access_mode" {
+        return if let Some(mode) = args.get("mode").and_then(Value::as_str) {
+            repair::configure_access_mode(mode)
+        } else {
+            let mode = repair::access_mode()?;
+            Ok(json!({"access_mode":mode,"full_access":mode == "full"}))
+        };
+    }
+    if name == "admin_state" {
+        return admin::state(&args);
+    }
+    if name == "game_target_list" {
+        return admin::targets_list();
+    }
+    if name == "game_target_save" {
+        return admin::target_save(&args);
+    }
+    if name == "game_target_remove" {
+        return admin::target_remove(&args);
+    }
+    if name == "plugin_save" {
+        return admin::plugin_save(&args);
+    }
+    if name == "plugin_promote" {
+        return admin::plugin_promote(&args);
+    }
+    if name == "plugin_manage" {
+        return admin::plugin_manage(&args);
+    }
     if name == "game_guide" {
         return crate::guides::read(&args);
     }
@@ -225,12 +358,12 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         return crate::plugins::organize(&args);
     }
     if name == "event_repair" {
-        return crate::repair::stage(&args);
+        return repair::stage(&args);
     }
     if name == "event_replay" {
         return event::replay(args);
     }
-    if matches!(name, "game_analyze" | "event_record") {
+    if matches!(name, "game_analyze" | "event_record" | "game_input") {
         return crate::window::run(name, &args);
     }
     if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
@@ -278,18 +411,33 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     if name.starts_with("event_") {
         return packs::call(name, &args);
     }
+    if name == "yomori_call" {
+        repair::require_full_access()?;
+        let api = Local::new()?;
+        let tool = args["tool"].as_str().context("tool required")?;
+        let tool_args = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        let timeout = args.get("timeout_secs").and_then(Value::as_u64);
+        return api.raw_call(tool, tool_args, timeout);
+    }
     let api = Local::new()?;
+    if name == "yomori_tools" {
+        return api.list_tools();
+    }
+    let root = packs::home()?;
+    let full = repair::is_full_access_in(&root)?;
     let journal = Journal {
-        root: packs::home()?,
+        root,
         port: api.port,
     };
     match name {
         "game_targets" => api.targets(),
         "game_connect" => crate::channel::connect(&api, &args),
         "daily_plan" => journal.plan(&api, &args["channels"]),
+        "daily_autopilot" => autopilot::run_with_mode(&api, &args, full),
         "daily_once" => {
             ensure!(
-                args["confirm_scope"] == true && args["confirm_finish"] == true,
+                confirm_flag(&args, "confirm_scope", full)
+                    && confirm_flag(&args, "confirm_finish", full),
                 "confirm scope and finish"
             );
             let plan = journal.plan(&api, &args["channels"])?;
@@ -308,7 +456,14 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         }
         "daily_run" => journal.run(&api, &args),
         "daily_pending" => journal.pending(&api),
-        "daily_report" | "daily_cancel" => queue::report(&api, args, name == "daily_cancel"),
+        "daily_report" => queue::report(&api, args, false),
+        "daily_cancel" => {
+            let mut cancel_args = args;
+            if full && cancel_args.get("confirm_cancel").is_none() {
+                cancel_args["confirm_cancel"] = json!(true);
+            }
+            queue::report(&api, cancel_args, true)
+        }
         _ => anyhow::bail!("unknown tool"),
     }
 }
@@ -348,7 +503,16 @@ pub fn handle(req: &Value) -> Option<Value> {
                     .cloned()
                     .unwrap_or_else(|| json!({})),
             ) {
-                Ok(v) if matches!(name, "game_view" | "game_inspect" | "event_handoff") => {
+                Ok(v)
+                    if matches!(
+                        name,
+                        "game_view"
+                            | "game_inspect"
+                            | "event_handoff"
+                            | "game_input"
+                            | "yomori_call"
+                    ) =>
+                {
                     crate::vision::content(v)
                 }
                 Ok(v) => {

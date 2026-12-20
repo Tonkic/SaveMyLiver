@@ -1,5 +1,5 @@
 use crate::{
-    packs, window,
+    packs, repair, window,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, ensure};
@@ -52,19 +52,19 @@ fn result(snapshot: Value, id: &str, reused: bool) -> Result<Value> {
     }))
 }
 
-pub(crate) fn prepare(api: &Local, channel_id: &str) -> Result<()> {
+pub(crate) fn prepare_mode(api: &Local, channel_id: &str, full: bool) -> Result<()> {
     ensure!(!channel_id.is_empty(), "missing channel_id");
     let before = api.targets()?;
-    ensure!(
-        before["capabilities"]["connect"] == true,
-        "Yomori connect is unavailable"
-    );
     let row = channel(&before, channel_id)?;
     if ready(row) {
         return Ok(());
     }
     ensure!(
-        row["state"] == "Disconnected",
+        before["capabilities"]["connect"] == true,
+        "Yomori connect is unavailable"
+    );
+    ensure!(
+        full || row["state"] == "Disconnected",
         "channel is not ready; connect state is not safe to retry"
     );
     api.call(
@@ -80,13 +80,22 @@ pub(crate) fn prepare(api: &Local, channel_id: &str) -> Result<()> {
 pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
     let target = args.get("target").and_then(Value::as_str);
     let channel_id = args.get("channel_id").and_then(Value::as_str);
+    let disconnect = args["disconnect"] == true;
     ensure!(
         !(target.is_some() && channel_id.is_some()),
         "target and channel_id are mutually exclusive"
     );
 
     let root = packs::home()?;
-    let (_lock, _guard) = window::dispatch_guard(&root)?;
+    let full = repair::is_full_access_in(&root)?;
+    if disconnect {
+        ensure!(full, "full access mode required to disconnect a channel");
+    }
+    let _lock = if full {
+        window::dispatch_lock(&root)?
+    } else {
+        window::dispatch_guard(&root)?.0
+    };
     let initial = api.targets()?;
     ensure!(
         initial["capabilities"]["connect"] == true,
@@ -100,12 +109,31 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
         choose(&initial, channel_id)?
     };
 
+    if disconnect {
+        api.call(
+            "yomori_connect",
+            json!({"channel":selected,"disconnect":true}),
+        )?;
+        let after = api.targets()?;
+        let row = channel(&after, &selected)?;
+        return Ok(json!({
+            "channel_id": selected,
+            "state": row["state"],
+            "ready": row["ready"],
+            "online": row["online"],
+            "reused": false,
+            "connected": ready(row),
+            "control_allowed": after["control_allowed"],
+            "queue_running": after["queue_running"]
+        }));
+    }
+
     let before = channel(&initial, &selected)?;
     if ready(before) {
         return result(initial, &selected, true);
     }
     ensure!(
-        before["state"] == "Disconnected",
+        full || before["state"] == "Disconnected",
         "channel is not ready; connect state is not safe to retry"
     );
     api.call(

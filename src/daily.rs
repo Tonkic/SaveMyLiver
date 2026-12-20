@@ -1,6 +1,7 @@
 //! One reviewed scope per local operation. The controller owns the atomic dispatch.
 use crate::{
     queue::{self, TOOL},
+    repair,
     yomori::Backend,
 };
 use anyhow::{Context, Result, ensure};
@@ -34,6 +35,17 @@ impl Journal {
         self.root.join("runs/rust-daily")
     }
     fn approved(&self, snapshot: &Value) -> Result<Value> {
+        if repair::is_full_access_in(&self.root)? {
+            let mut games = vec![];
+            for row in snapshot["scopes"].as_array().context("missing scopes")? {
+                for task in row["tasks"].as_array().context("missing tasks")? {
+                    let game = queue::id(&task["task_id"])?;
+                    ensure!(!games.contains(&game), "duplicate task id");
+                    games.push(game);
+                }
+            }
+            return Ok(json!(games));
+        }
         let policy =
             read(&self.root.join("local/reviewed-daily.json")).context("local review required")?;
         ensure!(
@@ -80,7 +92,6 @@ impl Journal {
         let s = api.call("yomori_status", json!({"log_lines":0}))?;
         ensure!(
             s["controlAllowed"] == true
-                && s["tokenRequired"] == true
                 && s["queue"]["isRunning"] == false
                 && s["queue"]["hasAbnormal"] == false,
             "queue or control unavailable"
@@ -122,9 +133,15 @@ impl Journal {
         create(&self.dir().join(format!("{key}.json")), &plan)?;
         Ok(plan)
     }
+
     pub fn run(&self, api: &impl Backend, args: &Value) -> Result<Value> {
+        let full = repair::is_full_access_in(&self.root)?;
+        let confirm = |key: &str| match args.get(key) {
+            Some(v) => v == &json!(true),
+            None => full,
+        };
         ensure!(
-            args["confirm_scope"] == true && args["confirm_finish"] == true,
+            confirm("confirm_scope") && confirm("confirm_finish"),
             "confirm scope and finish"
         );
         let key = Uuid::parse_str(queue::id(&args["plan_id"])?)?.to_string();

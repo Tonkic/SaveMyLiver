@@ -170,6 +170,7 @@ struct Desktop {
     filter: String,
     expanded: Option<String>,
     compatibility: bool,
+    full_access: bool,
     edit_version: String,
     target: String,
     targets: Vec<String>,
@@ -201,6 +202,7 @@ impl Desktop {
             rows: vec![],
             filter: String::new(),
             expanded: None,
+            full_access: crate::repair::access_mode().unwrap_or("standard") == "full",
             compatibility: crate::repair::enabled().unwrap_or(false),
             edit_version: "1.0.0".into(),
             target: String::new(),
@@ -519,8 +521,22 @@ impl Desktop {
                         let a = args.clone();
                         self.start(move || service::dispatch("event_watch", a));
                     }
-                    if ui.add(primary("运行…")).clicked() {
-                        self.confirm = Some(args);
+                    if ui
+                        .add(primary(if self.full_access {
+                            "运行"
+                        } else {
+                            "运行…"
+                        }))
+                        .clicked()
+                    {
+                        if self.full_access {
+                            self.page = 0;
+                            let mut run_args = args;
+                            run_args["confirm_input"] = json!(true);
+                            self.start(move || service::dispatch("event_execute", run_args));
+                        } else {
+                            self.confirm = Some(args);
+                        }
                     }
                 });
             });
@@ -817,13 +833,23 @@ impl Desktop {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
-        if controls::toggle(ui, &mut self.compatibility) {
-            if let Err(e) = crate::repair::configure(self.compatibility) {
-                self.compatibility = !self.compatibility;
-                self.message = e.to_string();
-            } else {
-                self.message.clear();
-            }
+        if let Some(result) = controls::toggle(
+            ui,
+            "中断时交给 AI",
+            "AI 修改活动副本，复验后再启用",
+            &mut self.compatibility,
+            crate::repair::configure,
+        ) {
+            self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
+        }
+        if let Some(result) = controls::toggle(
+            ui,
+            "完全访问模式",
+            "放权给 Agent：直控主控与窗口、管理插件并跳过本地审批",
+            &mut self.full_access,
+            |on| crate::repair::configure_access_mode(if on { "full" } else { "standard" }),
+        ) {
+            self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
         }
         ui.separator();
         if list_row(

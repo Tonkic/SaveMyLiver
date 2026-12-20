@@ -1,10 +1,16 @@
-//! Repair is a proposal. No MCP write can install a plugin or grant authorization.
+//! Repair proposals and local access-mode settings.
 use crate::{bundle::Bundle, monitor, packs, plugins, queue};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 fn folder() -> Result<PathBuf> {
-    let d = packs::home()?.join("local");
+    folder_in(&packs::home()?)
+}
+fn folder_in(root: &Path) -> Result<PathBuf> {
+    let d = root.join("local");
     fs::create_dir_all(&d)?;
     ensure!(packs::plain(&d)?.is_dir(), "invalid settings folder");
     Ok(d)
@@ -24,6 +30,68 @@ pub fn configure(on: bool) -> Result<Value> {
         &serde_json::to_vec(&on)?,
     )?;
     Ok(json!({"compatibility":on}))
+}
+pub fn access_mode() -> Result<&'static str> {
+    access_mode_in(&packs::home()?)
+}
+pub fn access_mode_in(root: &Path) -> Result<&'static str> {
+    let dir = root.join("local");
+    if !dir.try_exists()? {
+        return Ok("standard");
+    }
+    ensure!(packs::plain(&dir)?.is_dir(), "invalid settings folder");
+    let p = dir.join("access_mode.json");
+    if p.try_exists()? {
+        let m = packs::plain(&p)?;
+        ensure!(m.is_file() && m.len() < 64, "invalid access mode setting");
+        let mode: String = serde_json::from_slice(&fs::read(p)?)?;
+        ensure!(
+            matches!(mode.as_str(), "standard" | "full"),
+            "invalid access mode"
+        );
+        return Ok(if mode == "full" { "full" } else { "standard" });
+    }
+    Ok(if full_access_enabled_in(&dir)? {
+        "full"
+    } else {
+        "standard"
+    })
+}
+pub fn is_full_access() -> Result<bool> {
+    Ok(access_mode()? == "full")
+}
+pub fn is_full_access_in(root: &Path) -> Result<bool> {
+    Ok(access_mode_in(root)? == "full")
+}
+pub fn require_full_access() -> Result<()> {
+    ensure!(
+        is_full_access()?,
+        "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
+    );
+    Ok(())
+}
+pub fn configure_access_mode(mode: &str) -> Result<Value> {
+    configure_access_mode_in(&packs::home()?, mode)
+}
+pub fn configure_access_mode_in(root: &Path, mode: &str) -> Result<Value> {
+    ensure!(
+        matches!(mode, "standard" | "full"),
+        "access mode must be standard or full"
+    );
+    plugins::atomic(
+        &folder_in(root)?.join("access_mode.json"),
+        &serde_json::to_vec(mode)?,
+    )?;
+    Ok(json!({"access_mode":mode,"full_access":mode == "full"}))
+}
+fn full_access_enabled_in(dir: &Path) -> Result<bool> {
+    let p = dir.join("full_access.json");
+    if !p.try_exists()? {
+        return Ok(false);
+    }
+    let m = packs::plain(&p)?;
+    ensure!(m.is_file() && m.len() < 64, "invalid full access setting");
+    Ok(serde_json::from_slice(&fs::read(p)?)?)
 }
 fn candidates() -> Result<PathBuf> {
     let d = folder()?.join("repairs");

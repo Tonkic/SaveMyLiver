@@ -1,4 +1,6 @@
+mod admin;
 mod analysis;
+mod autopilot;
 mod bundle;
 mod channel;
 mod community;
@@ -42,6 +44,15 @@ fn main() -> Result<()> {
             };
             println!("{state}");
         }
+        "full-access" | "access-mode" => {
+            let state = match args.next().as_deref() {
+                Some("on") | Some("full") => repair::configure_access_mode("full")?,
+                Some("off") | Some("standard") => repair::configure_access_mode("standard")?,
+                None => json!({"access_mode":repair::access_mode()?}),
+                _ => anyhow::bail!("access-mode [standard|full]"),
+            };
+            println!("{state}");
+        }
         "install" => {
             ensure!(args.next().is_none(), "install takes no arguments");
             println!("{}", connect::install()?);
@@ -61,7 +72,7 @@ fn main() -> Result<()> {
         #[cfg(not(windows))]
         "" | "gui" | "pet" => anyhow::bail!("Desktop requires Windows; use --help"),
         "--help" | "-h" => println!(
-            "savemyliver pet | gui | install | setup [PROJECT] | compatibility [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
+            "savemyliver pet | gui | install | setup [PROJECT] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
         ),
         "tools" => println!("{}", serde_json::to_string_pretty(&service::tools())?),
         "mcp" => {

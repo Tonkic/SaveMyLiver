@@ -37,7 +37,7 @@ pub fn fresh(m: &Value) -> Result<()> {
     let t = m["capturedAtMs"].as_u64().context("missing timestamp")?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     ensure!(
-        now.checked_sub(t as u128).is_some_and(|d| d < 2000),
+        now.checked_sub(t as u128).is_some_and(|d| d < 5000),
         "stale capture"
     );
     Ok(())
@@ -166,12 +166,17 @@ fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::ev
 fn post_action_changed(still_visible: [bool; 2]) -> bool {
     still_visible.iter().any(|visible| !visible)
 }
-fn idle(api: &impl Backend, ch: &str, live: bool) -> Result<()> {
+fn channel_ready(
+    api: &impl Backend,
+    ch: &str,
+    require_idle: bool,
+    require_control: bool,
+) -> Result<()> {
     let status = api.call("yomori_status", json!({"log_lines":0}))?;
     ensure!(
-        status["queue"]["isRunning"] == false
-            && status["queue"]["hasAbnormal"] == false
-            && (!live || status["controlAllowed"] == true),
+        (!require_idle
+            || (status["queue"]["isRunning"] == false && status["queue"]["hasAbnormal"] == false))
+            && (!require_control || status["controlAllowed"] == true),
         "queue busy or control unavailable"
     );
     let rows = status["channels"].as_array().context("missing channels")?;
@@ -186,6 +191,9 @@ fn idle(api: &impl Backend, ch: &str, live: bool) -> Result<()> {
         "target not ready"
     );
     Ok(())
+}
+fn idle(api: &impl Backend, ch: &str, live: bool) -> Result<()> {
+    channel_ready(api, ch, true, live)
 }
 fn require_atomic(caps: &Value, transport: &Transport) -> Result<()> {
     let path = match transport {
@@ -428,17 +436,48 @@ pub(crate) fn registered(root: &Path, api: &Local, alias: &Value) -> Result<Targ
 pub fn run(name: &str, args: &Value) -> Result<Value> {
     let live = name == "event_execute";
     let root = packs::home()?;
+    let full = crate::repair::is_full_access_in(&root)?;
     let api = Local::new()?;
     let t = registered(&root, &api, &args["target"])?;
-    let (_lock, guard) = dispatch_guard(&root)?;
-    if !live {
-        idle(&api, &t.channel_id, false)?;
+    if name == "game_input" {
+        return direct::execute(&root, &api, &t, args);
     }
-    if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
-        return crate::vision::capture(&api, &t, args);
+    let read_only = matches!(
+        name,
+        "game_view"
+            | "game_inspect"
+            | "event_handoff"
+            | "game_observe"
+            | "game_analyze"
+            | "event_record"
+    );
+    if read_only {
+        if full && args.get("auto_connect").is_none_or(|v| v == true) {
+            let _ = crate::channel::prepare_mode(&api, &t.channel_id, true);
+        }
+        channel_ready(&api, &t.channel_id, false, false)?;
+        if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
+            return crate::vision::capture(&api, &t, args);
+        }
+        if name == "event_record" {
+            return recording::sample(&api, &t, args);
+        }
     }
-    if name == "event_record" {
-        return recording::sample(&api, &t, args);
+    let (_lock, guard) = if read_only || (full && !live) {
+        (
+            dispatch_lock(&root)?,
+            root.join("runs/rust-daily/input.pending"),
+        )
+    } else {
+        dispatch_guard(&root)?
+    };
+    if !live && !read_only {
+        if full {
+            crate::channel::prepare_mode(&api, &t.channel_id, true)?;
+            channel_ready(&api, &t.channel_id, false, false)?;
+        } else {
+            idle(&api, &t.channel_id, false)?;
+        }
     }
     if name == "game_analyze" || (name == "game_observe" && args["auto"] == true) {
         ensure!(
@@ -611,34 +650,51 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     }
     let key = queue::id(&args["pack"])?;
     let program = if let Some(pin) = args.get("candidate") {
-        ensure!(!live, "candidates are read-only");
+        ensure!(!live || full, "candidates are read-only");
         let b = crate::repair::candidate(pin)?;
         ensure!(b.meta.id == key, "candidate id mismatch");
         b.program()?
     } else {
         crate::plugins::get(key)?.program()?
     };
+    let digest_ok = match args.get("digest") {
+        Some(d) => d == &json!(program.digest),
+        None => full,
+    };
+    let confirm_ok = match args.get("confirm_input") {
+        Some(v) => v == &json!(true),
+        None => full,
+    };
     ensure!(
-        args["digest"] == program.digest
+        digest_ok
             && (name == "event_watch"
-                || (live
-                    && args["confirm_input"] == true
-                    && t.approved.get(key) == Some(&program.digest))),
+                || (live && confirm_ok && (full || t.approved.get(key) == Some(&program.digest)))),
         "local digest approval required"
     );
     let graph = &program.graphs[key];
+    let max_budget = if full { 512 } else { 32 };
     ensure!(
-        graph.size == Some(t.size) && graph.budget <= 32,
+        graph.size == Some(t.size) && graph.budget <= max_budget,
         "visual pack or smaller budget required"
     );
+    let timeout_secs = match args.get("timeout_secs").and_then(Value::as_u64) {
+        Some(secs) => {
+            ensure!((1..=600).contains(&secs), "timeout_secs must be 1..=600");
+            secs
+        }
+        None if full => 300,
+        None => 60,
+    };
+    let allow_busy_queue = full && args["allow_busy_queue"] == true;
+    let ignore_loop = full && args["ignore_loop"] == true;
     let area = program.area()?;
     let mut cursor = crate::modules::Cursor::new(&program)?;
     let stop = root.join("STOP");
     ensure!(!stop.try_exists()?, "stopped");
     let fallback = args.get("candidate").is_none() && crate::repair::enabled()?;
     if live {
-        crate::channel::prepare(&api, &t.channel_id)?;
-        idle(&api, &t.channel_id, true)?;
+        crate::channel::prepare_mode(&api, &t.channel_id, full)?;
+        channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
     }
     let mut monitor =
         crate::monitor::Run::begin(queue::id(&args["target"])?, name, key, &program.digest)?;
@@ -654,7 +710,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         let check = || -> Result<()> {
             ensure!(!cancel.try_exists()?, "cancelled by user");
             ensure!(
-                start.elapsed() < Duration::from_secs(60) && !stop.try_exists()?,
+                start.elapsed() < Duration::from_secs(timeout_secs) && !stop.try_exists()?,
                 "stopped or expired"
             );
             Ok(())
@@ -726,7 +782,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     ensure!(cursor.available(), "budget exhausted");
                     Ok(())
                 })?;
-                if monitor.should_stop_for_loop(&cursor.label(node), node.skill.as_deref()) {
+                if !ignore_loop
+                    && monitor.should_stop_for_loop(&cursor.label(node), node.skill.as_deref())
+                {
                     anyhow::bail!("repeated action; handoff");
                 }
                 let mut receipt = None;
@@ -736,7 +794,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             json!({"mode":mode,"reason":"before_click","node":cursor.label(node),"click":point,"preposition":node.preposition,"atomic_click":node.atomic_click,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
                         );
                     }
-                    idle(&api, &t.channel_id, true)?;
+                    channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
                     check()?;
                     let mut control = b.meta;
                     if node.preposition {
@@ -771,7 +829,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             );
                             control = hover.meta;
                         }
-                        idle(&api, &t.channel_id, true)?;
+                        channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
                         check()?;
                     }
                     if node.atomic_click {
@@ -791,7 +849,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             json!({"mode":mode,"reason":"before_key","node":cursor.label(node),"key":key,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
                         );
                     }
-                    idle(&api, &t.channel_id, true)?;
+                    channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
                     check()?;
                     input.fence = None;
                     monitor.timed("input", || {
@@ -901,7 +959,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     Ok(output)
 }
 
-pub(crate) fn dispatch_guard(root: &std::path::Path) -> Result<(File, std::path::PathBuf)> {
+pub(crate) fn dispatch_lock(root: &std::path::Path) -> Result<File> {
     let dir = root.join("runs/rust-daily");
     fs::create_dir_all(&dir)?;
     let lock = File::options()
@@ -911,6 +969,12 @@ pub(crate) fn dispatch_guard(root: &std::path::Path) -> Result<(File, std::path:
         .truncate(false)
         .open(dir.join("dispatch.lock"))?;
     lock.try_lock()?;
+    Ok(lock)
+}
+
+pub(crate) fn dispatch_guard(root: &std::path::Path) -> Result<(File, std::path::PathBuf)> {
+    let dir = root.join("runs/rust-daily");
+    let lock = dispatch_lock(root)?;
     let guard = dir.join("input.pending");
     ensure!(
         !guard.try_exists()?
@@ -961,6 +1025,7 @@ fn atomic_click_requires_current_path_position_and_release() {
     }
 }
 
+mod direct;
 #[cfg(test)]
 mod recognition_tests;
 mod recording;

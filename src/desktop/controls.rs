@@ -6,19 +6,24 @@ const SKY: Color32 = Color32::from_rgb(197, 231, 255);
 const MINT: Color32 = Color32::from_rgb(199, 239, 215);
 const ROSE: Color32 = Color32::from_rgb(255, 224, 220);
 
-pub(super) fn toggle(ui: &mut Ui, value: &mut bool) -> bool {
+pub(super) fn toggle(
+    ui: &mut Ui,
+    title: &str,
+    hint: &str,
+    value: &mut bool,
+    save: impl FnOnce(bool) -> Result<Value>,
+) -> Option<Result<Value>> {
+    let id = ui.make_persistent_id(("settings-toggle", title));
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.), Sense::click());
     let changed = resp
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked();
-    if changed {
+    let result = changed.then(|| save(!*value));
+    if matches!(result, Some(Ok(_))) {
         *value = !*value;
     }
     let p = ui.painter();
-    for (text, y, size, color) in [
-        ("中断时交给 AI", -11., 16., INK),
-        ("AI 可修改活动副本，复验后再启用", 12., 13., MUTED),
-    ] {
+    for (text, y, size, color) in [(title, -11., 16., INK), (hint, 12., 13., MUTED)] {
         p.text(
             rect.left_center() + vec2(0., y),
             Align2::LEFT_CENTER,
@@ -28,18 +33,15 @@ pub(super) fn toggle(ui: &mut Ui, value: &mut bool) -> bool {
         );
     }
     let center = rect.right_center() - vec2(24., 0.);
-    let t = ui.ctx().animate_bool(ui.id().with("handoff"), *value);
+    let t = ui.ctx().animate_bool_with_time(id, *value, 0.16);
+    let t = t * t * (3. - 2. * t);
     p.rect_filled(
         Rect::from_center_size(center, vec2(48., 28.)),
         14.,
-        if *value {
-            Color32::from_rgb(53, 181, 93)
-        } else {
-            Color32::from_gray(204)
-        },
+        Color32::from_gray(204).lerp_to_gamma(Color32::from_rgb(53, 181, 93), t),
     );
     p.circle_filled(center + vec2(20. * t - 10., 0.), 11., Color32::WHITE);
-    changed
+    result
 }
 
 pub(super) fn section(ui: &mut Ui, title: &str, glyph: &str, body: impl FnOnce(&mut Ui)) {
@@ -238,4 +240,44 @@ fn search_accepts_text_and_clears_with_one_click() {
     };
     render(vec![egui::Event::PointerMoved(pos), press(true)]);
     assert_eq!(render(vec![press(false)]), "");
+}
+
+#[test]
+fn settings_switches_are_independent_and_commit_only_on_success() {
+    let ctx = egui::Context::default();
+    let mut values = [true, false];
+    let mut frame = |events, fail: bool| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(340., 460.))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for (value, title) in values.iter_mut().zip(["AI", "Full"]) {
+                    let _ = toggle(ui, title, "", value, |v| {
+                        anyhow::ensure!(!fail, "write failed");
+                        Ok(json!(v))
+                    });
+                }
+            });
+        });
+        values
+    };
+    frame(vec![], false);
+    for (y, fail, expected) in [
+        (105., false, [true, true]),
+        (40., true, [true, true]),
+        (40., false, [false, true]),
+    ] {
+        let pos = egui::pos2(300., y);
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(pos), press(true)], fail);
+        assert_eq!(frame(vec![press(false)], fail), expected);
+    }
 }

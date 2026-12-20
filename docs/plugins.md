@@ -1,6 +1,6 @@
 # 管理、编辑和修复插件
 
-一个活动包就是一个数据插件。管理器、CLI 与 MCP 共用解析器。安装只改变可用流程，不授予输入权限。运行前请按[接入指南](agent-quickstart.md)审阅本机目标和摘要。
+一个活动包就是一个数据插件。管理器、CLI 与 MCP 共用解析器。在 `standard` 模式下，安装只改变可用流程，不授予输入权限；运行前请按[接入指南](agent-quickstart.md)审阅本机目标和摘要。在 `full`（完全访问）模式下，Agent 可直接通过 `plugin_save`、`plugin_promote` 和 `plugin_manage` 完成声明式活动包的安装、更新、启用候选、回滚与卸载，并跳过本地摘要批准。
 
 分享前检查 `graph.json` 的 `template` 字段。边缘特征可能保留可辨认的文字和图案，也会随图进入导出包和 AI 修复请求。不要采样账号、聊天或个人信息。使用小而有区分度的区域，避免超过单图大小限制。
 
@@ -70,7 +70,7 @@
 2. 已连接的 Agent 调用 `event_handoff`，需要时显式请求当前画面，再用 `event_context` 查看原图和指定 `module`。正常交接不强行修改，不重放已完成动作。
 3. 用 `event_repair` 提交 `target`、`run_id`、原 `digest`、更高的 `version` 及 `graphs`。后者是包名到完整替换图的映射，可以只改根图。若子图变更，同步替换所有受影响的上层图和摘要。按当前画面设置安全入口，不猜测未确认的状态。
 4. 候选只写入用户目录的 `local/repairs`。将返回的 `watch` 对象传给 `event_watch` 只读复验，或向 `event_context` 传 `pack` 和 `candidate` 审阅。`event_execute` 不接受候选。重新演练会更新该目标的最近一次运行记录。
-5. 审阅后在本地运行 `savemyliver.exe plugin promote <候选摘要>` 切换版本。候选摘要绑定原图和修复包；如果原图已改变，请重新演练并基于当前版本修复。重新确认窗口和新图摘要，再由用户授权新的运行。兼容模式不自动安装、授权或重发输入。详见[恢复说明](evidence-memory.md)。
+5. 在 `standard` 模式下，审阅后在本地运行 `savemyliver.exe plugin promote <候选摘要>` 或在桌面端确认启用；在 `full` 模式下，Agent 可直接调用 `plugin_promote` 启用，或直接将 `candidate` 传给 `event_execute` 运行。桌面端开启完全访问模式后，点击“启用修复版”或“运行”也不再弹出二次确认框。详见[恢复说明](evidence-memory.md)。
 ## 通道连接边界
 
-`game_targets` 只读检查；`game_connect` 只连接 Yomori 已配置的单个副会话并二次核实，不安装、不断开、不启动游戏任务。连接不会替代活动包审阅、窗口登记或输入批准；运行中断线也不会自动重连或重放动作。
+`game_targets` 只读检查；`game_connect` 连接 Yomori 已配置的副会话并核实状态。`standard` 模式下只连接 `Disconnected` 通道且不提供断开；`full` 模式下支持对非就绪通道发起连接，并可通过 `disconnect: true` 断开重连。

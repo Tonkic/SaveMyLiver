@@ -1,3 +1,4 @@
+use crate::repair;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{blocking::Client, redirect, retry};
 use serde_json::{Value, json};
@@ -11,6 +12,18 @@ pub trait Backend {
 pub struct Local {
     client: Client,
     pub port: u16,
+}
+
+fn compact_error(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return "unavailable or refused".into();
+    }
+    trimmed.chars().take(512).collect()
 }
 
 impl Local {
@@ -28,12 +41,22 @@ impl Local {
         Ok(Self { client, port })
     }
     fn rpc(&self, method: &str, params: Value) -> Result<Value> {
+        self.rpc_with_timeout(method, params, None)
+    }
+    fn rpc_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Option<Duration>,
+    ) -> Result<Value> {
         let id = Uuid::new_v4().to_string();
         let mut request = self
             .client
             .post(format!("http://127.0.0.1:{}/mcp/", self.port))
             .json(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
-        if params["name"] == "yomori_connect" {
+        if let Some(limit) = timeout {
+            request = request.timeout(limit);
+        } else if params["name"] == "yomori_connect" {
             request = request.timeout(Duration::from_secs(25));
         }
         if let Ok(token) = env::var("YOMORI_MCP_TOKEN") {
@@ -49,36 +72,25 @@ impl Local {
         let limit = if params["name"] == "yomori_window_screenshot" {
             32 * 1024 * 1024
         } else {
-            4 * 1024 * 1024
+            8 * 1024 * 1024
         };
         response.take(limit + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 <= limit, "oversized response");
         let v: Value = serde_json::from_slice(&bytes)?;
-        // Keep diagnostics useful without forwarding server text, window bindings or leases.
         if v["jsonrpc"] == "2.0"
             && v["id"] == id
             && let Some(code) = v["error"]["code"].as_i64()
         {
             let tool = params["name"].as_str().unwrap_or(method);
-            let action = params["arguments"]["action"]
+            let action = params["arguments"]["action"].as_str().unwrap_or("request");
+            let detail = v["error"]["message"]
                 .as_str()
-                .filter(|a| {
-                    matches!(
-                        *a,
-                        "acquire"
-                            | "release"
-                            | "close"
-                            | "move"
-                            | "capabilities"
-                            | "click"
-                            | "mouse_down"
-                            | "mouse_up"
-                            | "key_down"
-                            | "key_up"
-                    )
-                })
-                .unwrap_or("request");
-            bail!("Yomori {tool}/{action}: RPC {code}");
+                .map(compact_error)
+                .unwrap_or_default();
+            if detail.is_empty() {
+                bail!("Yomori {tool}/{action}: RPC {code}");
+            }
+            bail!("Yomori {tool}/{action}: RPC {code} ({detail})");
         }
         ensure!(
             v["jsonrpc"] == "2.0"
@@ -88,6 +100,52 @@ impl Local {
             "invalid Yomori RPC reply"
         );
         Ok(v["result"].clone())
+    }
+    pub fn list_tools(&self) -> Result<Value> {
+        let list = self.rpc("tools/list", json!({}))?;
+        Ok(json!({
+            "port": self.port,
+            "access_mode": repair::access_mode().unwrap_or("standard"),
+            "tools": list["tools"]
+        }))
+    }
+    pub fn raw_call(&self, tool: &str, args: Value, timeout_secs: Option<u64>) -> Result<Value> {
+        ensure!(
+            !tool.is_empty()
+                && tool.len() <= 128
+                && tool
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/')),
+            "invalid Yomori tool name"
+        );
+        ensure!(args.is_object(), "arguments must be a JSON object");
+        let timeout = Duration::from_secs(timeout_secs.unwrap_or(30).clamp(1, 120));
+        let result = self.rpc_with_timeout(
+            "tools/call",
+            json!({"name":tool,"arguments":args}),
+            Some(timeout),
+        )?;
+        let mut image = Value::Null;
+        let mut text_items = vec![];
+        if let Some(items) = result["content"].as_array() {
+            for item in items {
+                if item["type"] == "image" && image.is_null() {
+                    image = item.clone();
+                } else {
+                    text_items.push(item.clone());
+                }
+            }
+        }
+        let mut out = json!({
+            "tool": tool,
+            "is_error": result.get("isError") == Some(&json!(true)),
+            "structured": result.get("structuredContent").cloned().unwrap_or(Value::Null),
+            "content": text_items
+        });
+        if !image.is_null() {
+            out["image"] = image;
+        }
+        Ok(out)
     }
     pub fn capture(&self, args: Value) -> Result<Value> {
         let r = self.rpc(
@@ -115,29 +173,73 @@ impl Local {
             })
         };
         let status = self.call("yomori_status", json!({"log_lines":0}))?;
-        let channels: Vec<_>=status["channels"].as_array().context("missing channels")?.iter().map(|c|json!({"id":c["id"],"state":c["state"],"ready":c["mcpReady"],"online":c["agentOnline"],"width":c["width"],"height":c["height"],"mode":c["clientMode"]})).collect();
-        Ok(
-            json!({"channels":channels,"control_allowed":status["controlAllowed"],"queue_running":status["queue"]["isRunning"],"capabilities":{
-                "connect":has("yomori_connect"),
-                "window_d3d11":cfg!(windows) && has("yomori_window_frames_open") && has("yomori_frames") && status["frameProtocol"]=="direct_gpu_v1" && status["frameFormats"].as_array().is_some_and(|a|a.iter().any(|v|v=="d3d11")),
-                "conditional_queue":has("yomori_conditional_queue"),"group_snapshot":schema("yomori_conditional_queue","action","group_snapshot"),"settings_read":schema("yomori_config","section","script_settings"),"settings_edit":schema("yomori_config_edit","action","script_settings_update")},"login_verified":false}),
-        )
+        let channels: Vec<_> = status["channels"]
+            .as_array()
+            .context("missing channels")?
+            .iter()
+            .map(|c| {
+                let mut row = json!({
+                    "id": c["id"],
+                    "state": c["state"],
+                    "ready": c["mcpReady"],
+                    "online": c["agentOnline"],
+                    "width": c["width"],
+                    "height": c["height"],
+                    "mode": c["clientMode"]
+                });
+                for key in ["name", "game", "windowTitle", "processExe", "adapterLuid"] {
+                    if let Some(v) = c.get(key).filter(|v| !v.is_null()) {
+                        row[key] = v.clone();
+                    }
+                }
+                row
+            })
+            .collect();
+        Ok(json!({
+            "access_mode": repair::access_mode().unwrap_or("standard"),
+            "channels": channels,
+            "control_allowed": status["controlAllowed"],
+            "queue_running": status["queue"]["isRunning"],
+            "capabilities": {
+                "connect": has("yomori_connect"),
+                "window_d3d11": cfg!(windows)
+                    && has("yomori_window_frames_open")
+                    && has("yomori_frames")
+                    && status["frameProtocol"] == "direct_gpu_v1"
+                    && status["frameFormats"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|v| v == "d3d11")),
+                "conditional_queue": has("yomori_conditional_queue"),
+                "group_snapshot": schema("yomori_conditional_queue", "action", "group_snapshot"),
+                "tasks": has("yomori_tasks"),
+                "scripts": has("yomori_scripts"),
+                "window_input": has("yomori_window_input"),
+                "settings_read": schema("yomori_config", "section", "script_settings"),
+                "settings_edit": schema("yomori_config_edit", "action", "script_settings_update")
+            },
+            "login_verified": false
+        }))
     }
 }
 impl Backend for Local {
     fn call(&self, name: &str, args: Value) -> Result<Value> {
         let result = self.rpc("tools/call", json!({"name":name,"arguments":args}))?;
         if result.get("isError").is_some_and(|v| v != false) {
-            let code = result["content"][0]["text"]
+            let detail = result["content"][0]["text"]
                 .as_str()
-                .filter(|s| s.len() < 100 && s.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
-                .unwrap_or("unavailable or refused");
-            bail!("Yomori {name}: {code}");
+                .map(compact_error)
+                .unwrap_or_else(|| "unavailable or refused".into());
+            bail!("Yomori {name}: {detail}");
         }
-        ensure!(
-            result["structuredContent"].is_object(),
-            "missing structuredContent"
-        );
-        Ok(result["structuredContent"].clone())
+        if result["structuredContent"].is_object() {
+            return Ok(result["structuredContent"].clone());
+        }
+        if let Some(text) = result["content"][0]["text"].as_str()
+            && let Ok(parsed) = serde_json::from_str::<Value>(text)
+            && parsed.is_object()
+        {
+            return Ok(parsed);
+        }
+        bail!("missing structuredContent")
     }
 }

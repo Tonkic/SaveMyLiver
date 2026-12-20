@@ -69,9 +69,10 @@ pub fn save(args: &Value) -> Result<Value> {
         .open(p.with_extension("lock"))?;
     lock.try_lock()?;
     let mut notes = load()?;
+    let full = crate::repair::is_full_access().unwrap_or(false);
     if let Some(existing) = notes.get(&game) {
         ensure!(
-            args["previous"] == *existing,
+            (full && args.get("previous").is_none()) || args["previous"] == *existing,
             "guide changed; read game_guide and provide previous"
         );
     } else {

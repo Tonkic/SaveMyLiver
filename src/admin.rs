@@ -1,0 +1,304 @@
+//! Full-access local administration for targets, guard markers, and plugins.
+use crate::{
+    bundle::{Bundle, Manifest, valid},
+    packs, plugins, queue, repair,
+    yomori::Local,
+};
+use anyhow::{Context, Result, bail, ensure};
+use semver::Version;
+use serde_json::{Map, Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn targets_path(root: &Path) -> Result<PathBuf> {
+    let dir = root.join("local");
+    fs::create_dir_all(&dir)?;
+    ensure!(packs::plain(&dir)?.is_dir(), "invalid local directory");
+    Ok(dir.join("targets.json"))
+}
+
+fn load_targets(root: &Path) -> Result<Map<String, Value>> {
+    let path = root.join("local/targets.json");
+    if !path.try_exists()? {
+        return Ok(Map::new());
+    }
+    let meta = packs::plain(&path)?;
+    ensure!(
+        meta.is_file() && meta.len() < 1_048_576,
+        "invalid targets file"
+    );
+    let map: Map<String, Value> = serde_json::from_slice(&fs::read(path)?)?;
+    Ok(map)
+}
+
+pub fn targets_list() -> Result<Value> {
+    targets_list_in(&packs::home()?)
+}
+
+pub(crate) fn targets_list_in(root: &Path) -> Result<Value> {
+    let targets = load_targets(root)?;
+    Ok(json!({
+        "access_mode": repair::access_mode_in(root)?,
+        "count": targets.len(),
+        "targets": targets
+    }))
+}
+
+pub fn target_save(args: &Value) -> Result<Value> {
+    repair::require_full_access()?;
+    let default_port = Local::new().map(|l| l.port).unwrap_or(23100);
+    target_save_in(&packs::home()?, args, default_port)
+}
+
+pub(crate) fn target_save_in(root: &Path, args: &Value, default_port: u16) -> Result<Value> {
+    ensure!(
+        repair::is_full_access_in(root)?,
+        "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
+    );
+    let alias = queue::id(&args["target"])?;
+    let channel_id = queue::id(&args["channel_id"])?;
+    let process_exe = args["process_exe"]
+        .as_str()
+        .context("process_exe required")?;
+    ensure!(
+        process_exe.to_ascii_lowercase().ends_with(".exe")
+            && !process_exe.contains(['/', ':', '\\']),
+        "process_exe must be a plain .exe filename"
+    );
+    let adapter_luid = args["adapter_luid"]
+        .as_str()
+        .context("adapter_luid required")?;
+    ensure!(
+        adapter_luid.parse::<i64>().is_ok_and(|v| v != 0),
+        "adapter_luid must be a non-zero decimal integer string"
+    );
+    let size: [u32; 2] = serde_json::from_value(args["size"].clone())?;
+    ensure!(
+        size.iter().all(|n| (8..=8192).contains(n)),
+        "size must be [width, height] within 8..=8192"
+    );
+    let port = match args.get("port") {
+        Some(v) => {
+            let p = v.as_u64().context("port must be an integer")?;
+            ensure!((1..=65535).contains(&p), "port out of range");
+            p as u16
+        }
+        None => default_port,
+    };
+    let transport = match args.get("transport").and_then(Value::as_str) {
+        Some(t) => {
+            ensure!(
+                matches!(t, "d3d11" | "png"),
+                "transport must be d3d11 or png"
+            );
+            t
+        }
+        None => "d3d11",
+    };
+
+    let mut map = load_targets(root)?;
+    let approved = if let Some(raw) = args.get("approved") {
+        let obj = raw.as_object().context("approved must be an object")?;
+        let mut clean = Map::new();
+        for (pack, digest) in obj {
+            valid(pack)?;
+            ensure!(queue::digest(digest), "invalid approved digest");
+            clean.insert(pack.clone(), digest.clone());
+        }
+        Value::Object(clean)
+    } else if let Some(existing) = map.get(alias).and_then(|t| t.get("approved")) {
+        existing.clone()
+    } else {
+        json!({})
+    };
+
+    let entry = json!({
+        "port": port,
+        "channel_id": channel_id,
+        "process_exe": process_exe,
+        "adapter_luid": adapter_luid,
+        "size": size,
+        "transport": transport,
+        "approved": approved
+    });
+    map.insert(alias.to_owned(), entry.clone());
+    let path = targets_path(root)?;
+    plugins::atomic(&path, &serde_json::to_vec_pretty(&map)?)?;
+    Ok(json!({
+        "saved": true,
+        "target": alias,
+        "config": entry
+    }))
+}
+
+pub fn target_remove(args: &Value) -> Result<Value> {
+    repair::require_full_access()?;
+    target_remove_in(&packs::home()?, args)
+}
+
+pub(crate) fn target_remove_in(root: &Path, args: &Value) -> Result<Value> {
+    ensure!(
+        repair::is_full_access_in(root)?,
+        "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
+    );
+    let alias = queue::id(&args["target"])?;
+    let mut map = load_targets(root)?;
+    let existed = map.remove(alias).is_some();
+    if existed {
+        let path = targets_path(root)?;
+        plugins::atomic(&path, &serde_json::to_vec_pretty(&map)?)?;
+    }
+    Ok(json!({
+        "removed": existed,
+        "target": alias
+    }))
+}
+
+pub fn state(args: &Value) -> Result<Value> {
+    let port = Local::new().map(|l| l.port).unwrap_or(23100);
+    state_in(&packs::home()?, args, port)
+}
+
+pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
+    let stop_path = root.join("STOP");
+    let input_pending = root.join("runs/rust-daily/input.pending");
+    let daily_pending = root.join("runs/rust-daily/pending.json");
+    let legacy_pending = root.join("runs/daily/pending-scope.json");
+
+    let mut cleared = vec![];
+    let mutating = args.get("clear").is_some() || args.get("set_stop").is_some();
+    if mutating {
+        ensure!(
+            repair::is_full_access_in(root)?,
+            "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
+        );
+        if let Some(items) = args.get("clear") {
+            let list = items.as_array().context("clear must be an array")?;
+            for item in list {
+                let name = item.as_str().context("clear items must be strings")?;
+                let targets: &[(&str, &Path)] = match name {
+                    "stop" => &[("stop", &stop_path)],
+                    "input_pending" => &[("input_pending", &input_pending)],
+                    "daily_pending" => &[
+                        ("daily_pending", &daily_pending),
+                        ("legacy_daily_pending", &legacy_pending),
+                    ],
+                    "all" => &[
+                        ("stop", &stop_path),
+                        ("input_pending", &input_pending),
+                        ("daily_pending", &daily_pending),
+                        ("legacy_daily_pending", &legacy_pending),
+                    ],
+                    _ => bail!("unknown marker: {name}"),
+                };
+                for (label, path) in targets {
+                    if path.try_exists()? {
+                        fs::remove_file(path)?;
+                        if !cleared.contains(&(*label).to_owned()) {
+                            cleared.push((*label).to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(on) = args.get("set_stop").and_then(Value::as_bool) {
+            if on {
+                fs::create_dir_all(root)?;
+                fs::write(&stop_path, b"STOP\n")?;
+            } else if stop_path.try_exists()? {
+                fs::remove_file(&stop_path)?;
+                if !cleared.iter().any(|s| s == "stop") {
+                    cleared.push("stop".into());
+                }
+            }
+        }
+    }
+
+    Ok(json!({
+        "access_mode": repair::access_mode_in(root)?,
+        "yomori_port": port,
+        "home": root.display().to_string(),
+        "markers": {
+            "stop": stop_path.try_exists()?,
+            "input_pending": input_pending.try_exists()?,
+            "daily_pending": daily_pending.try_exists()?,
+            "legacy_daily_pending": legacy_pending.try_exists()?
+        },
+        "cleared": cleared
+    }))
+}
+
+pub fn plugin_save(args: &Value) -> Result<Value> {
+    repair::require_full_access()?;
+    let id = queue::id(&args["id"])?;
+    valid(id)?;
+    let mut graphs = BTreeMap::new();
+    if let Some(raw_graphs) = args.get("graphs").and_then(Value::as_object) {
+        ensure!(
+            raw_graphs.contains_key(id),
+            "graphs must contain root pack id"
+        );
+        for (name, graph) in raw_graphs {
+            valid(name)?;
+            graphs.insert(name.clone(), graph.clone());
+        }
+    } else if let Some(single) = args.get("graph").filter(|v| v.is_object()) {
+        graphs.insert(id.to_owned(), single.clone());
+    } else {
+        bail!("graphs or graph object required");
+    }
+
+    let existing = plugins::get(id).ok();
+    let is_update = match args.get("update").and_then(Value::as_bool) {
+        Some(v) => v,
+        None => existing.is_some(),
+    };
+    let version: Version = if let Some(v) = args.get("version").and_then(Value::as_str) {
+        v.parse()?
+    } else if let Some(old) = &existing {
+        let mut next = old.meta.version.clone();
+        next.patch = next
+            .patch
+            .checked_add(1)
+            .context("version patch overflow")?;
+        next.pre = semver::Prerelease::EMPTY;
+        next.build = semver::BuildMetadata::EMPTY;
+        next
+    } else {
+        Version::new(1, 0, 0)
+    };
+
+    let bundle = Bundle {
+        meta: Manifest {
+            format: 1,
+            id: id.to_owned(),
+            version,
+        },
+        graphs,
+    };
+    bundle.program()?;
+    plugins::install(bundle, is_update)
+}
+
+pub fn plugin_promote(args: &Value) -> Result<Value> {
+    repair::require_full_access()?;
+    let candidate = args["candidate"]
+        .as_str()
+        .context("candidate hash required")?;
+    ensure!(queue::digest(&json!(candidate)), "invalid candidate hash");
+    plugins::command(&["promote".into(), candidate.into()])
+}
+
+pub fn plugin_manage(args: &Value) -> Result<Value> {
+    repair::require_full_access()?;
+    let action = args["action"].as_str().context("action required")?;
+    let pack = queue::id(&args["pack"])?;
+    ensure!(
+        matches!(action, "rollback" | "uninstall"),
+        "action must be rollback or uninstall"
+    );
+    plugins::command(&[action.into(), pack.into()])
+}

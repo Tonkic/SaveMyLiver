@@ -109,6 +109,28 @@ fn rpc_notifications_never_dispatch() {
     );
 }
 #[test]
+fn daily_once_requires_explicit_confirmation() {
+    assert!(
+        service::tools()
+            .iter()
+            .any(|tool| tool["name"] == "daily_once")
+    );
+    assert!(
+        service::dispatch(
+            "daily_once",
+            json!({"channels":["a"],"confirm_scope":false,"confirm_finish":true})
+        )
+        .is_err()
+    );
+    assert!(
+        service::dispatch(
+            "daily_once",
+            json!({"channels":["a"],"confirm_scope":true,"confirm_finish":false})
+        )
+        .is_err()
+    );
+}
+#[test]
 fn fingerprint_is_bounded() {
     let mut image = image::RgbImage::new(9, 9);
     let hash = window::fingerprint(&image, [0, 0, 8, 8]).unwrap();
@@ -385,4 +407,201 @@ fn module_depth_and_dimensions() -> Result<()> {
     fs::write(tmp.0.join("level2/graph.json"), child.to_string())?;
     assert!(modules::Program::resolve(&tmp.0, "level2").is_err());
     Ok(())
+}
+#[test]
+fn autopilot_selects_only_enabled_task_ids() {
+    let inventory = json!({"inventory":[
+        {"task_id":"enabled","enabled":true},
+        {"task_id":"disabled","enabled":false},
+        {"enabled":true}
+    ]});
+    assert_eq!(
+        crate::autopilot::selected_task_ids(&inventory),
+        vec!["enabled".to_owned()]
+    );
+}
+
+#[test]
+fn autopilot_rejects_zero_progress_as_unstarted() {
+    let queue = json!({
+        "isRunning":false,
+        "progress":"0 / 0",
+        "hasAbnormal":false
+    });
+    assert_eq!(
+        crate::autopilot::diagnosis(&queue, true),
+        "started_without_queue_progress"
+    );
+    assert_eq!(
+        crate::autopilot::diagnosis(&queue, false),
+        "queue_idle_without_verified_completion"
+    );
+}
+
+#[test]
+fn admin_targets_and_markers_require_full_access() -> Result<()> {
+    let tmp = Temp::new();
+    let save_args = json!({
+        "target": "demo_game",
+        "channel_id": "ch1",
+        "process_exe": "game.exe",
+        "adapter_luid": "42",
+        "size": [1920, 1080]
+    });
+    assert!(admin::target_save_in(&tmp.0, &save_args, 23100).is_err());
+    assert!(admin::state_in(&tmp.0, &json!({"clear":["all"]}), 23100).is_err());
+    assert_eq!(
+        admin::targets_list_in(&tmp.0)?["access_mode"],
+        json!("standard")
+    );
+
+    repair::configure_access_mode_in(&tmp.0, "full")?;
+    let saved = admin::target_save_in(&tmp.0, &save_args, 23100)?;
+    assert_eq!(saved["saved"], true);
+    assert_eq!(saved["config"]["port"], 23100);
+    assert_eq!(saved["config"]["transport"], "d3d11");
+    let listed = admin::targets_list_in(&tmp.0)?;
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["targets"]["demo_game"]["process_exe"], "game.exe");
+
+    fs::create_dir_all(tmp.0.join("runs/rust-daily"))?;
+    fs::write(tmp.0.join("STOP"), b"STOP")?;
+    fs::write(tmp.0.join("runs/rust-daily/input.pending"), b"")?;
+    fs::write(tmp.0.join("runs/rust-daily/pending.json"), b"{}")?;
+    let before = admin::state_in(&tmp.0, &json!({}), 23100)?;
+    assert_eq!(before["markers"]["stop"], true);
+    assert_eq!(before["markers"]["input_pending"], true);
+    assert_eq!(before["markers"]["daily_pending"], true);
+    let after = admin::state_in(&tmp.0, &json!({"clear":["all"]}), 23100)?;
+    assert_eq!(after["markers"]["stop"], false);
+    assert_eq!(after["markers"]["input_pending"], false);
+    assert_eq!(after["markers"]["daily_pending"], false);
+
+    let removed = admin::target_remove_in(&tmp.0, &json!({"target":"demo_game"}))?;
+    assert_eq!(removed["removed"], true);
+    assert_eq!(admin::targets_list_in(&tmp.0)?["count"], 0);
+    Ok(())
+}
+
+#[test]
+fn journal_full_access_skips_local_whitelist_and_confirm_flags() -> Result<()> {
+    let tmp = Temp::new();
+    repair::configure_access_mode_in(&tmp.0, "full")?;
+    let f = Fake::new();
+    let j = daily::Journal {
+        root: tmp.0.clone(),
+        port: 1,
+    };
+    let plan = j.plan(&f, &json!(["a"]))?;
+    assert_eq!(plan["ready"], true);
+    assert_eq!(plan["games"], json!(["one"]));
+    assert!(
+        j.run(
+            &f,
+            &json!({"plan_id": plan["plan_id"], "confirm_scope": false})
+        )
+        .is_err()
+    );
+    let run = j.run(&f, &json!({"plan_id": plan["plan_id"]}))?;
+    assert_eq!(run["rpc_returned"], false);
+    assert_eq!(j.pending(&f)?["pending"], false);
+    Ok(())
+}
+
+struct AutopilotMock {
+    calls: RefCell<Vec<(String, Value)>>,
+    conditional_available: bool,
+}
+
+impl Backend for AutopilotMock {
+    fn call(&self, name: &str, args: Value) -> Result<Value> {
+        self.calls
+            .borrow_mut()
+            .push((name.to_owned(), args.clone()));
+        match name {
+            "yomori_status" => Ok(json!({
+                "controlAllowed": true,
+                "queue": {"isRunning": false, "hasAbnormal": false, "progress": "1 / 1"},
+                "channels": [{"id": "ch1", "state": "Connected", "agentOnline": true, "mcpReady": true}]
+            })),
+            "yomori_tasks" => Ok(json!({"started": true, "tasks": []})),
+            "yomori_scripts" => Ok(json!({
+                "tasks": [{"channelId": "ch1", "taskId": "t1", "taskRef": "r1", "name": "Daily", "enabled": true, "type": "script", "projectId": "p1", "presetId": "pr1"}]
+            })),
+            "yomori_conditional_queue" if !self.conditional_available => {
+                anyhow::bail!("Yomori conditional queue disabled")
+            }
+            "yomori_conditional_queue" => match args["action"].as_str().unwrap() {
+                "recovery_list" => Ok(json!({"operations": []})),
+                "snapshot_selected" => Ok(snap()),
+                "start_selected" => Ok(json!({"status": "accepted", "terminal": false})),
+                _ => anyhow::bail!("unexpected conditional action"),
+            },
+            _ => anyhow::bail!("unexpected tool {name}"),
+        }
+    }
+}
+
+#[test]
+fn autopilot_full_auto_discovers_channels_and_supports_direct_fallback() -> Result<()> {
+    let mock = AutopilotMock {
+        calls: RefCell::new(vec![]),
+        conditional_available: false,
+    };
+    assert!(autopilot::run_with_mode(&mock, &json!({"wait_seconds": 0}), false).is_err());
+    let out = autopilot::run_with_mode(&mock, &json!({"wait_seconds": 0}), true)?;
+    assert_eq!(out["mode"], "autopilot_full");
+    assert_eq!(out["channels"], json!(["ch1"]));
+    assert_eq!(out["connected"][0]["reused"], true);
+    assert_eq!(out["reports"][0]["started"], true);
+    assert_eq!(out["reports"][0]["start"]["start_method"], "direct_tasks");
+    Ok(())
+}
+
+#[test]
+fn full_access_tools_are_registered() {
+    let names: Vec<_> = service::tools()
+        .into_iter()
+        .filter_map(|t| t["name"].as_str().map(str::to_owned))
+        .collect();
+    for expected in [
+        "access_mode",
+        "admin_state",
+        "yomori_tools",
+        "yomori_call",
+        "game_target_list",
+        "game_target_save",
+        "game_target_remove",
+        "game_input",
+        "plugin_save",
+        "plugin_promote",
+        "plugin_manage",
+        "daily_autopilot",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "missing tool {expected}"
+        );
+    }
+}
+
+#[test]
+fn event_accepts_common_game_keys_in_key_handoff() {
+    let d = "a".repeat(64);
+    for key in ["f4", "esc", "enter", "space", "tab", "w", "1"] {
+        let g = json!({
+            "size": [100, 100],
+            "entry": "start",
+            "budget": 1,
+            "nodes": [{
+                "id": "start",
+                "region": [0, 0, 16, 16],
+                "sha256": d,
+                "skill": "key_handoff",
+                "key": key,
+                "next": []
+            }]
+        });
+        assert!(event::validate(&g).is_ok(), "key {key} should be valid");
+    }
 }

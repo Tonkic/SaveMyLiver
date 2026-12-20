@@ -66,6 +66,8 @@ Windows 默认使用 Yomori 的 D3D11 共享显存帧。左键和功能键在按
 需要先悬停的按钮可在点击节点设置 `preposition: true`。鼠标移到目标后，只有连续两帧仍匹配才会按下。只读演练不会移动鼠标。
 配合 Yomori 窗口输入 v2，可同时设置 `preposition: true` 和 `atomic_click: true`，由代理核对落点并完成原位按放。能力不足时停止，不降级重试。旧图仍使用独立按放。
 
+在“设置”中打开“完全访问模式”，或运行 `.\savemyliver.exe access-mode full`，即可将本机控制权放权给已接入的 Agent：跳过本机每日白名单与活动摘要批准、省略确认开关，并解锁 `yomori_call`（直调 Yomori 任意 MCP 工具）、`game_input`（通过副会话直接发送键鼠动作）、`game_target_save`/`remove`（窗口目标管理）、`plugin_save`/`promote`/`manage`（插件安装与启用）及 `admin_state`（查看和清理本地 `STOP`/`pending` 标记）。默认使用 `standard`，恢复时运行 `.\savemyliver.exe access-mode standard`。所有输入仍只通过 Yomori 独立副会话发送，不回退主桌面全局键鼠，详见[访问模式](docs/agent-quickstart.md#sml-访问模式)。
+
 用 `game_observe` 分别采样按钮和页面特有信息。可用 `anchors` 要求它们在同一帧全部命中，用 `mask` 排除 RGB 区域内的小块动画，或用 `white_text: true` 匹配白字轮廓。旧包无需修改；更改图后须重新审阅并批准摘要。
 
 用 `game_analyze` 比较多帧识别结果，用 `event_record` 逐步生成待审活动图。`game_view` 支持变化过滤和自动标注。调试时可在 `event_watch` 或 `event_execute` 显式开启 `cache_frames:true`，通过同一 MCP 进程回看最近 8 帧。参见[接入指南](docs/agent-quickstart.md)。

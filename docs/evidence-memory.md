@@ -20,7 +20,7 @@
 
 查看最近一次切换时，核对监控或 `event_handoff` 中的 `transition`。`from` 是源节点，`target.expected` 列出最多 8 个预期后继，`to` 只在双帧确认后出现。`old_frames` 是仍唯一匹配旧节点的帧数，`elapsed_ms` 和 `limit_ms` 分别表示观察耗时和期限。`waiting` 表示仍在等待，`matched` 表示已确认这次切换，`timeout` 和 `stopped` 表示超时或中止。最近 5 个动作也保留各自的切换记录。切换成功不等于活动结算或领奖成功。
 
-在用户目录创建 `STOP` 文件可阻止后续活动点击和按键，不中断已经发出的输入，也不取消队列。待鼠标、按键释放和窗口状态确认后再由本人移除。执行器在动作前建立 `runs/rust-daily/input.pending`。如果动作或释放未得到确认，停止其他操作，在主控核对副会话、租约和按键状态；仅在本人确认已完全释放且没有在途请求后手动移除这个标记。不要把未知结果当作允许重试。
+在用户目录创建 `STOP` 文件可阻止后续活动点击、按键和 `game_input`，不中断已经发出的输入，也不取消队列。只读观察工具（`game_view`、`game_inspect`、`game_observe`、`game_analyze`、`event_handoff`）不受 `input.pending`、`pending.json` 或队列运行中状态阻塞，便于随时检查现场。执行器在动作前建立 `runs/rust-daily/input.pending`；正常结束或租约确认释放后自动移除。若动作或释放存疑，先查看画面和主控状态；在 `standard` 模式下由本人手动移除标记，在 `full` 模式下 Agent 可用 `admin_state` 检查并清理这些本地标记（或向 `game_input` 传 `force: true`）。不要把未知结果直接当作领奖成功。
 
 即使 `source_matches` 为 `[true, true]`，也只能说明松开后的前两帧仍匹配原区域。实机切换活动列表时曾出现这两帧未变、随后选中样式和详情正文都切换的情况。不要补点。只读检查原行、目标行和详情区，确认目标特有的内容在后续新帧中稳定出现。只有高亮变化可能是悬停，不能据此认定选中。
 
@@ -35,6 +35,8 @@
 `daily_report` 按 `controller_id`、`operation_id` 及已知的 `run_id` 查询。经用户授权，`daily_cancel` 使用相同身份并附 `confirm_cancel: true`；双通道要对每个操作分别处理。取消请求不等于终态。若当前 stdio 请求仍在等待，可用另一个进程查询或取消，不要并行提交计划。
 
 `daily_once` 只是把预检和提交合并成一次调用，不改变恢复边界。返回 `next: daily_pending` 后，仍须用同一数据目录查询所有原操作号；任何未知回执、身份错配或未决成员都保持阻塞，不自动重试。
+
+在 `standard` 模式下，未决回执、输入释放存疑或身份错配均停止并要求人工核对。在 `full`（完全访问）模式下，Agent 可使用 `admin_state` 检查并清理本地 `STOP`/`input.pending`/`pending.json` 标记，也可通过 `yomori_call` 直接查询主控状态与恢复队列；无论哪种模式，`rewards_verified` 均不自动置为 `true`，须由画面或回执核对。详见[访问模式](agent-quickstart.md#sml-访问模式)。
 
 ## 可共享的内容
 

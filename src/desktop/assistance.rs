@@ -131,7 +131,14 @@ impl Desktop {
                     self.detail=Some((||->Result<String>{let b=repair::candidate(pin)?;let old=plugins::get(&b.meta.id)?;Ok(serde_json::to_string_pretty(&json!({"原版":old.graphs,"修复版":b.graphs}))?)})().unwrap_or_else(|e|e.to_string()));
                 }
                 if verified(&r){
-                    if ui.add(primary("启用修复版…")).clicked(){self.confirm=Some(json!({"target":r["target"],"run_id":r["id"],"pack":r["pack"],"digest":r["digest"],"promote":pin}));}
+                    if ui.add(primary(if self.full_access { "启用修复版" } else { "启用修复版…" })).clicked() {
+                        let args = json!({"target":r["target"],"run_id":r["id"],"pack":r["pack"],"digest":r["digest"],"promote":pin});
+                        if self.full_access {
+                            self.start(move || promote(&args));
+                        } else {
+                            self.confirm = Some(args);
+                        }
+                    }
                 }else if ui.add(primary("只读复验")).clicked(){let pin=pin.clone();let run=r.clone();self.start(move||watch(&run,&pin));}
             });
         } else if r["route"] == "slow" {

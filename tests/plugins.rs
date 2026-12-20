@@ -220,3 +220,97 @@ fn game_notes_are_local_and_do_not_grant_inputs() {
     );
     assert!(!h.join("local/targets.json").exists());
 }
+
+#[test]
+fn full_access_unlocks_admin_tools_via_cli_and_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let call = |name: &str, args: Value, ok| run(home, &["call", name, &args.to_string()], ok);
+
+    let target_args = json!({
+        "target": "gacha",
+        "channel_id": "ch1",
+        "process_exe": "game.exe",
+        "adapter_luid": "12345",
+        "size": [1920, 1080]
+    });
+    let mut graph: Value =
+        serde_json::from_str(include_str!("../event_packs/tv-entry/graph.json")).unwrap();
+
+    // Standard mode refuses admin writes.
+    assert_eq!(
+        call("access_mode", json!({}), true)["access_mode"],
+        "standard"
+    );
+    call("game_target_save", target_args.clone(), false);
+    call(
+        "plugin_save",
+        json!({"id": "agent_pack", "graph": graph}),
+        false,
+    );
+    call("admin_state", json!({"clear": ["all"]}), false);
+    call("yomori_call", json!({"tool": "yomori_status"}), false);
+
+    // Enable full access via CLI.
+    assert_eq!(
+        run(home, &["access-mode", "full"], true)["full_access"],
+        true
+    );
+    assert_eq!(call("access_mode", json!({}), true)["access_mode"], "full");
+
+    // Target lifecycle works end to end.
+    assert_eq!(call("game_target_save", target_args, true)["saved"], true);
+    assert_eq!(call("game_target_list", json!({}), true)["count"], 1);
+    assert_eq!(
+        call("game_target_remove", json!({"target": "gacha"}), true)["removed"],
+        true
+    );
+
+    // Plugin install, auto-versioned update, rollback, and uninstall work via MCP.
+    let v1 = call(
+        "plugin_save",
+        json!({"id": "agent_pack", "graph": graph}),
+        true,
+    );
+    assert_eq!(v1["version"], "1.0.0");
+    graph["nodes"][0]["key"] = json!("esc");
+    let v2 = call(
+        "plugin_save",
+        json!({"id": "agent_pack", "graph": graph}),
+        true,
+    );
+    assert_eq!(v2["version"], "1.0.1");
+    assert_ne!(v1["digest"], v2["digest"]);
+    let rolled = call(
+        "plugin_manage",
+        json!({"action": "rollback", "pack": "agent_pack"}),
+        true,
+    );
+    assert_eq!(rolled["digest"], v1["digest"]);
+    call(
+        "plugin_manage",
+        json!({"action": "uninstall", "pack": "agent_pack"}),
+        true,
+    );
+
+    // Guard markers can be set and cleared cleanly.
+    call("admin_state", json!({"set_stop": true}), true);
+    assert_eq!(
+        call("admin_state", json!({}), true)["markers"]["stop"],
+        true
+    );
+    let cleared = call("admin_state", json!({"clear": ["all"]}), true);
+    assert_eq!(cleared["markers"]["stop"], false);
+
+    // Guides can be updated directly without passing previous in full mode.
+    let g1 =
+        json!({"game_name":"测试","source":"s1","keys":{"F":"交互"},"screens":{"首页":"主界面"}});
+    let g2 =
+        json!({"game_name":"测试","source":"s2","keys":{"E":"交互"},"screens":{"首页":"新界面"}});
+    call("game_guide_save", json!({"guide": g1}), true);
+    call("game_guide_save", json!({"guide": g2}), true);
+    assert_eq!(
+        call("game_guide", json!({"game_name": "测试"}), true)["guide"],
+        g2
+    );
+}
