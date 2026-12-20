@@ -84,7 +84,17 @@ try {
         portableSha256=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
         managedFiles=@($managed | Sort-Object)
         defaultFiles=@($defaults | Sort-Object)
-        yomori=[ordered]@{available=$true; version='2.6.5'; source='https://github.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip'; sha256='9ddff66f2d38a7d544a40f6b5955eef31fcb406a41265ec235aa8e5842875d4d'; bundled=$false}
+        yomori=[ordered]@{
+            available=$true
+            version='2.6.5'
+            source='https://github.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip'
+            sources=@(
+                [ordered]@{name='Gitee'; url='https://gitee.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip'},
+                [ordered]@{name='GitHub'; url='https://github.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip'}
+            )
+            sha256='9ddff66f2d38a7d544a40f6b5955eef31fcb406a41265ec235aa8e5842875d4d'
+            bundled=$false
+        }
     }
     $manifest | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $installerStage 'installer-manifest.json')
     $installerZip=Join-Path $tmp 'SaveMyLiver-windows-x64-installer.zip'
@@ -145,7 +155,7 @@ SaveMyLiver $ReleaseTag (Windows x64 Rust)
 ==========================================
 
 本离线包包含两份等价产物（二选一即可）：
-1. $installerName ：双击直接安装到本机用户目录，支持升级回滚与可选 Yomori 导入。
+1. $installerName ：双击打开图形化安装向导，支持自定义目录、桌面与开始菜单快捷方式、升级回滚及自动测速（Gitee / GitHub）可选安装 Yomori。
 2. $bundleName ：免安装绿色便携版，解压后直接运行 savemyliver.exe。
 
 校验方式（PowerShell）：

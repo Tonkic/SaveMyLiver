@@ -5,14 +5,14 @@ Set-StrictMode -Version Latest
 if (!$InstallerZip) { $InstallerZip=Join-Path $PSScriptRoot '..\dist\SaveMyLiver-windows-x64-installer.zip' }
 $InstallerZip=(Resolve-Path -LiteralPath $InstallerZip).Path
 $setup=Join-Path (Split-Path $InstallerZip) 'SaveMyLiver-Setup.exe'
-if (!('SmlTestShortcut' -as [type])) {
+if (!('SmlTestShortcutV2' -as [type])) {
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 
-public static class SmlTestShortcut {
+public static class SmlTestShortcutV2 {
     [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
     private class ShellLink {}
 
@@ -38,16 +38,29 @@ public static class SmlTestShortcut {
         void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
     }
 
+    public static void Save(string lnkPath, string target, string args, string workDir) {
+        var link = (IShellLinkW)new ShellLink();
+        link.SetPath(target);
+        link.SetArguments(args);
+        link.SetWorkingDirectory(workDir);
+        ((IPersistFile)link).Save(lnkPath, false);
+    }
+
     public static string[] Read(string lnkPath) {
         var link = (IShellLinkW)new ShellLink();
         ((IPersistFile)link).Load(lnkPath, 0);
         var path = new StringBuilder(1024);
         var work = new StringBuilder(1024);
         var args = new StringBuilder(2048);
+        var desc = new StringBuilder(1024);
+        var icon = new StringBuilder(1024);
+        int iconIndex = 0;
         link.GetPath(path, path.Capacity, IntPtr.Zero, 0);
         link.GetWorkingDirectory(work, work.Capacity);
         link.GetArguments(args, args.Capacity);
-        return new[] { path.ToString(), work.ToString(), args.ToString() };
+        link.GetDescription(desc, desc.Capacity);
+        link.GetIconLocation(icon, icon.Capacity, out iconIndex);
+        return new[] { path.ToString(), work.ToString(), args.ToString(), desc.ToString(), icon.ToString() };
     }
 }
 '@
@@ -83,28 +96,44 @@ try {
     $exe=Join-Path $install 'savemyliver.exe'
     $yomori=Join-Path $localRoot 'Yomori'
     $menu=Join-Path $appRoot 'Microsoft\Windows\Start Menu\Programs\SaveMyLiver'
-    $link=Join-Path $menu 'Uninstall SaveMyLiver.lnk'
+    $mainLink=Join-Path $menu '护肝酱 SaveMyLiver.lnk'
+    $petLink=Join-Path $menu '护肝酱 桌宠.lnk'
+    $uninstallLink=Join-Path $menu '卸载 护肝酱 SaveMyLiver.lnk'
+    $legacyLink=Join-Path $menu 'SaveMyLiver.lnk'
+    $desktopLink=Join-Path $profileRoot 'Desktop\护肝酱.lnk'
     $params=@('-NonInteractive','-InstallDir',$install)
     & $setup @params
     Assert ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($exe) -and !(Test-Path $yomori)) 'standalone setup failed'
     $pi=[IO.File]::ReadAllText($config)
     $servers=($pi|ConvertFrom-Json).mcpServers
     Assert ($servers.other.command -eq 'keep' -and $servers.savemyliver.custom -eq 42 -and $servers.savemyliver.command -eq $exe) 'PI merge failed'
-    $shortcut=[SmlTestShortcut]::Read($link)
+    Assert ([IO.File]::Exists($desktopLink)) 'desktop shortcut missing'
+    $desk=[SmlTestShortcutV2]::Read($desktopLink)
+    Assert ($desk[0] -eq $exe -and $desk[1] -eq $install -and $desk[2] -eq 'gui' -and $desk[3].Contains('护肝酱') -and $desk[4] -eq $exe) 'wrong desktop shortcut'
+    $mainSc=[SmlTestShortcutV2]::Read($mainLink)
+    Assert ($mainSc[0] -eq $exe -and $mainSc[1] -eq $install -and $mainSc[2] -eq 'gui' -and $mainSc[4] -eq $exe) 'wrong main start menu shortcut'
+    $petSc=[SmlTestShortcutV2]::Read($petLink)
+    Assert ($petSc[0] -eq $exe -and $petSc[1] -eq $install -and $petSc[2] -eq 'pet') 'wrong pet start menu shortcut'
+    $shortcut=[SmlTestShortcutV2]::Read($uninstallLink)
     Assert ($shortcut[1] -eq $install -and $shortcut[2].Contains($install)) 'wrong uninstall link'
     $reply='{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & $exe mcp | ConvertFrom-Json
     Assert ('event_record' -in $reply.result.tools.name -and 'game_analyze' -in $reply.result.tools.name) 'MCP discovery failed'
     $sample=Join-Path $install 'event_packs\reuse\graph.json'
     $readme=Join-Path $install 'README.md'
     $manifest=Join-Path $install 'installer-manifest.json'
+    $parsedManifest=[IO.File]::ReadAllText($manifest) | ConvertFrom-Json
+    $mirrorUrls=@($parsedManifest.yomori.sources | ForEach-Object { $_.url })
+    Assert ($mirrorUrls -contains 'https://gitee.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip' -and $mirrorUrls -contains 'https://github.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip') 'missing pinned Gitee/GitHub Yomori mirrors in manifest'
+    [SmlTestShortcutV2]::Save($legacyLink, $exe, 'gui', $install)
     [IO.File]::WriteAllText($sample,'preserve')
     [IO.File]::WriteAllText($readme,'old')
     [IO.File]::WriteAllText($config,'{')
     Expect-Failure $setup $params 'MCP registration failed'
-    Assert ([IO.File]::ReadAllText($readme) -eq 'old' -and [IO.File]::ReadAllText($config) -eq '{') 'rollback failed'
+    Assert ([IO.File]::ReadAllText($readme) -eq 'old' -and [IO.File]::ReadAllText($config) -eq '{' -and [IO.File]::Exists($legacyLink)) 'rollback failed'
     [IO.File]::WriteAllText($config,$pi)
     & $launcher @params
-    Assert ($LASTEXITCODE -eq 0 -and [IO.File]::ReadAllText($readme) -ne 'old' -and [IO.File]::ReadAllText($config) -ceq $pi) 'upgrade failed'
+    Assert ($LASTEXITCODE -eq 0 -and [IO.File]::ReadAllText($readme) -ne 'old' -and [IO.File]::ReadAllText($config) -ceq $pi -and ![IO.File]::Exists($legacyLink)) 'upgrade failed or legacy shortcut left behind'
+    Expect-Failure $setup ($params+@('-InstallYomori','-YomoriSource','https://example.invalid/yomori.zip')) 'Yomori pin mismatch'
     Expect-Failure $setup ($params+@('-InstallYomori','-YomoriPackage',$InstallerZip)) 'Yomori SHA-256 mismatch'
     Assert (!(Test-Path $yomori)) 'bad ZIP accepted'
     if ($YomoriPackage) {
@@ -129,11 +158,21 @@ try {
         Assert ([IO.File]::Exists($outside) -and [IO.File]::Exists($exe)) 'bad manifest accepted'
         [IO.File]::WriteAllText($manifest,$original)
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $remove -Mode Uninstall -NonInteractive
-        Assert ($LASTEXITCODE -eq 0 -and ![IO.File]::Exists($exe) -and ![IO.File]::Exists($link)) 'custom uninstall failed'
+        Assert ($LASTEXITCODE -eq 0 -and ![IO.File]::Exists($exe) -and ![IO.File]::Exists($uninstallLink) -and ![IO.File]::Exists($mainLink) -and ![IO.File]::Exists($petLink) -and ![IO.File]::Exists($desktopLink)) 'custom uninstall failed'
     } finally {
         $env:PSModulePath = $savedPsModule
     }
     Assert ([IO.File]::ReadAllText($sample) -eq 'preserve' -and [IO.File]::ReadAllText($config) -ceq $pi -and [IO.File]::Exists($marker)) 'user data lost'
+    & $setup @params -NoDesktopShortcut
+    Assert ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($exe) -and ![IO.File]::Exists($desktopLink)) 'NoDesktopShortcut option ignored'
+    $savedPsModule2 = $env:PSModulePath
+    $env:PSModulePath = $null
+    try {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $remove -Mode Uninstall -NonInteractive
+        Assert ($LASTEXITCODE -eq 0 -and ![IO.File]::Exists($exe)) 'second uninstall failed'
+    } finally {
+        $env:PSModulePath = $savedPsModule2
+    }
     Write-Output 'installer isolated acceptance OK'
 } finally {
     foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key,$saved[$key]) }

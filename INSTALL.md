@@ -4,10 +4,10 @@
 
 ## 使用 Windows x64 安装包（推荐）
 
-1. 核对可信来源给出的 SHA-256。双击独立的 `SaveMyLiver-Setup.exe` 即可安装。若使用 `SaveMyLiver-windows-x64-installer.zip`，请完整解压再运行里面的同名 EXE。无需管理员权限、Rust、Python 或 Git。
-2. 默认安装到 `%LOCALAPPDATA%\SaveMyLiver`。可传 `-InstallDir` 指定专用目录。升级前退出程序并停止该目录的 MCP 服务。安装器逐个替换受管文件，最后合并 PI 配置。遇到安装错误会尝试逆序恢复，恢复失败时显示备份位置。断电或强制终止不保证回滚。
-3. 默认询问是否下载 Yomori 2.6.5 绿色版。选择是后，从官方 GitHub Release 下载 ZIP，核验固定 SHA-256 后解压到 `%LOCALAPPDATA%\Yomori`，已有目录则跳过。不会启动、连接或配置 Yomori。下载失败可重试并选否。`-NonInteractive` 默认跳过；加 `-InstallYomori` 才安装，可用 `-YomoriPackage` 指定同一版本的官方 ZIP。上游程序与 GPLv3 许可保留在独立目录中，不随护肝酱再分发。
-4. 任意支持 stdio MCP 的 AI 客户端直接运行 `savemyliver.exe mcp` 即可调用，运行 `.\savemyliver.exe mcp-config all` 可查看通用 `mcpServers` JSON、Claude Code CLI 与 Codex TOML 片段，运行 `.\savemyliver.exe install [auto|pi|cursor|claude|antigravity|路径.json]` 可按需写入宿主配置。用开始菜单卸载快捷方式或安装目录的 `Uninstall-SaveMyLiver.cmd` 卸载，保留活动包、用户资料、宿主配置及 Yomori。移动程序目录后需更新宿主配置路径。
+1. 核对可信来源给出的 SHA-256。双击独立的 `SaveMyLiver-Setup.exe` 打开图形化安装向导，按步骤点击“下一步”完成安装。若使用 `SaveMyLiver-windows-x64-installer.zip`，请完整解压再运行里面的同名 EXE。无需管理员权限、Rust、Python 或 Git。向安装程序传入命令行参数（如 `-NonInteractive`、`-InstallDir`）时直接以静默/命令行模式运行。
+2. 默认安装到 `%LOCALAPPDATA%\SaveMyLiver`，可在向导中浏览更改或通过 `-InstallDir` 指定专用目录。默认创建桌面快捷方式「护肝酱」、开始菜单快捷方式（「护肝酱 SaveMyLiver」「护肝酱 桌宠」「卸载 护肝酱 SaveMyLiver」）并在当前用户的 Windows“已安装的应用”中注册，可直接从桌面或 Windows 搜索栏搜索“护肝酱”或“SaveMyLiver”打开（命令行可用 `-NoDesktopShortcut`、`-NoStartMenuShortcut` 跳过）。升级前退出程序并停止该目录的 MCP 服务。安装器逐个替换受管文件，最后自动探测并合并已安装的 AI 宿主 MCP 配置。遇到安装错误会尝试逆序恢复，恢复失败时显示备份位置。断电或强制终止不保证回滚。
+3. 向导第二步默认提供可选下载 Yomori 2.6.5 绿色版：自动并发测速 [Gitee 镜像](https://gitee.com/AITNR/Yomori/releases/tag/v2.6.5) 与 GitHub 官方发布，自动优先选择更快线路并在失败时切换另一线路，强制核验固定 SHA-256 后解压到 `%LOCALAPPDATA%\Yomori`；已有目录自动跳过并保留原配置，不会启动、连接或修改 Yomori。也可在向导中手动指定 Gitee、GitHub 或本地 ZIP。命令行 `-NonInteractive` 默认跳过 Yomori；加 `-InstallYomori` 才安装，可用 `-YomoriSource auto|gitee|github` 指定线路或 `-YomoriPackage` 指定同一版本的官方 ZIP。上游程序与 GPLv3 许可保留在独立目录中，不随护肝酱再分发。
+4. 安装完成页可直接勾选启动护肝酱主管理器或打开安装目录。任意支持 stdio MCP 的 AI 客户端直接运行 `savemyliver.exe mcp` 即可调用，运行 `.\savemyliver.exe mcp-config all` 可查看通用 `mcpServers` JSON、Claude Code CLI 与 Codex TOML 片段，运行 `.\savemyliver.exe install [auto|pi|cursor|claude|antigravity|路径.json]` 可按需写入宿主配置。通过 Windows“已安装的应用”、开始菜单「卸载 护肝酱 SaveMyLiver」或安装目录的 `Uninstall-SaveMyLiver.cmd` 卸载，清理程序文件、快捷方式与应用注册项，保留活动包、用户资料、宿主配置及 Yomori。移动程序目录后需更新宿主配置路径。
 
 ## 使用 Windows x64 便携包
 
