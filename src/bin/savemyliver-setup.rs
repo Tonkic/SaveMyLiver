@@ -57,6 +57,7 @@ fn launch() -> anyhow::Result<std::process::ExitCode> {
     let shell = PathBuf::from(env::var_os("SystemRoot").context("missing Windows directory")?)
         .join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let status = Command::new(shell)
+        .env_remove("PSModulePath")
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(script)
         .args(env::args_os().skip(1))

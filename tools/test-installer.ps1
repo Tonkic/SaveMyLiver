@@ -8,6 +8,7 @@ $setup=Join-Path (Split-Path $InstallerZip) 'SaveMyLiver-Setup.exe'
 function Assert([bool]$Condition,[string]$Message) { if (!$Condition) { throw $Message } }
 function Expect-Failure([string]$Program,[string[]]$Arguments,[string]$Pattern) {
     $ErrorActionPreference='Continue'
+    $PSNativeCommandUseErrorActionPreference=$false
     $log= & $Program @Arguments 2>&1 | Out-String
     $code=$LASTEXITCODE
     if ($code -eq 0 -or $log -notmatch $Pattern) { throw "Unexpected result: $log" }
@@ -74,11 +75,17 @@ try {
     [IO.File]::WriteAllText($outside,'keep')
     [IO.File]::WriteAllText($manifest,($bad|ConvertTo-Json -Depth 8))
     $remove=Join-Path $install 'uninstall.ps1'
-    Expect-Failure 'powershell.exe' @('-NoProfile','-ExecutionPolicy','Bypass','-File',$remove,'-Mode','Uninstall','-NonInteractive') 'Unknown managed file'
-    Assert ([IO.File]::Exists($outside) -and [IO.File]::Exists($exe)) 'bad manifest accepted'
-    [IO.File]::WriteAllText($manifest,$original)
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $remove -Mode Uninstall -NonInteractive
-    Assert ($LASTEXITCODE -eq 0 -and ![IO.File]::Exists($exe) -and ![IO.File]::Exists($link)) 'custom uninstall failed'
+    $savedPsModule = $env:PSModulePath
+    $env:PSModulePath = $null
+    try {
+        Expect-Failure 'powershell.exe' @('-NoProfile','-ExecutionPolicy','Bypass','-File',$remove,'-Mode','Uninstall','-NonInteractive') 'Unknown managed file'
+        Assert ([IO.File]::Exists($outside) -and [IO.File]::Exists($exe)) 'bad manifest accepted'
+        [IO.File]::WriteAllText($manifest,$original)
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $remove -Mode Uninstall -NonInteractive
+        Assert ($LASTEXITCODE -eq 0 -and ![IO.File]::Exists($exe) -and ![IO.File]::Exists($link)) 'custom uninstall failed'
+    } finally {
+        $env:PSModulePath = $savedPsModule
+    }
     Assert ([IO.File]::ReadAllText($sample) -eq 'preserve' -and [IO.File]::ReadAllText($config) -ceq $pi -and [IO.File]::Exists($marker)) 'user data lost'
     Write-Output 'installer isolated acceptance OK'
 } finally {

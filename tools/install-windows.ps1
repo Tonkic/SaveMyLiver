@@ -19,6 +19,17 @@ $allowed=@('savemyliver.exe','Install-PI.cmd','INSTALL.md','LICENSE','README.md'
 $defaults=@('event_packs/reuse/graph.json','event_packs/tv-entry/graph.json','event_packs/walkthrough/graph.json')
 $entries=@('uninstall.ps1','Uninstall-SaveMyLiver.cmd','installer-manifest.json')
 $links=@('SaveMyLiver.lnk','Uninstall SaveMyLiver.lnk')
+function Get-Sha256Hex([string]$Path) {
+    $sha=[Security.Cryptography.SHA256]::Create()
+    $stream=[IO.File]::OpenRead($Path)
+    try { return ([BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant()) }
+    finally { $stream.Dispose(); $sha.Dispose() }
+}
+function Extract-Zip([string]$Archive,[string]$Destination) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [void][IO.Directory]::CreateDirectory($Destination)
+    [IO.Compression.ZipFile]::ExtractToDirectory($Archive,$Destination)
+}
 function Check-Path([string]$Path) {
     for ($p=$Path; $p; $p=[IO.Path]::GetDirectoryName($p)) {
         if ([IO.File]::Exists($p) -or [IO.Directory]::Exists($p)) {
@@ -56,7 +67,7 @@ $package=Split-Path -Parent $PSScriptRoot
 $sourceManifest=Join-Path $package 'installer-manifest.json'
 $manifest=Read-Manifest $sourceManifest
 $portable=Join-Path $package $manifest.portable
-if ((Get-FileHash -LiteralPath $portable).Hash -ne $manifest.portableSha256) { throw 'Portable checksum mismatch' }
+if ((Get-Sha256Hex $portable) -ne $manifest.portableSha256) { throw 'Portable checksum mismatch' }
 $wantYomori=[bool]$InstallYomori
 if (!$NonInteractive -and !$wantYomori) { $wantYomori=(Read-Host '同时从 GitHub 下载并安装 Yomori 2.6.5 绿色版？(Y/n)') -in @('','y','yes','是') }
 $work=Join-Path ([IO.Path]::GetTempPath()) ('sml-install-'+[guid]::NewGuid().ToString('N'))
@@ -92,9 +103,9 @@ function Add-Yomori {
         $ProgressPreference='SilentlyContinue'
         Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 180
     }
-    if ((Get-FileHash -LiteralPath $zip).Hash -ne $hash) { throw 'Yomori SHA-256 mismatch' }
+    if ((Get-Sha256Hex $zip) -ne $hash) { throw 'Yomori SHA-256 mismatch' }
     $unpack=Join-Path $work 'upstream'
-    Expand-Archive -LiteralPath $zip -DestinationPath $unpack
+    Extract-Zip $zip $unpack
     $folder=Join-Path $unpack 'Yomori-winui3-2.6.5-x64'
     foreach ($name in @('Yomori.exe','agent-rust/Yomori.Agent.exe','LICENSE.txt')) { if (![IO.File]::Exists((Join-Path $folder $name))) { throw 'Incomplete Yomori ZIP' } }
     [IO.Directory]::Move($folder,$dest)
@@ -106,7 +117,7 @@ try {
     New-Item -ItemType Directory -Path $work | Out-Null
     $keep=$false
     $payload=Join-Path $work 'payload'
-    Expand-Archive -LiteralPath $portable -DestinationPath $payload
+    Extract-Zip $portable $payload
     $root=Join-Path $payload 'SaveMyLiver'
     if ($wantYomori) { Add-Yomori }
     foreach ($name in (@($manifest.managedFiles)+@($manifest.defaultFiles))) {
