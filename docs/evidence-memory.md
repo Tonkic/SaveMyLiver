@@ -6,7 +6,6 @@
 | `mode: watch`、`reason: before_click` 或 `before_key` | 在真实窗口识别到第一个候选输入，未派发输入 | 核对按钮坐标或功能键，不据此自动授权 |
 | `mode: live`、`reason: after_key_handoff` 或 `after_click_handoff` | 输入已派发并交接；`source_matches` 只表示两张后续帧是否仍命中原区域，`screen_changed` 只表示是否至少有一张不再命中 | `progress_confirmed` 始终为 `false`；重新观察下一页，不把输入回执当作活动进度 |
 | `graph_terminal` | 观察或执行中，图的终点连续两帧命中 | 核对 `mode`，另行核对游戏结算 |
-| `rpc_returned` | 启动调用是否收到了结构化响应 | 只用 `daily_pending` 追踪原操作 |
 | `terminal: true` | 对应操作进入终态，可能是失败、取消或拒绝 | 检查 `status`、`never_dispatched` 和实际画面 |
 
 `rewards_verified` 始终为 `false`。全局空闲、日志、收尾和进程退出都不能单独证明奖励到账。
@@ -28,15 +27,11 @@
 
 如果点击后取帧失败，即使租约已关闭且没有 `input.pending`，也不能据此判断点击未发生。先重新观察，核对目标页面，不自动重发。错误中的 RPC 数字码和操作名用于定位故障阶段，不代表游戏结果。
 
-## 队列恢复
+## 队列状态与未决标记恢复
 
-`runs/rust-daily/` 中的计划、一次性消费记录、`pending.json`、运行号和最终报告仅属于本机。若启动失联，使用同一数据目录与端口调用 `daily_pending`。它读取原操作号，固定首次看到的运行号，所有成员进入合法终态后才保存最终报告并解除阻塞。身份错配或证据不全时保留未决状态，不删除记录或换号重跑。
+每日任务队列的持久化状态、恢复与取消统一由 Yomori 主控自身管理；AI Agent 可直连 Yomori MCP，或在 `full` 模式下通过 `yomori_call` 查询与操控主控队列。
 
-`daily_report` 按 `controller_id`、`operation_id` 及已知的 `run_id` 查询。经用户授权，`daily_cancel` 使用相同身份并附 `confirm_cancel: true`；双通道要对每个操作分别处理。取消请求不等于终态。若当前 stdio 请求仍在等待，可用另一个进程查询或取消，不要并行提交计划。
-
-`daily_once` 只是把预检和提交合并成一次调用，不改变恢复边界。返回 `next: daily_pending` 后，仍须用同一数据目录查询所有原操作号；任何未知回执、身份错配或未决成员都保持阻塞，不自动重试。
-
-在 `standard` 模式下，未决回执、输入释放存疑或身份错配均停止并要求人工核对。在 `full`（完全访问）模式下，Agent 可使用 `admin_state` 检查并清理本地 `STOP`/`input.pending`/`pending.json` 标记，也可通过 `yomori_call` 直接查询主控状态与恢复队列；无论哪种模式，`rewards_verified` 均不自动置为 `true`，须由画面或回执核对。详见[访问模式](agent-quickstart.md#sml-访问模式)。
+在 `standard` 模式下，活动执行出现未决回执、输入释放存疑或存在旧版残留 `pending.json` 标记时均停止并要求人工核对。在 `full`（完全访问）模式下，Agent 可使用 `admin_state` 检查并清理本地 `STOP` / `input.pending` / 历史残留 `daily_pending` 标记；无论哪种模式，`rewards_verified` 均不自动置为 `true`，须由画面或回执核对。详见[访问模式](agent-quickstart.md#sml-访问模式)。
 
 ## 可共享的内容
 

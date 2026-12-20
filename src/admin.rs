@@ -2,7 +2,7 @@
 use crate::{
     bundle::{Bundle, Manifest, valid},
     packs, plugins, queue, repair,
-    yomori::Local,
+    yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, bail, ensure};
 use semver::Version;
@@ -47,10 +47,53 @@ pub(crate) fn targets_list_in(root: &Path) -> Result<Value> {
     }))
 }
 
+pub(crate) fn resolve_channel_id_from_status(
+    status: &Value,
+    requested: &str,
+) -> Result<Option<String>> {
+    let Some(rows) = status["channels"].as_array() else {
+        return Ok(None);
+    };
+    if let Some(row) = rows.iter().find(|r| r["id"].as_str() == Some(requested)) {
+        return Ok(row["id"].as_str().map(str::to_owned));
+    }
+    let matches: Vec<_> = rows
+        .iter()
+        .filter(|r| {
+            r["name"]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(requested))
+                || r["user"]
+                    .as_str()
+                    .is_some_and(|u| u.eq_ignore_ascii_case(requested))
+        })
+        .collect();
+    if matches.len() == 1 {
+        return Ok(matches[0]["id"].as_str().map(str::to_owned));
+    }
+    ensure!(
+        matches.is_empty(),
+        "ambiguous channel name; specify channel_id"
+    );
+    Ok(None)
+}
+
 pub fn target_save(args: &Value) -> Result<Value> {
     repair::require_full_access()?;
-    let default_port = Local::new().map(|l| l.port).unwrap_or(23100);
-    target_save_in(&packs::home()?, args, default_port)
+    let local = Local::new().ok();
+    let default_port = local.as_ref().map(|l| l.port).unwrap_or(23100);
+    let mut resolved = args.clone();
+    if let Some(api) = &local
+        && let Some(raw) = args
+            .get("channel_id")
+            .or_else(|| args.get("channel"))
+            .and_then(Value::as_str)
+        && let Ok(status) = api.call("yomori_status", json!({"log_lines":0}))
+        && let Some(id) = resolve_channel_id_from_status(&status, raw)?
+    {
+        resolved["channel_id"] = json!(id);
+    }
+    target_save_in(&packs::home()?, &resolved, default_port)
 }
 
 pub(crate) fn target_save_in(root: &Path, args: &Value, default_port: u16) -> Result<Value> {
@@ -217,6 +260,7 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
                 };
                 for (label, path) in targets {
                     if path.try_exists()? {
+                        ensure!(packs::plain(path)?.is_file(), "invalid marker file");
                         fs::remove_file(path)?;
                         if !cleared.contains(&(*label).to_owned()) {
                             cleared.push((*label).to_owned());
@@ -228,8 +272,13 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
         if let Some(on) = args.get("set_stop").and_then(Value::as_bool) {
             if on {
                 fs::create_dir_all(root)?;
-                fs::write(&stop_path, b"STOP\n")?;
+                ensure!(packs::plain(root)?.is_dir(), "invalid home directory");
+                if stop_path.try_exists()? {
+                    ensure!(packs::plain(&stop_path)?.is_file(), "invalid marker file");
+                }
+                plugins::atomic(&stop_path, b"STOP\n")?;
             } else if stop_path.try_exists()? {
+                ensure!(packs::plain(&stop_path)?.is_file(), "invalid marker file");
                 fs::remove_file(&stop_path)?;
                 if !cleared.iter().any(|s| s == "stop") {
                     cleared.push("stop".into());

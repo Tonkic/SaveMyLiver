@@ -23,3 +23,4 @@ jobs:
       - run: cargo run --locked -- call event_catalog
       - run: cargo run --locked -- demo
       - run: python tools/docs_sync.py links --root .
+      - run: python -m unittest tools/release/test_release_pipeline.py

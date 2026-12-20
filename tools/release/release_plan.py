@@ -9,7 +9,10 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = 'Tonkic/SaveMyLiver'
+OWNER_ID = 68762263
 TAGS = ROOT / '.github/gitee-release-tags.txt'
+STABLE_TAG = re.compile(r'v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}')
+PREVIEW_TAG = re.compile(r'v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}-preview\.[1-9][0-9]{0,5}')
 
 
 def require(condition, message):
@@ -23,8 +26,8 @@ def run(*args):
 
 def validate(plan, tags, rows):
     tag, commit = plan['version'], plan['commit']
-    stable = bool(re.fullmatch(r'v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}', tag))
-    require(stable or (tag in tags and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-preview\.[1-9][0-9]*', tag)),
+    stable = bool(STABLE_TAG.fullmatch(tag))
+    require(stable or (tag in tags and bool(PREVIEW_TAG.fullmatch(tag))),
             'Only stable versions or explicitly listed previews are allowed')
     require(re.fullmatch('[a-f0-9]{40}', commit) and re.fullmatch('[a-f0-9]{64}', plan['sha256']), 'Invalid digest')
     row, = [r for r in rows if r['version'] == tag]
@@ -46,6 +49,33 @@ def check_run(info, plan):
             and info['status'] == 'completed' and info['conclusion'] == 'success', 'Untrusted Windows build')
 
 
+def check_owner_release_metadata(release, tag):
+    preview = '-preview.' in tag
+    require(
+        isinstance(release, dict)
+        and release.get('tag_name') == tag
+        and release.get('draft') is False
+        and release.get('prerelease') is preview
+        and isinstance(release.get('published_at'), str)
+        and bool(release['published_at'])
+        and isinstance(release.get('author'), dict)
+        and release['author'].get('id') == OWNER_ID,
+        'GitHub Release must be published by the repository owner with matching release channel',
+    )
+
+
+def write_approved_plan(stage, *, version, commit, sha256, source, run_id=None):
+    payload = {
+        'version': version,
+        'commit': commit,
+        'sha256': sha256,
+        'source': source,
+    }
+    if run_id is not None:
+        payload['run_id'] = run_id
+    (stage / 'approved-plan.json').write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
+
+
 def github(plan, row, *, create):
     from domestic_publish import candidate, verify_file
 
@@ -56,7 +86,7 @@ def github(plan, row, *, create):
     staged, path = candidate(ROOT / 'stage', tag, plan['commit'])
     require(staged['offline_package']['sha256'] == plan['sha256'], 'Unexpected package')
     dest = ROOT / 'originals'
-    dest.mkdir()
+    dest.mkdir(exist_ok=True)
     files = []
     with ZipFile(path) as archive:
         for key in ('bundle', 'installer'):
@@ -76,17 +106,83 @@ def github(plan, row, *, create):
         require(existing['draft'] is False and existing['prerelease'] is preview, 'Unexpected draft or release channel')
     for filename in files:
         local = Path(filename)
-        run('gh', 'release', 'download', tag, '--pattern', local.name, '--dir', 'readback')
+        run('gh', 'release', 'download', tag, '--pattern', local.name, '--dir', 'readback', '--clobber')
         require((ROOT / 'readback' / local.name).read_bytes() == local.read_bytes(), 'GitHub readback mismatch')
 
 
+def prepare_owner_github_release(tag, commit, stage):
+    from domestic_publish import candidate
+
+    require(bool(STABLE_TAG.fullmatch(tag) or PREVIEW_TAG.fullmatch(tag)),
+            'Invalid release tag format')
+    require(bool(re.fullmatch('[a-f0-9]{40}', commit)), 'Invalid release commit')
+    require(run('git', 'rev-parse', f'refs/tags/{tag}^{{commit}}') == commit, 'Tag mismatch')
+    run('git', 'merge-base', '--is-ancestor', commit, 'HEAD')
+
+    release = json.loads(run('gh', 'api', f'repos/{REPO}/releases/tags/{tag}'))
+    check_owner_release_metadata(release, tag)
+
+    package_name = f'SaveMyLiver-{tag}-offline-x64.zip'
+    required_assets = [package_name, package_name + '.sha256', 'windows-x64.candidate.json']
+    asset_names = {a['name'] for a in release.get('assets', [])}
+    missing = [name for name in required_assets if name not in asset_names]
+    require(not missing, f"Owner GitHub Release missing offline assets: {', '.join(missing)}")
+
+    stage.mkdir(parents=True, exist_ok=True)
+    for name in required_assets:
+        run('gh', 'release', 'download', tag, '--pattern', name, '--dir', str(stage), '--clobber')
+
+    staged, _ = candidate(stage, tag, commit)
+    write_approved_plan(
+        stage,
+        version=tag,
+        commit=commit,
+        sha256=staged['offline_package']['sha256'],
+        source='owner_github_release',
+    )
+
+
 def main(mode):
+    if mode == 'owner':
+        tag = os.environ.get('MIRROR_RELEASE_TAG', '')
+        commit = os.environ.get('MIRROR_EVENT_COMMIT', '')
+        plan_path = ROOT / '.github/domestic-release.json'
+        plan = json.loads(plan_path.read_bytes()) if plan_path.is_file() else {}
+        stage = ROOT / 'stage'
+        if plan.get('version') == tag and plan.get('commit') == commit and 'run_id' in plan:
+            tags = TAGS.read_text(encoding='utf8').splitlines()
+            row = validate(plan, tags, json.loads((ROOT / 'releases/windows-x64.json').read_bytes())['releases'])
+            check_owner_plan(plan, tag, commit)
+            require(run('git', 'rev-parse', f'refs/tags/{tag}^{{commit}}') == plan['commit'], 'Tag mismatch')
+            run('git', 'merge-base', '--is-ancestor', plan['commit'], 'HEAD')
+            info = json.loads(run('gh', 'api', f"repos/{REPO}/actions/runs/{plan['run_id']}"))
+            check_run(info, plan)
+            from domestic_publish import candidate
+
+            run('gh', 'run', 'download', str(plan['run_id']), '--name', 'savemyliver-windows-x64-offline', '--dir', 'stage')
+            staged, package = candidate(stage, tag, plan['commit'])
+            require({p.name for p in stage.iterdir()} == {package.name, package.name + '.sha256',
+                                                         'windows-x64.candidate.json'}, 'Unexpected CI files')
+            require(staged['offline_package']['sha256'] == plan['sha256'] and
+                    all(staged[key] == row[key] for key in ('installer', 'bundle')), 'Unapproved CI package')
+            require(staged['offline_package'] == row['offline_package'], 'Wrong offline package metadata')
+            github(plan, row, create=False)
+            write_approved_plan(
+                stage,
+                version=tag,
+                commit=commit,
+                sha256=plan['sha256'],
+                source='reviewed_ci_plan',
+                run_id=plan['run_id'],
+            )
+            return
+        prepare_owner_github_release(tag, commit, stage)
+        return
+
     plan = json.loads((ROOT / '.github/domestic-release.json').read_bytes())
     tags = TAGS.read_text(encoding='utf8').splitlines()
     row = validate(plan, tags, json.loads((ROOT / 'releases/windows-x64.json').read_bytes())['releases'])
     tag = plan['version']
-    if mode == 'owner':
-        check_owner_plan(plan, os.environ.get('MIRROR_RELEASE_TAG'), os.environ.get('MIRROR_EVENT_COMMIT'))
     require(run('git', 'rev-parse', f'refs/tags/{tag}^{{commit}}') == plan['commit'], 'Tag mismatch')
     run('git', 'merge-base', '--is-ancestor', plan['commit'], 'HEAD')
     if mode == 'mirror':
@@ -100,7 +196,7 @@ def main(mode):
         check_run(info, plan)
     if mode in ('github', 'readback'):
         github(plan, row, create=mode == 'github')
-    elif mode in ('prepare', 'owner'):
+    elif mode == 'prepare':
         if 'run_id' in plan:
             from domestic_publish import candidate
 
@@ -111,9 +207,6 @@ def main(mode):
                                                          'windows-x64.candidate.json'}, 'Unexpected CI files')
             require(staged['offline_package']['sha256'] == plan['sha256'] and
                     all(staged[key] == row[key] for key in ('installer', 'bundle')), 'Unapproved CI package')
-            if mode == 'owner':
-                require(staged['offline_package'] == row['offline_package'], 'Wrong offline package metadata')
-                github(plan, row, create=False)
         else:
             run('gh', 'release', 'download', tag, '--pattern', row['bundle']['filename'],
                 '--pattern', 'Install-SaveMyLiver.ps1', '--dir', 'originals')

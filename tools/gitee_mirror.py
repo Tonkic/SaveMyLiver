@@ -142,6 +142,22 @@ def release_version(tag):
     return match[1]
 
 
+def embedded_project_version(env, commit):
+    for manifest, table in (("Cargo.toml", "package"), ("pyproject.toml", "project")):
+        try:
+            raw = git(env, ["show", f"{commit}:{manifest}"], "Published version metadata is missing.")
+        except MirrorError:
+            continue
+        try:
+            version = tomllib.loads(raw)[table]["version"]
+        except (KeyError, TypeError, tomllib.TOMLDecodeError):
+            raise MirrorError(f"Published version metadata in {manifest} is invalid.") from None
+        if isinstance(version, str) and version:
+            return version
+        raise MirrorError(f"Published version metadata in {manifest} is invalid.")
+    raise MirrorError("Published version metadata is missing (expected Cargo.toml or pyproject.toml).")
+
+
 def published_release_commit(env, tag, release):
     version = release_version(tag)
     if (
@@ -161,11 +177,7 @@ def published_release_commit(env, tag, release):
     if not OID.fullmatch(commit):
         raise MirrorError("Invalid published commit object ID.")
     ancestry(env, commit, "HEAD", "Published tag is not on reviewed main.")
-    raw = git(env, ["show", f"{commit}:pyproject.toml"], "Published version metadata is missing.")
-    try:
-        embedded_version = tomllib.loads(raw)["project"]["version"]
-    except (KeyError, TypeError, tomllib.TOMLDecodeError):
-        raise MirrorError("Published version metadata is invalid.") from None
+    embedded_version = embedded_project_version(env, commit)
     if embedded_version != version:
         raise MirrorError("Published tag does not match the project version at that commit.")
     return commit
@@ -190,8 +202,9 @@ def select_release():
     commit = published_release_commit(os.environ, tag, release)
     if commit != expected:
         raise MirrorError("Published tag differs from the commit that triggered synchronization.")
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-        output.write(f"commit={commit}\n")
+    if output_path := os.environ.get("GITHUB_OUTPUT"):
+        with Path(output_path).open("a", encoding="utf-8") as output:
+            output.write(f"commit={commit}\n")
     print(f"Verified owner release {tag} at {commit}.")
 
 

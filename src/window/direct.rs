@@ -42,6 +42,13 @@ pub(crate) enum DirectAction {
     },
 }
 
+fn parse_coord(item: &Value, field: &str, label: &str) -> Result<u32> {
+    let raw = item[field]
+        .as_u64()
+        .with_context(|| format!("{label}.{field} required"))?;
+    u32::try_from(raw).with_context(|| format!("{label}.{field} out of u32 range"))
+}
+
 fn check_point(point: [u32; 2], size: [u32; 2]) -> Result<[u32; 2]> {
     ensure!(
         point[0] < size[0] && point[1] < size[1],
@@ -88,8 +95,8 @@ pub(crate) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAc
         let kind = item["type"].as_str().context("action.type required")?;
         match kind {
             "click" => {
-                let x = item["x"].as_u64().context("click.x required")? as u32;
-                let y = item["y"].as_u64().context("click.y required")? as u32;
+                let x = parse_coord(item, "x", "click")?;
+                let y = parse_coord(item, "y", "click")?;
                 let point = check_point([x, y], size)?;
                 let button = parse_button(item.get("button").and_then(Value::as_str))?;
                 let hold_ms = parse_hold(item.get("hold_ms").and_then(Value::as_u64))?;
@@ -109,8 +116,8 @@ pub(crate) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAc
                 });
             }
             "move" => {
-                let x = item["x"].as_u64().context("move.x required")? as u32;
-                let y = item["y"].as_u64().context("move.y required")? as u32;
+                let x = parse_coord(item, "x", "move")?;
+                let y = parse_coord(item, "y", "move")?;
                 out.push(DirectAction::Move {
                     point: check_point([x, y], size)?,
                 });
@@ -133,8 +140,8 @@ pub(crate) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAc
                 });
             }
             "wheel" => {
-                let x = item["x"].as_u64().context("wheel.x required")? as u32;
-                let y = item["y"].as_u64().context("wheel.y required")? as u32;
+                let x = parse_coord(item, "x", "wheel")?;
+                let y = parse_coord(item, "y", "wheel")?;
                 let delta = item["delta"].as_i64().context("wheel.delta required")?;
                 ensure!(
                     (-24..=24).contains(&delta) && delta != 0,
@@ -274,12 +281,14 @@ where
                             input.position(&meta, *point, *atomic)?;
                         }
                         if *atomic {
+                            input.uncertain = true;
                             let r = send(
                                 api,
                                 &meta,
                                 "click",
                                 json!({"lease_id":lease_id,"button":"left","x":point[0],"y":point[1],"hold_ms":hold_ms}),
                             )?;
+                            input.uncertain = false;
                             receipts.push(r);
                         } else {
                             press_button(
@@ -408,7 +417,9 @@ where
                 DirectAction::Raw { action, params } => {
                     let mut payload = Value::Object(params.clone());
                     payload["lease_id"] = json!(lease_id);
+                    input.uncertain = true;
                     let reply = send(api, &meta, action, payload)?;
+                    input.uncertain = false;
                     results.push(json!({
                         "type": "raw",
                         "action": action,
@@ -706,12 +717,18 @@ mod tests {
             if self.fail_action == Some(action) {
                 bail!("simulated {action} failure");
             }
-            Ok(json!({
+            let mut reply = json!({
                 "channelId": args["channel_id"],
                 "sessionGeneration": args["session_generation"],
                 "action": action,
                 "leaseId": args.get("lease_id").cloned().unwrap_or_else(|| json!("lease-1"))
-            }))
+            });
+            if action == "move" {
+                reply["position_verified"] = json!(true);
+                reply["requested_position"] = json!([args["x"], args["y"]]);
+                reply["actual_position"] = json!([args["x"], args["y"]]);
+            }
+            Ok(reply)
         }
     }
 
@@ -759,6 +776,68 @@ mod tests {
                 [100, 100]
             )
             .is_err()
+        );
+        // Must reject u64 coordinates above u32::MAX rather than wrapping modulo 2^32.
+        assert!(
+            parse_actions(
+                &json!({"action":{"type":"click","x":4_294_967_297_u64,"y":1}}),
+                [100, 100]
+            )
+            .is_err()
+        );
+        assert!(
+            parse_actions(
+                &json!({"action":{"type":"move","x":4_294_967_297_u64,"y":1}}),
+                [100, 100]
+            )
+            .is_err()
+        );
+        assert!(
+            parse_actions(
+                &json!({"action":{"type":"wheel","x":4_294_967_297_u64,"y":1,"delta":1}}),
+                [100, 100]
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn v1_atomic_click_and_raw_preserve_guard_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = dir.path().join("input.pending");
+        let mock = MockBackend {
+            calls: RefCell::new(vec![]),
+            fail_action: Some("click"),
+        };
+        let atomic = parse_actions(
+            &json!({"action":{"type":"click","x":5,"y":5,"atomic":true,"hold_ms":1}}),
+            [100, 100],
+        )
+        .unwrap();
+        assert!(run_actions(&mock, &guard, &atomic, |_| Ok(fresh_meta())).is_err());
+        assert!(
+            mock.calls.borrow().iter().any(|c| c["action"] == "click"),
+            "test must reach click RPC"
+        );
+        assert!(
+            guard.exists(),
+            "atomic click failure must preserve input.pending"
+        );
+        fs::remove_file(&guard).unwrap();
+
+        let raw_mock = MockBackend {
+            calls: RefCell::new(vec![]),
+            fail_action: Some("custom_ping"),
+        };
+        let raw = parse_actions(
+            &json!({"action":{"type":"raw","action":"custom_ping"}}),
+            [100, 100],
+        )
+        .unwrap();
+        assert!(run_actions(&raw_mock, &guard, &raw, |_| Ok(fresh_meta())).is_err());
+        assert!(
+            guard.exists(),
+            "raw input failure must preserve input.pending"
         );
     }
 

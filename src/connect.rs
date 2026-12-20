@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const PI_EXPOSURE: &str = "direct";
+
 fn user_home() -> Result<PathBuf> {
     let profile = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .context("missing profile")?;
@@ -27,7 +29,7 @@ fn server_entry(include_pi_exposure: bool) -> Result<Value> {
         "cwd": cwd
     });
     if include_pi_exposure {
-        entry["exposure"] = json!("eager");
+        entry["exposure"] = json!(PI_EXPOSURE);
     }
     Ok(entry)
 }
@@ -228,8 +230,9 @@ fn register_file(path: &Path, include_pi_exposure: bool) -> Result<Value> {
     config["command"] = json!(exe);
     config["args"] = json!(["mcp"]);
     config["cwd"] = json!(exe.parent().context("missing program directory")?);
-    if include_pi_exposure && config.get("exposure").is_none() {
-        config["exposure"] = json!("eager");
+    // Only migrate SML's legacy default. Never unhide a user's tools.
+    if include_pi_exposure && config.get("exposure").is_none_or(|value| value == "eager") {
+        config["exposure"] = json!(PI_EXPOSURE);
     }
     if table.get("savemyliver") == Some(&config) {
         return Ok(json!({"path":path,"changed":false}));
@@ -263,7 +266,15 @@ mod tests {
         );
 
         let pi_cfg = mcp_config(Some("pi"))?;
-        assert_eq!(pi_cfg["mcpServers"]["savemyliver"]["exposure"], "eager");
+        assert_eq!(pi_cfg["mcpServers"]["savemyliver"]["exposure"], "direct");
+        for host in ["cursor", "antigravity"] {
+            assert_eq!(mcp_config(Some(host))?, std_cfg);
+        }
+        assert_eq!(mcp_config(Some("claude"))?["project_mcp_json"], std_cfg);
+        assert_eq!(
+            mcp_config(Some("codex"))?["mcpServers"],
+            std_cfg["mcpServers"]
+        );
 
         let dir = tempfile::tempdir()?;
         let cfg_path = dir.path().join("custom-mcp.json");
@@ -273,6 +284,44 @@ mod tests {
         let merged: Value = serde_json::from_slice(&fs::read(&cfg_path)?)?;
         assert_eq!(merged["mcpServers"]["other"]["command"], "x");
         assert_eq!(merged["mcpServers"]["savemyliver"]["args"], json!(["mcp"]));
+        Ok(())
+    }
+
+    #[test]
+    fn pi_migrates_only_legacy_exposure_and_keeps_registration_idempotent() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mcp.json");
+        for exposure in ["eager", "direct", "hidden", "deferred", "codemode"] {
+            let original = json!({"mcpServers": {
+                "savemyliver": {"exposure": exposure, "timeout": 3700, "toolExposure": {"game_input": "hidden"}},
+                "other": {"command": "untouched"}
+            }});
+            let bytes = serde_json::to_vec(&original)?;
+            fs::write(&path, &bytes)?;
+            let result = register_file(&path, true)?;
+            assert_eq!(fs::read(result["backup"].as_str().unwrap())?, bytes);
+            let saved: Value = serde_json::from_slice(&fs::read(&path)?)?;
+            let entry = &saved["mcpServers"]["savemyliver"];
+            assert_eq!(
+                entry["exposure"],
+                if exposure == "eager" {
+                    "direct"
+                } else {
+                    exposure
+                }
+            );
+            assert_eq!(entry["timeout"], 3700);
+            assert_eq!(entry["toolExposure"]["game_input"], "hidden");
+            assert_eq!(
+                saved["mcpServers"]["other"],
+                original["mcpServers"]["other"]
+            );
+            assert_eq!(register_file(&path, true)?["changed"], false);
+        }
+        let new_path = dir.path().join("new.json");
+        register_file(&new_path, true)?;
+        let saved: Value = serde_json::from_slice(&fs::read(new_path)?)?;
+        assert_eq!(saved, mcp_config(Some("pi"))?);
         Ok(())
     }
 

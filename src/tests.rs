@@ -89,43 +89,14 @@ fn portable_pack_only() {
 fn rpc_notifications_never_dispatch() {
     assert!(
         service::handle(
-            &json!({"jsonrpc":"2.0","method":"tools/call","params":{"name":"daily_run"}})
+            &json!({"jsonrpc":"2.0","method":"tools/call","params":{"name":"event_execute"}})
         )
         .is_none()
     );
     assert!(
         service::dispatch(
-            "daily_run",
-            json!({"plan_id":"a","confirm_scope":true,"confirm_finish":false})
-        )
-        .is_err()
-    );
-    assert!(
-        service::dispatch(
             "event_run",
             json!({"frames":[],"pack":"demo","execute":true})
-        )
-        .is_err()
-    );
-}
-#[test]
-fn daily_once_requires_explicit_confirmation() {
-    assert!(
-        service::tools()
-            .iter()
-            .any(|tool| tool["name"] == "daily_once")
-    );
-    assert!(
-        service::dispatch(
-            "daily_once",
-            json!({"channels":["a"],"confirm_scope":false,"confirm_finish":true})
-        )
-        .is_err()
-    );
-    assert!(
-        service::dispatch(
-            "daily_once",
-            json!({"channels":["a"],"confirm_scope":true,"confirm_finish":false})
         )
         .is_err()
     );
@@ -138,36 +109,21 @@ fn fingerprint_is_bounded() {
     assert_ne!(window::fingerprint(&image, [0, 0, 8, 8]).unwrap(), hash);
     assert!(window::fingerprint(&image, [u32::MAX, 0, 8, 8]).is_err());
 }
-fn snap() -> Value {
-    let d = "a".repeat(64);
-    json!({"contract":"conditional-queue-v1","controller_id":"unit","max_channels":1,"finish_policy":"keep","executable":true,"blocker":null,"scope_channel":"a","revision":d,"finish_digest":d,"tasks":[{"channel_id":"a","task_id":"one","task_ref":d,"binding_digest":d}]})
-}
 struct Fake {
-    state: RefCell<Value>,
     calls: RefCell<Vec<Value>>,
 }
 impl Fake {
     fn new() -> Self {
         Self {
-            state: RefCell::new(snap()),
             calls: RefCell::new(vec![]),
         }
     }
 }
 impl Backend for Fake {
-    fn call(&self, name: &str, a: Value) -> Result<Value> {
+    fn call(&self, _name: &str, a: Value) -> Result<Value> {
         self.calls.borrow_mut().push(a.clone());
-        if name == "yomori_status" {
-            return Ok(
-                json!({"controlAllowed":true,"tokenRequired":true,"queue":{"isRunning":false,"hasAbnormal":false},"channels":[{"id":"a","state":"Connected","agentOnline":true,"mcpReady":true}]}),
-            );
-        }
         match a["action"].as_str().unwrap() {
-            "snapshot" | "group_snapshot" => Ok(self.state.borrow().clone()),
-            "start" | "mouse_down" => anyhow::bail!("lost reply"),
-            "receipt" => Ok(
-                json!({"controller_id":a["controller_id"],"operation_id":a["operation_id"],"run_id":"r","status":"completed","terminal":true,"is_running":false,"never_dispatched":false,"dispatch_stage":"agent_terminal"}),
-            ),
+            "mouse_down" => anyhow::bail!("lost reply"),
             "acquire" | "close" | "mouse_up" => Ok(
                 json!({"channelId":"a","sessionGeneration":"g","action":a["action"],"leaseId":"lease"}),
             ),
@@ -200,84 +156,6 @@ fn release_on_uncertain_delivery() {
             .collect::<Vec<_>>(),
         ["acquire", "mouse_down", "mouse_up", "close"]
     );
-}
-#[test]
-fn group_is_exact() {
-    let f = Fake::new();
-    let mut b = snap();
-    b["scope_channel"] = json!("b");
-    b["tasks"][0] = json!({"task_id":"two","channel_id":"b","task_ref":"b".repeat(64),"binding_digest":"c".repeat(64)});
-    *f.state.borrow_mut() = json!({"controller_id":"unit","contract":"conditional-queue-v1","max_channels":2,"finish_policy":"keep","executable":true,"channels":[snap(),b]});
-    assert!(queue::snapshot(&f, &json!(["a", "b"])).is_ok());
-    assert!(queue::snapshot(&f, &json!(["b", "a"])).is_err());
-    assert!(queue::snapshot(&f, &json!(["a", "A"])).is_err());
-}
-#[test]
-fn reject_mixed_scopes() {
-    let f = Fake::new();
-    f.state.borrow_mut()["tasks"][0]["channel_id"] = json!("b");
-    assert!(queue::snapshot(&f, &json!(["a"])).is_err());
-    *f.state.borrow_mut() = snap();
-    f.state
-        .borrow_mut()
-        .as_object_mut()
-        .unwrap()
-        .remove("blocker");
-    assert!(queue::snapshot(&f, &json!(["a"])).is_err());
-}
-#[test]
-fn receipt_identity_and_types() {
-    let f = Fake::new();
-    let key = json!({"controller_id":"unit","operation_id":"op","run_id":"r"});
-    let mut r = queue::report(&f, key.clone(), false).unwrap();
-    assert_eq!(r["rewards_verified"], false);
-    r["is_running"] = json!("false");
-    r["dispatch_stage"] = json!("agent_terminal");
-    assert!(queue::receipt(&r, &key).is_err());
-    r["is_running"] = json!(false);
-    r["run_id"] = json!("wrong");
-    assert!(queue::receipt(&r, &key).is_err());
-}
-#[test]
-fn journal_survives_lost_response() -> Result<()> {
-    let tmp = Temp::new();
-    let f = Fake::new();
-    let j = daily::Journal {
-        root: tmp.0.clone(),
-        port: 1,
-    };
-    let channels = json!(["a"]);
-    assert_eq!(j.plan(&f, &channels)?["ready"], false);
-    let mut row = snap()["tasks"][0].clone();
-    row["alias"] = json!("custom");
-    fs::create_dir(tmp.0.join("local"))?;
-    fs::write(
-        tmp.0.join("local/reviewed-daily.json"),
-        json!({"controller_id":"unit","port":1,"finish_policy":"keep","channels":{"a":[row]}})
-            .to_string(),
-    )?;
-    let p = j.plan(&f, &channels)?;
-    let args = json!({"plan_id":p["plan_id"],"confirm_scope":true,"confirm_finish":true});
-    f.state.borrow_mut()["revision"] = json!("b".repeat(64));
-    assert!(j.run(&f, &args).is_err());
-    *f.state.borrow_mut() = snap();
-    assert_eq!(j.run(&f, &args)?["rpc_returned"], false);
-    assert_eq!(j.plan(&f, &channels)?["ready"], false);
-    let restored = daily::Journal {
-        root: tmp.0.clone(),
-        port: 1,
-    };
-    assert_eq!(restored.pending(&f)?["pending"], false);
-    assert!(restored.run(&f, &args).is_err());
-    assert_eq!(
-        f.calls
-            .borrow()
-            .iter()
-            .filter(|v| v["action"] == "start")
-            .count(),
-        1
-    );
-    Ok(())
 }
 
 #[test]
@@ -409,36 +287,6 @@ fn module_depth_and_dimensions() -> Result<()> {
     Ok(())
 }
 #[test]
-fn autopilot_selects_only_enabled_task_ids() {
-    let inventory = json!({"inventory":[
-        {"task_id":"enabled","enabled":true},
-        {"task_id":"disabled","enabled":false},
-        {"enabled":true}
-    ]});
-    assert_eq!(
-        crate::autopilot::selected_task_ids(&inventory),
-        vec!["enabled".to_owned()]
-    );
-}
-
-#[test]
-fn autopilot_rejects_zero_progress_as_unstarted() {
-    let queue = json!({
-        "isRunning":false,
-        "progress":"0 / 0",
-        "hasAbnormal":false
-    });
-    assert_eq!(
-        crate::autopilot::diagnosis(&queue, true),
-        "started_without_queue_progress"
-    );
-    assert_eq!(
-        crate::autopilot::diagnosis(&queue, false),
-        "queue_idle_without_verified_completion"
-    );
-}
-
-#[test]
 fn admin_targets_and_markers_require_full_access() -> Result<()> {
     let tmp = Temp::new();
     let save_args = json!({
@@ -493,81 +341,6 @@ fn admin_targets_and_markers_require_full_access() -> Result<()> {
 }
 
 #[test]
-fn journal_full_access_skips_local_whitelist_and_confirm_flags() -> Result<()> {
-    let tmp = Temp::new();
-    repair::configure_access_mode_in(&tmp.0, "full")?;
-    let f = Fake::new();
-    let j = daily::Journal {
-        root: tmp.0.clone(),
-        port: 1,
-    };
-    let plan = j.plan(&f, &json!(["a"]))?;
-    assert_eq!(plan["ready"], true);
-    assert_eq!(plan["games"], json!(["one"]));
-    assert!(
-        j.run(
-            &f,
-            &json!({"plan_id": plan["plan_id"], "confirm_scope": false})
-        )
-        .is_err()
-    );
-    let run = j.run(&f, &json!({"plan_id": plan["plan_id"]}))?;
-    assert_eq!(run["rpc_returned"], false);
-    assert_eq!(j.pending(&f)?["pending"], false);
-    Ok(())
-}
-
-struct AutopilotMock {
-    calls: RefCell<Vec<(String, Value)>>,
-    conditional_available: bool,
-}
-
-impl Backend for AutopilotMock {
-    fn call(&self, name: &str, args: Value) -> Result<Value> {
-        self.calls
-            .borrow_mut()
-            .push((name.to_owned(), args.clone()));
-        match name {
-            "yomori_status" => Ok(json!({
-                "controlAllowed": true,
-                "queue": {"isRunning": false, "hasAbnormal": false, "progress": "1 / 1"},
-                "channels": [{"id": "ch1", "state": "Connected", "agentOnline": true, "mcpReady": true}]
-            })),
-            "yomori_tasks" => Ok(json!({"started": true, "tasks": []})),
-            "yomori_scripts" => Ok(json!({
-                "tasks": [{"channelId": "ch1", "taskId": "t1", "taskRef": "r1", "name": "Daily", "enabled": true, "type": "script", "projectId": "p1", "presetId": "pr1"}]
-            })),
-            "yomori_conditional_queue" if !self.conditional_available => {
-                anyhow::bail!("Yomori conditional queue disabled")
-            }
-            "yomori_conditional_queue" => match args["action"].as_str().unwrap() {
-                "recovery_list" => Ok(json!({"operations": []})),
-                "snapshot_selected" => Ok(snap()),
-                "start_selected" => Ok(json!({"status": "accepted", "terminal": false})),
-                _ => anyhow::bail!("unexpected conditional action"),
-            },
-            _ => anyhow::bail!("unexpected tool {name}"),
-        }
-    }
-}
-
-#[test]
-fn autopilot_full_auto_discovers_channels_and_supports_direct_fallback() -> Result<()> {
-    let mock = AutopilotMock {
-        calls: RefCell::new(vec![]),
-        conditional_available: false,
-    };
-    assert!(autopilot::run_with_mode(&mock, &json!({"wait_seconds": 0}), false).is_err());
-    let out = autopilot::run_with_mode(&mock, &json!({"wait_seconds": 0}), true)?;
-    assert_eq!(out["mode"], "autopilot_full");
-    assert_eq!(out["channels"], json!(["ch1"]));
-    assert_eq!(out["connected"][0]["reused"], true);
-    assert_eq!(out["reports"][0]["started"], true);
-    assert_eq!(out["reports"][0]["start"]["start_method"], "direct_tasks");
-    Ok(())
-}
-
-#[test]
 fn full_access_tools_are_registered() {
     let names: Vec<_> = service::tools()
         .into_iter()
@@ -579,21 +352,38 @@ fn full_access_tools_are_registered() {
         "yomori_launch",
         "yomori_tools",
         "yomori_call",
-        "script_catalog",
-        "script_setup",
+        "game_targets",
         "game_windows",
         "game_target_list",
         "game_target_save",
         "game_target_remove",
+        "game_connect",
         "game_input",
+        "event_watch",
+        "event_execute",
         "plugin_save",
         "plugin_promote",
         "plugin_manage",
-        "daily_autopilot",
     ] {
         assert!(
             names.iter().any(|n| n == expected),
             "missing tool {expected}"
+        );
+    }
+    for removed in [
+        "daily_plan",
+        "daily_once",
+        "daily_autopilot",
+        "daily_run",
+        "daily_pending",
+        "daily_report",
+        "daily_cancel",
+        "script_catalog",
+        "script_setup",
+    ] {
+        assert!(
+            !names.iter().any(|n| n == removed),
+            "removed daily/script tool should not be exposed: {removed}"
         );
     }
 }
@@ -643,4 +433,46 @@ fn protocol_detects_v1_and_v2_yomori_surfaces() {
     assert_eq!(window::normalize_key_v2("esc"), "Esc");
     assert_eq!(window::normalize_key_v2("f4"), "F4");
     assert_eq!(window::normalize_key_v2("alt+f4"), "Alt+F4");
+}
+
+#[test]
+fn repair_max_budget_matches_access_mode() {
+    assert_eq!(repair::max_budget(false), 32);
+    assert_eq!(repair::max_budget(true), 512);
+}
+
+#[test]
+fn admin_resolves_channel_name_to_id_and_rejects_ambiguous() -> Result<()> {
+    let status = json!({
+        "channels": [
+            {"id": "20a1dbbf", "name": "Gamer", "user": "user1"},
+            {"id": "1acafc0f", "name": "Gamer2", "user": "user2"}
+        ]
+    });
+    assert_eq!(
+        admin::resolve_channel_id_from_status(&status, "1acafc0f")?.as_deref(),
+        Some("1acafc0f")
+    );
+    assert_eq!(
+        admin::resolve_channel_id_from_status(&status, "gamer2")?.as_deref(),
+        Some("1acafc0f")
+    );
+    assert_eq!(
+        admin::resolve_channel_id_from_status(&status, "unknown")?,
+        None
+    );
+    let dup = json!({
+        "channels": [
+            {"id": "a", "name": "Same"},
+            {"id": "b", "name": "same"}
+        ]
+    });
+    assert!(admin::resolve_channel_id_from_status(&dup, "Same").is_err());
+    Ok(())
+}
+
+#[test]
+fn vision_overlay_rejects_zero_dimension_image() {
+    let empty = image::RgbImage::new(0, 0);
+    assert!(vision::overlay(empty, &json!({}), [0, 0, 100, 100]).is_err());
 }

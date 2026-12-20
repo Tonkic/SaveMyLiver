@@ -59,15 +59,34 @@ def candidate(folder, version, commit):
     path = folder / name
     verify_file(path, asset)
     require((folder / (name + '.sha256')).read_text().split() == [asset['sha256'], name], 'Wrong checksum file')
+    base_ver = version[1:].split("-")[0]
+    layouts = (
+        ('SaveMyLiver-Setup.exe', f'SaveMyLiver-{base_ver}-{commit[:12]}-windows-x64-portable.zip'),
+        ('Install-SaveMyLiver.ps1', f'SaveMyLiver-{base_ver}-{commit[:12]}-windows-x64.zip'),
+    )
     with ZipFile(path) as z:
-        expected = ['Install-SaveMyLiver.ps1', f'SaveMyLiver-{version[1:].split("-")[0]}-{commit[:12]}-windows-x64.zip']
-        require(sorted(z.namelist()) == sorted([*expected, 'INSTALL.zh-CN.txt', 'SHA256SUMS.txt']), 'Unexpected members')
+        members = sorted(z.namelist())
+        expected = None
+        for pair in layouts:
+            if members == sorted([*pair, 'INSTALL.zh-CN.txt', 'SHA256SUMS.txt']):
+                expected = pair
+                break
+        require(expected is not None, 'Unexpected members')
+        expected_sums = {}
         for key, member in zip(('installer', 'bundle'), expected, strict=True):
             item = row[key]
             require(item['filename'] == member and 0 < z.getinfo(member).file_size == item['size'] <= LIMIT,
                     'Invalid inner asset')
             with z.open(member) as stream:
                 require(hashlib.file_digest(stream, 'sha256').hexdigest() == item['sha256'], 'Inner hash mismatch')
+            expected_sums[member] = item['sha256']
+        checksum_lines = [line.strip() for line in z.read('SHA256SUMS.txt').decode('utf-8').splitlines() if line.strip()]
+        parsed_sums = {}
+        for line in checksum_lines:
+            parts = line.split()
+            require(len(parts) == 2 and parts[1] not in parsed_sums, 'Invalid SHA256SUMS.txt')
+            parsed_sums[parts[1]] = parts[0].lower()
+        require(parsed_sums == expected_sums, 'SHA256SUMS.txt mismatch')
     return row, path
 
 
@@ -201,7 +220,7 @@ def publish_gitee(row, path, write=False):
             'tag_name': tag, 'target_commitish': row['commit'], 'name': 'SaveMyLiver Windows x64 ' + tag,
             'prerelease': str(row['channel'] == 'preview').lower(),
             'body': f"Windows x64 离线包：{asset['filename']} ({asset['size']} bytes)\n\n"
-                    f"SHA-256: `{asset['sha256']}`\n\n核验后解压外层一次，阅读 INSTALL.zh-CN.txt。"
+                    f"SHA-256: `{asset['sha256']}`\n\n核验后解压一次，运行 `SaveMyLiver-Setup.exe` 或阅读 `INSTALL.zh-CN.txt`。"
                     f"[国内安装指南]({BASE}/blob/main/INSTALL.md)；预览版不代表实机验收。"})
     ident = release['id']
     require(type(ident) is int and ident > 0 and release['tag_name'] == tag
@@ -230,6 +249,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('mode', choices=['check-links', 'dry-run', 'gitee', 'verify', 'lanzou', 'login'])
     p.add_argument('--folder', type=Path, default=Path('stage'))
+    p.add_argument('--plan', type=Path, default=ROOT / '.github/domestic-release.json')
     p.add_argument('--version')
     p.add_argument('--commit')
     args = p.parse_args()
@@ -242,7 +262,11 @@ def main():
         from lanzou_browser import login
         login()
         return
-    plan = json.loads((ROOT / '.github/domestic-release.json').read_bytes())
+    if args.mode == 'dry-run' and args.version and args.commit:
+        row, _ = candidate(args.folder, args.version, args.commit)
+        print(json.dumps(row['offline_package']))
+        return
+    plan = json.loads(args.plan.read_bytes())
     row, path = candidate(args.folder, args.version or plan['version'], args.commit or plan['commit'])
     require((row['version'], row['commit'], row['offline_package']['sha256']) ==
             (plan['version'], plan['commit'], plan['sha256']), 'Unapproved release candidate')

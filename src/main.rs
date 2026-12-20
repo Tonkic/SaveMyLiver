@@ -1,11 +1,9 @@
 mod admin;
 mod analysis;
-mod autopilot;
 mod bundle;
 mod channel;
 mod community;
 mod connect;
-mod daily;
 #[cfg(windows)]
 mod desktop;
 mod event;
@@ -20,7 +18,6 @@ mod plugins;
 mod queue;
 mod recognition;
 mod repair;
-mod scripts;
 mod service;
 mod vision;
 mod window;
@@ -102,7 +99,10 @@ fn main() -> Result<()> {
         ),
         "--version" => println!("SaveMyLiver {} (Rust)", env!("CARGO_PKG_VERSION")),
         #[cfg(windows)]
-        "" | "gui" | "pet" => desktop::open(command != "gui")?,
+        "" | "gui" | "pet" => {
+            let retry = args.next().as_deref() == Some("--uac-relaunch");
+            desktop::open(command != "gui", retry)?;
+        }
         #[cfg(not(windows))]
         "" | "gui" | "pet" => anyhow::bail!("Desktop requires Windows; use --help"),
         "--help" | "-h" => println!(

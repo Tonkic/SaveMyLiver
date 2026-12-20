@@ -139,6 +139,10 @@ pub fn check_ready() -> Result<()> {
     }
     Ok(())
 }
+pub(crate) fn max_budget(full: bool) -> usize {
+    if full { 512 } else { 32 }
+}
+
 pub fn stage(args: &Value) -> Result<Value> {
     check_ready()?;
     let target = queue::id(&args["target"])?;
@@ -162,10 +166,11 @@ pub fn stage(args: &Value) -> Result<Value> {
         b.graphs.insert(name.clone(), graph.clone());
     }
     let updated = b.program()?;
+    let budget_limit = max_budget(is_full_access()?);
     ensure!(
         old.digest != updated.digest
             && old.graphs[id].size == updated.graphs[id].size
-            && updated.graphs[id].budget <= 32,
+            && updated.graphs[id].budget <= budget_limit,
         "unchanged or incompatible repair"
     );
     let bytes = b.encode()?;

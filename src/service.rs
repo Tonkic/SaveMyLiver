@@ -1,6 +1,4 @@
-use crate::{
-    admin, autopilot, daily::Journal, event, packs, queue, repair, scripts, yomori::Local,
-};
+use crate::{admin, event, packs, queue, repair, yomori::Local};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
@@ -9,9 +7,6 @@ pub fn tools() -> Vec<Value> {
     let text = json!({"type":"string"});
     let flag = json!({"type":"boolean"});
     let yes = json!({"type":"boolean","const":true});
-    let ids = json!({"controller_id":text,"operation_id":text,"run_id":text});
-    let mut cancel = ids.clone();
-    cancel["confirm_cancel"] = yes.clone();
     let region =
         json!({"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4});
     let mut list = vec![];
@@ -41,30 +36,16 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "yomori_tools",
-        "只读列出本机 Yomori 主控当前暴露的全部 MCP 工具和 schema，便于 Agent 发现全部可用能力。",
+        "只读列出本机 Yomori 主控暴露的全部 MCP 工具和 schema（每日任务队列、脚本管理、通道、窗口等均直接由 Yomori 承载）。",
         json!({}),
         &[],
         true,
     );
     add(
         "yomori_call",
-        "仅 full 模式可用：直接调用本机 Yomori 主控的任意 MCP 工具（任务、脚本、配置、连接、日志、窗口等）并返回完整结果。",
+        "仅 full 模式可用：极薄透传调用本机 Yomori 主控的任意 MCP 工具（如 yomori_tasks、yomori_scripts、yomori_config 等），每日任务配置与队列调度统一保存在 Yomori。",
         json!({"tool":text,"arguments":{"type":"object"},"timeout_secs":{"type":"integer","minimum":1,"maximum":120}}),
         &["tool"],
-        false,
-    );
-    add(
-        "script_catalog",
-        "只读查询 Yomori 脚本目录与已安装脚本状态，支持按 query 模糊筛选游戏/脚本名或只看已安装项。",
-        json!({"query":text,"installed_only":flag,"limit":{"type":"integer","minimum":1,"maximum":100}}),
-        &[],
-        true,
-    );
-    add(
-        "script_setup",
-        "仅 full 模式可用：自动在 Yomori 中下载/更新或导入脚本，并绑定为指定通道的每日脚本任务（建通道由人工在 Yomori 内完成）。",
-        json!({"project_id":text,"query":text,"path":text,"channel":text,"channel_id":text,"preset_id":text,"args":text,"name":text,"enabled":flag,"bind_task":flag,"update":flag,"wait_seconds":{"type":"integer","minimum":0,"maximum":300}}),
-        &[],
         false,
     );
     add(
@@ -135,55 +116,6 @@ pub fn tools() -> Vec<Value> {
         "仅 full 模式可用：回滚（rollback）或卸载（uninstall）本机已安装的活动包插件。",
         json!({"action":{"type":"string","enum":["rollback","uninstall"]},"pack":text}),
         &["action", "pack"],
-        false,
-    );
-    add(
-        "daily_plan",
-        "预检一或两个通道的条件队列任务；standard 模式核对本机白名单，full 模式跳过白名单。",
-        json!({"channels":{"type":"array","items":text,"minItems":1,"maxItems":2,"uniqueItems":true}}),
-        &["channels"],
-        false,
-    );
-    add(
-        "daily_once",
-        "一次预检并提交每日条件队列计划；full 模式下可省略确认开关，阻塞时返回 blocker。",
-        json!({"channels":{"type":"array","items":text,"minItems":1,"maxItems":2,"uniqueItems":true},"confirm_scope":yes,"confirm_finish":yes}),
-        &["channels"],
-        false,
-    );
-    add(
-        "daily_autopilot",
-        "一句话每日自动驾驶：自动发现并连接通道（支持通道名或 ID）、核查恢复记录、启动任务队列并持续观察。channels 与 tasks 均可省略；full 模式下默认自动确认恢复并允许在条件队列不可用时回退直接启动。",
-        json!({"channels":{"type":"array","items":text,"minItems":1,"maxItems":16,"uniqueItems":true},"tasks":{"type":"array","items":text,"minItems":1,"maxItems":64},"confirm_scope":yes,"confirm_recovery":flag,"continue_on_unknown":flag,"auto_start":flag,"fallback_direct_start":flag,"wait_seconds":{"type":"integer","minimum":0,"maximum":300}}),
-        &[],
-        false,
-    );
-    add(
-        "daily_run",
-        "提交 180 秒内的计划；standard 模式要求显式确认范围和 Keep 收尾，full 模式可省略确认开关。",
-        json!({"plan_id":text,"confirm_scope":yes,"confirm_finish":yes}),
-        &["plan_id"],
-        false,
-    );
-    add(
-        "daily_pending",
-        "按持久操作号核对未决运行，全部终态后关闭记录。",
-        json!({}),
-        &[],
-        false,
-    );
-    add(
-        "daily_report",
-        "按原始身份读取条件队列回执。",
-        ids,
-        &["controller_id", "operation_id"],
-        true,
-    );
-    add(
-        "daily_cancel",
-        "按原操作号请求取消；standard 模式要求 confirm_cancel:true，full 模式可省略。",
-        cancel,
-        &["controller_id", "operation_id"],
         false,
     );
     add(
@@ -299,13 +231,6 @@ pub fn tools() -> Vec<Value> {
         true,
     );
     list
-}
-
-fn confirm_flag(args: &Value, key: &str, full: bool) -> bool {
-    match args.get(key) {
-        Some(v) => v == &json!(true),
-        None => full,
-    }
 }
 
 pub fn dispatch(name: &str, args: Value) -> Result<Value> {
@@ -459,51 +384,10 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     }
     let root = packs::home()?;
     let full = repair::is_full_access_in(&root)?;
-    let journal = Journal {
-        root,
-        port: api.port,
-    };
     match name {
         "game_targets" => api.targets_overview(),
         "game_windows" => crate::window::list_windows(&api, &args, full),
-        "script_catalog" => scripts::catalog(&api, &args),
-        "script_setup" => {
-            repair::require_full_access()?;
-            scripts::setup(&api, &args)
-        }
         "game_connect" => crate::channel::connect(&api, &args),
-        "daily_plan" => journal.plan(&api, &args["channels"]),
-        "daily_autopilot" => autopilot::run_with_mode(&api, &args, full),
-        "daily_once" => {
-            ensure!(
-                confirm_flag(&args, "confirm_scope", full)
-                    && confirm_flag(&args, "confirm_finish", full),
-                "confirm scope and finish"
-            );
-            let plan = journal.plan(&api, &args["channels"])?;
-            if plan["ready"] != true {
-                return Ok(
-                    json!({"started":false,"plan":plan,"next":"daily_plan","rewards_verified":false}),
-                );
-            }
-            let run = journal.run(
-                &api,
-                &json!({"plan_id":plan["plan_id"],"confirm_scope":true,"confirm_finish":true}),
-            )?;
-            Ok(
-                json!({"started":true,"plan":plan,"run":run,"next":"daily_pending","rewards_verified":false}),
-            )
-        }
-        "daily_run" => journal.run(&api, &args),
-        "daily_pending" => journal.pending(&api),
-        "daily_report" => queue::report(&api, args, false),
-        "daily_cancel" => {
-            let mut cancel_args = args;
-            if full && cancel_args.get("confirm_cancel").is_none() {
-                cancel_args["confirm_cancel"] = json!(true);
-            }
-            queue::report(&api, cancel_args, true)
-        }
         _ => anyhow::bail!("unknown tool"),
     }
 }

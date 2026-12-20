@@ -1,5 +1,7 @@
 # 安装护肝酱
 
+安装程序本身不要求管理员权限。启动桌宠或管理器时，护肝酱会请求管理员权限，以便启动需要提升权限的 Yomori（Windows 错误 740）。请核对程序来源后在用户账户控制提示中选择“是”。如果取消，桌面版不会启动。已具备管理员权限时不会重复提示。`mcp` 和其他命令行操作仍使用调用方的权限。
+
 ## 使用 Windows x64 安装包（推荐）
 
 1. 核对可信来源给出的 SHA-256。双击独立的 `SaveMyLiver-Setup.exe` 即可安装。若使用 `SaveMyLiver-windows-x64-installer.zip`，请完整解压再运行里面的同名 EXE。无需管理员权限、Rust、Python 或 Git。
@@ -20,6 +22,16 @@
 
 可选的文字观察使用 Windows 本机 OCR。请确认系统已安装目标语言的 OCR 组件。未安装时，仍可使用 RGB、白字轮廓和边缘模板，无需另装 Python、OpenCV 或 OCR 服务。
 
+## 在 PI-Desktop 中加载项目工具
+
+在 Windows 上，用 PI-Desktop 打开可信的项目根目录。源码版先运行 `cargo build --release --locked`，确认 `target\release\savemyliver.exe` 存在。便携版或安装版请打开包含 `savemyliver.exe` 和 `.agents` 的程序目录。项目服务从打开的目录启动，无需修改系统 PATH。更新配置后，重新连接 `savemyliver` 服务并检查 `game_view`。PI CLI 的连接状态不能代替桌面端检查。
+
+## 修复 PI 中缺失的工具
+
+在新版护肝酱所在目录运行 `.\savemyliver.exe install pi`，再运行 `pi mcp list --json`（需要 PI CLI）。确认 `savemyliver` 的状态为 `connected`，列表中包含 `game_view`。重新加载宿主的 MCP 服务或重启宿主，打开新会话。
+
+如果 PI 拒绝旧的 `exposure: "eager"`，新版注册命令会在备份后将它迁移为 `direct`，保留其他显式选项。若项目目录也有旧配置，运行 `.\savemyliver.exe setup <项目目录> pi` 单独更新。只在核实项目可信后启用项目配置。其他宿主请使用 `mcp-config standard` 或对应的配置片段，不要复制 PI 专用字段。
+
 ## 从源码构建
 
 开发者需要 Rust 1.94 或更高版本和平台链接器。Windows MSVC 构建还需要 Windows SDK 的资源编译器，用于嵌入原版应用图标。在可信的仓库根目录运行：
@@ -30,10 +42,10 @@ cargo run --locked -- demo
 cargo run --locked -- call event_catalog
 ```
 
-在 Windows x64 MSVC 构建机运行 `powershell -NoProfile -File .\tools\package-windows.ps1`。脚本在 `dist` 下生成 `SaveMyLiver-Setup.exe`、`SaveMyLiver-windows-x64-portable.zip`、`SaveMyLiver-windows-x64-installer.zip` 及各自的 `.sha256`，不发布到远端。单文件 EXE 内含安装 ZIP，启动时校验并临时提取所需文件。内置校验不能代替可信发布渠道的外部哈希。
+在 Windows x64 MSVC 构建机运行 `powershell -NoProfile -File .\tools\package-windows.ps1`。脚本在 `dist` 下生成 `SaveMyLiver-Setup.exe`、`SaveMyLiver-windows-x64-portable.zip`、`SaveMyLiver-windows-x64-installer.zip` 及各自的 `.sha256`，不发布到远端。附加 `-ReleaseTag vX.Y.Z`（需匹配 `Cargo.toml` 版本）时，还会额外生成供 GitHub / Gitee Release 分发核验的 `SaveMyLiver-vX.Y.Z-offline-x64.zip`、`.sha256` 与 `windows-x64.candidate.json`（含 `SaveMyLiver-Setup.exe`、便携 ZIP、`INSTALL.zh-CN.txt` 与 `SHA256SUMS.txt`）。单文件 EXE 内含安装 ZIP，启动时校验并临时提取所需文件。内置校验不能代替可信发布渠道的外部哈希。
 
 要将命令安装到当前用户的 Cargo 工具目录，运行 `cargo install --locked --path .`。工具名为 `savemyliver`。若已安装同名程序，先核对其来源，不要混用不同运行时。
 
 离线回放不需要游戏、Python、模型账号或 Yomori。运行目录默认包含 `event_packs`；安装到其他位置时，在宿主进程中将 `SML_PACKS` 指向可信活动包目录。不要把仓库外的配置拷回项目。
 
-实机操作需在 Windows 上安装并在 Yomori 中人工创建副会话通道（并开启本机 MCP）；未启动 Yomori 时可用 `yomori_launch` 自动拉起主控。护肝酱同时兼容新旧 Yomori 协议，窗口观察与执行支持免预登记直接传 `channel` 和 `process_exe`，日常脚本可通过 `script_catalog` 与 `script_setup` 自动下载并绑定任务。参见[接入和授权](docs/agent-quickstart.md)。
+实机操作需在 Windows 上安装并在 Yomori 中人工创建副会话通道（并开启本机 MCP）；未启动 Yomori 时可用 `yomori_launch` 自动拉起主控。每日任务与脚本配置全部保存在 Yomori 内，AI Agent 可直连 Yomori MCP 或在 `full` 模式下经 `yomori_tools` / `yomori_call` 操控队列；护肝酱专注声明式活动自动化与活动包社区，兼容新旧 Yomori 协议并支持免预登记直接传 `channel` 和 `process_exe`。参见[接入和授权](docs/agent-quickstart.md)。

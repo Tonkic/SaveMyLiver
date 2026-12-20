@@ -16,9 +16,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
+mod activity;
 mod assistance;
 mod controls;
 mod download;
+mod overview;
 use controls::{BLUE, activities, empty, game, section};
 mod pet;
 const INK: Color32 = Color32::from_gray(19);
@@ -70,31 +72,31 @@ fn theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     let v = &mut style.visuals;
     *v = egui::Visuals::light();
-    v.panel_fill = Color32::WHITE;
+    v.panel_fill = controls::CANVAS;
     v.window_fill = Color32::WHITE;
     v.extreme_bg_color = SURFACE;
-    v.selection.bg_fill = Color32::from_gray(210);
-    v.selection.stroke = egui::Stroke::new(1., INK);
+    v.selection.bg_fill = controls::BLUE_BG;
+    v.selection.stroke = egui::Stroke::new(1., BLUE);
     v.window_corner_radius = 16.into();
-    v.hyperlink_color = INK;
+    v.hyperlink_color = BLUE;
     let w = &mut v.widgets;
     for (state, shade) in [
         (&mut w.noninteractive, 255),
-        (&mut w.inactive, 242),
-        (&mut w.hovered, 228),
-        (&mut w.active, 210),
-        (&mut w.open, 225),
+        (&mut w.inactive, 241),
+        (&mut w.hovered, 231),
+        (&mut w.active, 220),
+        (&mut w.open, 232),
     ] {
         state.weak_bg_fill = Color32::from_gray(shade);
         state.bg_fill = state.weak_bg_fill;
         state.bg_stroke = egui::Stroke::NONE;
         state.fg_stroke = egui::Stroke::new(1.4, INK);
-        state.corner_radius = 16.into();
+        state.corner_radius = 14.into();
         state.expansion = 0.;
     }
-    w.noninteractive.bg_stroke = egui::Stroke::new(1., Color32::from_gray(233));
+    w.noninteractive.bg_stroke = egui::Stroke::new(1., controls::BORDER);
     style.spacing.item_spacing = vec2(8., 10.);
-    style.spacing.button_padding = vec2(12., 8.);
+    style.spacing.button_padding = vec2(12., 7.);
     style.spacing.interact_size.y = 32.;
     for f in style.text_styles.values_mut() {
         f.size += 3.;
@@ -102,7 +104,30 @@ fn theme(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Light);
     ctx.set_style_of(egui::Theme::Light, style);
 }
-pub fn open(companion: bool) -> Result<()> {
+pub fn open(companion: bool, relaunched: bool) -> Result<()> {
+    use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, w};
+
+    // Only desktop entry points request UAC. Keep CLI and stdio MCP in their caller's process.
+    if !unsafe { IsUserAnAdmin() }.as_bool() {
+        anyhow::ensure!(!relaunched, "未获得管理员权限，已停止启动护肝酱。");
+        let exe = HSTRING::from(std::env::current_exe()?.as_os_str());
+        let mode = if companion {
+            w!("pet --uac-relaunch")
+        } else {
+            w!("gui --uac-relaunch")
+        };
+        // SAFETY: the executable path and fixed UTF-16 arguments live through the call.
+        let result = unsafe { ShellExecuteW(None, w!("runas"), &exe, mode, None, SW_SHOWNORMAL) };
+        let code = result.0 as isize;
+        anyhow::ensure!(
+            code > 32,
+            "管理员授权已取消或启动失败（ShellExecute: {code}）。"
+        );
+        return Ok(());
+    }
+
     // Detach only the GUI process's own console, not a calling shell.
     unsafe {
         use windows::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
@@ -141,11 +166,11 @@ pub fn open(companion: bool) -> Result<()> {
 fn primary(text: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.into()).color(Color32::WHITE))
         .fill(INK)
-        .min_size(vec2(88., 40.))
-        .corner_radius(22)
+        .min_size(vec2(88., 38.))
+        .corner_radius(19)
 }
 fn caption(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text.into()).size(13.).color(MUTED));
+    ui.label(RichText::new(text.into()).size(14.).color(MUTED));
 }
 fn targets() -> Result<Vec<String>> {
     let path = packs::home()?.join("local/targets.json");
@@ -168,9 +193,6 @@ enum JobKind {
     LaunchYomori,
     ConnectChannel,
     StopQueue,
-    ScriptCatalog,
-    ScriptSetup,
-    DailyAutopilot,
     CommunityFeed,
     McpRegister,
 }
@@ -185,10 +207,6 @@ struct Desktop {
     checking: bool,
     launching: bool,
     connecting: bool,
-    auto_connect_on_check: bool,
-    script_query: String,
-    script_items: Vec<Value>,
-    script_tasks_count: usize,
     guides: Vec<Value>,
     rows: Vec<Value>,
     filter: String,
@@ -205,18 +223,19 @@ struct Desktop {
     job_kind: JobKind,
     last: Instant,
     last_overview: Instant,
+    overview: Option<Receiver<Result<Value>>>,
     runs: BTreeMap<String, Value>,
     confirm: Option<Value>,
     detail: Option<String>,
     result: Option<String>,
 }
 impl Desktop {
-    fn new() -> Self {
+    fn initial() -> Self {
         let feed = std::env::current_exe()
             .unwrap_or_default()
             .with_file_name("community")
             .join("index.json");
-        let mut s = Self {
+        Self {
             page: 0,
             mine: false,
             connection: String::new(),
@@ -226,10 +245,6 @@ impl Desktop {
             checking: false,
             launching: false,
             connecting: false,
-            auto_connect_on_check: false,
-            script_query: String::new(),
-            script_items: vec![],
-            script_tasks_count: 0,
             guides: Vec::new(),
             rows: vec![],
             filter: String::new(),
@@ -250,11 +265,15 @@ impl Desktop {
             job_kind: JobKind::General,
             last: Instant::now(),
             last_overview: Instant::now(),
+            overview: None,
             runs: BTreeMap::new(),
             confirm: None,
             detail: None,
             result: None,
-        };
+        }
+    }
+    fn new() -> Self {
+        let mut s = Self::initial();
         s.reload();
         if !s.feed.is_empty() {
             match community::list(&s.feed) {
@@ -263,7 +282,7 @@ impl Desktop {
                 _ => unreachable!(),
             }
         }
-        s.check_yomori(false, true);
+        s.check_yomori(true);
         s
     }
     fn reload(&mut self) {
@@ -278,6 +297,9 @@ impl Desktop {
                 vec![]
             }
         };
+        self.reload_targets();
+    }
+    fn reload_targets(&mut self) {
         let registered = targets().unwrap_or_else(|e| {
             self.message = e.to_string();
             vec![]
@@ -314,6 +336,8 @@ impl Desktop {
         if self.job.is_some() {
             return;
         }
+        // A reply sampled before this command must not overwrite its result.
+        self.overview = None;
         let (tx, rx) = mpsc::channel();
         self.job = Some(rx);
         self.job_kind = kind;
@@ -325,12 +349,11 @@ impl Desktop {
             let _ = tx.send(work());
         });
     }
-    fn check_yomori(&mut self, auto_connect: bool, quiet: bool) {
+    fn check_yomori(&mut self, quiet: bool) {
         if self.job.is_some() {
             return;
         }
         self.checking = true;
-        self.auto_connect_on_check = auto_connect;
         if !quiet {
             self.connection.clear();
             self.message.clear();
@@ -359,16 +382,9 @@ impl Desktop {
             service::dispatch("game_connect", json!({"channel_id": id}))
         });
     }
-    fn selected_live_channel(&self) -> Option<String> {
-        if self
-            .targets
-            .iter()
-            .any(|item| item.live && item.id == self.target)
-        {
-            return Some(self.target.clone());
-        }
-        let ready = assistance::ready_channel_ids(self.connection_state.as_ref());
-        (ready.len() == 1).then(|| ready[0].clone())
+    pub(super) fn blocks_close(&self) -> bool {
+        self.job.is_some()
+            && !matches!(self.job_kind, JobKind::CheckYomori | JobKind::CommunityFeed)
     }
     fn stop_yomori_queue(&mut self, channel: Option<String>) {
         if self.job.is_some() {
@@ -390,46 +406,8 @@ impl Desktop {
             }));
         }
     }
-    fn fetch_script_catalog(&mut self) {
-        let mut args = json!({"limit": 40});
-        let q = self.script_query.trim();
-        if !q.is_empty() {
-            args["query"] = json!(q);
-        }
-        self.start_kind(JobKind::ScriptCatalog, false, move || {
-            service::dispatch("script_catalog", args)
-        });
-    }
-    fn install_script(&mut self, project_id: String, update: bool) {
-        let mut args = json!({"project_id": project_id, "update": update, "bind_task": true});
-        if let Some(ch) = self.selected_live_channel() {
-            args["channel"] = json!(ch);
-        }
-        self.start_kind(JobKind::ScriptSetup, false, move || {
-            service::dispatch("script_setup", args)
-        });
-    }
-    fn trigger_daily_autopilot(&mut self, channels: Option<Vec<String>>) {
-        let target_channels = channels
-            .unwrap_or_else(|| assistance::ready_channel_ids(self.connection_state.as_ref()));
-        if self.full_access {
-            let mut args = json!({"wait_seconds": 30});
-            if !target_channels.is_empty() {
-                args["channels"] = json!(target_channels);
-            }
-            self.start_kind(JobKind::DailyAutopilot, false, move || {
-                service::dispatch("daily_autopilot", args)
-            });
-        } else {
-            self.confirm = Some(json!({
-                "daily_autopilot": true,
-                "channels": target_channels,
-                "confirm_scope": true,
-                "wait_seconds": 30
-            }));
-        }
-    }
     pub(super) fn poll(&mut self) {
+        self.poll_overview();
         let Some(rx) = &self.job else { return };
         let result = match rx.try_recv() {
             Ok(r) => r,
@@ -442,39 +420,7 @@ impl Desktop {
         match kind {
             JobKind::CheckYomori => {
                 self.checking = false;
-                self.last_overview = Instant::now();
-                let auto_connect = std::mem::take(&mut self.auto_connect_on_check);
-                match result {
-                    Ok(v) => {
-                        self.yomori_offline = false;
-                        self.connection_state = Some(v.clone());
-                        self.connection_detail = serde_json::to_string_pretty(&v).ok();
-                        self.reload();
-                        self.connection = assistance::connection_summary(&v);
-                        let ready = assistance::ready_channel_ids(Some(&v)).len();
-                        if auto_connect
-                            && ready == 0
-                            && !self.target.is_empty()
-                            && v["capabilities"]["connect"] == true
-                        {
-                            let target = self.target.clone();
-                            self.connecting = true;
-                            self.connection = "正在连接…".into();
-                            self.start_kind(JobKind::ConnectChannel, false, move || {
-                                service::dispatch("game_connect", json!({"target": target}))
-                            });
-                        }
-                    }
-                    Err(e) => {
-                        self.yomori_offline = true;
-                        self.connection_state = None;
-                        self.connection_detail = Some(format!("{e:#}"));
-                        self.connection =
-                            "未检测到运行中的 Yomori 主控（可点击「启动 Yomori」或开启主控 MCP）"
-                                .into();
-                        self.reload();
-                    }
-                }
+                self.apply_overview(result, false);
             }
             JobKind::LaunchYomori => {
                 self.launching = false;
@@ -484,7 +430,7 @@ impl Desktop {
                         self.connection_detail = serde_json::to_string_pretty(&v).ok();
                         self.connection = "Yomori 已就绪，正在读取通道…".into();
                         self.message = "Yomori 主控已就绪".into();
-                        self.check_yomori(false, true);
+                        self.check_yomori(true);
                     }
                     Err(e) => {
                         self.yomori_offline = true;
@@ -503,7 +449,7 @@ impl Desktop {
                         self.connection_detail = serde_json::to_string_pretty(&v).ok();
                         self.connection = "已连接，正在复核…".into();
                         self.message = "通道连接已提交，正在复核".into();
-                        self.check_yomori(false, true);
+                        self.check_yomori(true);
                     }
                     Err(e) => {
                         self.connection_detail = Some(format!("{e:#}"));
@@ -517,66 +463,10 @@ impl Desktop {
                 Ok(v) => {
                     self.result = serde_json::to_string_pretty(&v).ok();
                     self.message = "已请求 Yomori 停止队列，正在刷新状态".into();
-                    self.check_yomori(false, true);
+                    self.check_yomori(true);
                 }
                 Err(e) => {
                     self.message = "停止队列失败".into();
-                    self.result = Some(format!("{e:#}"));
-                    self.detail = self.result.clone();
-                }
-            },
-            JobKind::ScriptCatalog => match result {
-                Ok(v) => {
-                    self.script_items = v["projects"].as_array().cloned().unwrap_or_default();
-                    self.script_tasks_count = v["tasks"].as_array().map_or(0, Vec::len);
-                    let total = v["total"]
-                        .as_u64()
-                        .unwrap_or(self.script_items.len() as u64);
-                    let installed = v["installed_count"].as_u64().unwrap_or(0);
-                    self.message =
-                        format!("已读取 Yomori 脚本目录：共 {total} 个，已安装 {installed} 个");
-                    self.result = serde_json::to_string_pretty(&v).ok();
-                }
-                Err(e) => {
-                    self.message = "读取脚本目录失败".into();
-                    self.result = Some(format!("{e:#}"));
-                    self.detail = self.result.clone();
-                }
-            },
-            JobKind::ScriptSetup => match result {
-                Ok(v) => {
-                    self.result = serde_json::to_string_pretty(&v).ok();
-                    let pid = v["project_id"].as_str().unwrap_or("脚本");
-                    self.message = if v["in_progress"] == true {
-                        format!("{pid} 正在下载，请稍后刷新脚本目录")
-                    } else if v["installed"] == true {
-                        format!("{pid} 已完成安装/同步")
-                    } else {
-                        format!("{pid} 未完成安装，请查看详情")
-                    };
-                }
-                Err(e) => {
-                    self.message = "安装脚本失败".into();
-                    self.result = Some(format!("{e:#}"));
-                    self.detail = self.result.clone();
-                }
-            },
-            JobKind::DailyAutopilot => match result {
-                Ok(v) => {
-                    self.result = serde_json::to_string_pretty(&v).ok();
-                    let started = v["started"] == true;
-                    let method = v["start_method"].as_str().unwrap_or("autopilot");
-                    self.message = if started {
-                        format!("每日任务已启动（{method}），请在副会话或详情查看进度")
-                    } else if let Some(hint) = v["hint"].as_str() {
-                        format!("每日未启动：{hint}")
-                    } else {
-                        "每日状态已更新，可点「详情」查看".into()
-                    };
-                    self.reload();
-                }
-                Err(e) => {
-                    self.message = "每日启动失败".into();
                     self.result = Some(format!("{e:#}"));
                     self.detail = self.result.clone();
                 }
@@ -902,14 +792,7 @@ impl Desktop {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(icon::ARROW_CLOCKWISE).size(19.))
-                            .frame(false),
-                    )
-                    .on_hover_text("刷新本机活动")
-                    .clicked()
-                {
+                if controls::icon_btn(ui, icon::ARROW_CLOCKWISE, "刷新本机活动", true) {
                     self.reload();
                 }
             });
@@ -973,170 +856,193 @@ impl Desktop {
             });
             ui.separator();
         }
-        ui.add_space(12.);
-        section(ui, "社区来源", icon::GLOBE, |ui| {
-            caption(ui, "仅安装可信来源的活动");
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.feed)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("https://…/index.json"),
-                )
-                .changed()
-            {
-                self.online.clear();
-            }
-            ui.horizontal(|ui| {
-                if ui.button("本地目录").clicked()
-                    && let Some(p) = rfd::FileDialog::new()
-                        .add_filter("索引", &["json"])
-                        .pick_file()
+        ui.add_space(10.);
+        controls::card(ui, |ui| {
+            section(ui, "社区来源", icon::GLOBE, |ui| {
+                caption(ui, "仅安装可信来源的活动");
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.feed)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("https://…/index.json"),
+                    )
+                    .changed()
                 {
-                    self.feed = p.display().to_string();
                     self.online.clear();
                 }
-                if ui.add(primary("获取目录")).clicked() {
-                    let src = self.feed.clone();
-                    self.online.clear();
-                    self.start_kind(JobKind::CommunityFeed, false, move || community::list(&src));
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("本地目录").clicked()
+                        && let Some(p) = rfd::FileDialog::new()
+                            .add_filter("索引", &["json"])
+                            .pick_file()
+                    {
+                        self.feed = p.display().to_string();
+                        self.online.clear();
+                    }
+                    if ui.add(primary("获取目录")).clicked() {
+                        let src = self.feed.clone();
+                        self.online.clear();
+                        self.start_kind(JobKind::CommunityFeed, false, move || {
+                            community::list(&src)
+                        });
+                    }
+                });
             });
         });
     }
     fn yomori_card(&mut self, ui: &mut Ui) {
         let busy = self.job.is_some();
-        let mode_badge = if self.full_access {
-            "完全访问"
-        } else {
-            "标准模式"
-        };
         let queue_banner = assistance::queue_banner(self.connection_state.as_ref());
         let ready = assistance::ready_channel_ids(self.connection_state.as_ref());
         let mut launch_clicked = false;
         let mut refresh_clicked = false;
         let mut detail_clicked = false;
-        let mut daily_clicked = false;
         let mut stop_queue_clicked = false;
-        egui::Frame::new()
-            .fill(SURFACE)
-            .corner_radius(16)
-            .inner_margin(egui::Margin::symmetric(14, 12))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong(format!("{}  Yomori · {mode_badge}", icon::PLUG));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(
-                                !busy,
-                                egui::Button::new(RichText::new(icon::ARROW_CLOCKWISE).size(17.))
-                                    .frame(false),
-                            )
-                            .on_hover_text("立即刷新通道与窗口状态")
-                            .clicked()
-                        {
-                            refresh_clicked = true;
-                        }
-                        if self.connection_detail.is_some() && ui.small_button("详情").clicked() {
-                            detail_clicked = true;
-                        }
-                    });
-                });
-                if self.launching
-                    || self.connecting
-                    || (self.checking && self.connection.is_empty())
-                {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        caption(
-                            ui,
-                            if self.launching {
-                                "正在启动 Yomori 主控…"
-                            } else if self.connecting {
-                                "正在连接通道…"
-                            } else {
-                                "正在检测 Yomori 主控与通道…"
-                            },
-                        );
-                    });
-                } else if !self.connection.is_empty() {
-                    caption(ui, &self.connection);
+        controls::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (badge_fill, badge_ink, badge_tip) = if self.yomori_offline {
+                    (controls::DANGER_BG, controls::DANGER, "离线")
+                } else if queue_banner.is_some() {
+                    (controls::AMBER_BG, controls::AMBER, "队列运行中")
+                } else if !ready.is_empty() {
+                    (controls::GREEN_BG, controls::GREEN, "主控在线")
+                } else {
+                    (SURFACE, MUTED, "等待连接")
+                };
+                controls::icon_badge(ui, icon::PLUG, badge_fill, badge_ink, badge_tip);
+                ui.strong("Yomori");
+                if self.full_access {
+                    controls::pill(
+                        ui,
+                        Some(icon::SHIELD_WARNING),
+                        "完全访问",
+                        controls::AMBER_BG,
+                        controls::AMBER,
+                    );
+                } else {
+                    controls::pill(
+                        ui,
+                        Some(icon::SHIELD_CHECK),
+                        "标准",
+                        controls::BLUE_BG,
+                        BLUE,
+                    );
                 }
-                if let Some(banner) = &queue_banner {
-                    ui.add_space(4.);
-                    egui::Frame::new()
-                        .fill(Color32::from_rgb(255, 241, 238))
-                        .stroke(egui::Stroke::new(1., Color32::from_rgb(232, 178, 168)))
-                        .corner_radius(12)
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(banner)
-                                    .size(13.)
-                                    .color(Color32::from_rgb(154, 43, 30))
-                                    .strong(),
-                            );
-                            ui.add_space(4.);
-                            if ui
-                                .add_enabled(
-                                    !busy,
-                                    egui::Button::new(format!("{} 停止 Yomori 队列", icon::STOP)),
-                                )
-                                .clicked()
-                            {
-                                stop_queue_clicked = true;
-                            }
-                        });
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if self.yomori_offline
-                        && ui.add_enabled(!busy, primary("启动 Yomori")).clicked()
-                    {
-                        launch_clicked = true;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if controls::icon_btn(
+                        ui,
+                        icon::ARROW_CLOCKWISE,
+                        "刷新 · 每 5 秒自动更新",
+                        !busy,
+                    ) {
+                        refresh_clicked = true;
                     }
-                    if !ready.is_empty()
-                        && queue_banner.is_none()
-                        && ui
-                            .add_enabled(!busy, primary(format!("{} 一键每日", icon::PLAY)))
-                            .clicked()
+                    if self.connection_detail.is_some()
+                        && controls::icon_btn(ui, icon::INFO, "主控详情", true)
                     {
-                        daily_clicked = true;
+                        detail_clicked = true;
                     }
                 });
             });
+            ui.add_space(2.);
+            if self.launching || self.connecting || (self.checking && self.connection.is_empty()) {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    caption(
+                        ui,
+                        if self.launching {
+                            "启动中"
+                        } else if self.connecting {
+                            "连接中"
+                        } else {
+                            "检测中"
+                        },
+                    );
+                });
+            } else if !self.connection.is_empty() {
+                ui.label(RichText::new(&self.connection).size(15.).color(MUTED));
+            }
+            if let Some(banner) = &queue_banner {
+                ui.add_space(4.);
+                egui::Frame::new()
+                    .fill(controls::DANGER_BG)
+                    .stroke(egui::Stroke::new(1., controls::DANGER_BORDER))
+                    .corner_radius(12)
+                    .inner_margin(egui::Margin::symmetric(12, 9))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(banner)
+                                    .size(15.)
+                                    .color(controls::DANGER)
+                                    .strong(),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(banner);
+                        ui.add_space(6.);
+                        if controls::action_pill(
+                            ui,
+                            format!("{} 停止队列", icon::STOP),
+                            Color32::WHITE,
+                            controls::DANGER_HOVER,
+                            controls::DANGER,
+                            Some(controls::DANGER_BORDER),
+                            !busy,
+                        )
+                        .clicked()
+                        {
+                            stop_queue_clicked = true;
+                        }
+                    });
+            }
+            if self.yomori_offline {
+                ui.add_space(4.);
+                if ui.add_enabled(!busy, primary("启动 Yomori")).clicked() {
+                    launch_clicked = true;
+                }
+            }
+        });
         if launch_clicked {
             self.launch_yomori();
         } else if refresh_clicked {
-            self.check_yomori(false, false);
+            self.check_yomori(false);
         } else if detail_clicked {
             self.detail = self.connection_detail.clone();
         } else if stop_queue_clicked {
             self.stop_yomori_queue(None);
-        } else if daily_clicked {
-            self.trigger_daily_autopilot(None);
         }
     }
     fn sml_run_inline(&mut self, ui: &mut Ui, target_id: &str, r: &Value) {
+        let pack = r["pack"].as_str().unwrap_or("未命名活动");
+        let title = self
+            .rows
+            .iter()
+            .find(|row| row["pack"] == pack && row["digest"] == r["digest"])
+            .and_then(|row| row["activity_name"].as_str())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or(pack);
+        if activity::compact(r) {
+            let label = match (r["mode"] == "event_watch", r["state"] == "confirmed") {
+                (true, true) => "演练结束",
+                (false, true) => "实机结束",
+                (true, false) => "演练已停止",
+                (false, false) => "实机已停止",
+            };
+            egui::CollapsingHeader::new(format!(
+                "{}  {label} · {title}",
+                icon::CLOCK_COUNTER_CLOCKWISE
+            ))
+            .id_salt(("history", target_id))
+            .show(ui, |ui| {
+                activity::timing(ui, r);
+                Self::run_details(ui, target_id, pack, r);
+            });
+            return;
+        }
+        activity::summary(ui, title, r);
         if self.compatibility && (r["route"] == "slow" || r["candidate"].is_string()) {
             ui.add_enabled_ui(self.job.is_none(), |ui| self.repair_actions(ui, r));
-        }
-        if let Some(pack) = r["pack"].as_str() {
-            let title = self
-                .rows
-                .iter()
-                .find(|row| row["pack"] == pack && row["digest"] == r["digest"])
-                .and_then(|row| row["activity_name"].as_str())
-                .unwrap_or(pack);
-            let state = match r["state"].as_str() {
-                Some("running") if r["stopping"] == true => "正在停止…",
-                Some("running") => "运行中",
-                Some("stale") => "记录未更新",
-                Some("stopped") => "已停止",
-                Some("confirmed") => "流程已结束",
-                Some("handoff") if r["route"] == "slow" => "活动已中断",
-                Some("handoff") => "已到交接点",
-                _ => "状态未知",
-            };
-            ui.label(RichText::new(format!("SML 活动：{title} · {state}")).size(13.));
         }
         if r["state"] == "running"
             && r["can_cancel"] == true
@@ -1159,117 +1065,55 @@ impl Desktop {
             }
             return;
         }
-        let mut metrics = Vec::new();
-        for (title, key) in [("节点", "node"), ("帧", "frames"), ("ms", "elapsed_ms")] {
-            if !r[key].is_null() {
-                metrics.push(format!("{title} {}", r[key].to_string().trim_matches('"')));
-            }
-        }
-        if !metrics.is_empty() {
-            caption(ui, metrics.join(" · "));
-        }
-        if let Some(t) = r.get("transition") {
-            let status = match t["state"].as_str() {
-                Some("waiting") => "等待",
-                Some("matched") => "已切换",
-                Some("timeout") => "切换超时",
-                _ => "切换中止",
-            };
-            let target = t["to"]
-                .as_str()
-                .or_else(|| t["target"]["expected"][0].as_str())
-                .unwrap_or("—");
-            caption(
-                ui,
-                format!(
-                    "{status} {target} · {} ms · 旧页 {} 帧",
-                    t["elapsed_ms"], t["old_frames"]
-                ),
-            );
-        }
-        if let Some(reason) = r["reason"]
-            .as_str()
-            .filter(|s| *s != "cancelled by user" && *s != "confirmed")
-        {
-            caption(ui, reason);
-        }
+        Self::run_details(ui, target_id, pack, r);
     }
-    fn yomori_scripts_section(&mut self, ui: &mut Ui) {
-        let busy = self.job.is_some();
-        caption(
-            ui,
-            "实时读取本机 Yomori 脚本目录与安装状态（不随仓库分发第三方脚本）",
-        );
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.script_query)
-                    .desired_width((ui.available_width() - 104.).max(100.))
-                    .hint_text("筛选游戏或脚本名"),
-            );
-            if ui.add_enabled(!busy, primary("读取目录")).clicked() {
-                self.fetch_script_catalog();
-            }
-        });
-        if self.script_items.is_empty() {
-            caption(ui, "点击「读取目录」查看 Yomori 支持的日常脚本。");
-            return;
-        }
-        caption(
-            ui,
-            format!(
-                "已显示 {} 项 · 当前已绑定 {} 个通道任务",
-                self.script_items.len(),
-                self.script_tasks_count
-            ),
-        );
-        let mut action: Option<(String, bool)> = None;
-        for item in &self.script_items {
-            let pid = item["project_id"].as_str().unwrap_or_default();
-            let name = item["name"].as_str().unwrap_or(pid);
-            let game = item["game"].as_str().unwrap_or("未分类");
-            let installed = item["installed"] == true;
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(name);
-                caption(
-                    ui,
-                    format!("{game} · {}", if installed { "已安装" } else { "未安装" }),
-                );
-                if self.full_access
-                    && !pid.is_empty()
-                    && ui
-                        .add_enabled(
-                            !busy,
-                            egui::Button::new(if installed {
-                                "更新并绑定"
-                            } else {
-                                "安装并绑定"
-                            }),
-                        )
-                        .clicked()
+    fn run_details(ui: &mut Ui, target_id: &str, pack: &str, r: &Value) {
+        egui::CollapsingHeader::new("技术详情")
+            .id_salt(("run", target_id))
+            .show(ui, |ui| {
+                caption(ui, format!("目标 {target_id} · 活动包 {pack}"));
+                let mut metrics = Vec::new();
+                for (title, key) in [("节点", "node"), ("帧", "frames"), ("ms", "elapsed_ms")] {
+                    if !r[key].is_null() {
+                        metrics.push(format!("{title} {}", r[key].to_string().trim_matches('"')));
+                    }
+                }
+                if !metrics.is_empty() {
+                    caption(ui, metrics.join(" · "));
+                }
+                if let Some(t) = r.get("transition") {
+                    let status = match t["state"].as_str() {
+                        Some("waiting") => "等待",
+                        Some("matched") => "已切换",
+                        Some("timeout") => "切换超时",
+                        _ => "切换中止",
+                    };
+                    let target = t["to"]
+                        .as_str()
+                        .or_else(|| t["target"]["expected"][0].as_str())
+                        .unwrap_or("—");
+                    caption(
+                        ui,
+                        format!(
+                            "{status} {target} · {} ms · 旧页 {} 帧",
+                            t["elapsed_ms"], t["old_frames"]
+                        ),
+                    );
+                }
+                if let Some(reason) = r["reason"]
+                    .as_str()
+                    .filter(|s| *s != "cancelled by user" && *s != "confirmed")
                 {
-                    action = Some((pid.to_owned(), installed));
+                    caption(ui, reason);
                 }
             });
-            ui.separator();
-        }
-        if !self.full_access {
-            caption(ui, "开启「完全访问模式」后可在此一键安装并绑定脚本任务。");
-        }
-        if let Some((pid, update)) = action {
-            self.install_script(pid, update);
-        }
     }
     fn monitor(&mut self, ui: &mut Ui) {
         if self.last.elapsed() > Duration::from_millis(500) {
             self.last = Instant::now();
             self.refresh_runs();
         }
-        if self.job.is_none()
-            && !self.yomori_offline
-            && self.last_overview.elapsed() > Duration::from_secs(5)
-        {
-            self.check_yomori(false, true);
-        }
+        self.refresh_overview_if_due();
 
         self.yomori_card(ui);
         ui.add_space(8.);
@@ -1281,10 +1125,6 @@ impl Desktop {
             .and_then(|s| s["channels"].as_array())
             .cloned()
             .unwrap_or_default();
-        let queue_running = self
-            .connection_state
-            .as_ref()
-            .is_some_and(|s| s["queue_running"] == true);
         let can_connect = self
             .connection_state
             .as_ref()
@@ -1304,15 +1144,10 @@ impl Desktop {
             .collect();
 
         let mut stop_channel: Option<String> = None;
-        let mut run_channel_daily: Option<String> = None;
         let mut connect_channel: Option<String> = None;
         let mut shown_run_ids = std::collections::BTreeSet::new();
 
         if !ready_channels.is_empty() {
-            ui.horizontal(|ui| {
-                ui.strong(format!("就绪通道（{}）", ready_channels.len()));
-                caption(ui, "每 5 秒自动刷新");
-            });
             for (index, c) in &ready_channels {
                 let id = c["id"].as_str().unwrap_or_default().to_owned();
                 let name = assistance::channel_label(c, *index);
@@ -1328,324 +1163,332 @@ impl Desktop {
                     shown_run_ids.insert(id.clone());
                 }
 
-                egui::Frame::new()
-                    .fill(Color32::WHITE)
-                    .stroke(egui::Stroke::new(1., Color32::from_gray(232)))
-                    .corner_radius(14)
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
+                ui.push_id(&id, |ui| {
+                    controls::card(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("●")
-                                    .size(12.)
-                                    .color(Color32::from_rgb(53, 181, 93)),
-                            );
-                            ui.strong(&name);
-                            let meta = if dims.is_empty() {
-                                id.clone()
+                            if running_task.is_some() {
+                                controls::icon_badge(
+                                    ui,
+                                    icon::PULSE,
+                                    controls::AMBER_BG,
+                                    controls::AMBER,
+                                    "运行中",
+                                );
                             } else {
-                                format!("{id} · {dims}")
-                            };
-                            caption(ui, meta);
+                                controls::icon_badge(
+                                    ui,
+                                    icon::CHECK_CIRCLE,
+                                    controls::GREEN_BG,
+                                    controls::GREEN,
+                                    "已连接",
+                                );
+                            }
+                            let width = (ui.available_width() - 124.).max(48.);
+                            ui.add_sized(
+                                [width, 32.],
+                                egui::Label::new(RichText::new(&name).size(16.).strong())
+                                    .truncate(),
+                            )
+                            .on_hover_text(format!("{name} · {id}"));
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if running_task.is_some() {
-                                        if ui
-                                            .add_enabled(!busy, egui::Button::new("停止此通道"))
-                                            .clicked()
-                                        {
-                                            stop_channel = Some(id.clone());
-                                        }
-                                    } else if !queue_running
-                                        && !enabled_tasks.is_empty()
-                                        && ui
-                                            .add_enabled(!busy, egui::Button::new("跑日常"))
-                                            .clicked()
+                                    if controls::icon_btn(
+                                        ui,
+                                        icon::DOTS_THREE,
+                                        "通道详情 · 窗口与日常",
+                                        true,
+                                    ) {
+                                        self.detail = Some(overview::details(
+                                            &name,
+                                            &id,
+                                            &dims,
+                                            running_task,
+                                            &windows,
+                                            &enabled_tasks,
+                                        ));
+                                    }
+                                    if running_task.is_some()
+                                        && controls::action_pill(
+                                            ui,
+                                            format!("{} 停止", icon::STOP),
+                                            controls::DANGER_BG,
+                                            controls::DANGER_HOVER,
+                                            controls::DANGER,
+                                            Some(controls::DANGER_BORDER),
+                                            !busy,
+                                        )
+                                        .on_hover_text("停止此通道")
+                                        .clicked()
                                     {
-                                        run_channel_daily = Some(id.clone());
+                                        stop_channel = Some(id.clone());
                                     }
                                 },
                             );
                         });
-                        ui.add_space(2.);
+                        ui.add_space(4.);
                         if let Some(rt) = running_task {
-                            let tname = rt["name"].as_str().unwrap_or("队列任务");
-                            let prog = rt["progress"].as_str().unwrap_or_default();
-                            let elapsed = rt["elapsed"].as_str().unwrap_or_default();
-                            ui.label(
-                                RichText::new(format!("正在执行：{tname}"))
-                                    .size(14.)
-                                    .color(Color32::from_rgb(168, 52, 34))
-                                    .strong(),
-                            );
-                            let mut sub = Vec::new();
-                            if !prog.is_empty() {
-                                sub.push(format!("进度 {prog}"));
-                            }
-                            if !elapsed.is_empty() {
-                                sub.push(format!("已耗时 {elapsed}"));
-                            }
-                            if rt["type"] == "wrapper" {
-                                sub.push("包装脚本需进程退出才释放队列".into());
-                            }
-                            if !sub.is_empty() {
-                                caption(ui, sub.join(" · "));
-                            }
-                        }
-                        if !windows.is_empty() {
-                            for (i, line) in windows.iter().enumerate() {
-                                if i == 0 {
-                                    ui.label(RichText::new(format!("当前窗口：{line}")).size(13.5));
-                                } else {
-                                    caption(ui, format!("后台窗口：{line}"));
+                            let task_name = rt["name"].as_str().unwrap_or("运行中");
+                            let elapsed = rt["elapsed"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(
+                                    egui::Label::new(RichText::new(task_name).size(15.).color(INK))
+                                        .truncate(),
+                                )
+                                .on_hover_text(task_name);
+                                if let Some(el) = elapsed {
+                                    controls::pill(
+                                        ui,
+                                        Some(icon::CLOCK),
+                                        el,
+                                        controls::AMBER_BG,
+                                        controls::AMBER,
+                                    );
                                 }
+                            });
+                            if rt["type"] == "wrapper" {
+                                caption(ui, "进程退出后释放队列");
                             }
-                        } else if running_task.is_none() && sml_run.is_none() {
-                            caption(ui, "当前空闲（桌面）");
+                        } else if let Some(exe) = overview::foreground(c) {
+                            ui.horizontal_wrapped(|ui| {
+                                controls::pill(ui, Some(icon::MONITOR), exe, SURFACE, INK);
+                            });
+                        } else if sml_run.is_none() {
+                            if enabled_tasks.is_empty() {
+                                caption(ui, "空闲");
+                            } else {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "空闲 · 待跑 {} 项",
+                                        enabled_tasks.len()
+                                    ))
+                                    .size(14.)
+                                    .color(MUTED),
+                                )
+                                .on_hover_text(enabled_tasks.join("、"));
+                            }
                         }
                         if let Some(run) = sml_run {
+                            ui.add_space(2.);
                             ui.separator();
                             self.sml_run_inline(ui, &id, &run);
                         }
-                        ui.add_space(2.);
-                        if enabled_tasks.is_empty() {
-                            caption(ui, "待跑日常：未启用自动任务");
-                        } else {
-                            caption(
-                                ui,
-                                format!(
-                                    "待跑日常（{}）：{}",
-                                    enabled_tasks.len(),
-                                    enabled_tasks.join("、")
-                                ),
-                            );
-                        }
                     });
-                ui.add_space(4.);
+                });
+                ui.add_space(6.);
             }
         }
 
         if !offline_channels.is_empty() {
-            ui.add_space(4.);
-            caption(ui, format!("未连接通道（{}）", offline_channels.len()));
             for (index, c) in &offline_channels {
                 let id = c["id"].as_str().unwrap_or_default().to_owned();
                 let name = assistance::channel_label(c, *index);
+                let dims = match (c["width"].as_u64(), c["height"].as_u64()) {
+                    (Some(w), Some(h)) if w > 0 && h > 0 => format!("{w}×{h}"),
+                    _ => String::new(),
+                };
+                let windows = assistance::channel_window_lines(c);
+                let enabled_tasks = assistance::channel_enabled_task_names(c);
                 let state = if c["state"] == "Connected" {
                     "连接中"
                 } else {
                     "未连接"
                 };
-                ui.horizontal(|ui| {
-                    caption(ui, format!("○ {name} ({id}) · {state}"));
-                    if can_connect
-                        && ui
-                            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.add_enabled(!busy, egui::Button::new("连接")).clicked()
-                            })
-                            .inner
-                    {
-                        connect_channel = Some(id);
-                    }
+                ui.push_id(&id, |ui| {
+                    controls::card(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            controls::icon_badge(ui, icon::PLUG, SURFACE, MUTED, state);
+                            let width = (ui.available_width() - 124.).max(48.);
+                            ui.add_sized(
+                                [width, 32.],
+                                egui::Label::new(RichText::new(&name).size(16.).color(MUTED))
+                                    .truncate(),
+                            )
+                            .on_hover_text(format!("{name} · {id} · {state}"));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if controls::icon_btn(
+                                        ui,
+                                        icon::DOTS_THREE,
+                                        "通道详情 · 窗口与日常",
+                                        true,
+                                    ) {
+                                        self.detail = Some(overview::details(
+                                            &name,
+                                            &id,
+                                            &dims,
+                                            None,
+                                            &windows,
+                                            &enabled_tasks,
+                                        ));
+                                    }
+                                    if can_connect
+                                        && controls::action_pill(
+                                            ui,
+                                            if state == "连接中" {
+                                                state
+                                            } else {
+                                                "连接"
+                                            },
+                                            SURFACE,
+                                            controls::BLUE_BG,
+                                            INK,
+                                            Some(controls::BORDER),
+                                            !busy,
+                                        )
+                                        .clicked()
+                                    {
+                                        connect_channel = Some(id.clone());
+                                    }
+                                },
+                            );
+                        });
+                    });
                 });
+                ui.add_space(6.);
             }
         }
 
-        let extra_runs: Vec<(String, Value)> = self
+        let mut extra_runs: Vec<(String, Value)> = self
             .runs
             .iter()
             .filter(|(k, _)| !shown_run_ids.contains(*k))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         if !extra_runs.is_empty() {
+            extra_runs.sort_by_key(|(_, r)| {
+                (
+                    r["state"] != "running",
+                    std::cmp::Reverse(r["updated_ms"].as_u64()),
+                )
+            });
             ui.add_space(6.);
-            ui.strong("其它已登记目标活动记录");
+            ui.strong(format!("{}  活动记录", icon::CLOCK))
+                .on_hover_text("每个目标保留最近一次，运行中置顶");
             for (target_id, run) in extra_runs {
-                egui::Frame::new()
-                    .fill(SURFACE)
-                    .corner_radius(12)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.strong(&target_id);
-                        self.sml_run_inline(ui, &target_id, &run);
-                    });
+                controls::card(ui, |ui| {
+                    let label = channels
+                        .iter()
+                        .enumerate()
+                        .find(|(_, c)| c["id"] == target_id)
+                        .map(|(i, c)| assistance::channel_label(c, i))
+                        .unwrap_or_else(|| target_id.clone());
+                    ui.label(RichText::new(format!("{}  {label}", icon::MONITOR)).color(MUTED));
+                    self.sml_run_inline(ui, &target_id, &run);
+                });
+                ui.add_space(6.);
             }
         }
 
-        if ready_channels.is_empty() && offline_channels.is_empty() && self.runs.is_empty() {
-            empty(
-                ui,
-                icon::PULSE,
-                "还没有就绪通道",
-                if self.yomori_offline {
-                    "点击上方「启动 Yomori」拉起主控，或在 Yomori 中建立通道"
-                } else {
-                    "在 Yomori 中建立并连接副会话通道后，状态会自动显示在这里"
-                },
-            );
-            ui.add_space(12.);
-            ui.vertical_centered(|ui| {
-                if ui.add_sized([154., 44.], primary("浏览社区")).clicked() {
-                    self.page = 1;
-                    self.mine = false;
-                    self.reload();
-                }
-            });
+        if channels.is_empty() && self.runs.is_empty() && !self.checking && !self.yomori_offline {
+            empty(ui, icon::PLUG, "暂无通道", "请在 Yomori 中创建通道");
         }
 
         if let Some(ch) = stop_channel {
             self.stop_yomori_queue(Some(ch));
-        } else if let Some(ch) = run_channel_daily {
-            self.trigger_daily_autopilot(Some(vec![ch]));
         } else if let Some(ch) = connect_channel {
             self.connect_channel(ch);
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
-        if let Some(result) = controls::toggle(
-            ui,
-            "中断时交给 AI",
-            "AI 修改活动副本，复验后再启用",
-            &mut self.compatibility,
-            crate::repair::configure,
-        ) {
-            self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
-        }
-        if let Some(result) = controls::toggle(
-            ui,
-            "完全访问模式",
-            "放权给 Agent：直控主控与窗口、管理插件并跳过本地审批",
-            &mut self.full_access,
-            |on| crate::repair::configure_access_mode(if on { "full" } else { "standard" }),
-        ) {
-            self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
-        }
-        ui.separator();
-        if list_row(
-            ui,
-            icon::PLUG,
-            "Yomori",
-            if self.launching {
-                "正在启动主控…"
-            } else if self.connecting {
-                "正在连接…"
-            } else if self.checking {
-                "正在检查…"
-            } else if self.connection.is_empty() {
-                "检查连接"
-            } else {
-                "重新检查"
-            },
-            false,
-        ) {
-            self.check_yomori(true, false);
-        }
-        if !self.connection.is_empty() {
-            caption(ui, &self.connection);
-            ui.horizontal_wrapped(|ui| {
-                if self.yomori_offline && ui.add(primary("启动 Yomori")).clicked() {
-                    self.launch_yomori();
-                }
-                if ui.small_button("连接详情").clicked() {
-                    self.detail = self.connection_detail.clone();
-                }
-            });
-            if !self.checking && !self.connecting && !self.launching {
-                let disconnected =
-                    assistance::disconnected_channels(self.connection_state.as_ref());
-                let can_connect = self
-                    .connection_state
-                    .as_ref()
-                    .is_some_and(|state| state["capabilities"]["connect"] == true);
-                if !disconnected.is_empty() && can_connect {
-                    ui.horizontal_wrapped(|ui| {
-                        for (id, label) in disconnected {
-                            if ui.small_button(format!("连接 {label}")).clicked() {
-                                self.connect_channel(id);
-                                break;
-                            }
-                        }
-                    });
-                }
+        controls::card(ui, |ui| {
+            if let Some(result) = controls::toggle(
+                ui,
+                "中断时交给 AI",
+                "修复副本，复验后启用",
+                &mut self.compatibility,
+                crate::repair::configure,
+            ) {
+                self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
-        }
-        ui.separator();
-        section(ui, "Yomori 脚本库", icon::CALENDAR, |ui| {
-            self.yomori_scripts_section(ui)
-        });
-        section(ui, "辅助脚本", icon::STACK, |ui| self.scripts(ui));
-        section(ui, "插件打包", icon::PACKAGE, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("版本");
-                ui.add(egui::TextEdit::singleline(&mut self.edit_version).desired_width(120.));
-            });
-            if ui.button("选择根图…").clicked()
-                && let Some(p) = rfd::FileDialog::new()
-                    .add_filter("graph.json", &["json"])
-                    .pick_file()
-                && let Some(to) = rfd::FileDialog::new()
-                    .set_file_name(format!(
-                        "{}.smlpack",
-                        p.parent()
-                            .and_then(|d| d.file_name())
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                    ))
-                    .save_file()
-            {
-                self.plugin(
-                    "pack",
-                    vec![
-                        p.display().to_string(),
-                        self.edit_version.clone(),
-                        to.display().to_string(),
-                    ],
-                );
+            ui.separator();
+            if let Some(result) = controls::toggle(
+                ui,
+                "完全访问模式",
+                "允许直控窗口，跳过本地审批",
+                &mut self.full_access,
+                |on| crate::repair::configure_access_mode(if on { "full" } else { "standard" }),
+            ) {
+                self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
         });
-        section(ui, "高级", icon::FADERS_HORIZONTAL, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("自动注册本机 AI 客户端").clicked() {
-                    self.start_kind(JobKind::McpRegister, false, || {
-                        connect::install_target(None)
-                    });
-                }
-                if ui.button("复制通用 MCP 配置").clicked() {
-                    match connect::mcp_config(Some("standard"))
-                        .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
-                    {
-                        Ok(text) => {
-                            ui.ctx().copy_text(text);
-                            self.message =
-                                "已复制通用 stdio MCP 配置（适用于任意支持 MCP 的 AI 客户端）"
-                                    .into();
-                        }
-                        Err(e) => self.message = e.to_string(),
-                    }
-                }
-                if ui.button("复制全套 MCP 片段").clicked() {
-                    match connect::mcp_config(Some("all"))
-                        .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
-                    {
-                        Ok(text) => {
-                            ui.ctx().copy_text(text);
-                            self.message =
-                                "已复制全套 MCP 配置（含标准 JSON、Claude CLI、Codex TOML 与 PI）"
-                                    .into();
-                        }
-                        Err(e) => self.message = e.to_string(),
-                    }
-                }
-                if ui.button("为项目配置 MCP…").clicked()
-                    && let Some(p) = rfd::FileDialog::new().pick_folder()
+        ui.add_space(8.);
+        controls::card(ui, |ui| {
+            section(ui, "辅助脚本", icon::STACK, |ui| self.scripts(ui));
+            ui.separator();
+            section(ui, "插件打包", icon::PACKAGE, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("版本");
+                    ui.add(egui::TextEdit::singleline(&mut self.edit_version).desired_width(120.));
+                });
+                if ui.button("选择根图…").clicked()
+                    && let Some(p) = rfd::FileDialog::new()
+                        .add_filter("graph.json", &["json"])
+                        .pick_file()
+                    && let Some(to) = rfd::FileDialog::new()
+                        .set_file_name(format!(
+                            "{}.smlpack",
+                            p.parent()
+                                .and_then(|d| d.file_name())
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                        ))
+                        .save_file()
                 {
-                    self.start_kind(JobKind::McpRegister, false, move || connect::setup(&p));
+                    self.plugin(
+                        "pack",
+                        vec![
+                            p.display().to_string(),
+                            self.edit_version.clone(),
+                            to.display().to_string(),
+                        ],
+                    );
                 }
             });
-            if let Ok(dir) = packs::home() {
-                caption(ui, dir.join("local/targets.json").display().to_string());
-            }
+            ui.separator();
+            section(ui, "高级", icon::FADERS_HORIZONTAL, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("注册 AI 客户端").clicked() {
+                        self.start_kind(JobKind::McpRegister, false, || {
+                            connect::install_target(None)
+                        });
+                    }
+                    if ui.button("复制通用 MCP 配置").clicked() {
+                        match connect::mcp_config(Some("standard"))
+                            .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
+                        {
+                            Ok(text) => {
+                                ui.ctx().copy_text(text);
+                                self.message = "已复制通用配置".into();
+                            }
+                            Err(e) => self.message = e.to_string(),
+                        }
+                    }
+                    if ui.button("复制全套 MCP 片段").clicked() {
+                        match connect::mcp_config(Some("all"))
+                            .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
+                        {
+                            Ok(text) => {
+                                ui.ctx().copy_text(text);
+                                self.message = "已复制全套配置".into();
+                            }
+                            Err(e) => self.message = e.to_string(),
+                        }
+                    }
+                    if ui.button("为项目配置 MCP…").clicked()
+                        && let Some(p) = rfd::FileDialog::new().pick_folder()
+                    {
+                        self.start_kind(JobKind::McpRegister, false, move || connect::setup(&p));
+                    }
+                });
+                if let Ok(dir) = packs::home() {
+                    caption(ui, dir.join("local/targets.json").display().to_string());
+                }
+            });
         });
     }
     fn panel(&mut self, ctx: &egui::Context) {
@@ -1665,49 +1508,78 @@ impl Desktop {
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
                     for (i, name) in SHORT.iter().enumerate() {
-                        let (r, response) =
-                            ui.allocate_exact_size(vec2(width, 54.), egui::Sense::click());
-                        if response
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
+                        if controls::nav_item(ui, width, ICONS[i], name, self.page == i) {
                             self.page = i;
                             if !busy {
                                 self.reload();
                             }
                         }
-                        let active = self.page == i;
-                        let ink = if active { BLUE } else { MUTED };
-                        for (text, dy, size) in [(ICONS[i], -9., 24.), (*name, 14., 12.)] {
-                            ui.painter().text(
-                                r.center() + vec2(0., dy),
-                                egui::Align2::CENTER_CENTER,
-                                text,
-                                egui::FontId::proportional(size),
-                                ink,
-                            );
-                        }
                     }
                 });
             });
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(Color32::WHITE).inner_margin(22))
+            .frame(
+                egui::Frame::new()
+                    .fill(controls::CANVAS)
+                    .inner_margin(egui::Margin::symmetric(16, 14)),
+            )
             .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new(TITLES[self.page]).size(19.).strong());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(TITLES[self.page]).size(20.).strong());
                 });
                 if !self.message.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        if busy {
-                            ui.spinner();
-                        }
-                        caption(ui, &self.message);
-                        if self.result.is_some() && ui.small_button("详情").clicked() {
-                            self.detail = self.result.clone();
-                        }
-                    });
+                    ui.add_space(6.);
+                    let mut clear_msg = false;
+                    let mut show_result = false;
+                    egui::Frame::new()
+                        .fill(controls::BLUE_BG)
+                        .stroke(egui::Stroke::new(1., Color32::from_rgb(206, 223, 250)))
+                        .corner_radius(12)
+                        .inner_margin(egui::Margin::symmetric(12, 7))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if busy {
+                                    ui.spinner();
+                                }
+                                let reserve = if self.result.is_some() { 94. } else { 42. };
+                                ui.add_sized(
+                                    [(ui.available_width() - reserve).max(60.), 24.],
+                                    egui::Label::new(
+                                        RichText::new(&self.message).size(14.).color(INK),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&self.message);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if !busy
+                                            && controls::icon_btn(
+                                                ui,
+                                                icon::X_CIRCLE,
+                                                "关闭提示",
+                                                true,
+                                            )
+                                        {
+                                            clear_msg = true;
+                                        }
+                                        if self.result.is_some()
+                                            && ui.small_button("详情").clicked()
+                                        {
+                                            show_result = true;
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    if show_result {
+                        self.detail = self.result.clone();
+                    }
+                    if clear_msg {
+                        self.message.clear();
+                    }
                 }
-                ui.add_space(10.);
+                ui.add_space(8.);
                 egui::ScrollArea::vertical()
                     .id_salt((self.page, self.mine))
                     .auto_shrink([false, false])
@@ -1728,7 +1600,15 @@ impl Desktop {
                 .max_width(width)
                 .vscroll(true)
                 .show(ctx, |ui| {
-                    ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
+                    egui::Frame::new()
+                        .fill(SURFACE)
+                        .corner_radius(12)
+                        .inner_margin(12)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(text).monospace().size(14.)).wrap(),
+                            );
+                        });
                 });
             if !open {
                 self.detail = None;
@@ -1741,23 +1621,35 @@ impl Desktop {
                 .max_width(width)
                 .vscroll(true)
                 .show(ctx, |ui| {
-                    ui.label(if args["uninstall"].is_string() {
-                        "卸载插件及回滚记录？"
-                    } else if args["promote"].is_string() {
-                        "启用复验过的修复版？不执行活动，新摘要需要重新批准。"
-                    } else if args["daily_autopilot"] == true {
-                        "触发本机通道的每日任务队列？标准模式下仅使用条件队列与已审阅白名单。"
-                    } else if args["stop_queue"] == true {
-                        "请求 Yomori 停止正在运行的队列任务？"
-                    } else {
-                        "将发送真实输入。请核对目标和摘要。"
-                    });
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(serde_json::to_string_pretty(&args).unwrap()).monospace(),
-                        )
-                        .wrap(),
+                    ui.label(
+                        RichText::new(if args["uninstall"].is_string() {
+                            "卸载插件及回滚记录？"
+                        } else if args["promote"].is_string() {
+                            "启用复验过的修复版？不执行活动，新摘要需要重新批准。"
+                        } else if args["stop_queue"] == true {
+                            "请求 Yomori 停止正在运行的队列任务？"
+                        } else {
+                            "将发送真实输入。请核对目标和摘要。"
+                        })
+                        .size(16.)
+                        .strong(),
                     );
+                    ui.add_space(4.);
+                    egui::Frame::new()
+                        .fill(SURFACE)
+                        .corner_radius(12)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(serde_json::to_string_pretty(&args).unwrap())
+                                        .monospace()
+                                        .size(14.),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    ui.add_space(6.);
                     ui.horizontal(|ui| {
                         if ui.button("取消").clicked() {
                             self.confirm = None;
@@ -1778,19 +1670,6 @@ impl Desktop {
                                     }
                                     api.call("yomori_tasks", req)
                                 });
-                            } else if args["daily_autopilot"] == true {
-                                let mut run_args = json!({
-                                    "confirm_scope": true,
-                                    "wait_seconds": 30
-                                });
-                                if let Some(channels) = args["channels"].as_array()
-                                    && !channels.is_empty()
-                                {
-                                    run_args["channels"] = json!(channels);
-                                }
-                                self.start_kind(JobKind::DailyAutopilot, false, move || {
-                                    service::dispatch("daily_autopilot", run_args)
-                                });
                             } else {
                                 self.target = args["target"].as_str().unwrap().into();
                                 self.page = 0;
@@ -1805,32 +1684,37 @@ impl Desktop {
 }
 fn list_row(ui: &mut Ui, glyph: &str, title: &str, sub: &str, expanded: bool) -> bool {
     let (rect, resp) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 62.), egui::Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), 64.), egui::Sense::click());
     let p = ui.painter();
-    if resp.hovered() {
-        p.rect_filled(rect, 12., SURFACE);
-    }
+    let hover = ui.ctx().animate_bool_with_time(
+        resp.id.with("hover"),
+        resp.hovered() || resp.has_focus(),
+        0.12,
+    );
+    let fill = Color32::WHITE.lerp_to_gamma(SURFACE, hover);
+    p.rect_filled(rect, 14., fill);
     let mid = rect.left_center();
+    p.circle_filled(mid + vec2(24., 0.), 17., SURFACE);
     p.text(
-        mid + vec2(22., 0.),
+        mid + vec2(24., 0.),
         egui::Align2::CENTER_CENTER,
         glyph,
-        egui::FontId::proportional(26.),
+        egui::FontId::proportional(20.),
         INK,
     );
     let text = p.with_clip_rect(rect.shrink2(vec2(34., 0.)));
     text.text(
-        mid + vec2(50., -10.),
+        mid + vec2(52., -10.),
         egui::Align2::LEFT_CENTER,
         title,
-        egui::FontId::proportional(17.),
+        egui::FontId::proportional(16.),
         INK,
     );
     text.text(
-        mid + vec2(50., 12.),
+        mid + vec2(52., 12.),
         egui::Align2::LEFT_CENTER,
         sub,
-        egui::FontId::proportional(13.),
+        egui::FontId::proportional(14.),
         MUTED,
     );
     p.text(
@@ -1851,10 +1735,10 @@ fn list_row(ui: &mut Ui, glyph: &str, title: &str, sub: &str, expanded: bool) ->
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
-        if self.job.is_some() || self.page == 0 {
+        if self.job.is_some() || self.overview.is_some() || self.page == 0 {
             ctx.request_repaint_after(Duration::from_millis(180));
         }
-        if self.job.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+        if self.blocks_close() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.message = "请先停止活动，等释放完成再退出".into();
         }

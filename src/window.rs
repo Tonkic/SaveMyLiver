@@ -588,6 +588,12 @@ fn with_input_mode<B: Backend, T>(
         if !input.uncertain {
             fs::remove_file(guard)?;
         }
+    } else if input.uncertain && input.v2.is_some() && !guard.try_exists()? {
+        if let Some(parent) = guard.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let marker = File::create_new(guard)?;
+        marker.sync_all()?;
     }
     result
 }
@@ -751,14 +757,33 @@ fn probe_window_bounds(
     best.map(|c| (c.origin, c.size, c.window_ref))
 }
 
-pub(crate) fn registered(root: &Path, api: &Local, alias: &Value) -> Result<Target> {
-    let key = queue::id(alias)?;
-    let targets: Value = serde_json::from_reader(
-        File::open(root.join("local/targets.json"))
-            .context("local target registration required")?,
-    )?;
-    let stored: StoredTarget = serde_json::from_value(targets[key].clone())?;
-    stored_to_target(key, stored, api, None, false)
+fn read_targets_file(root: &Path) -> Result<Option<Value>> {
+    let path = root.join("local/targets.json");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let meta = packs::plain(&path)?;
+    ensure!(
+        meta.is_file() && meta.len() < 1_048_576,
+        "invalid targets file"
+    );
+    let parsed: Value = serde_json::from_slice(&fs::read(&path)?)
+        .with_context(|| format!("invalid {}", path.display()))?;
+    ensure!(parsed.is_object(), "targets.json must be a JSON object");
+    Ok(Some(parsed))
+}
+
+pub(crate) fn registered_optional(root: &Path, api: &Local, alias: &str) -> Result<Option<Target>> {
+    let Some(targets) = read_targets_file(root)? else {
+        return Ok(None);
+    };
+    let Some(entry) = targets.get(alias).filter(|v| v.is_object()) else {
+        return Ok(None);
+    };
+    let alias_val = json!(alias);
+    let key = queue::id(&alias_val)?;
+    let stored: StoredTarget = serde_json::from_value(entry.clone())?;
+    Ok(Some(stored_to_target(key, stored, api, None, false)?))
 }
 
 fn stored_to_target(
@@ -842,13 +867,8 @@ pub(crate) fn resolve_target(root: &Path, api: &Local, args: &Value, full: bool)
         validate_exe_name(exe)?;
     }
 
-    let targets_file = root.join("local/targets.json");
     if let Some(raw_target) = args.get("target").and_then(Value::as_str)
-        && targets_file.try_exists()?
-        && let Ok(targets) = File::open(&targets_file)
-            .ok()
-            .and_then(|f| serde_json::from_reader::<_, Value>(f).ok())
-            .context("targets")
+        && let Some(targets) = read_targets_file(root)?
         && let Some(entry) = targets.get(raw_target).filter(|v| v.is_object())
     {
         let stored: StoredTarget = serde_json::from_value(entry.clone())?;
@@ -1180,7 +1200,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         "local digest approval required"
     );
     let graph = &program.graphs[key];
-    let max_budget = if full { 512 } else { 32 };
+    let max_budget = crate::repair::max_budget(full);
     ensure!(
         graph.size == Some(t.size) && graph.budget <= max_budget,
         "visual pack or smaller budget required"
@@ -1544,6 +1564,48 @@ fn atomic_click_requires_current_path_position_and_release() {
         bad[k] = v;
         assert!(click_receipt(&bad, "a", [4, 5], 6).is_err());
     }
+}
+
+#[test]
+fn v2_with_input_mode_recreates_guard_when_uncertain() {
+    struct NoopBackend;
+    impl Backend for NoopBackend {
+        fn call(&self, _name: &str, _args: Value) -> Result<Value> {
+            Ok(json!({"dispatched": true, "executedAtMs": 1}))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let guard = dir.path().join("runs/rust-daily/input.pending");
+    fs::create_dir_all(guard.parent().unwrap()).unwrap();
+    let v2 = V2InputTarget {
+        channel_id: "ch1".into(),
+        process_exe: None,
+        window_ref: None,
+        client_origin: [0, 0],
+        has_stop_tool: false,
+        has_window_tool: false,
+        activated: false,
+    };
+    let res: Result<()> = with_input_mode(&NoopBackend, &guard, Some(v2), |input| {
+        input.v2_dispatch(json!({"action":"click","channel":"ch1","x":1,"y":1}))?;
+        assert!(!guard.exists());
+        input.uncertain = true;
+        anyhow::bail!("journal write failed after dispatch")
+    });
+    assert!(res.is_err());
+    assert!(
+        guard.exists(),
+        "input.pending must be recreated when v2 run exits uncertain"
+    );
+}
+
+#[test]
+fn read_targets_file_surfaces_invalid_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("local");
+    fs::create_dir_all(&local).unwrap();
+    fs::write(local.join("targets.json"), b"{not valid json").unwrap();
+    assert!(read_targets_file(dir.path()).is_err());
 }
 
 mod direct;

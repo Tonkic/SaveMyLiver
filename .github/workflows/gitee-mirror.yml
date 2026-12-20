@@ -107,5 +107,5 @@ jobs:
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
         run: |
-          python3 -I tools/release/domestic_publish.py gitee
+          python3 -I tools/release/domestic_publish.py gitee --plan stage/approved-plan.json
           cat delivery.json >> "$GITHUB_STEP_SUMMARY"

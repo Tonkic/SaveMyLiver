@@ -10,22 +10,26 @@
 | Windows 桌宠与管理器 | egui 绘制原生界面，egui-phosphor 提供操作图标，winresource 在构建时嵌入原版 ICO | 不从插件加载界面代码或应用图标 |
 | [活动目录](../src/packs.rs) 和 [状态图](../src/event.rs) | 校验纯数据、生成摘要、离线回放 | 不加载包内程序 |
 | [窗口执行](../src/window.rs) | 动态/别名目标解析、双帧识别、预算、输入协议适配、释放和复查 | 不使用主桌面输入 |
-| [日常编排](../src/daily.rs)、[脚本装配](../src/scripts.rs) 和 [队列契约](../src/queue.rs) | 本机审阅、条件队列/直接任务调度、Yomori 脚本目录查询与自动安装绑定 | 不内置游戏专用适配器或账号凭据 |
-| [Yomori 回环客户端](../src/yomori.rs) | HTTP JSON-RPC、新旧双协议能力探测、主控拉起与帧请求 | 不判定业务成功 |
+| [基础校验](../src/queue.rs) 与 [本机管理](../src/admin.rs) | 标识符与摘要校验、可选目标别名、插件安装回滚与本地标记管理 | 不维护第二套每日配置或账号凭据 |
+| [Yomori 回环客户端](../src/yomori.rs) | HTTP JSON-RPC、新旧双协议能力探测、主控拉起、帧请求与 `yomori_tools`/`yomori_call` 透传 | 不判定业务成功，不替代 Yomori 管理每日任务 |
 
-Agent 负责不确定的部分：理解目标、规划流程、观察画面、执行或修复活动；执行器负责确定性的活动图匹配与租约回收。新增游戏不应修改 Rust 匹配分支，活动包保持纯数据声明，不携带可执行代码。`standard` 模式下所有目标、摘要和每日任务均需本机显式审阅授权；用户开启 `full`（完全访问模式）后，SML 向 Agent 开放 Yomori 直通调用、副会话直接键鼠输入、本机目标/插件管理和阻塞标记清理，仍保持副会话隔离、租约释放和反作弊/凭据边界。
+Agent 负责不确定的部分：理解目标、规划流程、观察画面、执行或修复活动；每日任务与脚本队列由 Yomori 原生承载，AI Agent 可直连 Yomori MCP 或在 `full` 模式下通过 `yomori_call` 透传操控。SML 执行器专注确定性的活动图匹配与租约回收，新增游戏不应修改 Rust 匹配分支，活动包保持纯数据声明，不携带可执行代码。`standard` 模式下活动摘要与实机执行需本机显式审阅授权；用户开启 `full`（完全访问模式）后，SML 向 Agent 开放 Yomori 透传调用、副会话直接键鼠输入、本机目标/插件管理和阻塞标记清理，仍保持副会话隔离、租约释放和反作弊/凭据边界。
 
 ## 可移植活动包
 
 共享源码使用目录图，分发使用可编辑的 [.smlpack 插件](plugins.md)。[插件仓库](../src/plugins.rs)写入用户目录并原子切换索引；[解包器](../src/bundle.rs)只在内存中解析白名单成员。管理器与 MCP 复用同一个执行器。[运行监控](../src/monitor.rs)记录最近五步和阶段时间线；只有显式传 `cache_frames:true` 才在进程内缓存最近 8 张识别区图像，不写入磁盘。[兼容模式](../src/repair.rs)把可恢复的识别异常交给调用方，修复候选隔离存放。
 
-管理器默认打开监控，启动时自动异步检测本机 Yomori 主控与通道并每 5 秒后台刷新。监控页无需手动选择通道，直接自动平铺展示所有已就绪通道的实时状态（当前执行的队列任务/进度/耗时、副会话可见应用窗口、SML 活动记录以及已启用的待跑日常列表）与未连接通道，并在顶部及单通道卡片提供“启动 Yomori”、“连接”、“一键每日”、“跑日常”与“停止 Yomori 队列 / 停止此通道”操作（标准模式下启动/停止队列与活动执行仍弹出确认窗口）。实时通道会与 `local/targets.json` 中已登记的别名合并进入活动目标选择器，无需预先登记即可选择在线通道。“设置”提供“Yomori 脚本库”（实时调用 `script_catalog`，完全访问模式下可一键 `script_setup` 安装并绑定任务）和“高级”通用 MCP 配置入口（自动注册已安装 AI 客户端、复制通用/全套 MCP 配置、为项目写入 `.mcp.json`）。社区的“发现”按索引中的 `activity_name` 展示活动，“我的活动”优先采用本机名称。发布名称属于根图，修改它会改变图摘要。本机名称按包 ID 和图摘要保存，不随归档导出。监控仅在二者均匹配时使用当前名称。无名脚本仍可由 `event_catalog` 枚举和作为模块调用。
+管理器默认打开监控页。启动时异步检测 Yomori 主控与通道。后续每 5 秒用独立的只读请求刷新，不占用前台操作槽。手动操作开始时丢弃旧请求的接收端，避免迟到的快照覆盖新结果。离线时撤下实时操作。
+
+监控页以只读方式集中展示 Yomori 通道状态、前台窗口、当前运行任务（运行中提供紧急停止入口）以及 SML 活动包运行记录，完整窗口与已启用日常清单放在通道详情中。正常结束和手动停止的历史记录默认折叠，运行中和异常记录直接显示。标准模式下停止队列与执行活动仍需确认。实时通道与 `local/targets.json` 中的别名合并进入活动目标选择器。设置页提供辅助活动脚本、插件打包与通用 MCP 配置，不重复管理 Yomori 日常脚本或通道列表。
+
+社区的“发现”按索引中的 `activity_name` 展示活动，“我的活动”优先采用本机名称。发布名称属于根图，修改它会改变图摘要。本机名称按包 ID 和图摘要保存，不随归档导出。监控仅在二者均匹配时使用当前名称。无名脚本仍可由 `event_catalog` 枚举和作为模块调用。
 
 社区按 `game_name` 分组，按 `start_date` 降序显示。两个字段均为可选的发布元数据，不参与窗口选择。监控只为支持取消、仍在运行且未过期的记录提供“停止本次”。执行器按运行 UUID 检查取消请求，保留输入释放、流关闭和异常回执检查，不通过本次取消触发慢系统重试。
 
 快慢交接默认开启，显式关闭的用户设置优先。便携目录中的 PI 项目配置使用相对路径。只有运行 `install` 才将当前 EXE 注册到用户级 PI 配置；`setup` 只合并指定项目。两者不登记游戏窗口、不修改活动摘要授权，也不启动主控。
 
-本机游戏资料保存在 `local/game-guides.json`，与图摘要、导出包和授权隔离。设置中的连接检查按 `Connected`、在线且就绪三个条件统计通道，不以主控响应代替通道连接。桌面端可显式调用 PI CLI 修复副本，禁用其内置工具、扩展和 MCP，限制请求和响应各 512 KiB，超时 120 秒。修复结果与已有 Agent 一样交给 `event_repair` 校验。监控按目标、运行编号和基础摘要关联候选；启用前核对最近的只读复验及候选身份。
+本机游戏资料保存在 `local/game-guides.json`，与图摘要、导出包和授权隔离。监控页按 `Connected`、在线且就绪三个条件统计通道，不以主控响应代替通道连接。桌面端可显式调用 PI CLI 修复副本，禁用其内置工具、扩展和 MCP，限制请求和响应各 512 KiB，超时 120 秒。修复结果与已有 Agent 一样交给 `event_repair` 校验。监控按目标、运行编号和基础摘要关联候选；启用前核对最近的只读复验及候选身份。
 
 每个源码包只有 `event_packs/<id>/graph.json`，小于 256 KiB。包名为 1–128 个小写 ASCII 字母、数字、短横线或下划线。目录和文件不能是链接。
 
@@ -47,7 +51,7 @@ Agent 负责不确定的部分：理解目标、规划流程、观察画面、�
 - `click` 和 `click_handoff` 都使用窗口客户区原始像素坐标，不使用缩略图坐标。默认由 SML 在按下成功回执后保持 60 毫秒再释放左键；按下回执不确定时立即尝试释放并停止。原子点击由代理计时和松开，SML 不再单独发送按放。两种路径都不补点，松开后直接取新帧。
 - 只探索一步时，使用 `skill: "click_handoff"`、客户区内的 `click` 和 `next: []`。它是交接动作，不是确认终点。松键后再观察两帧，返回原区域是否匹配，结束整次运行，不返回父模块继续点击。离线回放只记录交接意图，不模拟真实画面变化。
 - 功能键与按键交接使用 `skill: "key_handoff"`、`key` 和 `next: []`，不带 `click`。支持 `f1` 至 `f12` 以及常见游戏按键（`esc`、`enter`、`space`、`tab`、`backspace`、`up`/`down`/`left`/`right`、`w`/`a`/`s`/`d`、`e`/`f`/`q`/`r`、`0`–`9`）。按下后保持 60 毫秒再松开，用于游戏轮询输入，不是双帧复核的等待时间。松开后的观察和停止规则与单击交接相同。
-- `budget` 为动作次数，离线最多 512，实机在 `standard` 模式最多 32、`full` 模式最多 512。实机发起新点击前还检查运行超时（`standard` 默认 60 秒，`full` 默认 300 秒，可由 `timeout_secs` 在 1–600 秒间指定）。活动包摘要来自解析后重新序列化的图，不包含本机配置。`standard` 模式下变更规则、坐标或图像指纹需重新审阅。
+- `budget` 为动作次数，离线最多 512，实机执行与 `event_repair` 候选校验统一在 `standard` 模式最多 32、`full` 模式最多 512。实机发起新点击前还检查运行超时（`standard` 默认 60 秒，`full` 默认 300 秒，可由 `timeout_secs` 在 1–600 秒间指定）。活动包摘要来自解析后重新序列化的图，不包含本机配置。`standard` 模式下变更规则、坐标或图像指纹需重新审阅。
 
 匹配不理解画面含义。避免可变数值、单色背景和账号信息。普通 `click` 从收到释放回执后计时，默认 2 秒；`wait` 从确认过场后计时，默认 15 秒。仅这两类实机节点可用 `transition_ms` 指定 100–15000 毫秒的切换期限。执行器持续获取新帧，不固定等待。旧节点仍唯一匹配时只观察，不补点。允许的同一后继必须在期限内完成双帧确认，第二帧迟到也会停止。未知、歧义、非预期状态或旧页返回均停止。超时不强行中断正在进行的采集调用。
 
@@ -61,18 +65,18 @@ Agent 负责不确定的部分：理解目标、规划流程、观察画面、�
 
 SML 通过实时探测运行中 Yomori 主控的 `tools/list`，同时兼容**旧版租约协议**（`yomori_window_frames_open`、`yomori_window_screenshot`、`yomori_window_input`、`yomori_conditional_queue`）与**新版 10 工具协议**（`yomori_screenshot`、`yomori_frames(action="open")`、`yomori_input`、`yomori_window`、`yomori_stop`、`yomori_tasks`、`yomori_scripts`、`yomori_config`）：
 
-- **抓帧与动态目标解析**：[帧源](../src/frames.rs) 默认使用 `transport: "auto"`。当主控支持新版 `yomori_screenshot` 时，优先按目标窗口（`process_exe`）或客户区偏移裁剪（`xywh`）走 GPU 直连 PNG 截图，免填 `adapter_luid` 且在静态画面下也能稳定获取递增帧；若目标显式指定 `d3d11`，则按主控协议调用 `yomori_window_frames_open` 或 `yomori_frames(action="open")`，并自动从返回结果读取 `adapterLuid` 初始化 [显存读取器](../src/gpu.rs)。所有窗口工具均支持免 `local/targets.json` 直接按 `channel`（名称或 ID）与可选 `process_exe` 解析目标并通过 `yomori_window(action="list")` 自动获取客户区坐标和尺寸。
-- **双协议输入与安全释放**：旧版主控走 `yomori_window_input` 独占租约与控制帧绑定；新版主控走无状态原子输入 `yomori_input`（发送前按需 `yomori_window(action="activate")` 置前目标窗口并自动换算客户区坐标偏移），任意步骤出错时立即调用 `yomori_stop` 释放全部按键与鼠标状态并保留 `input.pending` 告警标记。
-- **脚本自动化与主控拉起**：副会话通道仍由用户在 Yomori 主控中人工创建；未启动主控时可通过 `yomori_launch` 自动从标准安装路径拉起。`script_catalog` 与 `script_setup` 直接复用 Yomori 的 `yomori_scripts` 接口实现脚本搜索、下载/更新/导入与任务绑定，不向仓库引入游戏专用预设或程序路径。
+- **抓帧与动态目标解析**：[帧源](../src/frames.rs) 默认使用 `transport: "auto"`。当主控支持新版 `yomori_screenshot` 时，优先按目标窗口（`process_exe`）或客户区偏移裁剪（`xywh`）走 GPU 直连 PNG 截图，免填 `adapter_luid` 且在静态画面下也能稳定获取递增帧；若目标显式指定 `d3d11`，则按主控协议调用 `yomori_window_frames_open` 或 `yomori_frames(action="open")`，并自动从返回结果读取 `adapterLuid` 初始化 [显存读取器](../src/gpu.rs)（若打开后身份校验或显存初始化失败，自动关闭流以防句柄泄漏）。所有窗口工具均支持免 `local/targets.json` 直接按 `channel`（名称或 ID）与可选 `process_exe` 解析目标并通过 `yomori_window(action="list")` 自动获取客户区坐标和尺寸。
+- **双协议输入与安全释放**：旧版主控走 `yomori_window_input` 独占租约与控制帧绑定（包含 `click`/`raw` 异常时的未决标记保护）；新版主控走无状态原子输入 `yomori_input`（发送前按需 `yomori_window(action="activate")` 置前目标窗口并自动换算客户区坐标偏移），任意步骤或动作日志写入出错时调用 `yomori_stop` 并确保保留 `input.pending` 告警标记。
+- **职责边界与主控拉起**：副会话通道、每日脚本安装与任务队列配置全部归口 Yomori 主控；未启动主控时可通过 `yomori_launch` 自动从标准安装路径拉起。SML 专注声明式活动自动化与活动包社区，仅保留 `yomori_tools` / `yomori_call` 作为极薄透传，不再内置重复的每日或脚本编排层。
 - **通用 MCP 接入**：[MCP 配置模块](../src/connect.rs) 以标准 stdio `savemyliver mcp` 为核心，通过 `mcp-config` 输出通用 `mcpServers` JSON / Claude / Codex / PI 片段，`install` 仅合并已探测到的宿主或显式指定配置文件，`setup` 默认生成项目级通用 `.mcp.json`。
 
 `game_targets` 是只读能力探测；`game_connect` 支持传 `target`、`channel`（名称或 ID）或 `channel_id`，单通道可省略。已就绪只复用，断开只发一次连接请求，随后重新读取状态确认 `Connected`、`mcpReady` 和 `agentOnline`。
 
-SML 默认使用 `standard` 模式，提交前核对本机每日白名单，活动执行前核对目标批准的摘要与确认参数，并拒绝通过 MCP 修改目标登记、插件安装、阻塞标记或直调 Yomori。
+SML 默认使用 `standard` 模式，活动执行前核对目标批准的摘要与确认参数，并拒绝通过 MCP 修改目标登记、插件安装、阻塞标记或直调 Yomori。
 
 用户开启 `full`（完全访问模式）后，SML 放权给用户和已接入的 Agent：
-- 跳过本机每日白名单、活动摘要批准与 `confirm_*` 确认开关，并允许 `event_execute` 省略 `digest`、直接运行修复候选、放宽至 512 步/最长 600 秒及按需关闭循环中止（`ignore_loop`）。
-- 开放 `yomori_call` 直接调用主控暴露的任意 MCP 工具（配套只读 `yomori_tools` 列出完整工具集），并返回主控实际错误信息。
+- 跳过活动摘要批准与 `confirm_input` 确认开关，并允许 `event_execute` 省略 `digest`、直接运行修复候选、放宽至 512 步/最长 600 秒及按需关闭循环中止（`ignore_loop`）。
+- 开放 `yomori_call` 直接透传调用主控暴露的任意 MCP 工具（配套只读 `yomori_tools` 列出完整工具集，用于按需操控 Yomori 每日队列与脚本），并返回主控实际错误信息。
 - 开放 `game_input` 通过 Yomori 独立副会话直接发送单步或批量键鼠动作（`click`、`move`、`drag`、`key`、`wait`、`raw`），执行前获取控制帧与独占租约，结束或出错时释放按键与租约，可选附带动作后画面。
 - 开放 `game_target_save`/`game_target_remove` 管理 `local/targets.json`，`plugin_save`/`plugin_promote`/`plugin_manage` 管理声明式活动包插件，以及 `admin_state` 检查和清理本地 `STOP`/`input.pending`/`pending.json` 标记。
 - 只读观察工具（`game_view`、`game_inspect`、`game_observe`、`game_analyze`、`event_handoff`）不再因每日队列运行中或存在未决标记而阻塞；`game_view` 支持 `full_resolution: true`，`game_inspect` 支持单边最大 4096 像素裁剪。

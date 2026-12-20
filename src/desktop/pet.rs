@@ -211,7 +211,7 @@ impl Companion {
                 vec2(54., if footer { 40. } else { 58. }),
             );
             let response = ui.interact(cell, ui.id().with(("shortcut", i)), egui::Sense::click());
-            let disabled = i == 5 && busy;
+            let disabled = i == 5 && self.desktop.blocks_close();
             let hover = response.hovered() && !disabled;
             let ink = if disabled {
                 Color32::from_gray(110)
@@ -298,7 +298,7 @@ impl eframe::App for Companion {
             self.positioned = true;
         }
         ctx.request_repaint_after(Duration::from_millis(55));
-        if ctx.input(|i| i.viewport().close_requested()) && self.desktop.job.is_some() {
+        if ctx.input(|i| i.viewport().close_requested()) && self.desktop.blocks_close() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.desktop.message = "请先停止活动，等释放完成再退出".into();
         }
@@ -315,7 +315,8 @@ impl eframe::App for Companion {
                         child.send_viewport_cmd(ViewportCommand::Minimized(false));
                         child.send_viewport_cmd(ViewportCommand::Focus);
                     }
-                    if child.input(|i| i.viewport().close_requested()) && self.desktop.job.is_none()
+                    if child.input(|i| i.viewport().close_requested())
+                        && !self.desktop.blocks_close()
                     {
                         self.opened = false;
                         self.desktop.confirm = None;

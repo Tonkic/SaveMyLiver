@@ -99,10 +99,13 @@ pub fn overlay(
         "invalid overlay area"
     );
     let (iw, ih) = image.dimensions();
+    ensure!(iw > 0 && ih > 0, "invalid overlay image");
     let map = |a: u32, b: u32| {
         [
-            (a.saturating_sub(x).min(w) * iw / w).min(iw - 1),
-            (b.saturating_sub(y).min(h) * ih / h).min(ih - 1),
+            (((u64::from(a.saturating_sub(x).min(w)) * u64::from(iw)) / u64::from(w)) as u32)
+                .min(iw - 1),
+            (((u64::from(b.saturating_sub(y).min(h)) * u64::from(ih)) / u64::from(h)) as u32)
+                .min(ih - 1),
         ]
     };
     let mut regions = vec![];

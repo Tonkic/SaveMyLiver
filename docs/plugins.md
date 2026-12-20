@@ -68,7 +68,7 @@
 
 1. 快系统遇到未知、歧义、非预期、状态不稳、过渡超时或主动交接时，先释放输入并关闭帧流，再向调用者返回 `route: slow`、`run_id`、根图摘要、当前模块、预期节点和最近五步。用户叫停、预算耗尽、绑定变化、权限或释放异常不进入自动修复。
 2. 已连接的 Agent 调用 `event_handoff`，需要时显式请求当前画面，再用 `event_context` 查看原图和指定 `module`。正常交接不强行修改，不重放已完成动作。
-3. 用 `event_repair` 提交 `target`、`run_id`、原 `digest`、更高的 `version` 及 `graphs`。后者是包名到完整替换图的映射，可以只改根图。若子图变更，同步替换所有受影响的上层图和摘要。按当前画面设置安全入口，不猜测未确认的状态。
+3. 用 `event_repair` 提交 `target`、`run_id`、原 `digest`、更高的 `version` 及 `graphs`。后者是包名到完整替换图的映射，可以只改根图。若子图变更，同步替换所有受影响的上层图和摘要；候选图的 `budget` 上限与当前访问模式一致（`standard` ≤ 32，`full` ≤ 512）。按当前画面设置安全入口，不猜测未确认的状态。
 4. 候选只写入用户目录的 `local/repairs`。将返回的 `watch` 对象传给 `event_watch` 只读复验，或向 `event_context` 传 `pack` 和 `candidate` 审阅。`event_execute` 不接受候选。重新演练会更新该目标的最近一次运行记录。
 5. 在 `standard` 模式下，审阅后在本地运行 `savemyliver.exe plugin promote <候选摘要>` 或在桌面端确认启用；在 `full` 模式下，Agent 可直接调用 `plugin_promote` 启用，或直接将 `candidate` 传给 `event_execute` 运行。桌面端开启完全访问模式后，点击“启用修复版”或“运行”也不再弹出二次确认框。详见[恢复说明](evidence-memory.md)。
 ## 通道连接边界

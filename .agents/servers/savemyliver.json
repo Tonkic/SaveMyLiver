@@ -3,7 +3,7 @@
   "label": "SaveMyLiver",
   "description": "通用活动包、窗口观察与经授权的本地队列。",
   "transport": "stdio",
-  "command": "savemyliver",
-  "args": ["mcp"],
+  "command": "cmd.exe",
+  "args": ["/d", "/c", ".\\target\\release\\savemyliver.exe", "mcp"],
   "env": {}
 }

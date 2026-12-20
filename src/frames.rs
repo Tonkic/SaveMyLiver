@@ -448,13 +448,32 @@ impl<'a> Stream<'a> {
             open["stream"].as_str().is_some_and(|s| !s.is_empty()),
             "no stream id"
         );
+        struct CloseOnDrop<'a> {
+            api: &'a Local,
+            stream: Option<String>,
+        }
+        impl Drop for CloseOnDrop<'_> {
+            fn drop(&mut self) {
+                if let Some(stream) = self.stream.take() {
+                    let _ = self
+                        .api
+                        .call("yomori_frames", json!({"action":"close","stream":stream}));
+                }
+            }
+        }
+        let mut close_guard = CloseOnDrop {
+            api,
+            stream: open["stream"].as_str().map(str::to_owned),
+        };
         let luid_str = open["adapterLuid"]
             .as_str()
             .or(t.adapter_luid.as_deref())
             .context("missing GPU adapterLuid from stream open")?;
         let luid: i64 = luid_str.parse().context("invalid adapterLuid")?;
-        let width = open["width"].as_u64().context("missing stream width")? as u32;
-        let height = open["height"].as_u64().context("missing stream height")? as u32;
+        let width = u32::try_from(open["width"].as_u64().context("missing stream width")?)
+            .context("stream width out of range")?;
+        let height = u32::try_from(open["height"].as_u64().context("missing stream height")?)
+            .context("stream height out of range")?;
         ensure!(
             open["channelId"] == t.channel_id
                 && open["sessionGeneration"]
@@ -473,6 +492,7 @@ impl<'a> Stream<'a> {
             ensure!(open["scope"] == "window", "window stream identity mismatch");
         }
         let reader = crate::gpu::Reader::new(luid, [width, height], area)?;
+        close_guard.stream = None;
         Ok(Self {
             api,
             open,

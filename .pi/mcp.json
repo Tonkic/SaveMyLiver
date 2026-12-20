@@ -3,7 +3,7 @@
     "savemyliver": {
       "command": "./target/release/savemyliver.exe",
       "args": ["mcp"],
-      "exposure": "eager",
+      "exposure": "direct",
       "description": "SaveMyLiver Rust: portable event packs, local targets and scoped queues."
     }
   }

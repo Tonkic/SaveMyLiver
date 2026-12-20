@@ -2,9 +2,181 @@ use super::*;
 use egui::{Align2, FontId, Rect, Sense, Stroke};
 
 pub(super) const BLUE: Color32 = Color32::from_rgb(37, 94, 193);
+pub(super) const BLUE_BG: Color32 = Color32::from_rgb(234, 242, 255);
+pub(super) const CANVAS: Color32 = Color32::from_rgb(245, 247, 250);
+pub(super) const BORDER: Color32 = Color32::from_rgb(228, 232, 240);
+pub(super) const GREEN: Color32 = Color32::from_rgb(21, 128, 68);
+pub(super) const GREEN_BG: Color32 = Color32::from_rgb(233, 249, 240);
+pub(super) const AMBER: Color32 = Color32::from_rgb(168, 74, 14);
+pub(super) const AMBER_BG: Color32 = Color32::from_rgb(255, 243, 230);
+pub(super) const DANGER: Color32 = Color32::from_rgb(180, 35, 24);
+pub(super) const DANGER_BG: Color32 = Color32::from_rgb(254, 238, 236);
+pub(super) const DANGER_HOVER: Color32 = Color32::from_rgb(252, 222, 218);
+pub(super) const DANGER_BORDER: Color32 = Color32::from_rgb(243, 198, 193);
 const SKY: Color32 = Color32::from_rgb(197, 231, 255);
 const MINT: Color32 = Color32::from_rgb(199, 239, 215);
 const ROSE: Color32 = Color32::from_rgb(255, 224, 220);
+
+pub(super) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    egui::Frame::new()
+        .fill(Color32::WHITE)
+        .stroke(Stroke::new(1., BORDER))
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 2],
+            blur: 10,
+            spread: 0,
+            color: Color32::from_black_alpha(10),
+        })
+        .corner_radius(16)
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .show(ui, body);
+}
+
+pub(super) fn pill(ui: &mut Ui, symbol: Option<&str>, text: &str, fill: Color32, ink: Color32) {
+    let label = match symbol {
+        Some(s) => format!("{s}  {text}"),
+        None => text.to_owned(),
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(9, 3))
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).size(14.).color(ink));
+        });
+}
+
+pub(super) fn icon_badge(ui: &mut Ui, symbol: &str, fill: Color32, ink: Color32, tip: &str) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
+    let p = ui.painter();
+    p.circle_filled(rect.center(), 15., fill);
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        symbol,
+        FontId::proportional(18.),
+        ink,
+    );
+    resp.on_hover_text(tip);
+}
+
+pub(super) fn icon_btn(ui: &mut Ui, symbol: &str, tip: &str, enabled: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(34., 34.),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let hover = ui.ctx().animate_bool_with_time(
+        resp.id.with("hover"),
+        enabled && (resp.hovered() || resp.has_focus()),
+        0.12,
+    );
+    if hover > 0.01 {
+        ui.painter().rect_filled(
+            rect,
+            10.,
+            Color32::TRANSPARENT.lerp_to_gamma(SURFACE, hover),
+        );
+    }
+    let color = if enabled {
+        MUTED.lerp_to_gamma(INK, hover)
+    } else {
+        Color32::from_gray(185)
+    };
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        symbol,
+        FontId::proportional(19.),
+        color,
+    );
+    let resp = resp.on_hover_text(tip);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    } else {
+        false
+    }
+}
+
+pub(super) fn action_pill(
+    ui: &mut Ui,
+    label: impl Into<String>,
+    fill: Color32,
+    hover_fill: Color32,
+    ink: Color32,
+    border: Option<Color32>,
+    enabled: bool,
+) -> egui::Response {
+    let text = label.into();
+    let id = ui.make_persistent_id(("action-pill", &text));
+    let hovered = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("t"), enabled && hovered, 0.12);
+    let bg = fill.lerp_to_gamma(hover_fill, t);
+    let mut btn = egui::Button::new(RichText::new(text).size(14.5).color(ink))
+        .fill(bg)
+        .min_size(vec2(66., 34.))
+        .corner_radius(17);
+    if let Some(stroke_color) = border {
+        btn = btn.stroke(Stroke::new(1., stroke_color));
+    }
+    let resp = ui.add_enabled(enabled, btn);
+    let is_hovered = resp.hovered() || resp.has_focus();
+    ui.data_mut(|d| d.insert_temp(id, is_hovered));
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+pub(super) fn glyph(symbol: &'static str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(symbol).size(20.))
+        .frame(false)
+        .min_size(vec2(32., 32.))
+}
+
+pub(super) fn nav_item(ui: &mut Ui, width: f32, symbol: &str, name: &str, active: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 46.), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            ui.is_enabled(),
+            active,
+            name,
+        )
+    });
+    let t = ui.ctx().animate_bool_with_time(response.id, active, 0.16);
+    let hover = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.hovered() || response.has_focus(),
+        0.12,
+    );
+    let fill = Color32::WHITE
+        .lerp_to_gamma(SURFACE, hover)
+        .lerp_to_gamma(Color32::from_rgb(226, 237, 255), t);
+    ui.painter().rect_filled(
+        Rect::from_center_size(rect.center(), vec2(width.min(88.), 40.)),
+        20.,
+        fill,
+    );
+    ui.painter().text(
+        rect.center() - vec2(0., t),
+        Align2::CENTER_CENTER,
+        symbol,
+        FontId::proportional(24. + t * 2.),
+        MUTED.lerp_to_gamma(BLUE, t),
+    );
+    response
+        .on_hover_text(name)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
 
 pub(super) fn toggle(
     ui: &mut Ui,
@@ -23,7 +195,7 @@ pub(super) fn toggle(
         *value = !*value;
     }
     let p = ui.painter();
-    for (text, y, size, color) in [(title, -11., 16., INK), (hint, 12., 13., MUTED)] {
+    for (text, y, size, color) in [(title, -11., 16., INK), (hint, 12., 14., MUTED)] {
         p.text(
             rect.left_center() + vec2(0., y),
             Align2::LEFT_CENTER,
@@ -48,47 +220,53 @@ pub(super) fn section(ui: &mut Ui, title: &str, glyph: &str, body: impl FnOnce(&
     let id = ui.make_persistent_id(title);
     let mut open = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-    {
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() {
         open = !open;
         ui.data_mut(|d| d.insert_temp(id, open));
     }
     let p = ui.painter();
+    let hover = ui.ctx().animate_bool_with_time(
+        id.with("hover"),
+        response.hovered() || response.has_focus(),
+        0.12,
+    );
+    if hover > 0.01 {
+        p.rect_filled(
+            rect,
+            10.,
+            Color32::TRANSPARENT.lerp_to_gamma(SURFACE, hover),
+        );
+    }
     p.text(
-        rect.left_center() + vec2(12., 0.),
+        rect.left_center() + vec2(14., 0.),
         Align2::CENTER_CENTER,
         glyph,
-        FontId::proportional(21.),
+        FontId::proportional(20.),
         INK,
     );
     p.text(
-        rect.left_center() + vec2(36., 0.),
+        rect.left_center() + vec2(38., 0.),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(15.),
+        FontId::proportional(16.),
         INK,
     );
-    p.text(
-        rect.right_center() - vec2(12., 0.),
-        Align2::CENTER_CENTER,
-        if open {
-            icon::CARET_DOWN
-        } else {
-            icon::CARET_RIGHT
-        },
-        FontId::proportional(16.),
-        MUTED,
-    );
+    let t = ui.ctx().animate_bool_with_time(id.with("open"), open, 0.16);
+    let center = rect.right_center() - vec2(14., 0.);
+    let rotate = egui::emath::Rot2::from_angle(t * std::f32::consts::FRAC_PI_2);
+    let points = [vec2(-2., -5.), vec2(3., 0.), vec2(-2., 5.)].map(|v| center + rotate * v);
+    p.add(egui::Shape::line(points.to_vec(), Stroke::new(1.7, MUTED)));
     if open {
+        ui.add_space(4.);
         ui.push_id(id, body);
     }
 }
 
 pub(super) fn search(ui: &mut Ui, query: &mut String) {
     egui::Frame::new()
-        .fill(SURFACE)
+        .fill(Color32::WHITE)
+        .stroke(Stroke::new(1., BORDER))
         .corner_radius(22)
         .inner_margin(egui::Margin::symmetric(12, 3))
         .show(ui, |ui| {

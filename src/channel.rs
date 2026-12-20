@@ -118,9 +118,12 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
         "Yomori connect is unavailable"
     );
     let selected = if let Some(alias) = target {
-        let registered = window::registered(&root, api, &json!(alias))?;
-        let _ = channel(&initial, &registered.channel_id)?;
-        registered.channel_id
+        if let Some(registered) = window::registered_optional(&root, api, alias)? {
+            let _ = channel(&initial, &registered.channel_id)?;
+            registered.channel_id
+        } else {
+            choose(&initial, Some(alias))?
+        }
     } else {
         choose(&initial, channel_id)?
     };

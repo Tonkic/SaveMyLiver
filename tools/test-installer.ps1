@@ -52,7 +52,7 @@ try {
     [IO.File]::WriteAllText($sample,'preserve')
     [IO.File]::WriteAllText($readme,'old')
     [IO.File]::WriteAllText($config,'{')
-    Expect-Failure $setup $params 'PI registration failed'
+    Expect-Failure $setup $params 'MCP registration failed'
     Assert ([IO.File]::ReadAllText($readme) -eq 'old' -and [IO.File]::ReadAllText($config) -eq '{') 'rollback failed'
     [IO.File]::WriteAllText($config,$pi)
     & $launcher @params

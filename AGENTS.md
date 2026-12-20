@@ -16,6 +16,8 @@ SaveMyLiver 是通用的 Rust 游戏 Agent 框架。现成的 Agent 理解目标
 - 子代理仅作探索和核验，使用 default 角色、fork_turns=none；实现与最终验证由主代理负责。
 - 验证：`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`python tools/docs_sync.py links --root .`。
 
+- 桌面管理器和桌宠遵循[桌面界面设计准则](docs/ui-design.md)。优先精简常驻文字，保留风险提示；后台刷新不得打断交互。
+
 ## 文档同步
 
 - 每次修改都必须在同一轮检查文档影响并同步对应文档，不等待用户提醒。内部重构或测试修改确无文档影响时，在本轮交付说明中记录检查范围、理由和实际验证结果；不强行为用户指南制造改动。缺少必要同步或检查说明时，任务不得标记为完成。
