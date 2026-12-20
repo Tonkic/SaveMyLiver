@@ -78,6 +78,7 @@ pub fn mcp_config(format: Option<&str>) -> Result<Value> {
     }
 }
 
+#[cfg(any(windows, test))]
 pub fn setup(project: &Path) -> Result<Value> {
     setup_with_host(project, None)
 }

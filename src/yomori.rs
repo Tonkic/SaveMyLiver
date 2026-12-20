@@ -2,12 +2,9 @@ use crate::repair;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{blocking::Client, redirect, retry};
 use serde_json::{Value, json};
-use std::{
-    env,
-    io::Read,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{env, io::Read, time::Duration};
+#[cfg(windows)]
+use std::{path::PathBuf, time::Instant};
 use uuid::Uuid;
 
 pub trait Backend {
@@ -561,6 +558,7 @@ fn enrich_overview(
     }
 }
 
+#[cfg(windows)]
 pub fn discover_yomori_exe() -> Option<PathBuf> {
     if let Some(custom) = env::var_os("SML_YOMORI_EXE") {
         let path = PathBuf::from(custom);

@@ -65,6 +65,8 @@
 1. **GitHub PR 投稿**：新增 `event_packs/<id>/graph.json`（可选在 `tools/community_versions.json` 指定语义化版本）并提交 PR。`offline-tests.yml` 会执行 Rust `event_catalog` 与 `tools/build_community_catalog.py --check` 确定性校验，`pr-review-tonkic.yml` 调用 TonKic AI 审阅活动包内容与隐私边界；合并至 `main` 后自动构建 `.smlpack` 并发布到官方 GitHub Pages 目录。
 2. **邮箱投稿（AI 自动审核入库）**：将包含中文 `activity_name` 的 `.smlpack`（不超过 9 MiB）或 `graph.json`（不超过 256 KiB）作为单一附件发送至 `savemyliver@163.com`。`.github/workflows/mail-pack-intake.yml`（由仓库变量 `SML_MAIL_ENABLED=true` 启用定时轮询，也支持维护者手动触发 `check` / `dry_run` / `pr` / `auto_publish`）通过只读 IMAP `EXAMINE` 与 `BODY.PEEK[]` 提取附件，**剥离发件人、主题、正文与邮件头（不写入日志、不传给模型、不进入 PR）**，经编译后的 Rust `savemyliver plugin inspect` 校验并通过 TonKic AI 语义审核后自动创建脱敏 PR（配置 `SML_MAIL_AUTO_PUBLISH=true` 或以 `auto_publish` 模式触发时自动合并并刷新社区目录）。
 
+仓库内置的第一个实机验证社区活动包为 [zzz-heartfelt-notes](../event_packs/zzz-heartfelt-notes/graph.json)（《绝区零》·「心意不可思议！」，公告开始日期 `2026-12-16`），覆盖 1920 × 1080 分辨率下在「心笺留言」活动面板翻开未开启卡片并点击奖励弹窗“确认”后交接的阶段（不代表全活动完成，未验证奖励到账）。
+
 ## 查看游戏资料
 
 打开“设置 → 辅助脚本”，展开游戏名查看页面布局、快捷键和来源。脚本按 `game_name` 分组。可请 AI 按当前版本补充资料，例如“记录这个游戏的地图入口、角色页特征和已核实键位，注明适用场景”。重新进入设置或选择刷新后查看。未核实的参考不能作为执行依据。

@@ -690,6 +690,7 @@ def main() -> int:
         {
             "verdict": output_verdict,
             "allow_auto_merge": "true" if auto_merge else "false",
+            "pure_event_pack": "true" if pure_event_pack else "false",
             "close_pr": "true" if close_pr else "false",
             "post_comment": "true",
             "review_round": str(current_round),

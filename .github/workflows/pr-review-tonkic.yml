@@ -10,6 +10,9 @@ concurrency:
 
 jobs:
   review:
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+      pure_event_pack: ${{ steps.agent.outputs.pure_event_pack }}
     if: vars.SAVEMYLIVER_DOCS_SYNC_ENABLED == 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -79,6 +82,7 @@ jobs:
           fi
 
       - name: Auto-merge for secret-allowlisted maintainer
+        id: merge
         if: steps.agent.outputs.allow_auto_merge == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,4 +90,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          gh pr merge "$PR_NUMBER" --squash --auto --match-head-commit "$HEAD_SHA" || gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA"
+          if gh pr merge "$PR_NUMBER" --squash --auto --match-head-commit "$HEAD_SHA" || gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA"; then
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish-catalog:
+    needs: review
+    if: needs.review.outputs.merged == 'true' && needs.review.outputs.pure_event_pack == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/community-catalog.yml
