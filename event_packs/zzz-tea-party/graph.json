@@ -1,0 +1,307 @@
+{
+  "activity_name": "畅所欲言茶话会！",
+  "game_name": "绝区零",
+  "start_date": "2026-12-09",
+  "size": [
+    1920,
+    1080
+  ],
+  "entry": "pick_tier1",
+  "budget": 12,
+  "nodes": [
+    {
+      "id": "pick_tier1",
+      "region": [
+        1455,
+        555,
+        220,
+        38
+      ],
+      "sha256": "c6926e6e2c8f42fc135b61facc530f407ba2bfe4bb32e3beed8a9d1c47b98abf",
+      "anchors": [
+        {
+          "region": [
+            1770,
+            544,
+            26,
+            22
+          ],
+          "sha256": "cc6803e670b12667a522091d90a15a78a55e4469c02e7346c2ac1fcfffc27416"
+        },
+        {
+          "region": [
+            540,
+            898,
+            120,
+            32
+          ],
+          "sha256": "9d294b78a77abc17d9ff6922cffc5d06f078ad7655f7f502059a3be6611116db"
+        },
+        {
+          "region": [
+            1510,
+            970,
+            200,
+            50
+          ],
+          "sha256": "7ab912bec82457a04518aceb8cf375757fc961e874e4439190def9d1d06d5632"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        1560,
+        600
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "open_tab2"
+      ]
+    },
+    {
+      "id": "open_tab2",
+      "region": [
+        1770,
+        544,
+        26,
+        22
+      ],
+      "sha256": "df4bb9e7f563a1c13716c3f774cd1a1a640c0c58aa230c13d0751a43c342282f",
+      "anchors": [
+        {
+          "region": [
+            1455,
+            555,
+            220,
+            38
+          ],
+          "sha256": "89a2938049a8a74f7c16f70af4bc3ce9934034785e9e9f8eff2a68f9016dd0f3"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        1505,
+        82
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "pick_tier2"
+      ]
+    },
+    {
+      "id": "pick_tier2",
+      "region": [
+        1455,
+        265,
+        220,
+        38
+      ],
+      "sha256": "b028080911a006a7481abb7c3a64b0787d2f0533a093d1f25c2c72f17e242984",
+      "anchors": [
+        {
+          "region": [
+            1770,
+            248,
+            26,
+            22
+          ],
+          "sha256": "23965df2d8a968ff7b72abc9d2efc36698ddbf0f0c3d74456c2490b32c93c481"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        1560,
+        310
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "open_tab3"
+      ]
+    },
+    {
+      "id": "open_tab3",
+      "region": [
+        1770,
+        248,
+        26,
+        22
+      ],
+      "sha256": "a3f910dab1c0a29dcc88327b67371e412ccf48f803e117d47d53a4de2ed8b70f",
+      "anchors": [
+        {
+          "region": [
+            1455,
+            265,
+            220,
+            38
+          ],
+          "sha256": "75d31b9f7f5426943c19af6507ade7104a0b8648471e45e2495c14b161a4151b"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        1630,
+        82
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "pick_tier3"
+      ]
+    },
+    {
+      "id": "pick_tier3",
+      "region": [
+        1455,
+        265,
+        220,
+        38
+      ],
+      "sha256": "f03b005e34115bbec5f16da4facd03180c850fe88ed39af8f364c59fc5cc5bbb",
+      "anchors": [
+        {
+          "region": [
+            1770,
+            248,
+            26,
+            22
+          ],
+          "sha256": "23965df2d8a968ff7b72abc9d2efc36698ddbf0f0c3d74456c2490b32c93c481"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        1560,
+        310
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "open_tab4"
+      ]
+    },
+    {
+      "id": "open_tab4",
+      "region": [
+        1770,
+        248,
+        26,
+        22
+      ],
+      "sha256": "a3f910dab1c0a29dcc88327b67371e412ccf48f803e117d47d53a4de2ed8b70f",
+      "anchors": [
+        {
+          "region": [
+            1455,
+            265,
+            220,
+            38
+          ],
+          "sha256": "b770db9420f2071ee42fd0c7a4db3db36720ce9352889bf6a95cf7b6408a54de"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        1755,
+        82
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "pick_tea"
+      ]
+    },
+    {
+      "id": "pick_tea",
+      "region": [
+        1455,
+        555,
+        220,
+        38
+      ],
+      "sha256": "68b60af052b8f5348301110d95fecc0311281e094781005c57b253a6e8b99ad0",
+      "anchors": [
+        {
+          "region": [
+            1770,
+            544,
+            26,
+            22
+          ],
+          "sha256": "cc6803e670b12667a522091d90a15a78a55e4469c02e7346c2ac1fcfffc27416"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        1560,
+        600
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "submit_order"
+      ]
+    },
+    {
+      "id": "submit_order",
+      "region": [
+        1510,
+        970,
+        200,
+        50
+      ],
+      "sha256": "c1c18f811aa2aa9b744b8e0e0a9ab2c8e312dda180cea2474bd749a8a18c8793",
+      "anchors": [
+        {
+          "region": [
+            1770,
+            544,
+            26,
+            22
+          ],
+          "sha256": "df4bb9e7f563a1c13716c3f774cd1a1a640c0c58aa230c13d0751a43c342282f"
+        },
+        {
+          "region": [
+            1455,
+            555,
+            220,
+            38
+          ],
+          "sha256": "ff23675e7fc0947412a451007af3a48717f8363ef95c06735b69e4098dafa348"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        1610,
+        995
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "confirm_submit"
+      ]
+    },
+    {
+      "id": "confirm_submit",
+      "region": [
+        1050,
+        608,
+        150,
+        38
+      ],
+      "sha256": "9735bedb912a62df36dec96f911532acfc89585ce62b37725e4fb5ce49721445",
+      "anchors": [
+        {
+          "region": [
+            982,
+            604,
+            44,
+            44
+          ],
+          "sha256": "37e06aaef7b7b6e9f40df1719e1e7aa9e94dd38f116ed28d75c720084f26e09b"
+        }
+      ],
+      "skill": "click_handoff",
+      "click": [
+        1120,
+        626
+      ],
+      "next": []
+    }
+  ]
+}
