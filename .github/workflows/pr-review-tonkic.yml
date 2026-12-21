@@ -93,12 +93,5 @@ jobs:
           if gh pr merge "$PR_NUMBER" --squash --auto --match-head-commit "$HEAD_SHA" || gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA"; then
             echo "merged=true" >> "$GITHUB_OUTPUT"
           fi
-
-  publish-catalog:
-    needs: review
-    if: needs.review.outputs.merged == 'true' && needs.review.outputs.pure_event_pack == 'true'
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/community-catalog.yml
+  # Note: community-catalog.yml subscribes to this workflow via `workflow_run`
+  # so GitHub Pages deploys from `refs/heads/main` rather than `refs/pull/*/merge`.

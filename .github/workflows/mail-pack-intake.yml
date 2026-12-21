@@ -183,6 +183,7 @@ jobs:
     if: needs.intake.outputs.published == 'true'
     permissions:
       contents: read
+      pull-requests: read
       pages: write
       id-token: write
     uses: ./.github/workflows/community-catalog.yml

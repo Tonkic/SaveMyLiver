@@ -1,0 +1,178 @@
+{
+  "activity_name": "启幕编演：骑士初临",
+  "game_name": "绝区零",
+  "start_date": "2026-12-02",
+  "size": [
+    1920,
+    1080
+  ],
+  "entry": "pick_evelyn",
+  "budget": 8,
+  "nodes": [
+    {
+      "id": "pick_evelyn",
+      "region": [
+        1072,
+        378,
+        96,
+        32
+      ],
+      "sha256": "f53ed9ad5c18e34017551669b38d17767e8964aaec494c5b4a3028e0e8625be3",
+      "anchors": [
+        {
+          "region": [
+            1135,
+            218,
+            220,
+            38
+          ],
+          "sha256": "55b5584425a0b704d1c096c995ef5caebbbf3b96f5a01a7694565d9ecbdaf9d4"
+        },
+        {
+          "region": [
+            265,
+            168,
+            56,
+            26
+          ],
+          "sha256": "4bc74a0af69bf954ba602356088eeccd136a425d116cdedd140f7b1cb1bdc6e4"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        260,
+        260
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "pick_astra"
+      ]
+    },
+    {
+      "id": "pick_astra",
+      "region": [
+        1072,
+        378,
+        96,
+        32
+      ],
+      "sha256": "5ed6e521b586cabf17a79d5323396e4cd92a7ee39976c0230ce30b057209eac6",
+      "anchors": [
+        {
+          "region": [
+            1135,
+            218,
+            220,
+            38
+          ],
+          "sha256": "55b5584425a0b704d1c096c995ef5caebbbf3b96f5a01a7694565d9ecbdaf9d4"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        725,
+        260
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "pick_seed"
+      ]
+    },
+    {
+      "id": "pick_seed",
+      "region": [
+        1072,
+        378,
+        96,
+        32
+      ],
+      "sha256": "e66858dcde086ceba5a6e4d67d84edf827046093b10d8a2c806cf2123bacb20c",
+      "anchors": [
+        {
+          "region": [
+            1135,
+            218,
+            220,
+            38
+          ],
+          "sha256": "55b5584425a0b704d1c096c995ef5caebbbf3b96f5a01a7694565d9ecbdaf9d4"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        415,
+        260
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "pick_anby"
+      ]
+    },
+    {
+      "id": "pick_anby",
+      "region": [
+        1072,
+        378,
+        96,
+        32
+      ],
+      "sha256": "2df6e10dc3b2a1072d44062f62d037ef623e423e4f6058cff4a3e46cc24e0e9d",
+      "anchors": [
+        {
+          "region": [
+            1135,
+            218,
+            220,
+            38
+          ],
+          "sha256": "55b5584425a0b704d1c096c995ef5caebbbf3b96f5a01a7694565d9ecbdaf9d4"
+        }
+      ],
+      "skill": "click",
+      "click": [
+        570,
+        260
+      ],
+      "transition_ms": 4000,
+      "next": [
+        "start_battle"
+      ]
+    },
+    {
+      "id": "start_battle",
+      "region": [
+        1072,
+        378,
+        96,
+        32
+      ],
+      "sha256": "b0fb42e1132d645b8a8dca853cd88ad96fa0b8ed965aaf7922676f250b0921a5",
+      "anchors": [
+        {
+          "region": [
+            1135,
+            218,
+            220,
+            38
+          ],
+          "sha256": "55b5584425a0b704d1c096c995ef5caebbbf3b96f5a01a7694565d9ecbdaf9d4"
+        },
+        {
+          "region": [
+            1620,
+            1005,
+            200,
+            44
+          ],
+          "sha256": "300ff468a7f043b0badb672ac18a5b49e500c22dfe89cb1cc04dd1926f8b09f8"
+        }
+      ],
+      "skill": "click_handoff",
+      "click": [
+        1720,
+        1025
+      ],
+      "next": []
+    }
+  ]
+}

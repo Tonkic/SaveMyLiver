@@ -8,11 +8,15 @@ on:
       - "tools/community_versions.json"
       - "tools/build_community_catalog.py"
       - ".github/workflows/community-catalog.yml"
+  workflow_run:
+    workflows: ["SaveMyLiver PR review (TonKic API)"]
+    types: [completed]
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+  pull-requests: read
   pages: write
   id-token: write
 
@@ -21,12 +25,72 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_publish: ${{ steps.decide.outputs.should_publish }}
+    steps:
+      - name: Decide whether to publish catalog
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "workflow_run" ]; then
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$RUN_CONCLUSION" != "success" ]; then
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          SHOULD="$(python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ.get("RUN_HEAD_SHA", "").strip()
+          if not sha:
+              print("false")
+              raise SystemExit(0)
+          raw = subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/commits/{sha}/pulls"],
+              text=True,
+          )
+          pulls = json.loads(raw)
+          for pr in pulls:
+              if not pr.get("merged_at"):
+                  continue
+              if (pr.get("base") or {}).get("ref") != "main":
+                  continue
+              num = pr["number"]
+              files_raw = subprocess.check_output(
+                  ["gh", "api", "--paginate", f"repos/{repo}/pulls/{num}/files", "--jq", ".[].filename"],
+                  text=True,
+              )
+              files = [line.strip() for line in files_raw.splitlines() if line.strip()]
+              if any(f.startswith("event_packs/") or f == "tools/community_versions.json" for f in files):
+                  print("true")
+                  raise SystemExit(0)
+          print("false")
+          PY
+          )"
+          echo "should_publish=${SHOULD}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: gate
+    if: needs.gate.outputs.should_publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
           persist-credentials: false
 
       - name: Setup GitHub Pages
