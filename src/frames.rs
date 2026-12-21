@@ -41,6 +41,37 @@ pub struct Source<'a> {
 }
 
 impl Source<'_> {
+    pub fn transport_name(&self) -> &'static str {
+        match &self.mode {
+            SourceMode::PngV1 => "png_v1",
+            SourceMode::ScreenshotV2 { .. } => "screenshot_v2",
+            #[cfg(windows)]
+            SourceMode::D3d11(_) => "d3d11",
+            #[cfg(not(windows))]
+            SourceMode::_Phantom(_) => unreachable!(),
+        }
+    }
+
+    pub fn set_area(&mut self, area: [u32; 4]) -> Result<()> {
+        let [x, y, w, h] = area;
+        ensure!(
+            w > 0
+                && h > 0
+                && x.saturating_add(w) <= self.target.size[0]
+                && y.saturating_add(h) <= self.target.size[1],
+            "invalid capture area"
+        );
+        if self.area == area {
+            return Ok(());
+        }
+        #[cfg(windows)]
+        if let SourceMode::D3d11(stream) = &mut self.mode {
+            stream.set_area(area)?;
+        }
+        self.area = area;
+        Ok(())
+    }
+
     pub fn next(&mut self) -> Result<Frame> {
         self.next_with_lease(None, None)
     }
@@ -254,13 +285,24 @@ pub fn with_source(
     let proto = api.protocol()?;
     let mode = match t.transport {
         Transport::Auto => {
-            if proto.screenshot_v2 {
-                SourceMode::ScreenshotV2 {
-                    prefer_window: t.process_exe.is_some(),
-                }
-            } else {
-                #[cfg(windows)]
-                if proto.window_frames_open_v1
+            #[cfg(windows)]
+            {
+                if proto.frames_open_v2 && proto.frames {
+                    match Stream::open(api, t, live, area, true) {
+                        Ok(stream) => SourceMode::D3d11(stream),
+                        Err(err) if proto.screenshot_v2 => {
+                            let _ = err;
+                            SourceMode::ScreenshotV2 {
+                                prefer_window: t.process_exe.is_some(),
+                            }
+                        }
+                        Err(err) => return Err(err),
+                    }
+                } else if proto.screenshot_v2 {
+                    SourceMode::ScreenshotV2 {
+                        prefer_window: t.process_exe.is_some(),
+                    }
+                } else if proto.window_frames_open_v1
                     && proto.frames
                     && t.adapter_luid.is_some()
                     && t.process_exe.is_some()
@@ -271,8 +313,14 @@ pub fn with_source(
                 } else {
                     bail!("no supported Yomori capture tool available");
                 }
-                #[cfg(not(windows))]
-                if proto.window_screenshot_v1 {
+            }
+            #[cfg(not(windows))]
+            {
+                if proto.screenshot_v2 {
+                    SourceMode::ScreenshotV2 {
+                        prefer_window: t.process_exe.is_some(),
+                    }
+                } else if proto.window_screenshot_v1 {
                     SourceMode::PngV1
                 } else {
                     bail!("no supported Yomori capture tool available");
@@ -502,6 +550,12 @@ impl<'a> Stream<'a> {
             closed: false,
             v2_open,
         })
+    }
+    fn set_area(&mut self, area: [u32; 4]) -> Result<()> {
+        self.reader
+            .as_mut()
+            .context("closed reader")?
+            .set_area(area)
     }
     fn read(&mut self, after: Option<u64>) -> Result<(Value, RgbImage)> {
         let mut args = json!({"action":"acquire","stream":self.open["stream"],"after_seq":self.last,"timeout_ms":2000});

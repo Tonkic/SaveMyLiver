@@ -1,16 +1,360 @@
 //! Original layered mascot. All textures are embedded; plugins cannot supply UI assets.
-use super::{Desktop, ICONS, SHORT, icon, manager_window};
-use anyhow::Result;
+use super::{Desktop, ICONS, SHORT, icon, manager_window, tray};
+use crate::{packs, plugins};
+use anyhow::{Result, ensure};
 use eframe::egui::{self, Color32, Rect, TextureHandle, ViewportCommand, pos2, vec2};
 use serde::Deserialize;
-use std::{collections::HashMap, time::Duration};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    env, fs,
+    io::{BufRead, BufReader, Write},
+    os::windows::process::CommandExt,
+    path::Path,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
+    },
+    thread,
+    time::Duration,
+};
 
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SIZE: [f32; 2] = [132., 204.];
 // Use prefiltered levels instead of sampling four original pixels at 5–6x reduction.
 const FILTER: egui::TextureOptions = egui::TextureOptions {
     mipmap_mode: Some(egui::TextureFilter::Nearest),
     ..egui::TextureOptions::LINEAR
 };
+
+pub(super) fn enabled() -> Result<bool> {
+    enabled_in(&packs::home()?)
+}
+
+fn enabled_in(root: &Path) -> Result<bool> {
+    let dir = root.join("local");
+    if !dir.try_exists()? {
+        return Ok(false);
+    }
+    ensure!(packs::plain(&dir)?.is_dir(), "invalid settings folder");
+    let path = dir.join("desktop_pet.json");
+    if !path.try_exists()? {
+        return Ok(false);
+    }
+    let meta = packs::plain(&path)?;
+    ensure!(
+        meta.is_file() && meta.len() < 64,
+        "invalid desktop pet setting"
+    );
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+pub(super) fn configure_enabled(on: bool) -> Result<Value> {
+    configure_enabled_in(&packs::home()?, on)
+}
+
+fn configure_enabled_in(root: &Path, on: bool) -> Result<Value> {
+    let dir = root.join("local");
+    fs::create_dir_all(&dir)?;
+    ensure!(packs::plain(&dir)?.is_dir(), "invalid settings folder");
+    plugins::atomic(&dir.join("desktop_pet.json"), &serde_json::to_vec(&on)?)?;
+    Ok(json!({ "desktop_pet": on }))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OverlayEvent {
+    Show,
+    Page(usize),
+    Mine,
+    Hide,
+    Exit,
+}
+
+fn parse_overlay_event(line: &str) -> Option<OverlayEvent> {
+    match line.trim() {
+        "show" => Some(OverlayEvent::Show),
+        "page:0" => Some(OverlayEvent::Page(0)),
+        "page:1" => Some(OverlayEvent::Page(1)),
+        "page:2" => Some(OverlayEvent::Page(2)),
+        "mine" => Some(OverlayEvent::Mine),
+        "hide" => Some(OverlayEvent::Hide),
+        "exit" => Some(OverlayEvent::Exit),
+        _ => None,
+    }
+}
+
+pub(super) struct OverlayChild {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    rx: Receiver<OverlayEvent>,
+    last_busy: bool,
+}
+
+impl OverlayChild {
+    pub(super) fn spawn(egui_ctx: egui::Context) -> Result<Self> {
+        let exe = env::current_exe()?;
+        let mut child = Command::new(exe)
+            .arg("pet-overlay")
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let (tx, rx) = mpsc::channel();
+        if let Some(out) = stdout {
+            thread::spawn(move || {
+                let reader = BufReader::new(out);
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Some(ev) = parse_overlay_event(&line) {
+                        let _ = tx.send(ev);
+                        egui_ctx.request_repaint();
+                    }
+                }
+            });
+        }
+        Ok(Self {
+            child,
+            stdin,
+            rx,
+            last_busy: false,
+        })
+    }
+
+    pub(super) fn poll(&self) -> Vec<OverlayEvent> {
+        let mut events = Vec::new();
+        while let Ok(ev) = self.rx.try_recv() {
+            events.push(ev);
+        }
+        events
+    }
+
+    pub(super) fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    pub(super) fn set_busy(&mut self, busy: bool) {
+        if self.last_busy == busy {
+            return;
+        }
+        self.last_busy = busy;
+        if let Some(stdin) = self.stdin.as_mut() {
+            let line = if busy { b"busy:1\n" } else { b"busy:0\n" };
+            let _ = stdin.write_all(line);
+            let _ = stdin.flush();
+        }
+    }
+}
+
+impl Drop for OverlayChild {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub(super) fn overlay_window() -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title("护肝酱 · 桌宠")
+        .with_inner_size(SIZE)
+        .with_taskbar(false)
+        .with_icon(super::app_icon())
+        .with_resizable(false)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top()
+}
+
+struct OverlayApp {
+    puppet: Puppet,
+    busy: Arc<AtomicBool>,
+    parent_gone: Arc<AtomicBool>,
+    positioned: bool,
+    menu: bool,
+}
+
+impl OverlayApp {
+    fn send_event(tag: &str) {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{tag}");
+        let _ = out.flush();
+    }
+
+    fn widget(&mut self, ui: &mut egui::Ui) {
+        let rect = ui.max_rect();
+        if self.menu {
+            self.shortcuts(ui, rect);
+            return;
+        }
+        let resp = ui
+            .interact(rect, ui.id().with("pet"), egui::Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let busy = self.busy.load(Ordering::Relaxed);
+        let t = ui.input(|i| i.time as f32);
+        self.puppet
+            .paint(ui, rect, t, resp.hovered(), busy, resp.dragged());
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        self.menu = resp.secondary_clicked();
+        if resp.clicked() {
+            Self::send_event("show");
+        }
+    }
+
+    fn shortcuts(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let panel = Rect::from_center_size(rect.center(), vec2(126., 178.));
+        ui.painter().rect_filled(panel, 17., Color32::from_gray(18));
+        let start = panel.min + vec2(7., 7.);
+        let entries = ICONS.into_iter().zip(SHORT).chain([
+            (icon::STACK, "我的活动"),
+            (icon::EYE_SLASH, "隐藏"),
+            (icon::POWER, "退出"),
+        ]);
+        for (i, (glyph, label)) in entries.enumerate() {
+            let footer = i >= 4;
+            let cell = Rect::from_min_size(
+                start + vec2((i % 2) as f32 * 58., (i / 2) as f32 * 62.),
+                vec2(54., if footer { 40. } else { 58. }),
+            );
+            let response = ui.interact(cell, ui.id().with(("overlay", i)), egui::Sense::click());
+            let hover = response.hovered();
+            let ink = if hover {
+                Color32::BLACK
+            } else {
+                Color32::WHITE
+            };
+            if hover {
+                ui.painter().rect_filled(cell, 11., Color32::WHITE);
+            }
+            if i == 4 {
+                ui.painter().hline(
+                    panel.x_range().shrink(12.),
+                    cell.top() - 2.,
+                    egui::Stroke::new(1_f32, Color32::from_gray(60)),
+                );
+            }
+            ui.painter().text(
+                cell.center() - vec2(0., if footer { 7. } else { 10. }),
+                egui::Align2::CENTER_CENTER,
+                glyph,
+                egui::FontId::proportional(if footer { 16. } else { 22. }),
+                ink,
+            );
+            ui.painter().text(
+                cell.center() + vec2(0., if footer { 9. } else { 13. }),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(if footer { 11. } else { 13. }),
+                ink,
+            );
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                self.menu = false;
+                let tag = match i {
+                    0 => "page:0",
+                    1 => "page:1",
+                    2 => "page:2",
+                    3 => "mine",
+                    4 => "hide",
+                    _ => "exit",
+                };
+                Self::send_event(tag);
+                return;
+            }
+        }
+        if ui.input(|i| {
+            i.pointer.secondary_clicked()
+                || i.key_pressed(egui::Key::Escape)
+                || i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::WindowFocused(false)))
+                || (i.pointer.primary_clicked()
+                    && !i.pointer.hover_pos().is_some_and(|p| panel.contains(p)))
+        }) {
+            self.menu = false;
+        }
+    }
+}
+
+impl eframe::App for OverlayApp {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.; 4]
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.parent_gone.load(Ordering::Relaxed) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        if !self.positioned
+            && let Some(size) = ctx.input(|i| i.viewport().monitor_size)
+        {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(
+                (size.x - 216.).max(0.),
+                (size.y - 360.).max(0.),
+            )));
+            self.positioned = true;
+        }
+        ctx.request_repaint_after(Duration::from_millis(55));
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| self.widget(ui));
+    }
+}
+
+pub(super) fn open_overlay() -> Result<()> {
+    let busy = Arc::new(AtomicBool::new(false));
+    let parent_gone = Arc::new(AtomicBool::new(false));
+    let busy_watch = busy.clone();
+    let gone_watch = parent_gone.clone();
+    thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut reader = BufReader::new(stdin.lock());
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => {
+                    gone_watch.store(true, Ordering::Relaxed);
+                    break;
+                }
+                Ok(_) => match line.trim() {
+                    "busy:1" => busy_watch.store(true, Ordering::Relaxed),
+                    "busy:0" => busy_watch.store(false, Ordering::Relaxed),
+                    _ => {}
+                },
+            }
+        }
+    });
+
+    let options = eframe::NativeOptions {
+        viewport: overlay_window(),
+        persist_window: false,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "护肝酱 · 桌宠",
+        options,
+        Box::new(move |cc| {
+            super::theme(&cc.egui_ctx);
+            Ok(Box::new(OverlayApp {
+                puppet: Puppet::load(&cc.egui_ctx)?,
+                busy,
+                parent_gone,
+                positioned: false,
+                menu: false,
+            }))
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!("Pet overlay: {e}"))
+}
 
 pub(super) fn window() -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
@@ -152,6 +496,7 @@ impl Puppet {
 pub(super) struct Companion {
     desktop: Desktop,
     puppet: Puppet,
+    tray: tray::TrayIcon,
     opened: bool,
     positioned: bool,
     menu: bool,
@@ -161,6 +506,7 @@ impl Companion {
         Ok(Self {
             desktop,
             puppet: Puppet::load(ctx)?,
+            tray: tray::TrayIcon::spawn(ctx.clone(), true),
             opened: false,
             positioned: false,
             menu: false,
@@ -287,7 +633,48 @@ impl eframe::App for Companion {
         [0.; 4]
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let tray_hwnd = self.tray.tray_hwnd();
+        super::sync_native_window_icons(tray_hwnd);
+        let mut tray_activate = false;
+        for action in self.tray.poll() {
+            match action {
+                tray::TrayAction::ShowManager => {
+                    if !self.opened && self.desktop.job.is_none() {
+                        self.desktop.reload();
+                    }
+                    self.opened = true;
+                    tray_activate = true;
+                    super::restore_process_windows(tray_hwnd);
+                }
+                tray::TrayAction::ShowPage(page) => {
+                    self.desktop.page = page;
+                    self.desktop.mine = false;
+                    if self.desktop.job.is_none() {
+                        self.desktop.reload();
+                    }
+                    self.opened = true;
+                    tray_activate = true;
+                    super::restore_process_windows(tray_hwnd);
+                }
+                tray::TrayAction::TogglePet => {
+                    self.opened = true;
+                    tray_activate = true;
+                    super::restore_process_windows(tray_hwnd);
+                }
+                tray::TrayAction::Exit => {
+                    if self.desktop.blocks_close() {
+                        self.desktop.message = "请先停止活动，等释放完成再退出".into();
+                        self.opened = true;
+                        tray_activate = true;
+                        super::restore_process_windows(tray_hwnd);
+                    } else {
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    }
+                }
+            }
+        }
         self.desktop.poll();
+        self.tray.set_busy(self.desktop.blocks_close());
         if !self.positioned
             && let Some(size) = ctx.input(|i| i.viewport().monitor_size)
         {
@@ -305,7 +692,8 @@ impl eframe::App for Companion {
         let activate = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| self.widget(ui))
-            .inner;
+            .inner
+            || tray_activate;
         if self.opened {
             ctx.show_viewport_immediate(
                 egui::ViewportId::from_hash_of("manager"),
@@ -358,5 +746,27 @@ mod tests {
                 .count();
             assert_eq!(layers, 14);
         }
+    }
+
+    #[test]
+    fn desktop_pet_setting_defaults_off_and_persists_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!enabled_in(dir.path()).unwrap());
+        configure_enabled_in(dir.path(), true).unwrap();
+        assert!(enabled_in(dir.path()).unwrap());
+        configure_enabled_in(dir.path(), false).unwrap();
+        assert!(!enabled_in(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn overlay_event_parser_handles_all_pet_actions() {
+        assert_eq!(parse_overlay_event("show"), Some(OverlayEvent::Show));
+        assert_eq!(parse_overlay_event("page:0"), Some(OverlayEvent::Page(0)));
+        assert_eq!(parse_overlay_event("page:1"), Some(OverlayEvent::Page(1)));
+        assert_eq!(parse_overlay_event("page:2"), Some(OverlayEvent::Page(2)));
+        assert_eq!(parse_overlay_event("mine"), Some(OverlayEvent::Mine));
+        assert_eq!(parse_overlay_event("hide"), Some(OverlayEvent::Hide));
+        assert_eq!(parse_overlay_event("exit"), Some(OverlayEvent::Exit));
+        assert_eq!(parse_overlay_event("unknown"), None);
     }
 }

@@ -14,6 +14,25 @@ pub struct Program {
     pub graphs: BTreeMap<String, Graph>,
     pub dependencies: BTreeMap<String, String>,
 }
+pub fn nodes_area<'a>(nodes: impl IntoIterator<Item = &'a Node>) -> Result<[u32; 4]> {
+    let mut left = u32::MAX;
+    let mut top = u32::MAX;
+    let mut right = 0;
+    let mut bottom = 0;
+    for [x, y, w, h] in nodes.into_iter().flat_map(|n| {
+        n.region
+            .into_iter()
+            .chain(n.anchors.iter().map(|a| a.region))
+    }) {
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x + w);
+        bottom = bottom.max(y + h);
+    }
+    ensure!(left < right && top < bottom, "missing visual nodes");
+    Ok([left, top, right - left, bottom - top])
+}
+
 impl Program {
     pub fn resolve(root: &Path, name: &str) -> Result<Self> {
         Self::from_reader(name, |id| packs::read_graph(root, id))
@@ -91,23 +110,9 @@ impl Program {
     pub fn info(&self) -> Value {
         json!({"pack":self.name,"digest":self.digest,"graph":self.raw,"dependencies":self.dependencies})
     }
+    #[cfg(test)]
     pub fn area(&self) -> Result<[u32; 4]> {
-        let mut left = u32::MAX;
-        let mut top = u32::MAX;
-        let mut right = 0;
-        let mut bottom = 0;
-        for [x, y, w, h] in self.graphs.values().flat_map(|g| &g.nodes).flat_map(|n| {
-            n.region
-                .into_iter()
-                .chain(n.anchors.iter().map(|a| a.region))
-        }) {
-            left = left.min(x);
-            top = top.min(y);
-            right = right.max(x + w);
-            bottom = bottom.max(y + h);
-        }
-        ensure!(left < right && top < bottom, "missing visual nodes");
-        Ok([left, top, right - left, bottom - top])
+        nodes_area(self.graphs.values().flat_map(|g| &g.nodes))
     }
 }
 struct Scope<'a> {
@@ -163,6 +168,25 @@ impl<'a> Cursor<'a> {
             let child = self.program.graphs.get(&c.pack).context("missing module")?;
             self.stack.push(Scope::new(&c.pack, child));
         }
+    }
+    pub fn step_area(&self, previous: Option<&'a Node>) -> Result<[u32; 4]> {
+        let scope = self.stack.last().unwrap();
+        let mut active: Vec<&Node> = scope
+            .graph
+            .nodes
+            .iter()
+            .filter(|n| n.call.is_none() && scope.expected.iter().any(|id| id == &n.id))
+            .collect();
+        if let Some(prev) = previous
+            && prev.call.is_none()
+            && !active.iter().any(|n| std::ptr::eq(*n, prev))
+        {
+            active.push(prev);
+        }
+        if active.is_empty() {
+            return nodes_area(scope.graph.nodes.iter().filter(|n| n.call.is_none()));
+        }
+        nodes_area(active)
     }
     pub fn graph(&self) -> &'a Graph {
         self.stack.last().unwrap().graph

@@ -11,9 +11,51 @@ $oldHome=$env:SML_HOME
 $oldPacks=$env:SML_PACKS
 $base=if($env:PI_SCRATCH_DIR){$env:PI_SCRATCH_DIR}else{[IO.Path]::GetTempPath()}
 $tmp=Join-Path $base ('sml-package-'+[guid]::NewGuid().ToString('N'))
+
+function Find-InnoSetupCompiler {
+    if ($env:INNO_ISCC -and (Test-Path -LiteralPath $env:INNO_ISCC -PathType Leaf)) {
+        return (Resolve-Path -LiteralPath $env:INNO_ISCC).Path
+    }
+    $cmd = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $candidates = @(
+        'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+        'C:\Program Files\Inno Setup 6\ISCC.exe',
+        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+    )
+    foreach ($regPath in @(
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1'
+    )) {
+        $prop = Get-ItemProperty -LiteralPath $regPath -ErrorAction SilentlyContinue
+        if ($prop -and $prop.PSObject.Properties['InstallLocation'] -and $prop.InstallLocation) {
+            $candidates += (Join-Path $prop.InstallLocation 'ISCC.exe')
+        }
+    }
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) {
+            return (Resolve-Path -LiteralPath $c).Path
+        }
+    }
+    throw 'Inno Setup 6 (ISCC.exe) not found. Install via: winget install --id JRSoftware.InnoSetup -e'
+}
+
 try {
     if ((rustc -vV | Out-String) -notmatch 'host: x86_64-pc-windows-msvc') {throw 'Requires x64 Windows MSVC Rust host'}
-    cargo build --release --locked --target-dir target --quiet
+    $iscc = Find-InnoSetupCompiler
+    $targetDir = 'target'
+    $defaultReleaseExe = Join-Path $PWD 'target\release\savemyliver.exe'
+    if (Test-Path -LiteralPath $defaultReleaseExe -PathType Leaf) {
+        try {
+            $lockProbe = [IO.File]::Open($defaultReleaseExe, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $lockProbe.Dispose()
+        } catch {
+            $targetDir = 'target\package-build'
+            Write-Warning "target\release\savemyliver.exe is in use; building release package in $targetDir"
+        }
+    }
+    cargo build --release --locked --bin savemyliver --target-dir $targetDir --quiet
     if($LASTEXITCODE){throw 'Build failed'}
     $stage=Join-Path $tmp 'SaveMyLiver'
     $env:SML_HOME=Join-Path $tmp 'isolated-home'
@@ -21,7 +63,7 @@ try {
     $feed=Join-Path $stage 'community'
     New-Item -ItemType Directory -Path $feed | Out-Null
     $exe=Join-Path $stage 'savemyliver.exe'
-    Copy-Item target\release\savemyliver.exe $exe
+    Copy-Item (Join-Path $targetDir 'release\savemyliver.exe') $exe
     foreach($file in @('README.md','INSTALL.md','LICENSE','THIRD-PARTY-ICONS.txt','docs/plugins.md','docs/agent-quickstart.md','docs/design.md','docs/evidence-memory.md','ideas/index.html','examples/replay.json','examples/reuse.json','.agents/servers/savemyliver.json')){
         $to=Join-Path $stage $file
         [IO.Directory]::CreateDirectory((Split-Path $to)) | Out-Null
@@ -60,43 +102,26 @@ try {
     $hash=(Get-FileHash $output -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $(Split-Path $output -Leaf)" | Set-Content -Encoding ascii -LiteralPath "$output.sha256"
     Write-Output "$output $hash"
-    $installerStage=Join-Path $tmp 'SaveMyLiver-windows-x64-installer'
-    New-Item -ItemType Directory -Force -Path (Join-Path $installerStage 'tools') | Out-Null
-    Copy-Item -LiteralPath $zip -Destination (Join-Path $installerStage 'SaveMyLiver-windows-x64-portable.zip')
-    Copy-Item -LiteralPath 'target\release\savemyliver-setup.exe' -Destination (Join-Path $installerStage 'SaveMyLiver-Setup.exe')
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-SaveMyLiver.cmd') -Destination $installerStage
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall-SaveMyLiver.cmd') -Destination $installerStage
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'install-windows.ps1') -Destination (Join-Path $installerStage 'tools')
-    $managed=@()
-    $defaults=@()
-    foreach($item in Get-ChildItem -LiteralPath $stage -Recurse -File){
-        $relative=$item.FullName.Substring($stage.Length+1).Replace('\','/')
-        if($relative -like 'event_packs/*'){$defaults += $relative}else{$managed += $relative}
-    }
-    $portableName=Split-Path $zip -Leaf
+
     $versionLine=Get-Content Cargo.toml | Where-Object {$_ -match '^version\s*=\s*"'} | Select-Object -First 1
     $version=[regex]::Match($versionLine,'"([^"]+)"').Groups[1].Value
-    $manifest=[ordered]@{
-        format=1
-        product='SaveMyLiver'
-        version=$version
-        portable=$portableName
-        portableSha256=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-        managedFiles=@($managed | Sort-Object)
-        defaultFiles=@($defaults | Sort-Object)
-        yomori=[ordered]@{
-            available=$true
-            version='2.6.5'
-            source='https://github.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip'
-            sources=@(
-                [ordered]@{name='Gitee'; url='https://gitee.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip'},
-                [ordered]@{name='GitHub'; url='https://github.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip'}
-            )
-            sha256='9ddff66f2d38a7d544a40f6b5955eef31fcb406a41265ec235aa8e5842875d4d'
-            bundled=$false
-        }
-    }
-    $manifest | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $installerStage 'installer-manifest.json')
+    $issPath=Join-Path $PSScriptRoot 'installer\SaveMyLiver.iss'
+    $innoOut=Join-Path $tmp 'inno-out'
+    [IO.Directory]::CreateDirectory($innoOut) | Out-Null
+    & $iscc /Q "/DAppVersion=$version" "/DStageDir=$stage" "/DOutputDir=$innoOut" "/DRepoRoot=$PWD" $issPath
+    if($LASTEXITCODE){throw "Inno Setup compilation failed (exit $LASTEXITCODE)"}
+
+    $builtSetup=Join-Path $innoOut 'SaveMyLiver-Setup.exe'
+    $setup=Join-Path $PWD 'dist\SaveMyLiver-Setup.exe'
+    Copy-Item -LiteralPath $builtSetup -Destination $setup -Force
+    $setupHash=(Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$setupHash  SaveMyLiver-Setup.exe" | Set-Content -Encoding ascii -LiteralPath "$setup.sha256"
+    Write-Output "$setup $setupHash"
+
+    $installerStage=Join-Path $tmp 'SaveMyLiver-windows-x64-installer'
+    [IO.Directory]::CreateDirectory($installerStage) | Out-Null
+    Copy-Item -LiteralPath $setup -Destination (Join-Path $installerStage 'SaveMyLiver-Setup.exe')
+    Copy-Item -LiteralPath "$setup.sha256" -Destination (Join-Path $installerStage 'SaveMyLiver-Setup.exe.sha256')
     $installerZip=Join-Path $tmp 'SaveMyLiver-windows-x64-installer.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($installerStage,$installerZip,[IO.Compression.CompressionLevel]::Optimal,$true)
     $installerOutput=Join-Path $PWD ('dist\'+(Split-Path $installerZip -Leaf))
@@ -104,21 +129,6 @@ try {
     $installerHash=(Get-FileHash $installerOutput -Algorithm SHA256).Hash.ToLowerInvariant()
     "$installerHash  $(Split-Path $installerOutput -Leaf)" | Set-Content -Encoding ascii -LiteralPath "$installerOutput.sha256"
     Write-Output "$installerOutput $installerHash"
-    $standalone=Join-Path $tmp 'SaveMyLiver-Setup.exe'
-    Copy-Item 'target\release\savemyliver-setup.exe' $standalone
-    $bytes=[IO.File]::ReadAllBytes($installerZip)
-    $writer=[IO.BinaryWriter]::new([IO.File]::Open($standalone,[IO.FileMode]::Append))
-    try {
-        $writer.Write($bytes)
-        $writer.Write([long]$bytes.Length)
-        $writer.Write([Security.Cryptography.SHA256]::Create().ComputeHash($bytes))
-        $writer.Write([Text.Encoding]::ASCII.GetBytes('SMLZIP01'))
-    } finally { $writer.Dispose() }
-    $setup=Join-Path $PWD 'dist\SaveMyLiver-Setup.exe'
-    Copy-Item $standalone $setup -Force
-    $setupHash=(Get-FileHash $setup).Hash.ToLowerInvariant()
-    "$setupHash  SaveMyLiver-Setup.exe" | Set-Content -Encoding ascii -LiteralPath "$setup.sha256"
-    Write-Output "$setup $setupHash"
 
     if ($ReleaseTag) {
         if ($ReleaseTag -notmatch '^v(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}(-preview\.[1-9][0-9]{0,5})?$') {
@@ -155,7 +165,7 @@ SaveMyLiver $ReleaseTag (Windows x64 Rust)
 ==========================================
 
 本离线包包含两份等价产物（二选一即可）：
-1. $installerName ：双击打开图形化安装向导，支持自定义目录、桌面与开始菜单快捷方式、升级回滚及自动测速（Gitee / GitHub）可选安装 Yomori。
+1. $installerName ：Windows 标准安装程序（Inno Setup），支持自定义目录、桌面与开始菜单快捷方式、应用卸载管理及自动测速（Gitee / GitHub）可选安装 Yomori。
 2. $bundleName ：免安装绿色便携版，解压后直接运行 savemyliver.exe。
 
 校验方式（PowerShell）：

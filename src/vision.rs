@@ -2,7 +2,11 @@
 use crate::{frames, window::Target, yomori::Local};
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{DynamicImage, ImageFormat};
+use image::{
+    DynamicImage, ImageEncoder,
+    codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder},
+    imageops::FilterType,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::Cursor;
@@ -62,16 +66,29 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
             && args["full_resolution"] != true
             && (width > 960 || height > 540)
         {
-            image = image.thumbnail(960, 540);
+            let (nw, nh) = fit_within(image.width(), image.height(), 960, 540);
+            image = DynamicImage::ImageRgb8(image::imageops::resize(
+                &image.to_rgb8(),
+                nw,
+                nh,
+                FilterType::Triangle,
+            ));
         }
+        let rgb = image.to_rgb8();
         let mut bytes = Cursor::new(Vec::new());
-        image.write_to(&mut bytes, ImageFormat::Png)?;
+        PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, PngFilterType::Sub)
+            .write_image(
+                rgb.as_raw(),
+                rgb.width(),
+                rgb.height(),
+                image::ExtendedColorType::Rgb8,
+            )?;
         let hash = format!("{:x}", Sha256::digest(bytes.get_ref()));
-        let change_digest = crate::analysis::digest(&image.to_rgb8());
+        let change_digest = crate::analysis::digest(&rgb);
         let unchanged = suppress
             || args["if_changed_since"] == hash
             || args["if_changed_since"] == change_digest;
-        let mut out = json!({"input_authorized":false,"target":t.alias,"channel_id":t.channel_id,"process_exe":t.process_exe,"captured_at_ms":frame.meta["capturedAtMs"],"window_size":t.size,"client_origin":t.client_origin,"region":region,"image_size":[image.width(),image.height()],"image_digest":hash,"change_digest":change_digest,"unchanged":unchanged});
+        let mut out = json!({"input_authorized":false,"transport":s.transport_name(),"target":t.alias,"channel_id":t.channel_id,"process_exe":t.process_exe,"captured_at_ms":frame.meta["capturedAtMs"],"window_size":t.size,"client_origin":t.client_origin,"region":region,"image_size":[rgb.width(),rgb.height()],"image_digest":hash,"change_digest":change_digest,"unchanged":unchanged});
         out["filter"] = changes;
         out["debug"] = debug;
         if !unchanged {
@@ -80,6 +97,17 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
         Ok(out)
     })
 }
+fn fit_within(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if w <= max_w && h <= max_h {
+        return (w.max(1), h.max(1));
+    }
+    let scale = (f64::from(max_w) / f64::from(w)).min(f64::from(max_h) / f64::from(h));
+    (
+        ((f64::from(w) * scale).round() as u32).clamp(1, max_w),
+        ((f64::from(h) * scale).round() as u32).clamp(1, max_h),
+    )
+}
+
 pub fn content(mut v: Value) -> Value {
     let image = v.as_object_mut().and_then(|m| m.remove("image"));
     let mut content = vec![json!({"type":"text","text":v.to_string()})];

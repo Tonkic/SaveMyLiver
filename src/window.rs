@@ -130,7 +130,17 @@ pub(crate) fn anchor(
     hash.update(mask);
     Ok(Some(format!("{:x}", hash.finalize())))
 }
-fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Result<bool> {
+fn rect_within([x, y, w, h]: [u32; 4], [ax, ay, aw, ah]: [u32; 4]) -> bool {
+    x >= ax
+        && y >= ay
+        && x.saturating_add(w) <= ax.saturating_add(aw)
+        && y.saturating_add(h) <= ay.saturating_add(ah)
+}
+fn node_within_area(n: &crate::event::Node, area: [u32; 4]) -> bool {
+    n.region.is_some_and(|r| rect_within(r, area))
+        && n.anchors.iter().all(|a| rect_within(a.region, area))
+}
+pub(crate) fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Result<bool> {
     let matches = |[x, y, w, h]: [u32; 4],
                    white,
                    mask,
@@ -173,7 +183,7 @@ fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Resul
 fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::event::Node> {
     let mut found = None;
     for n in &g.nodes {
-        if n.call.is_none() && matches_node(n, img, area)? {
+        if n.call.is_none() && node_within_area(n, area) && matches_node(n, img, area)? {
             ensure!(found.is_none(), "ambiguous screen; handoff");
             found = Some(n)
         }
@@ -183,7 +193,7 @@ fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::ev
 fn post_action_changed(still_visible: [bool; 2]) -> bool {
     still_visible.iter().any(|visible| !visible)
 }
-fn channel_ready(
+pub(crate) fn channel_ready(
     api: &impl Backend,
     ch: &str,
     require_idle: bool,
@@ -631,7 +641,7 @@ fn validate_exe_name(exe: &str) -> Result<()> {
     Ok(())
 }
 
-fn resolve_channel_from_status(
+pub(crate) fn resolve_channel_from_status(
     status: &Value,
     requested: Option<&str>,
 ) -> Result<(String, [u32; 2])> {
@@ -1045,6 +1055,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             let mut v = crate::analysis::analyze(&samples, language)?;
             v["region"] = json!(area);
             v["size"] = json!(t.size);
+            v["transport"] = json!(source.transport_name());
             let [px, py, pw, ph]: [u32; 4] = serde_json::from_value(v["probe"].clone())?;
             if v["selected"].is_object() {
                 v["selected"]["region"] = json!([area[0] + px, area[1] + py, pw, ph]);
@@ -1054,6 +1065,193 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         });
     }
     if name == "game_observe" {
+        if let Some(raw_list) = args.get("regions") {
+            ensure!(
+                args.get("region").is_none()
+                    && args.get("template_reference").is_none()
+                    && args.get("search_region").is_none()
+                    && args.get("template_scales").is_none()
+                    && args.get("template_size").is_none()
+                    && args.get("ocr_language").is_none()
+                    && args.get("mask").is_none(),
+                "regions cannot be combined with single-region search/mask/ocr options"
+            );
+            let default_white = args["white_text"] == true;
+            let default_template = args["template"] == true;
+            let base_size = args.get("base_size");
+            let items = raw_list.as_array().context("regions must be an array")?;
+            ensure!(
+                (1..=32).contains(&items.len()),
+                "regions must have 1..=32 entries"
+            );
+            struct Spec {
+                id: Option<String>,
+                region: [u32; 4],
+                white_text: bool,
+                mask: Option<[u32; 4]>,
+                template: bool,
+            }
+            let mut specs = Vec::with_capacity(items.len());
+            let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0u32, 0u32);
+            for item in items {
+                let (id, raw_region, white_text, mask, template) = if item.is_array() {
+                    (None, item.clone(), default_white, None, default_template)
+                } else if let Some(obj) = item.as_object() {
+                    ensure!(
+                        obj.keys().all(|k| matches!(
+                            k.as_str(),
+                            "id" | "region" | "white_text" | "mask" | "template"
+                        )),
+                        "invalid regions item field"
+                    );
+                    let id = match obj.get("id") {
+                        Some(v) => Some(
+                            v.as_str()
+                                .context("regions[].id must be string")?
+                                .to_owned(),
+                        ),
+                        None => None,
+                    };
+                    let raw_region = obj
+                        .get("region")
+                        .cloned()
+                        .context("regions[].region required")?;
+                    let wt = obj
+                        .get("white_text")
+                        .map(|v| v.as_bool().context("regions[].white_text must be boolean"))
+                        .transpose()?
+                        .unwrap_or(default_white);
+                    let m = obj
+                        .get("mask")
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .transpose()?;
+                    let tpl = obj
+                        .get("template")
+                        .map(|v| v.as_bool().context("regions[].template must be boolean"))
+                        .transpose()?
+                        .unwrap_or(default_template);
+                    (id, raw_region, wt, m, tpl)
+                } else {
+                    anyhow::bail!("each regions entry must be [x,y,w,h] or an object");
+                };
+                let mut map_arg = json!({"region": raw_region});
+                if let Some(bs) = base_size {
+                    map_arg["base_size"] = bs.clone();
+                }
+                let region = recording::map_region(&map_arg, t.size)?;
+                let [x, y, w, h] = region;
+                ensure!(
+                    (8..=512).contains(&w)
+                        && (8..=512).contains(&h)
+                        && x.saturating_add(w) <= t.size[0]
+                        && y.saturating_add(h) <= t.size[1]
+                        && (!white_text || (w >= 32 && h >= 12)),
+                    "invalid region size"
+                );
+                crate::event::validate_mask(region, white_text, mask, None)?;
+                crate::recognition::validate_mode(
+                    region,
+                    white_text,
+                    mask.is_some(),
+                    template,
+                    None,
+                )?;
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x + w);
+                bottom = bottom.max(y + h);
+                specs.push(Spec {
+                    id,
+                    region,
+                    white_text,
+                    mask,
+                    template,
+                });
+            }
+            let area = [left, top, right - left, bottom - top];
+            return frames::with_source(&api, &t, false, area, |source| {
+                let start = Instant::now();
+                let a = source.next()?;
+                let first = start.elapsed().as_micros();
+                let b = source.next()?;
+                let second = start.elapsed().as_micros() - first;
+                let mut out = Vec::with_capacity(specs.len());
+                for s in &specs {
+                    let local = [
+                        s.region[0] - area[0],
+                        s.region[1] - area[1],
+                        s.region[2],
+                        s.region[3],
+                    ];
+                    let mut entry = json!({
+                        "region": s.region,
+                        "white_text": s.white_text,
+                    });
+                    if let Some(id) = &s.id {
+                        entry["id"] = json!(id);
+                    }
+                    if let Some(mask) = s.mask {
+                        entry["mask"] = json!(mask);
+                    }
+                    if s.template {
+                        let ca = image::imageops::crop_imm(
+                            &a.pixels, local[0], local[1], local[2], local[3],
+                        )
+                        .to_image();
+                        let cb = image::imageops::crop_imm(
+                            &b.pixels, local[0], local[1], local[2], local[3],
+                        )
+                        .to_image();
+                        match crate::recognition::observe(&ca, &cb, None) {
+                            Ok(mut res) => {
+                                recording::locate(&mut res, s.region[0], s.region[1]);
+                                entry["stable"] = json!(true);
+                                if let Some(map) = res.as_object() {
+                                    for (k, v) in map {
+                                        if k != "region" {
+                                            entry[k] = v.clone();
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                entry["stable"] = json!(false);
+                                entry["error"] = json!(err.to_string());
+                            }
+                        }
+                    } else {
+                        let ha = anchor(&a.pixels, local, s.white_text, s.mask)?;
+                        let hb = anchor(&b.pixels, local, s.white_text, s.mask)?;
+                        match (ha, hb) {
+                            (Some(h1), Some(h2)) if h1 == h2 => {
+                                entry["stable"] = json!(true);
+                                entry["sha256"] = json!(h1);
+                            }
+                            (None, _) | (_, None) => {
+                                entry["stable"] = json!(false);
+                                entry["error"] = json!("insufficient text contrast");
+                            }
+                            _ => {
+                                entry["stable"] = json!(false);
+                                entry["error"] = json!("unstable region");
+                            }
+                        }
+                    }
+                    out.push(entry);
+                }
+                Ok(json!({
+                    "regions": out,
+                    "area": area,
+                    "size": t.size,
+                    "transport": source.transport_name(),
+                    "first_us": first,
+                    "second_us": second,
+                    "input_authorized": false
+                }))
+            });
+        }
+        ensure!(args.get("region").is_some(), "region or regions required");
         let region = recording::map_region(args, t.size)?;
         let [x, y, w, h] = region;
         let white_text: bool = args
@@ -1145,7 +1343,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     r[0] = json!(r[0].as_u64().unwrap_or(0) + u64::from(source_region[0]));
                     r[1] = json!(r[1].as_u64().unwrap_or(0) + u64::from(source_region[1]));
                 }
-                return Ok(json!({"template_search":a,"size":t.size,"input_authorized":false}));
+                return Ok(
+                    json!({"template_search":a,"size":t.size,"transport":source.transport_name(),"input_authorized":false}),
+                );
             }
             if template || language.is_some() {
                 let a = source.next()?;
@@ -1158,6 +1358,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 recording::locate(&mut result, x, y);
                 result["region"] = json!(region);
                 result["size"] = json!(t.size);
+                result["transport"] = json!(source.transport_name());
                 result["elapsed_us"] = json!(start.elapsed().as_micros());
                 result["input_authorized"] = json!(false);
                 return Ok(result);
@@ -1169,7 +1370,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             let hash = sample(source.next()?)?;
             let first = start.elapsed().as_micros();
             ensure!(hash == sample(source.next()?)?, "unstable region");
-            let mut result = json!({"region":region,"white_text":white_text,"sha256":hash,"size":t.size,"input_authorized":false,"first_us":first,"second_us":start.elapsed().as_micros()-first});
+            let mut result = json!({"region":region,"white_text":white_text,"sha256":hash,"size":t.size,"transport":source.transport_name(),"input_authorized":false,"first_us":first,"second_us":start.elapsed().as_micros()-first});
             if let Some(mask) = mask {
                 result["mask"] = json!(mask);
             }
@@ -1215,8 +1416,8 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     };
     let allow_busy_queue = full && args["allow_busy_queue"] == true;
     let ignore_loop = full && args["ignore_loop"] == true;
-    let area = program.area()?;
     let mut cursor = crate::modules::Cursor::new(&program)?;
+    let area = cursor.step_area(None)?;
     let stop = root.join("STOP");
     ensure!(!stop.try_exists()?, "stopped");
     let fallback = args.get("candidate").is_none() && crate::repair::enabled()?;
@@ -1246,6 +1447,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         let mut previous: Option<&crate::event::Node> = None;
         let mut frames = 0u32;
         let mode = if live { "live" } else { "watch" };
+        let transport = source.transport_name();
         let mut trace = vec![];
         let start = Instant::now();
         let check = || -> Result<()> {
@@ -1259,6 +1461,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         with_input_mode(&api, &guard, v2_target.clone(), |input| {
             loop {
                 check()?;
+                let step_area = cursor.step_area(previous)?;
+                source.set_area(step_area)?;
+                monitor.area(step_area);
                 monitor.position(cursor.position());
                 monitor.check_transition()?;
                 let a = monitor.timed("capture", || input.frame(source))?;
@@ -1267,12 +1472,15 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 check()?;
                 monitor.check_transition()?;
                 if let Some(last) = previous
-                    && matches_node(last, &a.pixels, area)?
+                    && matches_node(last, &a.pixels, step_area)?
                 {
                     for other in &cursor.graph().nodes {
-                        if other.call.is_none() && !std::ptr::eq(other, last) {
+                        if other.call.is_none()
+                            && !std::ptr::eq(other, last)
+                            && node_within_area(other, step_area)
+                        {
                             ensure!(
-                                !matches_node(other, &a.pixels, area)?,
+                                !matches_node(other, &a.pixels, step_area)?,
                                 "ambiguous transition; handoff"
                             );
                         }
@@ -1281,7 +1489,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     continue;
                 }
                 let graph = cursor.graph();
-                let node = match monitor.timed("recognition", || hit(graph, &a.pixels, area)) {
+                let node = match monitor.timed("recognition", || hit(graph, &a.pixels, step_area)) {
                     Ok(node) => node,
                     Err(err)
                         if monitor.in_transition()
@@ -1302,13 +1510,13 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 monitor.check_transition()?;
                 if let Some(last) = previous {
                     ensure!(
-                        !matches_node(last, &b.pixels, area)?,
+                        !matches_node(last, &b.pixels, step_area)?,
                         "previous screen returned; handoff"
                     );
                 }
                 ensure!(
                     monitor
-                        .timed("confirmation", || hit(graph, &b.pixels, area))?
+                        .timed("confirmation", || hit(graph, &b.pixels, step_area))?
                         .id
                         == node.id,
                     "unstable screen; handoff"
@@ -1326,7 +1534,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         continue;
                     }
                     return Ok(
-                        json!({"mode":mode,"reason":"confirmed","graph_terminal":node.id,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"rewards_verified":false}),
+                        json!({"mode":mode,"transport":transport,"reason":"confirmed","graph_terminal":node.id,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"rewards_verified":false}),
                     );
                 }
                 monitor.timed("decision", || {
@@ -1342,7 +1550,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 let limit = if let Some(point) = node.click {
                     if !live {
                         return Ok(
-                            json!({"mode":mode,"reason":"before_click","node":cursor.label(node),"click":point,"preposition":node.preposition,"atomic_click":node.atomic_click,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
+                            json!({"mode":mode,"transport":transport,"reason":"before_click","node":cursor.label(node),"click":point,"preposition":node.preposition,"atomic_click":node.atomic_click,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
                         );
                     }
                     channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
@@ -1367,13 +1575,13 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             check()?;
                             if let Some(last) = previous {
                                 ensure!(
-                                    !matches_node(last, &hover.pixels, area)?,
+                                    !matches_node(last, &hover.pixels, step_area)?,
                                     "previous screen returned; handoff"
                                 );
                             }
                             ensure!(
                                 monitor
-                                    .timed("hover_check", || hit(graph, &hover.pixels, area))?
+                                    .timed("hover_check", || hit(graph, &hover.pixels, step_area))?
                                     .id
                                     == node.id,
                                 "target changed after move; no click"
@@ -1397,7 +1605,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 } else if let Some(key) = node.key.as_deref() {
                     if !live {
                         return Ok(
-                            json!({"mode":mode,"reason":"before_key","node":cursor.label(node),"key":key,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
+                            json!({"mode":mode,"transport":transport,"reason":"before_key","node":cursor.label(node),"key":key,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
                         );
                     }
                     channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
@@ -1422,6 +1630,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 }
                 if matches!(node.skill.as_deref(), Some("click_handoff" | "key_handoff")) {
                     // A handoff ends the entire run, including any calling module.
+                    let post_area = crate::modules::nodes_area([node])?;
+                    source.set_area(post_area)?;
+                    monitor.area(post_area);
                     let mut still_visible = [false; 2];
                     for visible in &mut still_visible {
                         check()?;
@@ -1433,11 +1644,12 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         frames += 1;
                         monitor.frame_image(frames, &post.pixels)?;
                         *visible = monitor
-                            .timed("post_check", || matches_node(node, &post.pixels, area))?;
+                            .timed("post_check", || matches_node(node, &post.pixels, post_area))?;
                     }
                     let screen_changed = post_action_changed(still_visible);
                     return Ok(json!({
                         "mode": mode,
+                        "transport": transport,
                         "reason": if node.key.is_some() { "after_key_handoff" } else { "after_click_handoff" },
                         "handoff": true,
                         "input_dispatched": true,

@@ -19,7 +19,7 @@ SaveMyLiver 将现有 Agent 接入用户自己的游戏窗口。Agent 负责理�
 
 Windows 桌面版默认以管理员身份启动，以便打开需要提升权限的 Yomori。双击程序或运行 `gui`、`pet` 时，请在用户账户控制提示中选择“是”。取消授权会退出本次启动。MCP 和其他命令行操作不会主动请求提权。
 
-**Windows x64 无需安装 Rust、Cargo 或 Python。** 本地构建可直接双击单文件 `SaveMyLiver-Setup.exe` 打开图形化安装向导（支持自定义目录、创建桌面「护肝酱」与开始菜单「护肝酱 SaveMyLiver」快捷方式、自动测速选择 Gitee / GitHub 更快线路下载固定版本 Yomori 绿色版并核验 SHA-256，已有目录不覆盖）。从发布页下载时先核对对应 `.sha256`；若选择安装 ZIP，请完整解压再运行其中的 EXE。仅使用便携包时解压后运行 `savemyliver.exe`。
+**Windows x64 无需安装 Rust、Cargo 或 Python。** 本地构建可直接双击单文件 `SaveMyLiver-Setup.exe` 运行 Windows 标准安装向导（基于 Inno Setup，支持自定义目录、创建桌面「护肝酱」与开始菜单「护肝酱 SaveMyLiver」快捷方式、原生卸载器及自动测速选择 Gitee / GitHub 更快线路下载固定版本 Yomori 绿色版并核验 SHA-256，已有目录不覆盖）。从发布页下载时先核对对应 `.sha256`；若选择安装 ZIP，请完整解压再运行其中的 EXE。仅使用便携包时解压后运行 `savemyliver.exe`。
 
 管理器默认打开“运行监控”，每 5 秒在后台刷新。刷新时仍可操作，状态不变时卡片保持原样。通道卡显示当前任务或前台应用。选择“…”查看通道编号、分辨率、窗口和已启用的日常。用底栏图标切换页面，悬停查看名称。
 
@@ -65,9 +65,9 @@ Get-Content -Raw examples/reuse.json | .\savemyliver.exe call event_run -
 
 活动包只能描述状态、识别区域和有限动作，不能携带代码、外部地址或凭据。实机执行前，在本机登记目标并审阅包摘要。换机器不继承授权。
 
-Windows 默认使用 Yomori 的 D3D11 共享显存帧。左键和功能键在按下确认后保持 60 毫秒再松开。双帧复核和松开后的观察不加固定延时。识别在本机完成，正常观察只返回区域摘要和计时，不向 Agent 传图。
+Windows 默认（`transport: "auto"`）优先使用 Yomori 的 D3D11 零拷贝共享显存帧流（不可用时自动回退 PNG 截图），覆盖活动执行、单/多区域批量 `game_observe`（`regions`）以及给 Agent 看图的 `game_view`（显存读回后在本机快速缩放和压缩 PNG）；活动执行同时按当前步骤的候选节点动态缩减显存拷贝 ROI。左键和功能键在按下确认后保持 60 毫秒再松开。双帧复核和松开后的观察不加固定延时。识别在本机完成，正常观察只返回区域摘要和计时，不向 Agent 传图。
 
-运行 `.\savemyliver.exe doctor` 检查主控（同时兼容旧版租约协议与新版 Yomori 10 工具协议），未启动 Yomori 时可用 `yomori_launch`（或 `.\savemyliver.exe yomori-launch`）从标准安装目录拉起主控。每日任务的配置、脚本安装与队列调度统一保存在 Yomori 中，AI Agent 可直连 Yomori MCP 或在 `full` 模式下通过 `yomori_tools` / `yomori_call` 极薄透传操控队列；护肝酱本身专注**声明式活动自动化与活动包社区**。窗口观察、录制、执行与输入工具均无需预先登记 `local/targets.json` 或填写 `adapter_luid`：可直接传 `channel`（通道名或 ID）和可选 `process_exe`（单通道时可省略），也可按需用 `game_windows` 枚举可见窗口或用 `game_target_save` 保存简化别名。首次使用先读[接入步骤](docs/agent-quickstart.md)。
+运行 `.\savemyliver.exe doctor` 检查主控（同时兼容旧版租约协议与新版 Yomori 10 工具协议），未启动 Yomori 时可用 `yomori_launch`（或 `.\savemyliver.exe yomori-launch`）从标准安装目录拉起主控。每日任务的配置、脚本安装与队列调度统一保存在 Yomori 中；需要在活动流程中调用本机已有脚本（如日常或自动战斗）时，可用 `script_tasks` 只读枚举任务并用 `script_run` 进行单输入源安全交接（支持超时自动停止与只读显存双帧 `stop_watch` 视觉结束检测），也可在 `full` 模式下通过 `yomori_tools` / `yomori_call` 透传操控 Yomori；护肝酱本身专注**声明式活动自动化与活动包社区**。窗口观察、录制、执行与输入工具均无需预先登记 `local/targets.json` 或填写 `adapter_luid`：可直接传 `channel`（通道名或 ID）和可选 `process_exe`（单通道时可省略），也可按需用 `game_windows` 枚举可见窗口或用 `game_target_save` 保存简化别名。首次使用先读[接入步骤](docs/agent-quickstart.md)。
 
 需要先悬停的按钮可在点击节点设置 `preposition: true`。鼠标移到目标后，只有连续两帧仍匹配才会按下。只读演练不会移动鼠标。
 配合 Yomori 窗口输入 v2，可同时设置 `preposition: true` 和 `atomic_click: true`，由代理核对落点并完成原位按放。能力不足时停止，不降级重试。旧图仍使用独立按放。

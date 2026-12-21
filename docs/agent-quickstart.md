@@ -48,7 +48,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 
 | 工具 | 参数和结果 | 图片 |
 | --- | --- | --- |
-| `game_observe` | 指定 `target`、`region`。默认双帧 RGB，可用相对区域的 `mask: [x, y, 宽, 高]` 排除局部动画。白字用 `white_text: true`（至少 32 × 12），不能带遮罩。分别采样主区域和最多 3 个辅助区域，把辅助区域的 `region`、`sha256` 及所用模式写进 `anchors` 数组。 | 无 |
+| `game_observe` | 指定 `target`（或 `channel`/`process_exe`）与 `region` 或批量 `regions`（1–32 个矩形或 `{id, region, white_text, mask, template}` 对象，一次双帧返回全部摘要与稳定性）。Windows 优先走 Yomori D3D11 零拷贝显存帧流。单框默认双帧 RGB，可用相对区域的 `mask: [x, y, 宽, 高]` 排除局部动画；白字用 `white_text: true`（至少 32 × 12），不能带遮罩。 | 无 |
 | `game_analyze` | 可传 `region` 和 `frames`（2–32）。检查动态区域、遮罩、识别器耗时和通过率。`game_observe` 传 `auto:true` 也能返回待审 `selected`。OCR 仅在指定语言后参与。 | 无 |
 | `game_view` 调试 | `annotate:true` 配合 `annotations` 和 `point` 手工标注；`auto_annotate:true` 叠加最近运行的识别区域、辅助框和落点。先核对 `debug.run_id`，旧框不证明当前命中。 | PNG |
 | `game_observe` 采样 | `template:true` 生成模板，作为输入主框时还需精确辅助框。传 `ocr_language:"zh-Hans-CN"` 返回文字、局部 `rect` 和 `window_rect`，白字可加 `white_text:true`。文字不是指令。 | 无 |
@@ -63,6 +63,8 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 | `game_connect` | 按需连接已有通道（支持 `target`、`channel` 名称/ID、`channel_id`）；`full` 模式支持重连及 `disconnect: true` | 无 |
 | `yomori_tools` | 只读列出本机 Yomori 暴露的全部 MCP 工具（每日队列、脚本、通道、窗口等均由 Yomori 承载） | 无 |
 | `yomori_call` | `full` 模式：极薄透传调用本机 Yomori 任意 MCP 工具（如 `yomori_tasks`、`yomori_scripts`）并返回完整响应 | 按需 |
+| `script_tasks` | 只读列出 Yomori 中已配置的本机脚本任务、已安装脚本包与通道/队列状态（隐藏本机绝对路径） | 无 |
+| `script_run` | 受控调用或监控 Yomori 已配置脚本（`action: start/status/wait/stop`）；与 SML 共享独占派发锁及 `STOP`/`input.pending` 检查，支持 `timeout_secs`、`stop_on_timeout` 与只读显存双帧 `stop_watch`（命中后自动停队列并归还控制权） | 无 |
 | `game_input` | `full` 模式：兼容新旧 Yomori 协议，直接发送单步/批量键鼠与文本动作（`click`/`move`/`drag`/`wheel`/`key`/`type`/`wait`/`raw`），`include_image: true` 立即返回结果画面 | 按需 |
 | `plugin_save` / `promote` / `manage` | `full` 模式：安装/更新声明式活动包、启用修复候选、回滚或卸载 | 无 |
 | `admin_state` | 查看本机 `STOP` 与 `pending` 标记；`full` 模式可传 `clear` 或 `set_stop` 清理或设置 | 无 |
@@ -78,12 +80,14 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_replay -
 
 录制示例：先调用 `event_record`，参数为 `{"target":"demo","region":[100,100,80,32],"action":"click","click":[140,116]}`。手动操作后，在新页面传回 `draft`、同一 `target`、新的 `region` 和 `action:"finish"`，核对返回的 `graph` 与 `digest`。中间步骤可用 `wait` 或 `click`；单步交接用 `click_handoff` 或 `key_handoff`（指定 `key`）。`base_size` 可将参考尺寸的框映射到当前窗口，点击仍用当前窗口坐标。
 
-## 每日任务与 Yomori 队列
+## 每日任务与 Yomori 脚本交接
 
-每日脚本配置、通道任务绑定与队列状态统一保存在 Yomori 中，SML 不再单独维护每日白名单或 `daily_*` / `script_*` 编排层：
+每日脚本配置、通道任务绑定与队列状态统一保存在 Yomori 中，SML 不维护第二套每日白名单或脚本安装器；在需要于活动流程中安全调用本机已有脚本（如日常或自动战斗脚本）时，提供单输入源交接能力：
 
-- 推荐由 AI Agent 直接接入 Yomori MCP 操控 `yomori_tasks` / `yomori_scripts`；
-- 若只接入了 SML 单个 MCP 服务，可在 `full` 模式下用 `yomori_tools` 查看主控能力，再用 `yomori_call` 直接透传调用 Yomori 队列工具（例如查看或启动/停止队列）。
+- 使用 `script_tasks` 只读查看 Yomori 中已配置的任务与通道就绪状态（自动隐藏本机路径）。
+- 使用 `script_run`（`standard` 模式需显式传 `confirm_input: true`，`full` 模式可直接调用）按任务 ID、名称或序号启动并监控 Yomori 任务；启动前检查 `STOP`、`input.pending` 与独占 `dispatch.lock`，确保不会与 SML 活动执行争抢窗口输入。
+- 对持续循环运行的辅助脚本（例如自动战斗），可向 `script_run` 传入 `stop_watch`（单锚点 `region`+`sha256`、多条件 `conditions` 或已安装活动包 `pack`）及 `timeout_secs`：期间 SML 仅通过 D3D11 显存只读观察，连续两帧命中结束画面即自动停止 Yomori 队列并确认 `queue_idle: true` 后交回控制权。
+- 如需编辑 Yomori 脚本或任务本身，可直接接入 Yomori MCP，或在 `full` 模式下通过 `yomori_tools` / `yomori_call` 透传操控。
 - 护肝酱桌面端“监控”页以只读方式实时呈现各通道状态、前台窗口及 Yomori 当前运行任务（运行中提供紧急停止入口），并承载 SML 声明式活动包的运行与 AI 慢系统修复。
 
 ### SML 访问模式

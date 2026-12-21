@@ -18,6 +18,7 @@ mod plugins;
 mod queue;
 mod recognition;
 mod repair;
+mod scripts;
 mod service;
 mod vision;
 mod window;
@@ -102,6 +103,10 @@ fn main() -> Result<()> {
         "" | "gui" | "pet" => {
             let retry = args.next().as_deref() == Some("--uac-relaunch");
             desktop::open(command != "gui", retry)?;
+        }
+        #[cfg(windows)]
+        "pet-overlay" => {
+            desktop::open_pet_overlay()?;
         }
         #[cfg(not(windows))]
         "" | "gui" | "pet" => anyhow::bail!("Desktop requires Windows; use --help"),

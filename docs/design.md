@@ -9,7 +9,8 @@
 | [CLI](../src/main.rs) 和 [MCP](../src/service.rs) | 统一参数校验、工具发现和 JSON 返回 | 不推断游戏名称和账号 |
 | Windows 桌宠与管理器 | egui 绘制原生界面，egui-phosphor 提供操作图标，winresource 在构建时嵌入原版 ICO | 不从插件加载界面代码或应用图标 |
 | [活动目录](../src/packs.rs) 和 [状态图](../src/event.rs) | 校验纯数据、生成摘要、离线回放 | 不加载包内程序 |
-| [窗口执行](../src/window.rs) | 动态/别名目标解析、双帧识别、预算、输入协议适配、释放和复查 | 不使用主桌面输入 |
+| [窗口执行](../src/window.rs) | 动态/别名目标解析、D3D11 零拷贝抓帧、动态 ROI、双帧识别、预算、输入协议适配、释放和复查 | 不使用主桌面输入 |
+| [脚本交接](../src/scripts.rs) | `script_tasks` 只读枚举与 `script_run` 受控调用 Yomori 本机任务、独占锁交接、超时与只读显存 `stop_watch` | 不保存本机路径、脚本预设或第二套每日队列 |
 | [基础校验](../src/queue.rs) 与 [本机管理](../src/admin.rs) | 标识符与摘要校验、可选目标别名、插件安装回滚与本地标记管理 | 不维护第二套每日配置或账号凭据 |
 | [Yomori 回环客户端](../src/yomori.rs) | HTTP JSON-RPC、新旧双协议能力探测、主控拉起、帧请求与 `yomori_tools`/`yomori_call` 透传 | 不判定业务成功，不替代 Yomori 管理每日任务 |
 
@@ -38,7 +39,7 @@ Agent 负责不确定的部分：理解目标、规划流程、观察画面、�
 - `entry` 指向起始节点。`nodes` 最多 256 个，节点 `id` 唯一，`next` 只能引用存在的节点。无后继的终点不带 `skill`。离线技能只是标签。
 - 实机图还需 `size: [宽, 高]`。除 `call` 外的节点都要有 `region: [x, y, 宽, 高]` 和该区域逐行 RGB8 字节的 `sha256` 小写十六进制摘要。区域每边为 8–512 像素，使用客户区左上角为原点。普通点击使用 `skill: "click"` 和客户区内的 `click: [x, y]`，必须有后继。
 - 对动态背景上的白字，可在视觉节点显式设置 `white_text: true`。区域至少 32 × 12，点击必须落在区域内。按行把每个像素的 RGB 三通道都不低于 200 记为一个字节 `1`，否则记为 `0`。两类像素各不少于 `max(64, floor(面积 / 20))`。摘要依次覆盖 ASCII `white_text_v1`、宽和高（各为小端 u32）及轮廓字节。双帧仍须精确匹配，不识别文字含义，不自动从 RGB 切换。
-- `anchors` 可添加最多 3 个辅助区域。每项包含 `region`、`sha256` 和可选的 `white_text` 或 `mask`。矩形不得重复。白字主区域的点击须在框内，辅助区域不要求包含点击点。主区域和所有辅助区域须在同一帧全部命中，连续两张新帧须唯一命中同一节点。悬停复核、旧页判断和交接后的原节点检查沿用同一规则。采集范围覆盖所有模块的全部区域。
+- `anchors` 可添加最多 3 个辅助区域。每项包含 `region`、`sha256` 和可选的 `white_text` 或 `mask`。矩形不得重复。白字主区域的点击须在框内，辅助区域不要求包含点击点。主区域和所有辅助区域须在同一帧全部命中，连续两张新帧须唯一命中同一节点。悬停复核、旧页判断和交接后的原节点检查沿用同一规则。执行循环按当前步骤的候选后继与前一节点动态计算最小外接矩形（ROI），交接后仅采集当前节点区域，避免每帧拷贝整张活动图包围盒。
 - 每个 RGB 区域可用一个 `mask: [u, v, a, b]`。从该区域左上角偏移 `(u, v)`，排除宽 `a`、高 `b` 的矩形。宽高须为正，遮罩不能越界、覆盖点击点或超过区域面积的一半，且至少保留 64 个像素。SHA-256 依次覆盖 ASCII `rgb_mask_v1`、区域宽高、`u`、`v`、`a`、`b`（六个小端 u32）和逐行未遮挡的 RGB8 字节。不带遮罩时沿用原摘要。
 - 固定位置匹配可使用 `template`，面积为 256–16384 像素，不能同时使用白字或遮罩。`edges_v1` 保存每个 2 × 2 亮度块的水平和垂直差分，奇数边复制末行或末列。`sha256` 覆盖 ASCII `edges_v1`、小端 u32 宽高及逐行 i8 特征字节。模板拒绝低对比样本，余弦相似度阈值为 0.99。模板输入节点必须另配精确辅助区域，点击必须在主框内。
 - `game_observe` 可带 `template_reference`、`template_size`、`search_region` 和可选 `template_scales`（0.5–2.0，最多 8 个）。逐像素搜索，两帧均唯一命中同一位置才报告匹配。每帧累计候选数乘参考面积不超过 6400 万。搜索不触发输入。
@@ -65,9 +66,9 @@ Agent 负责不确定的部分：理解目标、规划流程、观察画面、�
 
 SML 通过实时探测运行中 Yomori 主控的 `tools/list`，同时兼容**旧版租约协议**（`yomori_window_frames_open`、`yomori_window_screenshot`、`yomori_window_input`、`yomori_conditional_queue`）与**新版 10 工具协议**（`yomori_screenshot`、`yomori_frames(action="open")`、`yomori_input`、`yomori_window`、`yomori_stop`、`yomori_tasks`、`yomori_scripts`、`yomori_config`）：
 
-- **抓帧与动态目标解析**：[帧源](../src/frames.rs) 默认使用 `transport: "auto"`。当主控支持新版 `yomori_screenshot` 时，优先按目标窗口（`process_exe`）或客户区偏移裁剪（`xywh`）走 GPU 直连 PNG 截图，免填 `adapter_luid` 且在静态画面下也能稳定获取递增帧；若目标显式指定 `d3d11`，则按主控协议调用 `yomori_window_frames_open` 或 `yomori_frames(action="open")`，并自动从返回结果读取 `adapterLuid` 初始化 [显存读取器](../src/gpu.rs)（若打开后身份校验或显存初始化失败，自动关闭流以防句柄泄漏）。所有窗口工具均支持免 `local/targets.json` 直接按 `channel`（名称或 ID）与可选 `process_exe` 解析目标并通过 `yomori_window(action="list")` 自动获取客户区坐标和尺寸。
+- **抓帧、显存优先与动态目标解析**：[帧源](../src/frames.rs) 默认使用 `transport: "auto"`。在 Windows 上支持新版 `yomori_frames(action="open")` 时，优先走 **D3D11 零拷贝共享显存帧流**（自动从返回结果读取 `adapterLuid` 初始化 [显存读取器](../src/gpu.rs)，并在打开后身份校验或显存初始化失败时自动关闭流，随后降级回 `yomori_screenshot` PNG 路径）。活动执行（`event_watch` / `event_execute`）、观察（`game_observe` / `game_analyze`）以及给 Agent 看图的 `game_view` / `game_inspect` 均优先走显存读回——其中 `game_view` 从显存读回后在本机采用双线性缩放（Triangle）和快速 PNG 压缩返回给模型。`game_observe` 另支持 `regions` 一次双帧批量采样 1–32 个区域；执行器通过 `Cursor::step_area` 与 `Source::set_area` 动态缩小每步显存拷贝矩形。所有窗口工具均支持免 `local/targets.json` 直接按 `channel`（名称或 ID）与可选 `process_exe` 解析目标并通过 `yomori_window(action="list")` 自动获取客户区坐标和尺寸。
 - **双协议输入与安全释放**：旧版主控走 `yomori_window_input` 独占租约与控制帧绑定（包含 `click`/`raw` 异常时的未决标记保护）；新版主控走无状态原子输入 `yomori_input`（发送前按需 `yomori_window(action="activate")` 置前目标窗口并自动换算客户区坐标偏移），任意步骤或动作日志写入出错时调用 `yomori_stop` 并确保保留 `input.pending` 告警标记。
-- **职责边界与主控拉起**：副会话通道、每日脚本安装与任务队列配置全部归口 Yomori 主控；未启动主控时可通过 `yomori_launch` 自动从标准安装路径拉起。SML 专注声明式活动自动化与活动包社区，仅保留 `yomori_tools` / `yomori_call` 作为极薄透传，不再内置重复的每日或脚本编排层。
+- **职责边界、脚本交接与主控拉起**：副会话通道、每日脚本安装与任务队列配置全部归口 Yomori 主控；未启动主控时可通过 `yomori_launch` 自动从标准安装路径拉起。SML 专注声明式活动自动化与活动包社区，不维护第二套每日配置或脚本预设；除 `yomori_tools` / `yomori_call` 透传外，提供 [脚本交接](../src/scripts.rs)（`script_tasks` 只读枚举并隐藏本机路径，`script_run` 仅允许按任务 ID/名称/序号调用 Yomori 中已配置的任务），在移交输入前核查 `STOP`、`input.pending` 与独占 `dispatch.lock`，并支持超时自动停止与只读 D3D11 显存双帧 `stop_watch`（命中指定锚点或活动包画面后自动停止脚本并确认队列空闲再归还控制权）。
 - **通用 MCP 接入**：[MCP 配置模块](../src/connect.rs) 以标准 stdio `savemyliver mcp` 为核心，通过 `mcp-config` 输出通用 `mcpServers` JSON / Claude / Codex / PI 片段，`install` 仅合并已探测到的宿主或显式指定配置文件，`setup` 默认生成项目级通用 `.mcp.json`。
 
 `game_targets` 是只读能力探测；`game_connect` 支持传 `target`、`channel`（名称或 ID）或 `channel_id`，单通道可省略。已就绪只复用，断开只发一次连接请求，随后重新读取状态确认 `Connected`、`mcpReady` 和 `agentOnline`。

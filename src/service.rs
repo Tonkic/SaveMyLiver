@@ -49,6 +49,20 @@ pub fn tools() -> Vec<Value> {
         false,
     );
     add(
+        "script_tasks",
+        "只读列出 Yomori 中已配置的本机脚本任务、已安装脚本包与通道/队列就绪状态（不暴露本机绝对路径，不维护第二套任务配置）。",
+        json!({"channel":text,"channel_id":text,"enabled_only":flag}),
+        &[],
+        true,
+    );
+    add(
+        "script_run",
+        "受控调用或监控 Yomori 中已配置的本机脚本任务（action: start/status/wait/stop）。start 与 SML 共享独占派发锁与 STOP/pending 检查，确保单输入源交接；支持 timeout_secs、stop_on_timeout 与只读显存双帧 stop_watch（命中结束画面后自动停止脚本并归还控制权）。",
+        json!({"action":{"type":"string","enum":["start","status","wait","stop"]},"channel":text,"channel_id":text,"task":text,"tasks":{"type":"array","items":text,"minItems":1,"maxItems":16},"confirm_input":yes,"auto_connect":flag,"wait":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":3600},"poll_ms":{"type":"integer","minimum":200,"maximum":5000},"stop_on_timeout":flag,"stop_watch":{"type":"object"}}),
+        &[],
+        false,
+    );
+    add(
         "game_targets",
         "只读检查主控能力（同时兼容新旧 Yomori 协议）、当前访问模式和通道状态。通道未连接时可用 game_connect。",
         json!({}),
@@ -120,9 +134,9 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_observe",
-        "双帧只读采样。支持已登记 target 或直接传 channel/process_exe（单通道可省略）。auto 自动评测；base_size 映射参考区域；template_scales 多尺度局部搜索；ocr_language 返回文字与窗口词框。",
-        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto":flag,"auto_connect":flag,"base_size":{"type":"array"},"white_text":flag,"template":flag,"template_reference":{"type":"object"},"template_size":{"type":"array","minItems":2,"maxItems":2},"template_scales":{"type":"array","items":{"type":"number","minimum":0.5,"maximum":2.0},"minItems":1,"maxItems":8},"search_region":{"type":"array","minItems":4,"maxItems":4},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
-        &["region"],
+        "双帧只读采样（Windows 上优先走 Yomori D3D11 零拷贝显存帧流）。支持单框 region 或一次双帧批量采样 regions（1–32 个矩形或配置对象）；支持已登记 target 或直接传 channel/process_exe（单通道可省略）；auto 自动评测；base_size 映射参考区域；template_scales 多尺度局部搜索；ocr_language 返回文字与窗口词框。",
+        json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto":flag,"auto_connect":flag,"base_size":{"type":"array"},"white_text":flag,"template":flag,"template_reference":{"type":"object"},"template_size":{"type":"array","minItems":2,"maxItems":2},"template_scales":{"type":"array","items":{"type":"number","minimum":0.5,"maximum":2.0},"minItems":1,"maxItems":8},"search_region":{"type":"array","minItems":4,"maxItems":4},"ocr_language":text,"region":{"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4},"regions":{"type":"array","minItems":1,"maxItems":32},"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4}}),
+        &[],
         true,
     );
     add(
@@ -370,6 +384,9 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     if name.starts_with("event_") {
         return packs::call(name, &args);
     }
+    if name == "script_run" {
+        return crate::scripts::run(&args);
+    }
     if name == "yomori_call" {
         repair::require_full_access()?;
         let api = Local::new()?;
@@ -381,6 +398,9 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     let api = Local::new()?;
     if name == "yomori_tools" {
         return api.list_tools();
+    }
+    if name == "script_tasks" {
+        return crate::scripts::list_tasks(&api, &args);
     }
     let root = packs::home()?;
     let full = repair::is_full_access_in(&root)?;

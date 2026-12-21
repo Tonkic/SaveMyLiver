@@ -2,7 +2,7 @@ use crate::repair;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{blocking::Client, redirect, retry};
 use serde_json::{Value, json};
-use std::{env, io::Read, time::Duration};
+use std::{env, io::Read, sync::OnceLock, time::Duration};
 #[cfg(windows)]
 use std::{path::PathBuf, time::Instant};
 use uuid::Uuid;
@@ -62,6 +62,7 @@ impl Protocol {
 pub struct Local {
     client: Client,
     pub port: u16,
+    protocol_cache: OnceLock<Protocol>,
 }
 
 fn compact_error(raw: &str) -> String {
@@ -88,7 +89,11 @@ impl Local {
             .retry(retry::never())
             .timeout(Duration::from_secs(12))
             .build()?;
-        Ok(Self { client, port })
+        Ok(Self {
+            client,
+            port,
+            protocol_cache: OnceLock::new(),
+        })
     }
     fn rpc(&self, method: &str, params: Value) -> Result<Value> {
         self.rpc_with_timeout(method, params, None)
@@ -201,9 +206,14 @@ impl Local {
         Ok(out)
     }
     pub fn protocol(&self) -> Result<Protocol> {
+        if let Some(cached) = self.protocol_cache.get() {
+            return Ok(cached.clone());
+        }
         let list = self.rpc("tools/list", json!({}))?;
         let definitions = list["tools"].as_array().context("missing tools")?;
-        Ok(Protocol::from_definitions(definitions))
+        let parsed = Protocol::from_definitions(definitions);
+        let _ = self.protocol_cache.set(parsed.clone());
+        Ok(parsed)
     }
     pub fn screenshot(&self, args: Value) -> Result<(Value, String)> {
         let r = self.rpc(

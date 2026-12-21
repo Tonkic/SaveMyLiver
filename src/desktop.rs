@@ -23,20 +23,181 @@ mod download;
 mod overview;
 use controls::{BLUE, activities, empty, game, section};
 mod pet;
+mod tray;
 const INK: Color32 = Color32::from_gray(19);
 const MUTED: Color32 = Color32::from_gray(101);
 const SURFACE: Color32 = Color32::from_rgb(244, 245, 247);
 const ICONS: [&str; 3] = [icon::PULSE, icon::COMPASS, icon::FADERS_HORIZONTAL];
 const SHORT: [&str; 3] = ["监控", "社区", "设置"];
 const TITLES: [&str; 3] = ["运行监控", "社区", "设置"];
+fn icon_rgba_64(png: &[u8]) -> egui::IconData {
+    let decoded = image::load_from_memory(png)
+        .expect("embedded SaveMyLiver PNG")
+        .to_rgba8();
+    let resized = image::imageops::resize(&decoded, 64, 64, image::imageops::FilterType::Lanczos3);
+    egui::IconData {
+        rgba: resized.into_raw(),
+        width: 64,
+        height: 64,
+    }
+}
 fn app_icon() -> Arc<egui::IconData> {
     static ICON: OnceLock<Arc<egui::IconData>> = OnceLock::new();
-    ICON.get_or_init(|| {
-        eframe::icon_data::from_png_bytes(include_bytes!("../docs/assets/savemyliver-icon.png"))
-            .expect("embedded SaveMyLiver PNG")
-            .into()
-    })
-    .clone()
+    ICON.get_or_init(|| icon_rgba_64(include_bytes!("../docs/assets/savemyliver-icon.png")).into())
+        .clone()
+}
+fn sync_native_window_icons(exclude_hwnd: isize) {
+    use std::sync::Mutex;
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GCLP_HICON, GCLP_HICONSM, GWLP_HINSTANCE, GetClassLongPtrW, GetSystemMetrics,
+        GetWindowLongPtrW, GetWindowThreadProcessId, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED,
+        LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, SetClassLongPtrW,
+        WM_GETICON, WM_SETICON,
+    };
+    use windows::core::{BOOL, PCWSTR};
+
+    static SYNC_STATE: OnceLock<Mutex<(u8, Option<Instant>)>> = OnceLock::new();
+    let gate = SYNC_STATE.get_or_init(|| Mutex::new((0, None)));
+    if let Ok(mut guard) = gate.lock() {
+        let now = Instant::now();
+        if guard.0 >= 5
+            && guard
+                .1
+                .is_some_and(|prev| now.duration_since(prev) < Duration::from_millis(500))
+        {
+            return;
+        }
+        guard.0 = guard.0.saturating_add(1);
+        guard.1 = Some(now);
+    }
+
+    struct State {
+        pid: u32,
+        exclude: isize,
+        big: isize,
+        small: isize,
+    }
+
+    unsafe extern "system" fn apply(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe {
+            let state = &mut *(lparam.0 as *mut State);
+            if hwnd.0 as isize == state.exclude {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != state.pid {
+                return BOOL(1);
+            }
+            if state.big == 0 {
+                let hinst = HINSTANCE(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as *mut _);
+                if !hinst.0.is_null() {
+                    let res_id = PCWSTR(std::ptr::without_provenance(1));
+                    if let Ok(h) = LoadImageW(
+                        Some(hinst),
+                        res_id,
+                        IMAGE_ICON,
+                        GetSystemMetrics(SM_CXICON),
+                        GetSystemMetrics(SM_CYICON),
+                        LR_SHARED,
+                    ) {
+                        state.big = h.0 as isize;
+                    }
+                    if let Ok(h) = LoadImageW(
+                        Some(hinst),
+                        res_id,
+                        IMAGE_ICON,
+                        GetSystemMetrics(SM_CXSMICON),
+                        GetSystemMetrics(SM_CYSMICON),
+                        LR_SHARED,
+                    ) {
+                        state.small = h.0 as isize;
+                    }
+                }
+            }
+            if state.big != 0 {
+                if GetClassLongPtrW(hwnd, GCLP_HICON) as isize != state.big {
+                    SetClassLongPtrW(hwnd, GCLP_HICON, state.big);
+                }
+                if SendMessageW(hwnd, WM_GETICON, Some(WPARAM(ICON_BIG as usize)), None).0
+                    != state.big
+                {
+                    let _ = SendMessageW(
+                        hwnd,
+                        WM_SETICON,
+                        Some(WPARAM(ICON_BIG as usize)),
+                        Some(LPARAM(state.big)),
+                    );
+                }
+            }
+            if state.small != 0 {
+                if GetClassLongPtrW(hwnd, GCLP_HICONSM) as isize != state.small {
+                    SetClassLongPtrW(hwnd, GCLP_HICONSM, state.small);
+                }
+                if SendMessageW(hwnd, WM_GETICON, Some(WPARAM(ICON_SMALL as usize)), None).0
+                    != state.small
+                {
+                    let _ = SendMessageW(
+                        hwnd,
+                        WM_SETICON,
+                        Some(WPARAM(ICON_SMALL as usize)),
+                        Some(LPARAM(state.small)),
+                    );
+                }
+            }
+            BOOL(1)
+        }
+    }
+
+    let mut state = State {
+        pid: std::process::id(),
+        exclude: exclude_hwnd,
+        big: 0,
+        small: 0,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(apply), LPARAM(&mut state as *mut State as isize));
+    }
+}
+fn restore_process_windows(exclude_hwnd: isize) {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
+        SetForegroundWindow, ShowWindow,
+    };
+    use windows::core::BOOL;
+
+    struct Target {
+        pid: u32,
+        exclude: isize,
+    }
+
+    unsafe extern "system" fn show(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe {
+            let target = &*(lparam.0 as *const Target);
+            if hwnd.0 as isize == target.exclude {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == target.pid && IsWindowVisible(hwnd).as_bool() {
+                if IsIconic(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(hwnd);
+            }
+            BOOL(1)
+        }
+    }
+
+    let target = Target {
+        pid: std::process::id(),
+        exclude: exclude_hwnd,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(show), LPARAM(&target as *const Target as isize));
+    }
 }
 fn manager_window() -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
@@ -104,6 +265,15 @@ fn theme(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Light);
     ctx.set_style_of(egui::Theme::Light, style);
 }
+pub fn open_pet_overlay() -> Result<()> {
+    unsafe {
+        use windows::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+        if GetConsoleProcessList(&mut [0; 2]) == 1 {
+            let _ = FreeConsole();
+        }
+    }
+    pet::open_overlay()
+}
 pub fn open(companion: bool, relaunched: bool) -> Result<()> {
     use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -134,6 +304,9 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
         if GetConsoleProcessList(&mut [0; 2]) == 1 {
             let _ = FreeConsole();
         }
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(w!(
+            "SaveMyLiver.App"
+        ));
     }
     let options = eframe::NativeOptions {
         viewport: if companion {
@@ -153,10 +326,16 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
         options,
         Box::new(move |cc| {
             theme(&cc.egui_ctx);
-            let desktop = Desktop::new();
+            let mut desktop = Desktop::new();
             if companion {
+                desktop.standalone_pet = true;
+                desktop.pet_enabled = true;
                 Ok(Box::new(pet::Companion::new(&cc.egui_ctx, desktop)?))
             } else {
+                desktop.tray = Some(tray::TrayIcon::spawn(
+                    cc.egui_ctx.clone(),
+                    desktop.pet_enabled,
+                ));
                 Ok(Box::new(desktop))
             }
         }),
@@ -213,6 +392,9 @@ struct Desktop {
     expanded: Option<String>,
     compatibility: bool,
     full_access: bool,
+    pet_enabled: bool,
+    standalone_pet: bool,
+    pet_overlay: Option<pet::OverlayChild>,
     edit_version: String,
     target: String,
     targets: Vec<assistance::TargetOption>,
@@ -228,6 +410,7 @@ struct Desktop {
     confirm: Option<Value>,
     detail: Option<String>,
     result: Option<String>,
+    tray: Option<tray::TrayIcon>,
 }
 impl Desktop {
     fn initial() -> Self {
@@ -251,6 +434,9 @@ impl Desktop {
             expanded: None,
             full_access: crate::repair::access_mode().unwrap_or("standard") == "full",
             compatibility: crate::repair::enabled().unwrap_or(false),
+            pet_enabled: false,
+            standalone_pet: false,
+            pet_overlay: None,
             edit_version: "1.0.0".into(),
             target: String::new(),
             targets: vec![],
@@ -270,10 +456,12 @@ impl Desktop {
             confirm: None,
             detail: None,
             result: None,
+            tray: None,
         }
     }
     fn new() -> Self {
         let mut s = Self::initial();
+        s.pet_enabled = pet::enabled().unwrap_or(false);
         s.reload();
         if !s.feed.is_empty() && !s.feed.starts_with("https://") {
             match community::list(&s.feed) {
@@ -1436,6 +1624,16 @@ impl Desktop {
             ) {
                 self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
+            ui.separator();
+            if let Some(result) = controls::toggle(
+                ui,
+                "桌面小人（2D 桌宠）",
+                "在屏幕右下角显示护肝酱，默认关闭",
+                &mut self.pet_enabled,
+                pet::configure_enabled,
+            ) {
+                self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
+            }
         });
         ui.add_space(8.);
         controls::card(ui, |ui| {
@@ -1755,14 +1953,148 @@ fn list_row(ui: &mut Ui, glyph: &str, title: &str, sub: &str, expanded: bool) ->
 }
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let tray_hwnd = self.tray.as_ref().map_or(0, tray::TrayIcon::tray_hwnd);
+        sync_native_window_icons(tray_hwnd);
+        let actions = self
+            .tray
+            .as_ref()
+            .map_or_else(Vec::new, tray::TrayIcon::poll);
+        for action in actions {
+            match action {
+                tray::TrayAction::ShowManager => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    restore_process_windows(tray_hwnd);
+                }
+                tray::TrayAction::ShowPage(page) => {
+                    self.page = page;
+                    self.mine = false;
+                    if self.job.is_none() {
+                        self.reload();
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    restore_process_windows(tray_hwnd);
+                }
+                tray::TrayAction::TogglePet => {
+                    let next = !self.pet_enabled;
+                    match pet::configure_enabled(next) {
+                        Ok(_) => {
+                            self.pet_enabled = next;
+                            self.message.clear();
+                        }
+                        Err(e) => self.message = e.to_string(),
+                    }
+                }
+                tray::TrayAction::Exit => {
+                    if self.blocks_close() {
+                        self.message = "请先停止活动，等释放完成再退出".into();
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        restore_process_windows(tray_hwnd);
+                    } else {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+            }
+        }
+        if !self.standalone_pet {
+            if self.pet_enabled {
+                let needs_spawn = self
+                    .pet_overlay
+                    .as_mut()
+                    .is_none_or(|child| !child.is_alive());
+                if needs_spawn {
+                    match pet::OverlayChild::spawn(ctx.clone()) {
+                        Ok(child) => self.pet_overlay = Some(child),
+                        Err(e) => {
+                            self.pet_enabled = false;
+                            let _ = pet::configure_enabled(false);
+                            self.message = format!("无法启动 2D 桌宠：{e}");
+                        }
+                    }
+                }
+            } else if self.pet_overlay.is_some() {
+                self.pet_overlay = None;
+            }
+            let pet_events = self
+                .pet_overlay
+                .as_ref()
+                .map_or_else(Vec::new, pet::OverlayChild::poll);
+            for ev in pet_events {
+                match ev {
+                    pet::OverlayEvent::Show => {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        restore_process_windows(tray_hwnd);
+                    }
+                    pet::OverlayEvent::Page(page) => {
+                        self.page = page;
+                        self.mine = false;
+                        if self.job.is_none() {
+                            self.reload();
+                        }
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        restore_process_windows(tray_hwnd);
+                    }
+                    pet::OverlayEvent::Mine => {
+                        self.page = 1;
+                        self.mine = true;
+                        if self.job.is_none() {
+                            self.reload();
+                        }
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        restore_process_windows(tray_hwnd);
+                    }
+                    pet::OverlayEvent::Hide => {
+                        self.pet_enabled = false;
+                        self.pet_overlay = None;
+                        let _ = pet::configure_enabled(false);
+                    }
+                    pet::OverlayEvent::Exit => {
+                        if self.blocks_close() {
+                            self.message = "请先停止活动，等释放完成再退出".into();
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                            restore_process_windows(tray_hwnd);
+                        } else {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    }
+                }
+            }
+        }
         self.poll();
+        let busy = self.blocks_close();
+        if let Some(child) = &mut self.pet_overlay {
+            child.set_busy(busy);
+        }
+        if let Some(tray) = &mut self.tray {
+            tray.set_busy(busy);
+            tray.set_pet_enabled(self.pet_enabled);
+        }
         if self.job.is_some() || self.overview.is_some() || self.page == 0 {
             ctx.request_repaint_after(Duration::from_millis(180));
         }
-        if self.blocks_close() && ctx.input(|i| i.viewport().close_requested()) {
+        if busy && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.message = "请先停止活动，等释放完成再退出".into();
         }
         self.panel(ctx);
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    #[test]
+    fn embedded_app_icon_scales_to_64px_rgba() {
+        let icon = icon_rgba_64(include_bytes!("../docs/assets/savemyliver-icon.png"));
+        assert_eq!((icon.width, icon.height), (64, 64));
+        assert_eq!(icon.rgba.len(), 64 * 64 * 4);
+        assert!(icon.rgba.chunks_exact(4).any(|px| px[3] > 0));
     }
 }

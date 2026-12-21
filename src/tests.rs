@@ -352,6 +352,8 @@ fn full_access_tools_are_registered() {
         "yomori_launch",
         "yomori_tools",
         "yomori_call",
+        "script_tasks",
+        "script_run",
         "game_targets",
         "game_windows",
         "game_target_list",
@@ -475,4 +477,54 @@ fn admin_resolves_channel_name_to_id_and_rejects_ambiguous() -> Result<()> {
 fn vision_overlay_rejects_zero_dimension_image() {
     let empty = image::RgbImage::new(0, 0);
     assert!(vision::overlay(empty, &json!({}), [0, 0, 100, 100]).is_err());
+}
+
+#[test]
+fn game_observe_schema_accepts_batch_regions() {
+    let tool = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "game_observe")
+        .expect("game_observe tool");
+    assert!(tool["inputSchema"]["properties"]["regions"].is_object());
+    assert!(tool["inputSchema"]["properties"]["region"].is_object());
+    assert_eq!(tool["inputSchema"]["required"], json!([]));
+}
+
+#[test]
+fn cursor_step_area_shrinks_roi_to_active_and_previous_nodes() -> Result<()> {
+    let d = "a".repeat(64);
+    let raw = json!({
+        "size": [1920, 1080],
+        "entry": "n1",
+        "budget": 4,
+        "nodes": [
+            {"id": "n1", "region": [100, 100, 64, 32], "sha256": d, "skill": "click", "click": [120, 116], "next": ["n2", "n3"]},
+            {"id": "n2", "region": [200, 120, 80, 40], "sha256": d, "skill": "click", "click": [240, 140], "next": ["done"]},
+            {"id": "n3", "region": [400, 200, 60, 40], "sha256": d, "skill": "click", "click": [420, 220], "next": ["done"]},
+            {"id": "done", "region": [1700, 900, 100, 60], "sha256": d, "next": []}
+        ]
+    });
+    let program = modules::Program::from_reader("roi_demo", |_| {
+        let (graph, digest) = event::validate(&raw)?;
+        Ok((raw.clone(), graph, digest))
+    })?;
+    let full_area = program.area()?;
+    assert_eq!(full_area, [100, 100, 1700, 860]);
+
+    let mut cursor = modules::Cursor::new(&program)?;
+    // Entry step only copies n1's tight 64x32 box instead of 1700x860!
+    assert_eq!(cursor.step_area(None)?, [100, 100, 64, 32]);
+
+    let n1 = cursor.graph().nodes.iter().find(|n| n.id == "n1").unwrap();
+    cursor.advance(n1)?;
+    // Transitioning from n1 -> {n2, n3}: tight union of n1, n2, n3 (excludes distant done!)
+    assert_eq!(cursor.step_area(Some(n1))?, [100, 100, 360, 140]);
+
+    let n2 = cursor.graph().nodes.iter().find(|n| n.id == "n2").unwrap();
+    cursor.advance(n2)?;
+    // Transitioning from n2 -> {done}: union of n2 and done
+    assert_eq!(cursor.step_area(Some(n2))?, [200, 120, 1600, 840]);
+    // Once previous cleared (e.g. direct step at done): only done's 100x60 box
+    assert_eq!(cursor.step_area(None)?, [1700, 900, 100, 60]);
+    Ok(())
 }

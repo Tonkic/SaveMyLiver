@@ -18,6 +18,7 @@ pub struct Reader {
     ctx: ID3D11DeviceContext,
     source: Option<(ID3D11Texture2D, IDXGIKeyedMutex)>,
     stage: ID3D11Texture2D,
+    stage_size: [u32; 2],
     size: [u32; 2],
     area: [u32; 4],
 }
@@ -82,10 +83,45 @@ impl Reader {
                 ctx: ctx.context("no context")?,
                 source: None,
                 stage: stage.context("no stage")?,
+                stage_size: [w, h],
                 size,
                 area,
             })
         }
+    }
+    pub fn set_area(&mut self, area: [u32; 4]) -> Result<()> {
+        let [x, y, w, h] = area;
+        ensure!(
+            w > 0
+                && h > 0
+                && x.saturating_add(w) <= self.size[0]
+                && y.saturating_add(h) <= self.size[1],
+            "invalid readback rectangle"
+        );
+        if w > self.stage_size[0] || h > self.stage_size[1] {
+            let nw = w.max(self.stage_size[0]);
+            let nh = h.max(self.stage_size[1]);
+            // SAFETY: validated dimensions within self.size (<= 8192) on owned COM device.
+            unsafe {
+                let mut desc = D3D11_TEXTURE2D_DESC {
+                    Width: nw,
+                    Height: nh,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    Usage: D3D11_USAGE_STAGING,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                    ..Default::default()
+                };
+                desc.SampleDesc.Count = 1;
+                let mut stage = None;
+                self.device.CreateTexture2D(&desc, None, Some(&mut stage))?;
+                self.stage = stage.context("no stage")?;
+            }
+            self.stage_size = [nw, nh];
+        }
+        self.area = area;
+        Ok(())
     }
     pub fn read(&mut self, name: &str) -> Result<RgbImage> {
         let [x, y, w, h] = self.area;
