@@ -56,7 +56,6 @@ Source: "{#StageDir}\THIRD-PARTY-ICONS.txt"; DestDir: "{app}"; Flags: ignorevers
 Source: "{#StageDir}\Install-PI.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\examples\*"; DestDir: "{app}\examples"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#StageDir}\ideas\*"; DestDir: "{app}\ideas"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\community\*"; DestDir: "{app}\community"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\.agents\*"; DestDir: "{app}\.agents"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Sample packs and user-editable PI project config are preserved across upgrades and uninstall.

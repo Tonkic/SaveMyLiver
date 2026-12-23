@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - "event_packs/**"
-      - "ideas/**"
+      - "tools/roadmap/**"
       - "tools/community_versions.json"
       - "tools/build_community_catalog.py"
       - ".github/workflows/community-catalog.yml"
@@ -92,6 +92,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup GitHub Pages

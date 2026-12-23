@@ -36,3 +36,4 @@ jobs:
       - run: python tools/docs_sync.py links --root .
       - run: python tools/release/domestic_publish.py check-links
       - run: python -m unittest tools/release/test_release_pipeline.py tools/test_mail_pack_intake.py
+      - run: python -B -m unittest discover -s tools/roadmap

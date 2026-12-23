@@ -81,7 +81,7 @@ class RecordTests(unittest.TestCase):
         rev, data = self.store.read()
         self.assertEqual(rev, 3)
         self.assertEqual(data['goals'][0]['note'], 'parallel edit')
-        self.assertEqual(len(data['goals']), 12)
+        self.assertEqual(len(data['goals']), len(record.Archive(self.root / 'fresh.sqlite3').read()[1]['goals']) + 1)
         self.assertEqual({p['goal'] for p in data['prompts']}, {data['goals'][-1]['id']})
         self.assertEqual(data['prompts'][0]['source'], '摘要')
 

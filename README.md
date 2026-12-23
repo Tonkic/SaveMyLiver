@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://gitee.com/savemyliver/SaveMyLiver/releases">国内下载 (Gitee)</a> ·
-  <a href="https://tonkic.github.io/SaveMyLiver/ideas/">在线交互架构图</a> ·
+  <a href="https://tonkic.github.io/SaveMyLiver/roadmap/">在线开发路线图</a> ·
   <a href="https://tonkic.github.io/SaveMyLiver/">社区活动目录</a> ·
   <a href="INSTALL.md">安装指南</a> ·
   <a href="docs/agent-quickstart.md">Agent 手册</a> ·
@@ -24,9 +24,11 @@
 
 ### 方式一：一句话发给你的 AI / CLI 自动安装（推荐）
 
-把下面这段话直接发给能操作本机的 AI（Antigravity、Claude Code、Codex、Cursor、Pi 等）：
+把下面这段话**点击右上角一键复制**，发给能操作本机的 AI（Antigravity、Claude Code、Codex、Cursor、Pi 等）：
 
-> 帮我从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载安装最新 Windows x64 版护肝酱（SaveMyLiver-Setup.exe，核验 SHA-256），自动接入你当前的 MCP 配置；如果本机还没有 Yomori，一并从 https://gitee.com/AITNR/Yomori/releases 下载安装。遇到 UAC 授权或需要我登录时提醒我，装完后运行 `savemyliver.exe demo` 验证安装结果。
+```text
+帮我从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载安装最新 Windows x64 版护肝酱（SaveMyLiver-Setup.exe，核验 SHA-256），自动接入你当前的 MCP 配置；如果本机还没有 Yomori，一并从 https://gitee.com/AITNR/Yomori/releases 下载安装。遇到 UAC 授权或需要我登录时提醒我，装完后运行 savemyliver.exe demo 验证安装结果。
+```
 
 ### 方式二：手动下载安装包
 
@@ -51,17 +53,11 @@
 - **新活动与意外弹窗走慢系统（AI 接管）**：遇到没见过的画面自动停下来释放输入，交给 AI 看图判断；跑通后可以沉淀成新的活动包，越多人用越省心。
 - **只分享流程，不分享隐私**：活动包是纯 JSON 数据（`.smlpack`），不含代码、账号、路径或权限；别人下载后只在自己电脑上核验并授权。
 
-```mermaid
-flowchart LR
-    U["你的一句话指令"] --> A["AI Agent (MCP 客户端)"]
-    A -->|"理解目标 / 看图 / 规划"| S["SaveMyLiver 护肝酱 (Rust)"]
-    S -->|"显存抓帧 / 本地 OCR / 识别"| Y["Yomori 独立副会话"]
-    S -->|"活动包快跑 / 脚本安全交接"| Y
-    Y -->|"隔离窗口截图与键鼠输入"| G["游戏窗口 (不抢主桌面)"]
-    S -.->|"未知画面自动停下交接"| A
-```
+<p align="center">
+  <img src="docs/assets/architecture.svg" width="100%" alt="护肝酱 (SaveMyLiver) 快慢双系统与副会话隔离架构图" />
+</p>
 
-👉 [打开在线交互版架构图（支持切换运行路径与故障演练）](https://tonkic.github.io/SaveMyLiver/ideas/) · 本地离线查看：[ideas/index.html](ideas/index.html)
+👉 [在线查看开发路线图（按功能分类 · DAG 依赖 · 主线提交）](https://tonkic.github.io/SaveMyLiver/roadmap/) · 本机编辑与自动归档：[开发路线图指南](docs/roadmap.md)
 
 ## 文档索引
 
@@ -72,7 +68,7 @@ flowchart LR
 | 识别规则、双帧确认、快慢双系统与安全边界 | [架构与执行边界](docs/design.md) |
 | 活动包插件、社区目录订阅、AI 修复与投稿（PR / `savemyliver@163.com`） | [插件、社区与修复](docs/plugins.md) |
 | 运行记录、排障与未决状态恢复 | [证据与恢复](docs/evidence-memory.md) |
-| 按功能分类或 DAG 查看开发项；让编码 Agent 自动归档提示词，按文件对照提交差异 | [本地开发路线图](docs/roadmap.md) |
+| 按功能分类或 DAG 查看项目进度、在线只读预览或本机自动归档提示词 | [在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/) · [本机使用指南](docs/roadmap.md) |
 
 ## 开源与致谢
 

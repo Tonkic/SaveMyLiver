@@ -30,6 +30,17 @@
 .checkRow {width:100%;display:flex;align-items:baseline;justify-content:start;gap:10px;padding:9px 10px;background:#f6f7fb;margin-top:4px}
 .checkRow>span:nth-child(2) {flex:1}.checkRow small {display:block;white-space:pre-wrap;font-size:13px;margin-top:2px;color:#58677a}
 .checkRow>svg {color:#79849a}.moduleStrip {padding-top:6px;flex-wrap:wrap}
+.roPill,.roTag {display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:#eef2ff;color:#4338ca;flex:none}
+.roTag {padding:1px 6px;font-size:11px}
+.roBanner {display:flex;align-items:center;gap:8px;margin-top:14px;padding:10px 14px;border-radius:10px;background:#f4f3ff;border:1px solid #ddd9fb;color:#473d8e;font-size:13px;line-height:1.6}
+.roBanner code {background:white;padding:1px 6px;border-radius:5px;border:1px solid #dcd8f8;white-space:nowrap}
+.filterBar {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:14px}
+.pill {padding:5px 12px;border-radius:999px;border:1px solid var(--line);background:white;font-size:13px;color:#555e73}
+.pill:hover {border-color:#b8b0f0;color:#4338ca}
+.pill.active {background:var(--purple);border-color:var(--purple);color:white}
+.toggleBtn {margin-left:auto}
+.extLink {text-decoration:none;display:inline-flex;align-items:center;gap:6px;border-radius:8px}
+.extRow {margin:12px 0 6px}
 @media(max-width:760px){
   .byFeature {padding:20px 15px 30px}.featureHead{padding:14px;gap:10px}.featureCounts{flex-direction:column;gap:3px}
   .featureContent{padding:0 16px 8px 30px}.featureList{margin-top:14px}

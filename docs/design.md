@@ -1,6 +1,6 @@
 # 架构与执行边界
 
-[交互运行路径图](../ideas/index.html)可以离线打开。它解释三种执行路径，不连接主控。
+可前往[在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/)查看各功能模块与 DAG 依赖关系，或按[路线图指南](roadmap.md)在本机运行带提示词归档的完整工作台。
 
 ## 代码如何分工
 

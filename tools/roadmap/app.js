@@ -27,7 +27,7 @@ function btn(act, label, id='', cls='', title='') {
 }
 const closeBtn = btn('close',icon('close'),'','square','关闭');
 const tabs=[['features','branch','按功能分类'],['dag','graph','DAG 图']];
-let data, rev, commits, statuses, branch, pending, tab='features', selected='nav', toastTimer, resize;
+let data, rev, commits, statuses, branch, pending, readonly=false, repoUrl='', tab='features', selected='nav', toastTimer, resize;
 const goal = id => data.goals.find(g=>g.id===id);
 const mod = id => data.modules.find(m=>m.id===id);
 const promptById = id => data.prompts.find(p=>p.id===id);
@@ -67,16 +67,17 @@ function promptRow(p) {
 }
 function details() {
   const g=goal(selected), list=files(g), ps=records(g.id), cs=related(list);
-  const controls=btn('editGoal',`${icon('edit',15)} 编辑`,g.id,'quiet');
+  const controls=readonly?'':btn('editGoal',`${icon('edit',15)} 编辑`,g.id,'quiet');
+  const promptEmpty=readonly?'公开只读视图不包含本机私有提示词；在本机运行 server.py 查看。':'暂无记录，Git 不包含原始提示词。';
   $('aside').innerHTML=`<div class="asideHead">目标详情 ${controls}${btn('hide',icon('close'),'','square','收起详情')}</div>
     <div class="scroll"><div class="hero"><div class="flex">${tile(g.id,24)}<div><div class="meta">${number(g)}　${badge(g.status)}</div><h2>${esc(g.title)}</h2></div></div>
     <p>${esc(g.note)}</p><div class="relations"><span>前置目标</span>${g.deps.map(id=>jump(goal(id))).join('')||'无'}</div>
     <div class="relations"><span>后续目标</span>${data.goals.filter(n=>n.deps.includes(g.id)).map(jump).join('')||'无'}</div></div>
     ${reviewSection(g)}
     ${section('源码',btn('sources',icon('code',16)+`查看 ${list.length} 个文件及关联模块`,g.id,'moduleLink'))}
-    ${section('提示词 <em>'+ps.length+'</em>',ps.map(promptRow).join('')||none('暂无记录，Git 不包含原始提示词。'),btn('addPrompt',icon('plus',15)+' 记录提示词',g.id,'link'))}
+    ${section('提示词 <em>'+ps.length+'</em>',ps.map(promptRow).join('')||none(promptEmpty),readonly?'':btn('addPrompt',icon('plus',15)+' 记录提示词',g.id,'link'))}
     ${section('文件相关提交 <em>'+cs.length+'</em>',cs.slice(0,2).map(c=>commitRow(c,list)).join('')||none('暂无提交'),cs.length>2?btn('all',`全部 ${icon('next',14)}`,g.id,'link'):'')}
-    ${section('验收记录',g.evidence?`<p>${esc(g.evidence)}</p>`:none('未记录验收证据'),btn('editGoal','填写',g.id,'link'))}</div>`;
+    ${section('验收记录',g.evidence?`<p>${esc(g.evidence)}</p>`:none('未记录验收证据'),readonly?'':btn('editGoal','填写',g.id,'link'))}</div>`;
 }
 
 // Dependency depth defines columns; keep insertion order within each column.
@@ -91,21 +92,24 @@ function layout() {
   }
   const compact=innerWidth>=600 && innerWidth<1160;
   const W=184,H=compact?128:116,dx=compact?224:242,dy=compact?212:182;
-  const height=Math.max(...rows.map(r=>r.length))*dy;
+  const topPad=66;
+  const bodyH=Math.max(...rows.map(r=>r.length))*dy;
+  const height=bodyH+topPad+20;
   const width=(rows.length-1)*dx+W;
   const pos=new Map();
-  rows.forEach((col,i)=>col.forEach((g,j)=>pos.set(g.id,{x:i*dx,y:(height-col.length*dy)/2+j*dy+45})));
+  rows.forEach((col,i)=>col.forEach((g,j)=>pos.set(g.id,{x:i*dx,y:(bodyH-col.length*dy)/2+j*dy+topPad})));
   const active=new Set([selected]);
   for(const col of [...rows].reverse()) for(const g of col) if(active.has(g.id)) g.deps.forEach(d=>active.add(d));
   const after=new Set([selected]);
   for(const col of rows) for(const g of col) if(g.deps.some(d=>after.has(d))) after.add(g.id);
   const wires=[];
+  let skipIdx=0;
   for(const g of data.goals) for(const id of g.deps) {
     const a=pos.get(id), b=pos.get(g.id), x=a.x+W, y=a.y+H/2, end=b.y+H/2;
     const focus=(active.has(id)&&active.has(g.id))||(after.has(id)&&after.has(g.id));
     let d=`M${x},${y} C${x+35},${y} ${b.x-35},${end} ${b.x},${end}`;
     if(b.x-x>dx) {
-      const lane=30;
+      const lane=38+(skipIdx++%3)*9;
       d=`M${x},${y} C${x+34},${y} ${x+8},${lane} ${x+43},${lane} H${b.x-43} C${b.x-8},${lane} ${b.x-34},${end} ${b.x},${end}`;
     }
     wires.push(`<g class="${focus?'hot':''}"><path d="${d}"/><circle cx="${x}" cy="${y}" r="3.5"/><path class="arrow" d="M${b.x-6} ${end-4}l6 4-6 4Z"/></g>`);
@@ -155,14 +159,14 @@ function statusStats(){
 function board() {
   const stats=statusStats();
   graph=layout();
-  return `<div class="board"><div class="toolbar"><div><h1>开发项依赖 <em>${data.goals.length}</em></h1><div class="stats">${stats}</div></div>${btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
+  return `<div class="board"><div class="toolbar"><div><h1>开发项依赖 <em>${data.goals.length}</em></h1><div class="stats">${stats}</div></div>${readonly?'<span class="roPill" title="本机运行 python -B tools/roadmap/server.py 可编辑路线图与归档私有提示词">在线只读预览</span>':btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
     <div id="canvas"><div id="scene">${graph.html}</div><div class="tools">${btn('minus',icon('minus'),'','square','缩小')}<span id="percent"></span>${btn('plus',icon('plus'),'','square','放大')}${btn('fit',icon('fit'),'','square','适应画布')}</div><div class="hint">${icon('hand',15)} 拖动画布 · 滚轮缩放</div></div></div><aside></aside>`;
 }
 function render(next=tab) {
   const main=$('main'), same=tab===next;
   tab=next;resize?.disconnect();
   $('nav').innerHTML=tabs.map(([id,symbol,label])=>btn('tab',icon(symbol)+label,id,tab===id?'current':'')).join('');
-  $('#branch').innerHTML=icon('branch',15)+esc(branch);
+  $('#branch').innerHTML=icon('branch',15)+esc(branch)+(readonly?' <span class="roTag">只读</span>':'');
   $('#search').innerHTML=icon('search')+'<span>搜索</span><kbd>Ctrl K</kbd>';
   if(tab==='features'){
     main.className='library';renderFeatures();
@@ -181,13 +185,14 @@ function show(title,content,wide=false) {
 function moduleView(m) {
   const gs=data.goals.filter(g=>g.modules.includes(m.id));
   const ps=data.prompts.filter(p=>gs.some(g=>p.goal===g.id)||[...Object.values(p.changes).flat(),...(p.codeFiles||[])].some(f=>m.files.includes(f)));
-  show(m.name,section('功能模块',m.files.map(f=>btn('file',icon('file')+esc(f),f,'moduleLink')).join('')||none('尚无文件'),btn('editModule','编辑模块',m.id,'link'))+
-    section('关联目标',gs.map(jump).join('')||none('尚无目标'))+section('相关提示词',ps.map(promptRow).join('')||none('未留存'))+
+  show(m.name,section('功能模块',m.files.map(f=>btn('file',icon('file')+esc(f),f,'moduleLink')).join('')||none('尚无文件'),readonly?'':btn('editModule','编辑模块',m.id,'link'))+
+    section('关联目标',gs.map(jump).join('')||none('尚无目标'))+(readonly?'':section('相关提示词',ps.map(promptRow).join('')||none('未留存')))+
     section('文件相关提交',related(m.files).map(c=>commitRow(c,m.files)).join('')||none('无提交')));
 }
 function fileView(path) {
   const ps=data.prompts.filter(p=>p.codeFiles?.includes(path)||Object.values(p.changes).flat().includes(path));
-  show(path,section('改动过此文件的提示词',ps.map(promptRow).join('')||none('未留存'))+
+  const ghLink=repoUrl?`<a class="moduleLink extLink" href="${esc(repoUrl)}/blob/${encodeURIComponent(branch)}/${path.split('/').map(encodeURIComponent).join('/')}" target="_blank" rel="noopener">${icon('code',16)} 在 GitHub 查看源码 ↗</a>`:'';
+  show(path,ghLink+(readonly?'':section('改动过此文件的提示词',ps.map(promptRow).join('')||none('未留存')))+
     section('提交记录',related([path]).map(c=>commitRow(c,[path])).join('')||none('无提交')));
 }
 function promptView(p) {
@@ -201,6 +206,12 @@ function promptView(p) {
 }
 function commitView(c,subset) {
   const list=subset.length?subset:Object.keys(c.files);
+  if(readonly) {
+    const gh=repoUrl?`<a class="primary extLink" href="${esc(repoUrl)}/commit/${esc(c.sha)}" target="_blank" rel="noopener">在 GitHub 查看完整差异 ↗</a>`:'';
+    const rows=list.map(f=>`<div class="moduleLink">${icon('file')}<span>${esc(f)}</span><small>+${esc(c.files[f][0])} −${esc(c.files[f][1])}</small></div>`).join('');
+    show('提交记录 · '+c.sha.slice(0,7),`<p>${esc(c.title)}</p><div class="meta">${c.date} · 当前范围 ${list.length} / ${Object.keys(c.files).length} 个文件 ${subset.length?btn('commit','展开整个提交',JSON.stringify([c.sha,[]]),'link'):''}</div><div class="extRow">${gh}</div>`+section('变更文件',rows||none('无文件变更')));
+    return;
+  }
   const options=list.map(f=>`<option value="${esc(f)}">${esc(f)}　+${esc(c.files[f][0])} −${esc(c.files[f][1])}</option>`).join('');
   show('代码差异 · '+c.sha.slice(0,7),`<p>${esc(c.title)}</p><div class="meta">${c.date} · 当前范围 ${list.length} / ${Object.keys(c.files).length} 个文件 ${subset.length?btn('commit','展开整个提交',JSON.stringify([c.sha,[]]),'link'):''}</div>
     ${list.length?`<select id="path" aria-label="选择变更文件">${options}</select><div class="compare"><div id="linked"></div><pre></pre></div>`:none('没有可展示的单文件差异。')}`,true);
@@ -399,9 +410,16 @@ async function refreshArchive(){
   } catch(e){notify('同步失败，请检查本机服务');}
   finally{refreshing=false;}
 }
-api('state').then(s=>{
-  ({data,rev,commits,statuses,branch,pending}=s);render();
-  setInterval(refreshArchive,5000);
-  modal.addEventListener('close',refreshArchive);
-  document.addEventListener('visibilitychange',refreshArchive);
+const staticMeta=document.querySelector('meta[name="roadmap-static"]');
+const boot=staticMeta?fetch(staticMeta.content).then(r=>{if(!r.ok)throw Error('无法加载路线图数据');return r.json();}):api('state');
+boot.then(s=>{
+  ({data,rev,commits,statuses,branch,pending}=s);
+  readonly=Boolean(s.readonly);
+  repoUrl=s.repoUrl||'';
+  render();
+  if(!readonly){
+    setInterval(refreshArchive,5000);
+    modal.addEventListener('close',refreshArchive);
+    document.addEventListener('visibilitychange',refreshArchive);
+  }
 }).catch(err=>{$('main').textContent='加载失败：'+err.message;});

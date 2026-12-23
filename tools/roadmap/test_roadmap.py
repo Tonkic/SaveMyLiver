@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from export_static import export_static
 from server import Archive, Conflict, initial, validate
 
 
@@ -26,7 +27,7 @@ class RoadmapTests(unittest.TestCase):
                 db.execute('UPDATE state SET body=?', (json.dumps(data),))
             rev, new = Archive(path).read()
             self.assertEqual(Archive(path).read(), (rev, new))
-            self.assertEqual(len(new['goals']), 11)
+            self.assertEqual(len(new['goals']), len(initial()['goals']))
             self.assertEqual(new['prompts'][0]['goal'], 'nav')
             self.assertIn('nav', new['goals'][-1]['deps'])
             review, = next(g for g in new['goals'] if g['id'] == 'nav')['reviews']
@@ -76,3 +77,17 @@ class RoadmapTests(unittest.TestCase):
                 data = initial()
                 data['modules'][0]['files'].append(path)
                 validate(data)
+
+    def test_export_static_is_readonly_and_excludes_private_prompts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / 'roadmap'
+            summary = export_static(out, max_commits=5)
+            self.assertEqual(summary['goals'], len(initial()['goals']))
+            html = (out / 'index.html').read_text(encoding='utf-8')
+            self.assertIn('<meta name="roadmap-static" content="./static-state.json">', html)
+            self.assertIn('href="./style.css"', html)
+            state = json.loads((out / 'static-state.json').read_text(encoding='utf-8'))
+            self.assertTrue(state['readonly'])
+            self.assertEqual(state['data']['prompts'], [])
+            self.assertLessEqual(len(state['commits']), 5)
+            validate(state['data'])

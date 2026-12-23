@@ -17,6 +17,7 @@ MODULES = [
     ('admin', '访问与队列校验', 'admin.rs queue.rs'),
     ('desktop', '桌面管理器', 'desktop.rs desktop/activity.rs desktop/assistance.rs desktop/assistance/pi.rs desktop/controls.rs desktop/download.rs desktop/overview.rs desktop/pet.rs desktop/tray.rs'),
     ('tests', '回归测试', 'tests.rs analysis_tests.rs window/recognition_tests.rs'),
+    ('roadmap', '开发路线图', 'tools/roadmap/server.py tools/roadmap/record.py tools/roadmap/export_static.py tools/roadmap/seed.py tools/roadmap/app.js tools/roadmap/map.js'),
 ]
 
 GOALS = [
@@ -26,16 +27,22 @@ GOALS = [
     ('scripts', 'agent session', '把控制权交给本机脚本，检查启动条件和结束状态。'),
     ('frames', 'session', '读取共享显存帧，在只读路径支持截图回退。'),
     ('events', 'packs', '解析活动图和模块依赖，共享预算并阻止递归调用。'),
+    ('vision', 'frames', '压缩缩放、多区域拼图、变化过滤与多帧动态分析，降低看图成本。'),
     ('nav', 'frames', '根据视觉目标和小地图朝向调整视角，执行闭环导航。'),
     ('ocr', 'frames', '在本地识别游戏画面中的文字，支持 WinRT 与 ONNX 引擎，按帧复核识别结果。'),
     ('run', 'events frames', '在独立窗口执行已审阅的活动步骤，异常时停止输入。'),
     ('wait', 'ocr', '等待文字、画面稳定或其他视觉条件，响应中止信号。'),
     ('monitor', 'run', '保留运行时间线，将异常交给人工或 Agent 复核。'),
+    ('desktop', 'agent session', 'Windows 桌面管理器、系统托盘与 2D 桌宠，支持监控通道与切换深浅主题。'),
+    ('guides', 'agent', '免 Key 联网检索游戏攻略与本机资料管理，严格阻断私网 SSRF。'),
+    ('roadmap', '', '按功能分类与 DAG 查看开发项、支持 GitHub Pages 在线只读预览与本机提示词归档。'),
 ]
 
 
 def initial():
-    modules = [{'id': key, 'name': name, 'files': ['src/' + f for f in paths.split()]}
+    modules = [{'id': key, 'name': name,
+                'files': [f if '/' in f and f.startswith(('src/', 'tools/', 'tests/', '.github/')) else 'src/' + f
+                          for f in paths.split()]}
                for key, name, paths in MODULES]
     names = {m['id']: m['name'] for m in modules}
     goals = []

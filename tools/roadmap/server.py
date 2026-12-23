@@ -234,9 +234,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {'rev': rev})
             if not post and url.path == '/api/state':
                 rev, data = self.server.archive.read()
-                commits = history()
-                self.server.index = {c['sha']: c['files'] for c in commits}
+                head = git('rev-parse', 'HEAD').strip()
                 branch = git('branch', '--show-current').strip() or 'HEAD'
+                cache = getattr(self.server, 'history_cache', None)
+                if cache and cache[0] == head:
+                    commits = cache[1]
+                else:
+                    commits = history()
+                    self.server.history_cache = (head, commits)
+                    self.server.index = {c['sha']: c['files'] for c in commits}
                 return self.reply(200, dict(rev=rev, data=data, commits=commits, branch=branch,
                                             statuses=STATUSES, pending=len(self.server.archive.inbox())))
             if not post and url.path == '/api/diff':
