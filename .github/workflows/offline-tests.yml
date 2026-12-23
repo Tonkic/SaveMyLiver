@@ -1,13 +1,22 @@
 name: Offline tests
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: offline-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   rust:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
@@ -16,6 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
@@ -24,4 +34,5 @@ jobs:
       - run: cargo run --locked -- demo
       - run: python tools/build_community_catalog.py --root . --check
       - run: python tools/docs_sync.py links --root .
+      - run: python tools/release/domestic_publish.py check-links
       - run: python -m unittest tools/release/test_release_pipeline.py tools/test_mail_pack_intake.py

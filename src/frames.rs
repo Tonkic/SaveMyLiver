@@ -36,7 +36,9 @@ pub struct Source<'a> {
     api: &'a Local,
     target: &'a Target,
     live: bool,
+    #[cfg(windows)]
     fallback_screenshot_v2: bool,
+    #[cfg(windows)]
     exclude_cursor_screenshot: bool,
     area: [u32; 4],
     previous: Option<Value>,
@@ -351,6 +353,7 @@ pub fn with_source_opts(
     );
     let proto = api.protocol()?;
     let exclude_cursor_screenshot = exclude_cursor && proto.screenshot_exclude_cursor;
+    #[cfg(windows)]
     let exclude_cursor_frames = exclude_cursor && proto.frames_exclude_cursor;
     let mode = match t.transport {
         Transport::Auto => {
@@ -451,9 +454,11 @@ pub fn with_source_opts(
         api,
         target: t,
         live,
+        #[cfg(windows)]
         fallback_screenshot_v2: !live
             && matches!(t.transport, Transport::Auto)
             && proto.screenshot_v2,
+        #[cfg(windows)]
         exclude_cursor_screenshot,
         area,
         previous: None,

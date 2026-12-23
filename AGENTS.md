@@ -14,7 +14,8 @@ SaveMyLiver 是通用的 Rust 游戏 Agent 框架。现成的 Agent 理解目标
 - 按游戏公告核实根图的 `game_name` 和 `start_date`（`YYYY-MM-DD`）。不能核实的字段省略，不用安装、打包或上传时间替代活动开始日期。
 - 不绕过反作弊，不读取账户凭据，不打包上游游戏脚本。
 - 子代理仅作探索和核验，使用 default 角色、fork_turns=none；实现与最终验证由主代理负责。
-- 验证：`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`python tools/docs_sync.py links --root .`。
+- 禁止本地编译与本地打包：不在本机运行 `cargo build`、`cargo check`、`cargo clippy`、`cargo test`、`cargo run`、`tools/package-windows.ps1`、`ISCC` 等任何编译或打包命令，也不使用 `target/` 产物覆盖本机运行程序。全部编译、Clippy、测试与 Windows 安装包构建均交给 GitHub Actions（`.github/workflows/windows-product.yml` / `.github/workflows/offline-tests.yml`）；实机验证统一从 GitHub Actions 产物（`savemyliver-windows-x64-dist`）或 GitHub / Gitee Release 下载 `SaveMyLiver-Setup.exe`，核验 SHA-256 后安装到本机（`%LOCALAPPDATA%\SaveMyLiver`）实测。
+- 本地轻量检查（无编译）：`cargo fmt --check`、`python tools/docs_sync.py links --root .`、`python tools/release/domestic_publish.py check-links`、`python tools/build_community_catalog.py --root . --check`、`python -m unittest tools/release/test_release_pipeline.py tools/test_mail_pack_intake.py`。Rust 编译、Lint 与单元测试交由 GitHub Actions 完成。
 
 - 桌面管理器和桌宠遵循[桌面界面设计准则](docs/ui-design.md)。优先精简常驻文字，保留风险提示；后台刷新不得打断交互。
 
@@ -30,4 +31,4 @@ SaveMyLiver 是通用的 Rust 游戏 Agent 框架。现成的 Agent 理解目标
 
 ## 版本与发布
 
-- 正常开发不推进项目版本号。需要区分本地构建时可使用临时 `X.Y.Z.devN` 标识，不因此提交或推送。版本号变更、发布标签和 GitHub Release 由项目负责人明确决定；不得自行发布。Gitee 源码镜像只跟随项目负责人发布的版本，附件分发另行授权。
+- 正常开发不推进项目版本号；版本号变更、发布标签和 GitHub Release 由项目负责人明确决定，不得自行发布。发布非草稿 GitHub Release 后，由 `.github/workflows/gitee-mirror-on-release.yml` 自动触发 Gitee 源码、标签与 Release 附件同步。

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "event_packs/**"
+      - "ideas/**"
       - "tools/community_versions.json"
       - "tools/build_community_catalog.py"
       - ".github/workflows/community-catalog.yml"
