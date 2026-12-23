@@ -869,8 +869,7 @@ impl Desktop {
             let name = row["activity_name"].as_str();
             if group != game(row) {
                 group = game(row);
-                ui.add_space(6.);
-                controls::group_heading(ui, group);
+                controls::game_heading(ui, group);
             }
             let expanded = self.expanded.as_deref() == Some(id);
             let sub = if let Some(date) = row["start_date"].as_str() {
@@ -1076,8 +1075,7 @@ impl Desktop {
         for item in &items {
             if group != game(item) {
                 group = game(item);
-                ui.add_space(6.);
-                controls::group_heading(ui, group);
+                controls::game_heading(ui, group);
             }
             let name = item["activity_name"].as_str().unwrap_or_default();
             let id = item["id"].as_str().unwrap_or_default();

@@ -232,6 +232,37 @@ class MailPackIntakeTests(unittest.TestCase):
         self.assertEqual(res["counts"]["rejected_ai"], 1)
         self.assertEqual(res["counts"]["approved"], 0)
 
+    def test_catalog_groups_games_and_preserves_downloads(self) -> None:
+        def row(pack_id: str, game: str | None, date: str | None) -> dict:
+            return dict(id=pack_id, game_name=game, start_date=date, version="1.0.0",
+                        file=f"{pack_id}.smlpack", sha256="a" * 64)
+
+        page = build_community_catalog.render_landing_html([
+            row("undated", "A&B", None),
+            row("example", None, None),
+            row("earlier", "A&B", "2026-01-01"),
+            row("recent", "A&B", "2026-03-01"),
+        ])
+        self.assertEqual(page.count('scope="rowgroup"'), 2)
+        self.assertEqual(page.count("A&amp;B"), 1)
+        self.assertEqual(page.count("🎮"), 1)
+        self.assertLess(page.index("recent.smlpack"), page.index("earlier.smlpack"))
+        self.assertLess(page.index("earlier.smlpack"), page.index("undated.smlpack"))
+        self.assertLess(page.index("undated.smlpack"), page.index("未分类"))
+        self.assertEqual(page.count('href="community/example.smlpack"'), 1)
+        self.assertIn("暂无已发布活动包", build_community_catalog.render_landing_html([]))
+
+    def test_shared_activity_and_dialogue_have_one_pack_each(self) -> None:
+        packs = {path.parent.name: json.loads(path.read_bytes())
+                 for path in (ROOT / "event_packs").glob("*/graph.json")}
+        versions = build_community_catalog.load_versions(ROOT / "tools/community_versions.json")
+        knight = {key for key, graph in packs.items()
+                  if graph.get("activity_name", "").startswith("启幕编演：骑士初临")}
+        self.assertEqual(knight, {"zzz-knight-curtain"})
+        self.assertEqual({key for key in versions if key.startswith("zzz-knight-curtain")}, knight)
+        self.assertEqual({key for key in packs if key.startswith("zzz-skip-")}, {"zzz-skip-dialogue"})
+        self.assertNotIn("activity_name", packs["zzz-skip-dialogue"])
+
     def test_build_community_catalog_check(self) -> None:
         exe = _find_exe()
         with tempfile.TemporaryDirectory() as tmp:

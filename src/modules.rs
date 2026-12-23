@@ -127,7 +127,7 @@ impl<'a> Scope<'a> {
         Self {
             name,
             graph,
-            expected: std::slice::from_ref(&graph.entry),
+            expected: &graph.entries,
             remaining: graph.budget,
         }
     }
@@ -213,9 +213,10 @@ impl<'a> Cursor<'a> {
         let [root] = self.stack.as_mut_slice() else {
             anyhow::bail!("module handoff")
         };
+        ensure!(root.graph.entries.len() == 1, "single entry required");
         ensure!(root.remaining >= 3, "insufficient segment budget");
         root.remaining -= 1;
-        root.expected = std::slice::from_ref(&root.graph.entry);
+        root.expected = &root.graph.entries;
         Ok(())
     }
     pub fn advance(&mut self, node: &'a Node) -> Result<()> {

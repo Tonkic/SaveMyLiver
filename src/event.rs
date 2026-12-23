@@ -15,11 +15,29 @@ pub struct Graph {
     pub activity_name: Option<String>,
     pub game_name: Option<String>,
     pub start_date: Option<String>,
-    pub entry: String,
+    #[serde(rename = "entry", deserialize_with = "deserialize_entries")]
+    pub entries: Vec<String>,
     pub budget: usize,
     pub nodes: Vec<Node>,
     pub size: Option<[u32; 2]>,
 }
+
+fn deserialize_entries<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Single(String),
+        Multiple(Vec<String>),
+    }
+    match Entry::deserialize(deserializer)? {
+        Entry::Single(id) => Ok(vec![id]),
+        Entry::Multiple(ids) if (2..=8).contains(&ids.len()) => Ok(ids),
+        Entry::Multiple(_) => Err(serde::de::Error::custom("expected 2..=8 entry IDs")),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
@@ -132,10 +150,21 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
     ensure!(
         nodes.len() == graph.nodes.len()
             && nodes.len() <= 256
-            && nodes.contains_key(&graph.entry)
+            && graph.entries.iter().all(|id| nodes.contains_key(id))
             && graph.budget <= 512,
         "invalid graph limits or entry"
     );
+    if graph.entries.len() > 1 {
+        let mut seen = HashSet::new();
+        ensure!(
+            graph.size.is_some()
+                && graph
+                    .entries
+                    .iter()
+                    .all(|id| seen.insert(id) && nodes[id].click.is_some()),
+            "multiple entries require distinct visual click nodes"
+        );
+    }
     for n in nodes.values() {
         ensure!(
             n.anchors.len() <= 3
