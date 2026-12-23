@@ -67,18 +67,18 @@
 1. **GitHub PR 投稿**：新增 `event_packs/<id>/graph.json`（可选在 `tools/community_versions.json` 指定语义化版本）并提交 PR。`offline-tests.yml` 会执行 Rust `event_catalog` 与 `tools/build_community_catalog.py --check` 确定性校验，`pr-review-tonkic.yml` 调用 TonKic AI 审阅活动包内容与隐私边界；合并至 `main` 后（含自动合并时由 `community-catalog.yml` 监听 `workflow_run` 在 `main` 分支触发）自动构建 `.smlpack` 并发布到官方 GitHub Pages 目录。
 2. **邮箱投稿（AI 自动审核入库）**：将包含中文 `activity_name` 的 `.smlpack`（不超过 9 MiB）或 `graph.json`（不超过 256 KiB）作为单一附件发送至 `savemyliver@163.com`。`.github/workflows/mail-pack-intake.yml`（由仓库变量 `SML_MAIL_ENABLED=true` 启用定时轮询，也支持维护者手动触发 `check` / `dry_run` / `pr` / `auto_publish`）通过只读 IMAP `EXAMINE` 与 `BODY.PEEK[]` 提取附件，**剥离发件人、主题、正文与邮件头（不写入日志、不传给模型、不进入 PR）**，经编译后的 Rust `savemyliver plugin inspect` 校验并通过 TonKic AI 语义审核后自动创建脱敏 PR（配置 `SML_MAIL_AUTO_PUBLISH=true` 或以 `auto_publish` 模式触发时自动合并并刷新社区目录）。
 
-仓库内置的实机验证社区活动包包括：
-- [hsr-yuhui-canjuan](../event_packs/hsr-yuhui-canjuan/graph.json)（《崩坏：星穹铁道》·「余晖残卷」，公告开始日期 `2026-01-07`）：覆盖 1920 × 1080 分辨率下在「余晖残卷」活动「额外挑战」页签首行处于金色可领状态时点击“领取”按钮后交接的阶段（不覆盖关卡战斗、其余行奖励或后续弹窗关闭；实机已验证触发「获得物品」弹窗并完成对应档位领取）。
+仓库内置的社区活动包包括：
+- [hsr-yuhui-canjuan](../event_packs/hsr-yuhui-canjuan/graph.json)（《崩坏：星穹铁道》·「余晖残卷」，公告开始日期 `2026-01-07`）：覆盖 1920 × 1080 分辨率下在「余晖残卷」活动「额外挑战」页签首行处于金色可领状态时点击“领取”按钮后交接的阶段（不覆盖关卡战斗、其余行奖励或后续弹窗关闭，未验证奖励到账）。
 - [zzz-heartfelt-notes](../event_packs/zzz-heartfelt-notes/graph.json)（《绝区零》·「心意不可思议！」，公告开始日期 `2026-12-16`）：覆盖 1920 × 1080 分辨率下在「心笺留言」活动面板翻开未开启卡片并点击奖励弹窗“确认”后交接的阶段（不代表全活动完成，未验证奖励到账）。
 - [zzz-tea-party](../event_packs/zzz-tea-party/graph.json)（《绝区零》·「畅所欲言茶话会！」，公告开始日期 `2026-12-09`）：覆盖 1920 × 1080 分辨率下在「艾尔妲的茶会」空餐盘初始页按三位客人偏好顺序选择 4 样茶点、点击“完成”并在“确认提交吗？”弹窗点击“确认”后交接的 9 步阶段（不覆盖后续对话、其他关卡或奖励领取，未验证奖励到账）。
 - [zzz-knight-curtain](../event_packs/zzz-knight-curtain/graph.json)（《绝区零》·「启幕编演：骑士初临」，公告开始日期 `2026-12-02`）：覆盖 1920 × 1080 分辨率下在第一关「强攻 · 异变倏现于乡间」空编队页顺序选齐 4 名 60 级试用代理人并点击“开始战斗”交接的 5 步阶段（不覆盖战斗过程、后续关卡或奖励领取，未验证奖励到账）。
 - [zzz-knight-curtain-s2](../event_packs/zzz-knight-curtain-s2/graph.json)（《绝区零》·「启幕编演：骑士初临（第二关）」，公告开始日期 `2026-12-02`）：覆盖 1920 × 1080 分辨率下在第二关「命破 · 侵扰纷纷乱郊野」空编队页按账号无关的编队计数与 UP 羁绊横幅顺序选取前 4 名推荐代理人并点击“开始战斗”交接的 5 步阶段（不覆盖战斗过程、后续章节或奖励领取，未验证奖励到账）。
 
 仓库同时提供省略 `activity_name` 的 1920 × 1080 复用辅助模块（收在“设置 → 辅助脚本”，不进入社区公开活动列表）：
-- [hsr-skip-dialogue](../event_packs/hsr-skip-dialogue/graph.json)（《崩坏：星穹铁道》）：覆盖可跳过剧情对话场景，以左上角完全不透明的 `L`/`M` 快捷键圆标双锚点点击右上角跳过按钮（`>|`），并按双分支自动适配“无梗概短弹窗”与“含主要出场角色/剧情梗概的主线弹窗”点击“确认”交接（已跨室内、户外、黑屏与主线/支线 4 个不同场景实测；不覆盖无跳过按钮的纯对话，连续多段剧情需在 `full` 模式下传 `ignore_loop: true`）。
-- [hsr-yuhui-exit](../event_packs/hsr-yuhui-exit/graph.json)（《崩坏：星穹铁道》）：覆盖「余晖残卷」活动关卡结算页，以“退出关卡”白字与“重新挑战”边缘模板双锚点确认并点击“退出关卡”交接（已跨胜利 SS 结算与失败结算实测）。
+- [hsr-skip-dialogue](../event_packs/hsr-skip-dialogue/graph.json)（《崩坏：星穹铁道》）：覆盖可跳过剧情对话场景，以左上角完全不透明的 `L`/`M` 快捷键圆标双锚点点击右上角跳过按钮（`>|`），并按双分支自动适配“无梗概短弹窗”与“含主要出场角色/剧情梗概的主线弹窗”点击“确认”交接（不覆盖无跳过按钮的纯对话，连续多段剧情需在 `full` 模式下传 `ignore_loop: true`）。
+- [hsr-yuhui-exit](../event_packs/hsr-yuhui-exit/graph.json)（《崩坏：星穹铁道》）：覆盖「余晖残卷」活动关卡结算页，以“退出关卡”白字与“重新挑战”边缘模板双锚点确认并点击“退出关卡”交接。
 - [hsr-reward-dismiss](../event_packs/hsr-reward-dismiss/graph.json)（《崩坏：星穹铁道》）：覆盖通用「获得物品」奖励弹窗，以“点击空白处关闭”白字与“获得物品”边缘模板双锚点确认并点击关闭交接。
-- [zzz-challenge-finish](../event_packs/zzz-challenge-finish/graph.json)（《绝区零》）：覆盖战斗结束后的「挑战结果」页，以“完成”与“再来一次”双白字锚点确认并点击“完成”交接（已跨 X/A 评级实测；亦可直接作为 `script_run` 的 `stop_watch: {"pack": "zzz-challenge-finish"}` 视觉结束判据）。
+- [zzz-challenge-finish](../event_packs/zzz-challenge-finish/graph.json)（《绝区零》）：覆盖战斗结束后的「挑战结果」页，以“完成”与“再来一次”双白字锚点确认并点击“完成”交接（亦可直接作为 `script_run` 的 `stop_watch: {"pack": "zzz-challenge-finish"}` 视觉结束判据）。
 - [zzz-skip-direct](../event_packs/zzz-skip-direct/graph.json)（《绝区零》）：覆盖 3D 实时演出/站桩对话右上角直接“跳过”并在“是否跳过当前对话？”弹窗点击“确认”交接。
 - [zzz-skip-menu](../event_packs/zzz-skip-menu/graph.json)（《绝区零》，依赖子模块 [zzz-skip-menu-confirm](../event_packs/zzz-skip-menu-confirm/graph.json)）：覆盖 2D 分镜/黑屏剧情右上角“菜单”→ 展开点击“跳过”→ 在剧情概要确认弹窗点击“确认”交接。
 
@@ -97,7 +97,7 @@
 1. 快系统遇到未知、歧义、非预期、状态不稳、过渡超时或主动交接时，先释放输入并关闭帧流，再向调用者返回 `route: slow`、`run_id`、根图摘要、当前模块、预期节点和最近五步。用户叫停、预算耗尽、绑定变化、权限或释放异常不进入自动修复。
 2. 已连接的 Agent 调用 `event_handoff`，需要时显式请求当前画面，再用 `event_context` 查看原图和指定 `module`。正常交接不强行修改，不重放已完成动作。
 3. 用 `event_repair` 提交 `target`、`run_id`、原 `digest`、更高的 `version` 及 `graphs`。后者是包名到完整替换图的映射，可以只改根图。若子图变更，同步替换所有受影响的上层图和摘要；候选图的 `budget` 上限与当前访问模式一致（`standard` ≤ 32，`full` ≤ 512）。按当前画面设置安全入口，不猜测未确认的状态。
-4. 候选只写入用户目录的 `local/repairs`。将返回的 `watch` 对象传给 `event_watch` 只读复验，或向 `event_context` 传 `pack` 和 `candidate` 审阅。`event_execute` 不接受候选。重新演练会更新该目标的最近一次运行记录。
+4. 候选只写入用户目录的 `local/repairs`。将返回的 `watch` 对象传给 `event_watch` 只读复验，或向 `event_context` 传 `pack` 和 `candidate` 审阅。在 `standard` 模式下，`event_execute` 不接受未启用候选；在 `full` 模式下可直接传入 `candidate` 运行。重新演练会更新该目标的最近一次运行记录。
 5. 在 `standard` 模式下，审阅后在本地运行 `savemyliver.exe plugin promote <候选摘要>` 或在桌面端确认启用；在 `full` 模式下，Agent 可直接调用 `plugin_manage(action: "promote")` 启用，或直接将 `candidate` 传给 `event_execute` 运行。桌面端开启完全访问模式后，点击“启用修复版”或“运行”也不再弹出二次确认框。详见[恢复说明](evidence-memory.md)。
 ## 通道连接边界
 
