@@ -44,7 +44,7 @@ try {
 
     # 2. Verify installed binary serves MCP tools cleanly.
     $reply='{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & $exe mcp | ConvertFrom-Json
-    Assert ('event_record' -in $reply.result.tools.name -and 'game_analyze' -in $reply.result.tools.name) 'MCP discovery failed'
+    Assert ('event_record' -in $reply.result.tools.name -and 'game_observe' -in $reply.result.tools.name -and 'game_wait' -in $reply.result.tools.name) 'MCP discovery failed'
 
     # 3. Verify corrupted MCP JSON surfaces non-zero exit code without losing user data.
     $sample=Join-Path $install 'event_packs\reuse\graph.json'
