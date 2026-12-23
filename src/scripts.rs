@@ -969,8 +969,10 @@ fn match_watch_frame(
                 language,
                 *white_text,
                 [region[0], region[1]],
+                None,
                 contains,
                 *ocr_scale,
+                crate::recognition::OcrEngineMode::Auto,
             )? {
                 let q = hit["query"].as_str().unwrap_or("");
                 return Ok(Some(format!("ocr::{id}:{q}")));

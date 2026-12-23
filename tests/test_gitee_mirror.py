@@ -289,7 +289,7 @@ def release(tag, **overrides):
         "tag_name": tag,
         "draft": False,
         "published_at": "2026-12-16T00:00:00Z",
-        "author": {"id": mirror.OWNER_ID},
+        "author": {"id": 41898282, "login": "github-actions[bot]"},
         **overrides,
     }
 
@@ -317,15 +317,27 @@ def test_publish_only_release_commit_not_newer_main(repositories, tag):
 
 
 @pytest.mark.parametrize("payload", [
-    {"draft": True}, {"published_at": None}, {"author": {"id": 1}}, {"tag_name": "v1.2.4"},
+    {"draft": True}, {"published_at": None}, {"tag_name": "v1.2.4"},
 ])
-def test_draft_unpublished_wrong_author_or_wrong_tag_rejected(repositories, payload):
+def test_draft_unpublished_or_wrong_tag_rejected(repositories, payload):
     tag = "v1.2.3"
     tag_release(tag)
     data = release(tag)
     data.update(payload)
-    with pytest.raises(mirror.MirrorError, match="published by the repository owner"):
+    with pytest.raises(mirror.MirrorError, match="published"):
         mirror.published_release_commit(os.environ, tag, data)
+
+
+@pytest.mark.parametrize("author_id", [68762263, 41898282])
+def test_owner_and_bot_authored_published_releases_accepted(repositories, author_id):
+    tag = "v1.2.3"
+    commit = tag_release(tag)
+    assert (
+        mirror.published_release_commit(
+            os.environ, tag, release(tag, author={"id": author_id})
+        )
+        == commit
+    )
 
 
 @pytest.mark.parametrize("tag", ["v1.2.3.dev1", "v1.2.3-dev.2", "v01.2.3", "v1.2.3-preview.0"])
@@ -406,6 +418,10 @@ def test_workflows_have_no_normal_push_trigger_or_credentials_on_release_relay()
     assert set(receiver["on"]) == {"workflow_dispatch"}
     assert "environment" not in relay["jobs"]["queue"]
     assert "secrets." not in relay_text
-    assert "github.event.sender.id == " + str(mirror.OWNER_ID) in relay["jobs"]["queue"]["if"]
+    assert "github.event.release.draft == false" in relay["jobs"]["queue"]["if"]
+    assert "author.id" not in relay["jobs"]["queue"]["if"]
+    assert "sender.id" not in relay["jobs"]["queue"]["if"]
+    assert "GITEE_MIRROR_ENABLED" not in relay["jobs"]["queue"]["if"]
+    assert "SML_GITEE_RELEASE_ENABLED" not in receiver["jobs"]["distribute"]["if"]
     assert "github.ref == 'refs/heads/main'" in receiver["jobs"]["mirror"]["if"]
     assert receiver["jobs"]["mirror"]["environment"] == "sml-mirror"

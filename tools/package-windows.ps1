@@ -63,7 +63,17 @@ try {
     $feed=Join-Path $stage 'community'
     New-Item -ItemType Directory -Path $feed | Out-Null
     $exe=Join-Path $stage 'savemyliver.exe'
-    Copy-Item (Join-Path $targetDir 'release\savemyliver.exe') $exe
+    $releaseOutDir=Join-Path $targetDir 'release'
+    Copy-Item (Join-Path $releaseOutDir 'savemyliver.exe') $exe
+    $directMlDll=Join-Path $releaseOutDir 'DirectML.dll'
+    if (-not (Test-Path -LiteralPath $directMlDll -PathType Leaf)) {
+        throw "Expected DirectML.dll alongside savemyliver.exe in $releaseOutDir"
+    }
+    foreach ($dll in @(Get-ChildItem -LiteralPath $releaseOutDir -Filter '*.dll' -File -ErrorAction SilentlyContinue)) {
+        if ($dll.Name -match '^(DirectML|onnxruntime.*)\.dll$') {
+            Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $stage $dll.Name)
+        }
+    }
     foreach($file in @('README.md','INSTALL.md','LICENSE','THIRD-PARTY-ICONS.txt','docs/plugins.md','docs/agent-quickstart.md','docs/design.md','docs/evidence-memory.md','ideas/index.html','examples/replay.json','examples/reuse.json','.agents/servers/savemyliver.json')){
         $to=Join-Path $stage $file
         [IO.Directory]::CreateDirectory((Split-Path $to)) | Out-Null

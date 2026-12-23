@@ -213,9 +213,27 @@ where
         }
 
         if !cfg.poll.is_zero() {
-            let remaining = cfg.timeout.saturating_sub(start.elapsed());
-            if !remaining.is_zero() {
-                std::thread::sleep(cfg.poll.min(remaining));
+            let wake = Instant::now() + cfg.poll;
+            let deadline = start + cfg.timeout;
+            let target = wake.min(deadline);
+            loop {
+                let now = Instant::now();
+                if now >= target {
+                    break;
+                }
+                if check_stop()? {
+                    return Ok(WaitOutcome {
+                        matched: false,
+                        reason: "stopped",
+                        frames,
+                        elapsed_ms: start.elapsed().as_millis(),
+                        mean_luma: (last_luma * 100.0).round() / 100.0,
+                        change_digest: last_digest,
+                        detail: last_detail,
+                        last_frame,
+                    });
+                }
+                std::thread::sleep((target - now).min(Duration::from_millis(250)));
             }
         }
     }
@@ -227,7 +245,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         None | Some(Value::Null) => 15u64,
         Some(v) => {
             let s = v.as_u64().context("timeout_secs must be an integer")?;
-            ensure!((1..=120).contains(&s), "timeout_secs must be 1..=120");
+            ensure!((1..=600).contains(&s), "timeout_secs must be 1..=600");
             s
         }
     };
@@ -235,7 +253,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         None | Some(Value::Null) => 150u64,
         Some(v) => {
             let m = v.as_u64().context("poll_ms must be an integer")?;
-            ensure!((50..=2000).contains(&m), "poll_ms must be 50..=2000");
+            ensure!((50..=15000).contains(&m), "poll_ms must be 50..=15000");
             m
         }
     };
@@ -307,7 +325,14 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
 
     let mut anchor_check: Option<AnchorCheck> = None;
     let mut blob_spec: Option<ColorBlobSpec> = None;
-    let mut ocr_cfg: Option<(String, bool, Vec<String>, Option<u32>)> = None;
+    struct OcrWaitConfig {
+        lang: String,
+        white: bool,
+        queries: Vec<String>,
+        scale: Option<u32>,
+        engine: crate::recognition::OcrEngineMode,
+    }
+    let mut ocr_cfg: Option<OcrWaitConfig> = None;
 
     let capture_area = match mode {
         WaitMode::NotBlack | WaitMode::Stable | WaitMode::Changed => {
@@ -401,9 +426,21 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             area
         }
         WaitMode::OcrContains => {
-            let lang = args["ocr_language"]
-                .as_str()
-                .context("until=ocr_contains requires ocr_language")?;
+            let ocr_engine = crate::recognition::OcrEngineMode::parse(args.get("ocr_engine"))?;
+            let lang = args
+                .get("ocr_language")
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    if ocr_engine == crate::recognition::OcrEngineMode::Onnx
+                        || (ocr_engine == crate::recognition::OcrEngineMode::Auto
+                            && crate::ocr_onnx::models_present())
+                    {
+                        Some("multi")
+                    } else {
+                        None
+                    }
+                })
+                .context("until=ocr_contains requires ocr_language (or ocr_engine: \"onnx\")")?;
             let white_text = args["white_text"] == true;
             let mut queries = Vec::new();
             if let Some(q) = args.get("ocr_text").and_then(Value::as_str) {
@@ -429,7 +466,13 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             let ocr_scale = crate::recognition::parse_ocr_scale(args.get("ocr_scale"))?;
             crate::recognition::resolve_ocr_scale(area[2], area[3], ocr_scale)?;
             crate::recognition::validate_mode(area, white_text, false, false, Some(lang))?;
-            ocr_cfg = Some((lang.to_owned(), white_text, queries, ocr_scale));
+            ocr_cfg = Some(OcrWaitConfig {
+                lang: lang.to_owned(),
+                white: white_text,
+                queries,
+                scale: ocr_scale,
+                engine: ocr_engine,
+            });
             area
         }
     };
@@ -510,8 +553,17 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                     }
                 }
                 WaitMode::OcrContains => {
-                    let (lang, white, queries, ocr_scale) = ocr_cfg.as_ref().unwrap();
-                    ocr_contains_in_frame(pixels, lang, *white, origin, queries, *ocr_scale)
+                    let oc = ocr_cfg.as_ref().unwrap();
+                    ocr_contains_in_frame(
+                        pixels,
+                        &oc.lang,
+                        oc.white,
+                        origin,
+                        Some(t.size),
+                        &oc.queries,
+                        oc.scale,
+                        oc.engine,
+                    )
                 }
                 _ => Ok(None),
             },
@@ -717,6 +769,36 @@ mod tests {
         )?;
         assert!(!r5.matched);
         assert_eq!(r5.reason, "timeout");
+
+        // 6. long poll interval (10s) interrupts promptly on STOP without waiting full poll_ms
+        let checks = std::cell::Cell::new(0u32);
+        let r6 = run_wait_loop(
+            &WaitLoopConfig {
+                mode: WaitMode::NotBlack,
+                min_luma: 20.0,
+                allow_black: false,
+                threshold: 0.01,
+                confirm_frames: 2,
+                since_digest: None,
+                poll: Duration::from_secs(10),
+                timeout: Duration::from_secs(600),
+            },
+            || Ok((black.clone(), json!({}))),
+            |_| Ok(None),
+            || {
+                let c = checks.get() + 1;
+                checks.set(c);
+                Ok(c >= 2)
+            },
+        )?;
+        assert!(!r6.matched);
+        assert_eq!(r6.reason, "stopped");
+        assert_eq!(r6.frames, 1);
+        assert!(
+            r6.elapsed_ms < 2000,
+            "long poll did not stop promptly: {}ms",
+            r6.elapsed_ms
+        );
         Ok(())
     }
 }

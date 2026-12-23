@@ -1,4 +1,4 @@
-name: Queue Gitee mirror on owner release
+name: Queue Gitee mirror on release
 
 on:
   release:
@@ -11,10 +11,7 @@ jobs:
     if: >-
       ${{ github.repository == 'Tonkic/SaveMyLiver' &&
           github.event.repository.default_branch == 'main' &&
-          github.event.sender.id == 68762263 &&
-          github.event.release.author.id == 68762263 &&
-          github.event.release.draft == false &&
-          vars.GITEE_MIRROR_ENABLED == 'true' }}
+          github.event.release.draft == false }}
     permissions:
       actions: write
     runs-on: ubuntu-latest

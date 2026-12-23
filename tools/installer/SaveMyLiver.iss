@@ -1,6 +1,6 @@
 ﻿; Standard Windows Inno Setup 6 installer for SaveMyLiver (护肝酱)
 #ifndef AppVersion
-  #define AppVersion "0.1.1"
+  #define AppVersion "0.1.2"
 #endif
 #ifndef StageDir
   #error StageDir must be defined via /DStageDir=...
@@ -48,6 +48,7 @@ Name: "yomori"; Description: "下载并安装 Yomori 2.6.5 绿色版（自动测
 
 [Files]
 Source: "{#StageDir}\savemyliver.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\INSTALL.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

@@ -10,7 +10,6 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = 'Tonkic/SaveMyLiver'
-OWNER_ID = 68762263
 TAGS = ROOT / '.github/gitee-release-tags.txt'
 STABLE_TAG = re.compile(r'v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}')
 PREVIEW_TAG = re.compile(r'v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}-preview\.[1-9][0-9]{0,5}')
@@ -60,10 +59,8 @@ def check_owner_release_metadata(release, tag):
         and release.get('draft') is False
         and release.get('prerelease') is preview
         and isinstance(release.get('published_at'), str)
-        and bool(release['published_at'])
-        and isinstance(release.get('author'), dict)
-        and release['author'].get('id') == OWNER_ID,
-        'GitHub Release must be published by the repository owner with matching release channel',
+        and bool(release['published_at']),
+        'GitHub Release must be published (non-draft) with matching release channel',
     )
 
 

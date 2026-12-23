@@ -20,7 +20,7 @@
 
 在 PowerShell 运行 `.\savemyliver.exe` 或 `.\savemyliver.exe gui` 均会同时打开主管理器与 2D 桌宠（按设置记住显隐）；运行 `.\savemyliver.exe pet` 仅打开纯桌宠模式。`mcp` 和其他命令行工具为纯无头运行，不依赖桌面管理器或桌宠，也不请求管理员提权。
 
-可选的文字观察使用 Windows 本机 OCR。请确认系统已安装目标语言的 OCR 组件。未安装时，仍可使用 RGB、白字轮廓和边缘模板，无需另装 Python、OpenCV 或 OCR 服务。
+可选的文字观察支持 Windows 本机 OCR 与纯 Rust `ort` + DirectML GPU 的 PP-OCRv6 小模型（随安装包和便携包自带 `DirectML.dll`，使用 `ocr_engine: "onnx"` 时模型经 SHA-256 校验后按需缓存到 `%LOCALAPPDATA%\SaveMyLiver\models\ocr\ppocrv6`）。未安装系统 OCR 语言包或离线未下载模型时，仍可使用 RGB、白字轮廓和边缘模板，无需另装 Python、OpenCV 或 OCR 服务。
 
 ## 在 PI-Desktop 中加载项目工具
 

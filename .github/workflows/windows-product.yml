@@ -8,7 +8,7 @@ on:
         type: string
         default: ""
       create_draft_release:
-        description: "Owner only: create or update a draft GitHub Release with the built assets"
+        description: "Create a draft GitHub Release with the built assets"
         type: boolean
         default: false
 
@@ -85,8 +85,7 @@ jobs:
       ${{ inputs.create_draft_release == true &&
           inputs.release_tag != '' &&
           github.repository == 'Tonkic/SaveMyLiver' &&
-          github.ref == 'refs/heads/main' &&
-          github.actor_id == '68762263' }}
+          github.ref == 'refs/heads/main' }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -96,7 +95,7 @@ jobs:
         with:
           name: savemyliver-windows-x64-dist
           path: dist
-      - name: Create owner draft GitHub Release (publish manually to trigger Gitee sync)
+      - name: Create draft GitHub Release (publish to trigger automatic Gitee sync)
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}

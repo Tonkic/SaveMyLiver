@@ -23,16 +23,30 @@ pub(super) fn map_region(args: &Value, size: [u32; 2]) -> Result<[u32; 4]> {
     }
     Ok(r)
 }
-pub(super) fn locate(v: &mut Value, x: u32, y: u32) {
+fn round4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
+}
+
+pub(super) fn locate(v: &mut Value, x: u32, y: u32, size: [u32; 2]) {
+    let norm = (size[0] > 0 && size[1] > 0).then(|| (f64::from(size[0]), f64::from(size[1])));
     if let Some(boxes) = v["boxes"].as_array_mut() {
         for word in boxes {
             let r = &word["rect"];
-            word["window_rect"] = json!([
-                x as f64 + r[0].as_f64().unwrap_or_default(),
-                y as f64 + r[1].as_f64().unwrap_or_default(),
-                r[2],
-                r[3]
-            ]);
+            let wx = x as f64 + r[0].as_f64().unwrap_or_default();
+            let wy = y as f64 + r[1].as_f64().unwrap_or_default();
+            let w = r[2].as_f64().unwrap_or_default();
+            let h = r[3].as_f64().unwrap_or_default();
+            word["window_rect"] = json!([wx, wy, r[2], r[3]]);
+            if let Some((fw, fh)) = norm {
+                word["norm_rect"] = json!([
+                    round4(wx / fw),
+                    round4(wy / fh),
+                    round4(w / fw),
+                    round4(h / fh)
+                ]);
+                word["norm_center"] =
+                    json!([round4((wx + w / 2.0) / fw), round4((wy + h / 2.0) / fh)]);
+            }
         }
     }
     if let Some(lines) = v["lines"].as_array_mut() {
@@ -47,6 +61,16 @@ pub(super) fn locate(v: &mut Value, x: u32, y: u32) {
                 (wx + w / 2.0).round().max(0.0) as u32,
                 (wy + h / 2.0).round().max(0.0) as u32
             ]);
+            if let Some((fw, fh)) = norm {
+                line["norm_rect"] = json!([
+                    round4(wx / fw),
+                    round4(wy / fh),
+                    round4(w / fw),
+                    round4(h / fh)
+                ]);
+                line["norm_center"] =
+                    json!([round4((wx + w / 2.0) / fw), round4((wy + h / 2.0) / fh)]);
+            }
         }
     }
 }
@@ -168,9 +192,16 @@ fn record_and_map() -> Result<()> {
     )?;
     assert_eq!(b["graph"]["nodes"][0]["next"], json!(["s1"]));
     assert_eq!(b["input_authorized"], false);
-    let mut words = json!({"boxes":[{"rect":[2.5,4,6,8]}]});
-    locate(&mut words, 10, 20);
+    let mut words = json!({"boxes":[{"rect":[2.5,4,6,8]}],"lines":[{"rect":[10,20,20,10]}]});
+    locate(&mut words, 10, 20, [100, 100]);
     assert_eq!(words["boxes"][0]["window_rect"], json!([12.5, 24.0, 6, 8]));
+    assert_eq!(
+        words["boxes"][0]["norm_rect"],
+        json!([0.125, 0.24, 0.06, 0.08])
+    );
+    assert_eq!(words["boxes"][0]["norm_center"], json!([0.155, 0.28]));
+    assert_eq!(words["lines"][0]["norm_rect"], json!([0.2, 0.4, 0.2, 0.1]));
+    assert_eq!(words["lines"][0]["norm_center"], json!([0.3, 0.45]));
     for (target, action, hash) in [
         ("other", "finish", "b"),
         ("test", "finish", "a"),

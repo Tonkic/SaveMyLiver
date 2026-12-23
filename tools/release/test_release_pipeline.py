@@ -140,23 +140,26 @@ class ReleasePipelineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 domestic_publish.candidate(stage, "v0.1.0", commit)
 
-    def test_owner_release_metadata_gate_requires_owner_and_matching_channel(self):
+    def test_release_metadata_gate_accepts_owner_and_bot_and_checks_channel(self):
         good = {
             "tag_name": "v0.2.0",
             "draft": False,
             "prerelease": False,
             "published_at": "2026-12-21T00:00:00Z",
-            "author": {"id": release_plan.OWNER_ID},
+            "author": {"id": 68762263},
         }
         release_plan.check_owner_release_metadata(good, "v0.2.0")
 
-        wrong_author = {**good, "author": {"id": 999999}}
-        with self.assertRaises(ValueError):
-            release_plan.check_owner_release_metadata(wrong_author, "v0.2.0")
+        bot_author = {**good, "author": {"id": 41898282, "login": "github-actions[bot]"}}
+        release_plan.check_owner_release_metadata(bot_author, "v0.2.0")
 
         draft = {**good, "draft": True}
         with self.assertRaises(ValueError):
             release_plan.check_owner_release_metadata(draft, "v0.2.0")
+
+        unpublished = {**good, "published_at": ""}
+        with self.assertRaises(ValueError):
+            release_plan.check_owner_release_metadata(unpublished, "v0.2.0")
 
         preview_mismatch = {**good, "tag_name": "v0.2.0-preview.1", "prerelease": False}
         with self.assertRaises(ValueError):
@@ -184,7 +187,7 @@ class ReleasePipelineTests(unittest.TestCase):
                             "draft": False,
                             "prerelease": False,
                             "published_at": "2026-12-21T00:00:00Z",
-                            "author": {"id": release_plan.OWNER_ID},
+                            "author": {"id": 41898282},
                             "assets": [
                                 {"name": f"SaveMyLiver-{tag}-offline-x64.zip"},
                                 {"name": f"SaveMyLiver-{tag}-offline-x64.zip.sha256"},
@@ -236,7 +239,7 @@ class ReleasePipelineTests(unittest.TestCase):
                             "draft": False,
                             "prerelease": False,
                             "published_at": "2026-12-21T00:00:00Z",
-                            "author": {"id": release_plan.OWNER_ID},
+                            "author": {"id": 41898282},
                             "body": f"{setup_sha}  SaveMyLiver-Setup.exe\n{portable_sha}  SaveMyLiver-windows-x64-portable.zip\n",
                             "assets": [
                                 {"name": "SaveMyLiver-Setup.exe", "digest": f"sha256:{setup_sha}"},

@@ -32,12 +32,13 @@ try {
     Expand-Archive -LiteralPath $InstallerZip -DestinationPath $root
     $launcher=Join-Path $root 'SaveMyLiver-windows-x64-installer\SaveMyLiver-Setup.exe'
     $exe=Join-Path $install 'savemyliver.exe'
+    $directMl=Join-Path $install 'DirectML.dll'
     $uninstaller=Join-Path $install 'unins000.exe'
     $baseArgs=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS','/TASKS=""','/SKIPREG=1',"/DIR=`"$install`"","/YOMORIDIR=`"$yomori`"")
 
     # 1. Fresh isolated install into CJK path with spaces + PI MCP auto-registration.
     $code = Invoke-Setup $setup $baseArgs
-    Assert ($code -eq 0 -and [IO.File]::Exists($exe) -and [IO.File]::Exists($uninstaller) -and !(Test-Path $yomori)) "standalone Inno setup failed (exit $code)"
+    Assert ($code -eq 0 -and [IO.File]::Exists($exe) -and [IO.File]::Exists($directMl) -and [IO.File]::Exists($uninstaller) -and !(Test-Path $yomori)) "standalone Inno setup failed (exit $code)"
     $pi=[IO.File]::ReadAllText($config)
     $servers=($pi|ConvertFrom-Json).mcpServers
     Assert ($servers.other.command -eq 'keep' -and $servers.savemyliver.custom -eq 42 -and $servers.savemyliver.command -eq $exe) 'PI merge failed'
@@ -98,7 +99,7 @@ try {
 
     # 7. Verify native Inno Setup uninstaller removes program files while preserving user data, packs, PI config, and Yomori.
     $uninsCode = Invoke-Setup $uninstaller @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
-    Assert ($uninsCode -eq 0 -and ![IO.File]::Exists($exe)) "native uninstaller failed (exit $uninsCode)"
+    Assert ($uninsCode -eq 0 -and ![IO.File]::Exists($exe) -and ![IO.File]::Exists($directMl)) "native uninstaller failed (exit $uninsCode)"
     Assert ([IO.File]::ReadAllText($sample) -eq 'preserve' -and [IO.File]::ReadAllText($piLocal) -eq '{"preserve":true}' -and [IO.File]::ReadAllText($config) -ceq $pi -and [IO.File]::Exists($marker)) 'user data lost after uninstall'
 
     Write-Output 'installer isolated acceptance OK'

@@ -1259,19 +1259,22 @@ pub fn resolve_ocr_scale(w: u32, h: u32, explicit: Option<u32>) -> Result<u32> {
     Ok(scale)
 }
 
+pub use crate::ocr_onnx::OcrEngineMode;
+
 pub fn observe(a: &RgbImage, b: &RgbImage, ocr: Option<(&str, bool)>) -> Result<Value> {
-    observe_scaled(a, b, ocr, None)
+    observe_with_engine(a, b, ocr, None, OcrEngineMode::Auto)
 }
 
-pub fn observe_scaled(
+pub fn observe_with_engine(
     a: &RgbImage,
     b: &RgbImage,
     ocr: Option<(&str, bool)>,
     ocr_scale: Option<u32>,
+    engine: OcrEngineMode,
 ) -> Result<Value> {
     ensure!(a.dimensions() == b.dimensions(), "frame dimensions changed");
     if let Some((language, white)) = ocr {
-        return read_text(a, b, language, white, ocr_scale);
+        return read_text(a, b, language, white, ocr_scale, engine);
     }
     let (w, h) = a.dimensions();
     let region = [0, 0, w, h];
@@ -1298,21 +1301,47 @@ pub fn normalize_ocr_text(s: &str) -> String {
         .collect()
 }
 
-pub fn ocr_line_json(line: &OcrLine, origin: [u32; 2]) -> Value {
+fn round4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
+}
+
+pub fn ocr_line_json(line: &OcrLine, origin: [u32; 2], window_size: Option<[u32; 2]>) -> Value {
     let wx = f64::from(origin[0]) + line.rect[0];
     let wy = f64::from(origin[1]) + line.rect[1];
-    let cx = (f64::from(origin[0]) + line.center[0]).round().max(0.0) as u32;
-    let cy = (f64::from(origin[1]) + line.center[1]).round().max(0.0) as u32;
-    json!({
+    let cx_f = f64::from(origin[0]) + line.center[0];
+    let cy_f = f64::from(origin[1]) + line.center[1];
+    let cx = cx_f.round().max(0.0) as u32;
+    let cy = cy_f.round().max(0.0) as u32;
+    let mut item = json!({
         "text": line.text,
         "compact": line.compact,
         "rect": line.rect,
         "window_rect": [wx, wy, line.rect[2], line.rect[3]],
         "center": [cx, cy]
-    })
+    });
+    if let Some([win_w, win_h]) = window_size
+        && win_w > 0
+        && win_h > 0
+    {
+        let fw = f64::from(win_w);
+        let fh = f64::from(win_h);
+        item["norm_rect"] = json!([
+            round4(wx / fw),
+            round4(wy / fh),
+            round4(line.rect[2] / fw),
+            round4(line.rect[3] / fh)
+        ]);
+        item["norm_center"] = json!([round4(cx_f / fw), round4(cy_f / fh)]);
+    }
+    item
 }
 
-pub fn find_ocr_matches(lines: &[OcrLine], origin: [u32; 2], queries: &[String]) -> Vec<Value> {
+pub fn find_ocr_matches(
+    lines: &[OcrLine],
+    origin: [u32; 2],
+    window_size: Option<[u32; 2]>,
+    queries: &[String],
+) -> Vec<Value> {
     let mut out = Vec::new();
     for q in queries {
         let nq = normalize_ocr_text(q);
@@ -1321,7 +1350,7 @@ pub fn find_ocr_matches(lines: &[OcrLine], origin: [u32; 2], queries: &[String])
         }
         for line in lines {
             if line.compact.contains(&nq) {
-                let mut item = ocr_line_json(line, origin);
+                let mut item = ocr_line_json(line, origin, window_size);
                 item["query"] = json!(q);
                 out.push(item);
             }
@@ -1469,27 +1498,63 @@ pub fn recognize_ocr_single_scaled(
     Ok((text.trim().to_owned(), lines, boxes))
 }
 
+pub fn recognize_ocr_with_engine(
+    img: &RgbImage,
+    language: &str,
+    white: bool,
+    ocr_scale: Option<u32>,
+    engine: OcrEngineMode,
+) -> Result<(String, Vec<OcrLine>, Vec<Value>, &'static str)> {
+    match engine {
+        OcrEngineMode::Onnx => crate::ocr_onnx::recognize_onnx(img),
+        OcrEngineMode::Auto => {
+            if cfg!(windows)
+                && crate::ocr_onnx::models_present()
+                && let Ok(res) = crate::ocr_onnx::recognize_onnx(img)
+            {
+                return Ok(res);
+            }
+            let (text, lines, boxes) =
+                recognize_ocr_single_scaled(img, language, white, ocr_scale)?;
+            Ok((text, lines, boxes, "winrt"))
+        }
+        OcrEngineMode::Winrt => {
+            let (text, lines, boxes) =
+                recognize_ocr_single_scaled(img, language, white, ocr_scale)?;
+            Ok((text, lines, boxes, "winrt"))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn observe_ocr_find(
     a: &RgbImage,
     b: &RgbImage,
     language: &str,
     white: bool,
     origin: [u32; 2],
+    window_size: [u32; 2],
     queries: &[String],
     ocr_scale: Option<u32>,
+    engine: OcrEngineMode,
 ) -> Result<Value> {
     ensure!(a.dimensions() == b.dimensions(), "frame dimensions changed");
     let (w, h) = a.dimensions();
     let effective_scale = resolve_ocr_scale(w, h, ocr_scale)?;
-    let (_, lines_a, _) = recognize_ocr_single_scaled(a, language, white, Some(effective_scale))?;
-    let (_, lines_b, _) = recognize_ocr_single_scaled(b, language, white, Some(effective_scale))?;
+    let (_, lines_a, _, used) =
+        recognize_ocr_with_engine(a, language, white, Some(effective_scale), engine)?;
+    let (_, lines_b, _, _) =
+        recognize_ocr_with_engine(b, language, white, Some(effective_scale), engine)?;
     let stable = stable_ocr_lines(&lines_a, &lines_b, 4.0);
     let matches = if queries.is_empty() {
         Vec::new()
     } else {
-        find_ocr_matches(&stable, origin, queries)
+        find_ocr_matches(&stable, origin, Some(window_size), queries)
     };
-    let lines_json: Vec<Value> = stable.iter().map(|l| ocr_line_json(l, origin)).collect();
+    let lines_json: Vec<Value> = stable
+        .iter()
+        .map(|l| ocr_line_json(l, origin, Some(window_size)))
+        .collect();
     let full_text = stable
         .iter()
         .map(|l| l.text.as_str())
@@ -1497,6 +1562,7 @@ pub fn observe_ocr_find(
         .join("\n");
     let mut out = json!({
         "ocr_language": language,
+        "ocr_engine_used": used,
         "white_text": white,
         "ocr_scale": effective_scale,
         "text": full_text,
@@ -1513,38 +1579,39 @@ pub fn observe_ocr_find(
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn ocr_contains_in_frame(
     img: &RgbImage,
     language: &str,
     white: bool,
     origin: [u32; 2],
+    window_size: Option<[u32; 2]>,
     queries: &[String],
     ocr_scale: Option<u32>,
+    engine: OcrEngineMode,
 ) -> Result<Option<Value>> {
-    let (_, lines, _) = recognize_ocr_single_scaled(img, language, white, ocr_scale)?;
-    let matches = find_ocr_matches(&lines, origin, queries);
+    let (_, lines, _, used) = recognize_ocr_with_engine(img, language, white, ocr_scale, engine)?;
+    let mut matches = find_ocr_matches(&lines, origin, window_size, queries);
+    if let Some(first) = matches.first_mut() {
+        first["ocr_engine_used"] = json!(used);
+    }
     Ok(matches.into_iter().next())
 }
 
-#[cfg(not(windows))]
-fn read_text(_: &RgbImage, _: &RgbImage, _: &str, _: bool, _: Option<u32>) -> Result<Value> {
-    anyhow::bail!("OCR requires Windows")
-}
-
-#[cfg(windows)]
 fn read_text(
     a: &RgbImage,
     b: &RgbImage,
     language: &str,
     white: bool,
     ocr_scale: Option<u32>,
+    engine: OcrEngineMode,
 ) -> Result<Value> {
     let (w, h) = a.dimensions();
     let effective_scale = resolve_ocr_scale(w, h, ocr_scale)?;
-    let (first, first_lines, first_boxes) =
-        recognize_ocr_single_scaled(a, language, white, Some(effective_scale))?;
-    let (second, _, second_boxes) =
-        recognize_ocr_single_scaled(b, language, white, Some(effective_scale))?;
+    let (first, first_lines, first_boxes, used) =
+        recognize_ocr_with_engine(a, language, white, Some(effective_scale), engine)?;
+    let (second, _, second_boxes, _) =
+        recognize_ocr_with_engine(b, language, white, Some(effective_scale), engine)?;
     ensure!(
         stable_words(&first_boxes, &second_boxes),
         "unstable OCR position"
@@ -1555,10 +1622,11 @@ fn read_text(
     );
     let lines_json: Vec<Value> = first_lines
         .iter()
-        .map(|l| ocr_line_json(l, [0, 0]))
+        .map(|l| ocr_line_json(l, [0, 0], None))
         .collect();
     Ok(json!({
         "ocr_language": language,
+        "ocr_engine_used": used,
         "white_text": white,
         "ocr_scale": effective_scale,
         "text": first,
@@ -1568,7 +1636,6 @@ fn read_text(
     }))
 }
 
-#[cfg(any(windows, test))]
 fn stable_words(a: &[Value], b: &[Value]) -> bool {
     !a.is_empty()
         && a.len() == b.len()
@@ -1993,9 +2060,19 @@ fn minimap_heading_estimates_cone_radial_peak_waypoint_and_rejects_uniform_ring(
     let stable = stable_ocr_lines(&lines_a, &lines_b, 4.0);
     assert_eq!(stable.len(), 1);
     assert_eq!(stable[0].compact, "跳过");
-    let hits = find_ocr_matches(&stable, [1700, 40], &["跳过".into(), "完成".into()]);
+    let hits = find_ocr_matches(
+        &stable,
+        [1700, 40],
+        Some([1920, 1080]),
+        &["跳过".into(), "完成".into()],
+    );
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0]["query"], "跳过");
     assert_eq!(hits[0]["center"], json!([1740, 72]));
+    assert_eq!(hits[0]["norm_center"], json!([0.9063, 0.0667]));
+    assert_eq!(
+        hits[0]["norm_rect"],
+        json!([0.8906, 0.0556, 0.0313, 0.0222])
+    );
     Ok(())
 }

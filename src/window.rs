@@ -1130,7 +1130,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             let [px, py, pw, ph]: [u32; 4] = serde_json::from_value(v["probe"].clone())?;
             if v["selected"].is_object() {
                 v["selected"]["region"] = json!([area[0] + px, area[1] + py, pw, ph]);
-                recording::locate(&mut v["selected"], area[0] + px, area[1] + py);
+                recording::locate(&mut v["selected"], area[0] + px, area[1] + py, t.size);
             }
             Ok(v)
         });
@@ -1146,6 +1146,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     && args.get("template_scales").is_none()
                     && args.get("template_size").is_none()
                     && args.get("ocr_language").is_none()
+                    && args.get("ocr_engine").is_none()
                     && args.get("ocr_query").is_none()
                     && args.get("ocr_queries").is_none()
                     && args.get("mask").is_none()
@@ -1189,6 +1190,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     && args.get("template_scales").is_none()
                     && args.get("template_size").is_none()
                     && args.get("ocr_language").is_none()
+                    && args.get("ocr_engine").is_none()
                     && args.get("ocr_query").is_none()
                     && args.get("ocr_queries").is_none()
                     && args.get("mask").is_none()
@@ -1241,6 +1243,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     && args.get("template_scales").is_none()
                     && args.get("template_size").is_none()
                     && args.get("ocr_language").is_none()
+                    && args.get("ocr_engine").is_none()
                     && args.get("ocr_query").is_none()
                     && args.get("ocr_queries").is_none()
                     && args.get("mask").is_none(),
@@ -1375,7 +1378,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         .to_image();
                         match crate::recognition::observe(&ca, &cb, None) {
                             Ok(mut res) => {
-                                recording::locate(&mut res, s.region[0], s.region[1]);
+                                recording::locate(&mut res, s.region[0], s.region[1], t.size);
                                 entry["stable"] = json!(true);
                                 if let Some(map) = res.as_object() {
                                     for (k, v) in map {
@@ -1423,13 +1426,27 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         }
         let has_ocr_query = args.get("ocr_query").is_some() || args.get("ocr_queries").is_some();
         let ocr_scale = crate::recognition::parse_ocr_scale(args.get("ocr_scale"))?;
-        if has_ocr_query || ocr_scale.is_some() {
+        let ocr_engine = crate::recognition::OcrEngineMode::parse(args.get("ocr_engine"))?;
+        let explicit_ocr_engine = args.get("ocr_engine").is_some();
+        let effective_ocr_lang = args
+            .get("ocr_language")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                if ocr_engine == crate::recognition::OcrEngineMode::Onnx
+                    || (has_ocr_query && crate::ocr_onnx::models_present())
+                {
+                    Some("multi")
+                } else {
+                    None
+                }
+            });
+        if has_ocr_query || ocr_scale.is_some() || explicit_ocr_engine {
             ensure!(
-                args.get("ocr_language").is_some(),
-                "ocr_query/ocr_queries/ocr_scale requires ocr_language"
+                effective_ocr_lang.is_some(),
+                "ocr_query/ocr_queries/ocr_scale/ocr_engine requires ocr_language (or ocr_engine: \"onnx\")"
             );
         }
-        if let Some(lang) = args.get("ocr_language").and_then(Value::as_str) {
+        if let Some(lang) = effective_ocr_lang {
             let mapped_region = if args.get("region").is_some() {
                 Some(recording::map_region(args, t.size)?)
             } else {
@@ -1491,8 +1508,10 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         lang,
                         white_text,
                         [area[0], area[1]],
+                        t.size,
                         &queries,
                         ocr_scale,
+                        ocr_engine,
                     )?;
                     out["region"] = json!(area);
                     out["size"] = json!(t.size);
@@ -1526,7 +1545,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         );
         crate::event::validate_mask(region, white_text, mask, None)?;
         let template = args["template"] == true;
-        let language = args.get("ocr_language").and_then(Value::as_str);
+        let language = effective_ocr_lang;
         let template_reference: Option<crate::recognition::Template> = args
             .get("template_reference")
             .cloned()
@@ -1601,13 +1620,14 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             if template || language.is_some() {
                 let a = source.next()?;
                 let b = source.next()?;
-                let mut result = crate::recognition::observe_scaled(
+                let mut result = crate::recognition::observe_with_engine(
                     &a.pixels,
                     &b.pixels,
                     language.map(|tag| (tag, white_text)),
                     ocr_scale,
+                    ocr_engine,
                 )?;
-                recording::locate(&mut result, x, y);
+                recording::locate(&mut result, x, y, t.size);
                 result["region"] = json!(region);
                 result["size"] = json!(t.size);
                 result["transport"] = json!(source.transport_name());

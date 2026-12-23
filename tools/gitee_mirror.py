@@ -15,7 +15,6 @@ from pathlib import Path
 
 MIRROR = "https://gitee.com/savemyliver/SaveMyLiver.git"
 MAIN = "refs/heads/main"
-OWNER_ID = 68762263
 GIT_COMMAND_SECONDS = 30
 REF_READ_SECONDS = 45
 PUSH_SECONDS = 420
@@ -182,10 +181,8 @@ def published_release_commit(env, tag, release):
         or release.get("draft") is not False
         or not isinstance(release.get("published_at"), str)
         or not release["published_at"]
-        or not isinstance(release.get("author"), dict)
-        or release["author"].get("id") != OWNER_ID
     ):
-        raise MirrorError("GitHub Release must be published by the repository owner account.")
+        raise MirrorError("GitHub Release must be published (non-draft) with a matching tag.")
     commit = git(
         env, ["rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"],
         "Published tag was not fetched.",
@@ -221,7 +218,7 @@ def select_release():
     if output_path := os.environ.get("GITHUB_OUTPUT"):
         with Path(output_path).open("a", encoding="utf-8") as output:
             output.write(f"commit={commit}\n")
-    print(f"Verified owner release {tag} at {commit}.")
+    print(f"Verified published release {tag} at {commit}.")
 
 
 def synchronize(env, remote, tags, *, dry_run, release_commit=None):

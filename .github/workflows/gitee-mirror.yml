@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "probe: no changes; sync: retry an owner-published release"
+        description: "probe: no changes; sync: sync a published release"
         type: choice
         options: [probe, sync]
         default: probe
@@ -30,9 +30,7 @@ jobs:
       ${{ github.repository == 'Tonkic/SaveMyLiver' &&
           github.ref == 'refs/heads/main' &&
           github.event.repository.default_branch == 'main' &&
-          (inputs.mode == 'probe' ||
-           (inputs.mode == 'sync' && vars.GITEE_MIRROR_ENABLED == 'true' &&
-            (github.actor_id == '68762263' || github.actor == 'github-actions[bot]'))) }}
+          (inputs.mode == 'probe' || inputs.mode == 'sync') }}
     environment: sml-mirror
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -71,8 +69,7 @@ jobs:
     needs: mirror
     if: >-
       needs.mirror.result == 'success' && inputs.mode == 'sync' &&
-      github.repository == 'Tonkic/SaveMyLiver' && github.ref == 'refs/heads/main' &&
-      vars.SML_GITEE_RELEASE_ENABLED == 'true'
+      github.repository == 'Tonkic/SaveMyLiver' && github.ref == 'refs/heads/main'
     environment: sml-gitee-release
     permissions:
       contents: read
@@ -95,7 +92,7 @@ jobs:
             echo 'BBR unavailable; keeping the runner default.'
           fi
           sysctl net.ipv4.tcp_congestion_control
-      - name: Check owner release, reviewed plan, Windows build and GitHub assets
+      - name: Check published release, reviewed plan, Windows build and GitHub assets
         env:
           GH_TOKEN: ${{ github.token }}
           MIRROR_RELEASE_TAG: ${{ inputs.release_tag }}

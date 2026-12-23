@@ -13,6 +13,7 @@ mod gpu;
 mod guides;
 mod modules;
 mod monitor;
+mod ocr_onnx;
 mod packs;
 mod plugins;
 mod queue;
