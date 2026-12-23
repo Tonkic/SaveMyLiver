@@ -53,3 +53,7 @@
   .checkRow,.branchHead{gap:6px}.checkRow{padding:9px 6px}.featureCounts strong,.checkState{padding:3px 5px}
   .resources{gap:4px}.resources button{padding:5px 6px;font-size:12px;gap:4px}
 }
+.localPlan {margin:10px 0;padding:12px 16px;border-left:3px solid #397764;background:#eff8f5;color:#265a4e;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.localPlan .chip {max-width:100%;white-space:normal}
+.wires .impact path {stroke:#8661bd;stroke-dasharray:6 5;stroke-width:2;fill:none}
+.featureCounts {flex-wrap:wrap}

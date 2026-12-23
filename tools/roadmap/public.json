@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "modules": [],
+  "goals": [
+    {
+      "id": "nav",
+      "title": "视觉导航",
+      "status": "已实现",
+      "deps": [
+        "frames"
+      ],
+      "modules": [
+        "nav"
+      ],
+      "note": "根据视觉目标和小地图朝向调整视角，执行闭环导航。",
+      "evidence": "",
+      "reviews": [
+        {
+          "title": "实机复核",
+          "note": "按实际场景复核导航收敛、卡墙检测和停止条件。",
+          "evidence": "",
+          "status": "待复核"
+        }
+      ]
+    },
+    {
+      "id": "aa297db62a414aab850a8eb0707c963e",
+      "title": "提示词归档与功能视图",
+      "feature": "开发路线图",
+      "status": "开发中",
+      "modules": [],
+      "deps": [],
+      "reviews": [],
+      "evidence": "",
+      "note": ""
+    },
+    {
+      "id": "7d27d1c81a884556ba1d0c5bbeb6adae",
+      "title": "活动探索闭环与效率计量",
+      "feature": "活动包",
+      "status": "开发中",
+      "modules": [],
+      "deps": [],
+      "reviews": [],
+      "evidence": "",
+      "note": ""
+    }
+  ],
+  "prompts": [
+    {
+      "id": "e298cb2b92eb4871a02045304d1601d0",
+      "goal": "monitor",
+      "text": "为独立副会话的每日脚本增加轻量巡检。按通道监听任务异常和有效进展，保留未解决阻塞并通知宿主；确认输入释放和双帧入口后再交还原任务，限制重试并保存已复核的恢复经验。正常运行无需模型持续看图。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T04:22:51+08:00",
+      "codeFiles": [
+        "src/main.rs",
+        "src/scripts.rs",
+        "src/scripts/patrol.rs",
+        "src/service.rs",
+        "src/tests.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts",
+        "session",
+        "frames"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "c63f407f61cd4538bd775886e6418e73",
+      "goal": "aa297db62a414aab850a8eb0707c963e",
+      "text": "按稳定功能和长期目标组织路线图，展示本机开发计划和最近三条演进，支持跨功能反查与 DAG 按需显示关联。放权式开发由 Agent 提炼简洁提示词，归档前检查准确性和隐私，标明 AI 整理来源，持续排除私有记录。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T03:50:27+08:00",
+      "codeFiles": [
+        "tools/roadmap/app.js",
+        "tools/roadmap/export_static.py",
+        "tools/roadmap/map.css",
+        "tools/roadmap/map.js",
+        "tools/roadmap/record.py",
+        "tools/roadmap/server.py",
+        "tools/roadmap/test_capture.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "b57c1df120074cb9ba262c8049036a49",
+      "goal": "aa297db62a414aab850a8eb0707c963e",
+      "text": "提示词可以直接公开吧,只要没密钥之类的信息?有提示词方便开发",
+      "agent": "Antigravity",
+      "model": "",
+      "source": "原文",
+      "date": "2026-12-23",
+      "capturedAt": "2026-12-23T23:55:49+08:00",
+      "codeFiles": [
+        "tools/roadmap/app.js",
+        "tools/roadmap/export_static.py",
+        "tools/roadmap/map.js",
+        "tools/roadmap/record.py",
+        "tools/roadmap/test_roadmap.py"
+      ],
+      "changes": {},
+      "note": "",
+      "private": false
+    },
+    {
+      "id": "6654604809ed4e5aa4f8b3c6d41b0645",
+      "goal": "aa297db62a414aab850a8eb0707c963e",
+      "text": "现在添加了路线图,你看看有没有可以优化的地方?我在github在线能看到这个路线图吗?readme里面的安装可以优化一下,让用户可以右上角点一下复制直接复制,之前的交互版框架图也可以退役,换成新的路线图.工作原理章节的箭头图也没对齐,字和矩形重叠了,你修复一下,同时这个图在网页上看着太小了,优化下",
+      "agent": "Antigravity",
+      "model": "",
+      "source": "原文",
+      "date": "2026-12-23",
+      "capturedAt": "2026-12-23T22:33:22+08:00",
+      "codeFiles": [
+        ".github/workflows/community-catalog.yml",
+        ".github/workflows/offline-tests.yml",
+        "ideas/index.html",
+        "tools/build_community_catalog.py",
+        "tools/installer/SaveMyLiver.iss",
+        "tools/package-windows.ps1",
+        "tools/roadmap/app.js",
+        "tools/roadmap/export_static.py",
+        "tools/roadmap/index.html",
+        "tools/roadmap/map.css",
+        "tools/roadmap/map.js",
+        "tools/roadmap/seed.py",
+        "tools/roadmap/server.py",
+        "tools/roadmap/test_capture.py",
+        "tools/roadmap/test_roadmap.py"
+      ],
+      "changes": {},
+      "note": "",
+      "private": false
+    },
+    {
+      "id": "7b6f043f54da47f4a499738462dde5ca",
+      "goal": "7d27d1c81a884556ba1d0c5bbeb6adae",
+      "text": "| 优先级 | 优化方向 | 目的 |\n| --- | --- | --- |\n| P0 | 剧情跳过自动识别与连续交接 | 减少逐句看图操作 |\n| P0 | 本地闭环寻路 | 避免每走一小段都让模型判断 |\n| P0 | 合并状态检查、截图与 OCR 请求 | 减少进程启动和工具往返 |\n| P1 | OCR 引擎常驻及复用 | 降低重复初始化开销 |\n| P1 | 动态按钮使用双帧文字定位 | 避免动画背景造成误判 |\n| P1 | 半透明图标的亮暗背景适配 | 解决本次第二段跳过失败 |\n| P2 | 自动统计每项活动的耗时、调用量及 Token | 为后续优化提供对照数据 |\n\n这些优化全部进行",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "原文",
+      "date": "2026-12-23",
+      "capturedAt": "2026-12-23T22:32:22+08:00",
+      "codeFiles": [
+        "src/event.rs",
+        "src/modules.rs",
+        "src/recognition.rs",
+        "src/service.rs",
+        "src/service/usage.rs",
+        "src/tests.rs",
+        "src/window.rs",
+        "src/window/navigate.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "nav",
+        "ocr",
+        "frames",
+        "monitor"
+      ],
+      "private": false
+    },
+    {
+      "id": "0897be139e144245a168ffbd776907a6",
+      "goal": "packs",
+      "text": "剧情有跳过功能,右上角,你自己写完合到已经有的剧情跳过包,可以根据不同游戏进行跳过",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "原文",
+      "date": "2026-12-23",
+      "capturedAt": "2026-12-23T21:35:33+08:00",
+      "codeFiles": [
+        "event_packs/hsr-skip-dialogue/graph.json"
+      ],
+      "changes": {},
+      "note": "",
+      "private": false
+    },
+    {
+      "id": "a60897e981ed4a02890250777591b7cf",
+      "goal": "aa297db62a414aab850a8eb0707c963e",
+      "text": "能不能不局限于agent?所有开发都让agent自动写入提示词,然后页面太多了,先保留按功能分类和DAG图,精简,保留最有用的即可,没用的精简一下",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "原文",
+      "date": "2026-12-23",
+      "capturedAt": "2026-12-23T20:02:50+08:00",
+      "codeFiles": [
+        "tools/roadmap/app.js",
+        "tools/roadmap/capture.py",
+        "tools/roadmap/map.css",
+        "tools/roadmap/map.js",
+        "tools/roadmap/record.py",
+        "tools/roadmap/server.py",
+        "tools/roadmap/style.css",
+        "tools/roadmap/test_capture.py"
+      ],
+      "changes": {},
+      "note": "",
+      "private": false
+    }
+  ]
+}

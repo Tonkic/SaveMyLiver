@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 import re
 import sqlite3
+import time
 import subprocess
 from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
@@ -18,6 +19,7 @@ from seed import initial, migrate_features
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 MAX_SIZE = 4 * 1024 * 1024
+TTL = 7 * 86400
 STATUSES = ['计划中', '开发中', '已实现', '已验收', '阻塞', '已废弃']
 ASSETS = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
           '/style.css': ('style.css', 'text/css'), '/map.css': ('map.css', 'text/css'),
@@ -110,6 +112,12 @@ def validate(data):
         fields(p, 'goal text model date note', ['text', 'date'])
         check(p['goal'] in groups['goals'] and p.get('source') in ['原文', '摘要'])
         check(isinstance(p.get('agent', ''), str))
+        check(isinstance(p.get('private', False), bool))
+        check(isinstance(p.get('aiSummary', False), bool) and (not p.get('aiSummary') or p['source'] == '摘要'))
+        if p.get('aiSummary'):
+            check(len(p['text']) <= 300, 'AI 整理摘要不能超过 300 字')
+        if 'related' in p:
+            check(p['goal'] not in refs(p, 'related', groups['goals']), '无需关联主目标自身')
         check(isinstance(p.get('changes'), dict))
         if 'codeFiles' in p:
             refs(p, 'codeFiles')
@@ -125,6 +133,9 @@ class Archive:
             db.execute('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, rev INTEGER, body TEXT)')
             db.execute('INSERT OR IGNORE INTO state VALUES (1,0,?)', (json.dumps(initial()),))
             db.execute('CREATE TABLE IF NOT EXISTS baselines (id TEXT PRIMARY KEY, started INTEGER, files TEXT)')
+            db.execute('CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
+            db.execute('''CREATE TRIGGER IF NOT EXISTS drop_plan AFTER DELETE ON baselines
+                          BEGIN DELETE FROM plans WHERE id=OLD.id; END''')
             # Keep pending records from the retired desktop adapter, without opening chat data.
             db.execute('''CREATE TABLE IF NOT EXISTS inbox (
                 id TEXT PRIMARY KEY, created INTEGER, model TEXT, body TEXT, files TEXT DEFAULT '[]')''')
@@ -140,6 +151,12 @@ class Archive:
         with closing(sqlite3.connect(self.path)) as db:
             rev, body = db.execute('SELECT rev,body FROM state WHERE id=1').fetchone()
         return rev, json.loads(body)
+
+    def plans(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute('''SELECT body FROM plans JOIN baselines USING(id)
+                                 WHERE started>=? ORDER BY started DESC,id''', (int(time.time()) - TTL,))
+            return [json.loads(body) for body, in rows]
 
     def inbox(self):
         with closing(sqlite3.connect(self.path)) as db:
@@ -215,6 +232,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('X-Roadmap') != '1':
             return self.reply(403, '仅允许工作台访问')
         try:
+            if not post and url.path == '/api/progress':
+                return self.reply(200, dict(rev=self.server.archive.revision(), plans=self.server.archive.plans()))
             if not post and url.path == '/api/revision':
                 return self.reply(200, self.server.archive.revision())
             if not post and url.path == '/api/inbox':
@@ -244,7 +263,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.history_cache = (head, commits)
                     self.server.index = {c['sha']: c['files'] for c in commits}
                 return self.reply(200, dict(rev=rev, data=data, commits=commits, branch=branch,
-                                            statuses=STATUSES, pending=len(self.server.archive.inbox())))
+                                            statuses=STATUSES, pending=len(self.server.archive.inbox()),
+                                            plans=self.server.archive.plans()))
             if not post and url.path == '/api/diff':
                 args = parse_qs(url.query)
                 sha, path = args['sha'][0], args['path'][0]

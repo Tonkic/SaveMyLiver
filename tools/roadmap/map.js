@@ -1,6 +1,18 @@
 'use strict';
 
 let expanded='导航', expandAll=false, statusFilter='全部', incoming=[];
+let plans=[];
+const affected=id=>data.prompts.filter(p=>p.related?.includes(id));
+function evolution(g,ps){
+  const links=affected(g.id);
+  return ps.slice(0,3).map(promptRow).join('')+
+    (ps.length>3?btn('prompts',`全部演进 · ${ps.length}`,g.id,'link'):'')+
+    (links.length?btn('impacts',`关联优化 · ${links.length}`,g.id,'link'):'');
+}
+function planRows(items){
+  return items.map(p=>`<div class="localPlan"><b>开发中 · 仅本机</b> ${p.goal&&goal(p.goal)?jump(goal(p.goal)):esc(p.feature+' · '+p.title)}
+    <div>${esc(p.text)}</div>${p.related.map(goal).filter(Boolean).map(jump).join('')}</div>`).join('');
+}
 
 // Only shown for existing pending records from earlier versions.
 async function inbox(discard) {
@@ -42,10 +54,11 @@ function handleMapAction(act,id) {
     case 'toggleAll': expandAll=!expandAll; if(!expandAll)expanded=''; renderFeatures(); break;
     case 'filterStatus': statusFilter=id; renderFeatures(); break;
     case 'sources': sourceView(goal(id));break;
+    case 'impacts': show(goal(id).title+' · 关联优化',affected(id).map(p=>jump(goal(p.goal))+promptRow(p)).join(''));break;
     case 'prompts': {
       const rows=records(id);
       if(readonly){
-        show(goal(id).title+' · 提示词',none('公开只读视图不包含本机私有提示词；在本机运行 python -B tools/roadmap/server.py 可查看与自动归档。'));
+        show(goal(id).title+' · 公开提示词',section('已脱敏开发提示词',rows.map(promptRow).join('')||none('该开发项暂无公开提示词。')));
         break;
       }
       if(!rows.length)editPrompt('',id);
@@ -112,13 +125,14 @@ function featureBranch(g){
   return `<div class="featureBranch"><div class="branchHead">${badge(g.status)}<b>${esc(g.title)}</b>
     ${readonly?'':btn('editGoal',icon('edit',14)+' 编辑',g.id,'link')}${btn('goal',icon('graph',15),g.id,'square','在 DAG 图中查看')}</div>
     ${g.note?`<p>${esc(g.note)}</p>`:''}
-    <div class="resources">${readonly?'':btn('prompts',icon('chat',15)+`提示词 ${ps.length}`,g.id)}
+    <div class="resources">${btn('prompts',icon('chat',15)+`提示词 ${ps.length}`,g.id)}
     ${btn('sources',icon('code',16)+`源码 ${list.length}`,g.id)}${btn('all',icon('commit',16)+`相关提交 ${cs.length}`,g.id)}</div>
-    ${ps.length?promptRow(ps[0]):''}${reviewSection(g)}
+    ${evolution(g,ps)}${reviewSection(g)}
     ${g.evidence?`<p>验收依据：${esc(g.evidence)}</p>`:''}</div>`;
 }
 function matchStatusFilter(g){
   if(statusFilter==='全部')return true;
+  if(statusFilter==='开发中'&&plans.some(p=>p.goal===g.id||p.related.includes(g.id)))return true;
   if(statusFilter==='待复核')return (g.reviews||[]).some(r=>r.status!=='已复核');
   return g.status===statusFilter;
 }
@@ -133,17 +147,18 @@ function renderFeatures(){
     const open=expandAll||expanded===name;
     const reviews=gs.flatMap(g=>g.reviews||[]).filter(r=>r.status!=='已复核').length;
     const count=gs.reduce((n,g)=>n+records(g.id).length,0);
+    const impacts=data.prompts.filter(p=>gs.some(g=>p.related?.includes(g.id))).length;
     return `<article class="feature ${open?'opened':''}"><button class="featureHead" data-act="expand" data-id="${esc(name)}" aria-expanded="${open}">
       ${tile(symbol,21)}<span class="featureLabel"><b>${esc(name)}</b><small>${esc(description||gs[0]?.title)}</small></span>
-      <span class="featureCounts">${gs.length} 开发项${count?`<span>${count} 提示词</span>`:''}${reviews?`<strong>${reviews} 待复核</strong>`:''}</span>${icon('next',16)}</button>
+      <span class="featureCounts">${gs.length} 开发项${count?`<span>${count} 条演进</span>`:''}${impacts?`<span>${impacts} 关联优化</span>`:''}${reviews?`<strong>${reviews} 待复核</strong>`:''}</span>${icon('next',16)}</button>
       ${open?`<div class="featureContent">${gs.map(featureBranch).join('')}
         <div class="moduleStrip">${extra.map(id=>btn('module',icon('code',14)+esc(mod(id).name),id,'chip')).join('')}
         ${readonly?'':btn('addItem',icon('plus',14)+' 新增开发项',name,'link')}</div></div>`:''}</article>`;
   }).filter(Boolean).join('');
-  const roBanner=readonly?`<p class="roBanner">${icon('lock',15)}<span>当前为 GitHub Pages 公开只读路线图（仅含公开功能地图与主线提交，不含任何本机提示词）。在本机运行 <code>python -B tools/roadmap/server.py</code> 可编辑与自动归档。</span></p>`:'';
+  const roBanner=readonly?`<p class="roBanner">${icon('lock',15)}<span>当前为 GitHub Pages 公开只读路线图（含公开能力地图、已过滤密钥与隐私的开发提示词及主线提交）。在本机运行 <code>python -B tools/roadmap/server.py</code> 可编辑。</span></p>`:'';
   const filters=`<div class="filterBar">${filterChoices.map(s=>btn('filterStatus',s,s,statusFilter===s?'pill active':'pill')).join('')}${btn('toggleAll',expandAll?'收起全部':'展开全部','','quiet toggleBtn')}</div>`;
-  $('main').innerHTML=`<div class="byFeature"><div class="mapTitle"><div><h1>开发路线图</h1><p>${names.length} 个功能 · ${data.goals.length} 个开发项${readonly?` · 最近 ${commits.length} 条提交`:` · ${data.prompts.length} 条提示词`}</p></div>
+  $('main').innerHTML=`<div class="byFeature"><div class="mapTitle"><div><h1>开发路线图</h1><p>${names.length} 个功能 · ${data.goals.length} 个开发项 · ${data.prompts.length} 条提示词${readonly?` · 最近 ${commits.length} 条提交`:''}</p></div>
     ${readonly?'<span class="roPill">在线只读</span>':btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
-    ${roBanner}${filters}
+    ${roBanner}${planRows(plans)}${filters}
     ${pending&&!readonly?`<button id="pending" data-act="inbox" class="link">待归档 ${pending}</button>`:''}<div class="featureList">${groups||none('当前筛选条件下暂无开发项。')}</div></div>`;
 }

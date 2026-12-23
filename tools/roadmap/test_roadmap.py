@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from export_static import export_static
+from export_static import PUBLIC_PATH, export_static, load_public_snapshot, sanitize_for_public, validate_public
 from server import Archive, Conflict, initial, validate
 
 
@@ -78,16 +78,53 @@ class RoadmapTests(unittest.TestCase):
                 data['modules'][0]['files'].append(path)
                 validate(data)
 
-    def test_export_static_is_readonly_and_excludes_private_prompts(self):
+    def test_export_static_includes_sanitized_public_prompts(self):
         with tempfile.TemporaryDirectory() as folder:
+            pub = Path(folder) / 'public.json'
+            pub.write_text(json.dumps({
+                'version': 1,
+                'modules': [],
+                'goals': [],
+                'prompts': [{
+                    'id': 'p1', 'goal': 'ocr', 'source': '原文', 'agent': 'Antigravity',
+                    'model': '', 'date': '2026-12-23', 'text': '优化 OCR 识别速度，只要没密钥就行',
+                    'codeFiles': ['src/ocr_onnx.rs'], 'changes': {}, 'note': '',
+                }],
+            }, ensure_ascii=False), encoding='utf-8')
             out = Path(folder) / 'roadmap'
-            summary = export_static(out, max_commits=5)
-            self.assertEqual(summary['goals'], len(initial()['goals']))
+            summary = export_static(out, max_commits=5, public_path=pub)
+            self.assertEqual(summary['prompts'], 1)
             html = (out / 'index.html').read_text(encoding='utf-8')
             self.assertIn('<meta name="roadmap-static" content="./static-state.json">', html)
             self.assertIn('href="./style.css"', html)
             state = json.loads((out / 'static-state.json').read_text(encoding='utf-8'))
             self.assertTrue(state['readonly'])
-            self.assertEqual(state['data']['prompts'], [])
+            self.assertEqual(len(state['data']['prompts']), 1)
             self.assertLessEqual(len(state['commits']), 5)
-            validate(state['data'])
+            validate_public(state['data'])
+
+    def test_public_guard_rejects_secrets_user_paths_and_personal_emails(self):
+        bad_texts = [
+            'token: ghp_1234567890abcdefghij',
+            'api_key: my-secret-value',
+            r'读取 C:\Users\alice\Desktop\file.txt',
+            '查看 /home/bob/config.json',
+            '联系 person@gmail.com 获取密钥',
+            '手机号 13812345678',
+        ]
+        for bad in bad_texts:
+            with self.subTest(bad=bad):
+                data = initial()
+                data['prompts'].append(dict(
+                    id='bad1', goal='ocr', source='原文', agent='Test', model='',
+                    date='2026-12-23', text=bad, codeFiles=[], changes={}, note='',
+                ))
+                with self.assertRaises(ValueError):
+                    validate_public(data)
+                cleaned, skipped = sanitize_for_public(data)
+                self.assertEqual(cleaned['prompts'], [])
+                self.assertEqual(len(skipped), 1)
+
+    def test_checked_in_public_json_passes_security_gate(self):
+        merged = load_public_snapshot(PUBLIC_PATH)
+        validate_public(merged)

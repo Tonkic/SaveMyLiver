@@ -61,6 +61,8 @@ struct Frame {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Anchor {
+    #[serde(skip)]
+    pub adaptive_contrast: bool,
     pub region: [u32; 4],
     pub sha256: String,
     #[serde(default)]

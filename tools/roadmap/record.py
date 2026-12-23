@@ -12,14 +12,13 @@ import sys
 import time
 import uuid
 
-from server import Archive, Conflict, ROOT, archive_path, check, git
+from server import Archive, Conflict, ROOT, TTL, archive_path, check, git
 
 SENSITIVE = re.compile(
     r'-----BEGIN .*PRIVATE KEY|(?:sk-|ghp_|github_pat_|AKIA)[A-Za-z0-9_-]{12,}'
     r'|\bbearer\s+\S+|(?:password|passwd|token|api[_ -]?key|secret|密码|密钥)[\s"\']*[:=：]'
     r'|<system[-_ ]|<environment_context>|<turn_aborted>|data:[^;]+;base64,', re.I)
 CODE = set('.rs .py .js .ts .jsx .tsx .mjs .html .css .ps1 .psm1 .sh .cmd .bat .iss'.split())
-TTL = 7 * 86400
 
 
 def development_file(name):
@@ -58,6 +57,24 @@ def cancel(store, key):
         db.execute('DELETE FROM baselines WHERE id=?', (key,))
 
 
+def plan(store, key, text, *, goal=None, feature='', title='', related=None):
+    from export_static import contains_public_forbidden
+    text = ' '.join(text.split())
+    feature, title = feature.strip(), title.strip()
+    check(0 < len(text) <= 180 and not any(contains_public_forbidden(v) for v in (text, feature, title)),
+          '请提供不含敏感信息的本轮目标（1–180 字）')
+    _, data = store.read()
+    ids = {g['id'] for g in data['goals']}
+    dest = target(data, goal, feature, title)  # Resolve on a copy; never create a goal here.
+    related = list(dict.fromkeys(related or []))
+    check(set(related) <= ids - {dest}, '关联目标不存在或重复主目标')
+    item = dict(goal=dest if dest in ids else None, feature=feature, title=title, text=text, related=related)
+    with closing(sqlite3.connect(store.path)) as db, db:
+        saved = db.execute('''INSERT OR REPLACE INTO plans SELECT id,? FROM baselines
+                              WHERE id=? AND started>=?''', (json.dumps(item), key, int(time.time()) - TTL))
+        check(saved.rowcount, '基线不存在或已过期')
+
+
 def target(data, goal, feature, title):
     if goal:
         check(any(g['id'] == goal for g in data['goals']), '开发项不存在，请执行 goals 核对 ID')
@@ -73,7 +90,8 @@ def target(data, goal, feature, title):
     return key
 
 
-def finish(store, key, paths, agent, text, *, goal=None, feature='', title='', summary=False):
+def finish(store, key, paths, agent, text, *, goal=None, feature='', title='', summary=False,
+           ai_summary=False, related=None, private=False):
     with closing(sqlite3.connect(store.path)) as db:
         row = db.execute('SELECT files FROM baselines WHERE id=? AND started>=?',
                          (key, int(time.time()) - TTL)).fetchone()
@@ -91,15 +109,27 @@ def finish(store, key, paths, agent, text, *, goal=None, feature='', title='', s
     check(text.strip() and len(text) <= 16000 and agent.strip() and len(agent) <= 100
           and not any(SENSITIVE.search(s) for s in (text, agent, feature, title)),
           '输入为空、超长或疑似含敏感信息，未记录')
+    if ai_summary:
+        from export_static import contains_public_forbidden
+        text = ' '.join(text.split())
+        check(len(text) <= 300 and not any(contains_public_forbidden(v) for v in (text, agent, feature, title)),
+              '请将 AI 摘要整理为不含敏感信息的 300 字以内开发请求')
+        summary = True
     now = datetime.now().astimezone().isoformat(timespec='seconds')
     for _ in range(3):
         rev, data = store.read()
         if any(p['id'] == key for p in data['prompts']):
             return 'Already recorded.'
         dest = target(data, goal, feature.strip(), title.strip())
+        metadata = {}
+        if related is not None:
+            metadata['related'] = list(dict.fromkeys(related))
+        if ai_summary:
+            metadata['aiSummary'] = True
+        metadata['private'] = private
         data['prompts'].insert(0, dict(id=key, goal=dest, text=text, agent=agent, model='',
                                       source='摘要' if summary else '原文', date=now[:10], capturedAt=now,
-                                      codeFiles=changed, changes={}, note=''))
+                                      codeFiles=changed, changes={}, note='', **metadata))
         try:
             store.write(rev, data, {}, baseline=key)
             return f'Recorded: {dest} ({len(changed)} files).'
@@ -114,6 +144,13 @@ def main():
     commands.add_parser('goals', help='List development item IDs and titles')
     commands.add_parser('begin', help='Save file fingerprints and print a request ID')
     commands.add_parser('cancel').add_argument('id')
+    draft = commands.add_parser('plan', help='Show a short local-only work description from stdin')
+    draft.add_argument('id')
+    owner = draft.add_mutually_exclusive_group(required=True)
+    owner.add_argument('--goal')
+    owner.add_argument('--feature')
+    draft.add_argument('--title', default='')
+    draft.add_argument('--related', nargs='*')
     sys.stdout.reconfigure(encoding='utf-8')
     sys.stderr.reconfigure(encoding='utf-8')
     end = commands.add_parser('finish', help='Read one UTF-8 user prompt from stdin')
@@ -124,6 +161,10 @@ def main():
     dest.add_argument('--feature')
     end.add_argument('--title', default='')
     end.add_argument('--summary', action='store_true')
+    end.add_argument('--ai-summary', action='store_true', help='Agent-written development summary, not a quote')
+    end.add_argument('--related', nargs='*', help='Affected goal IDs, not DAG prerequisites')
+    end.add_argument('--private', action='store_true',
+                     help='Keep this record local-only and skip syncing to tools/roadmap/public.json')
     end.add_argument('--files', nargs='+', required=True)
     args = parser.parse_args()
     store = Archive(archive_path())
@@ -132,13 +173,28 @@ def main():
     elif args.action == 'goals':
         for g in store.read()[1]['goals']:
             print(g['id'], g.get('feature', ''), g['title'], sep='\t')
+    elif args.action == 'plan':
+        check(bool(args.feature) == bool(args.title), '--feature 和 --title 必须配合使用')
+        plan(store, args.id, sys.stdin.buffer.read(4096).decode('utf-8-sig'), goal=args.goal,
+             feature=args.feature or '', title=args.title, related=args.related)
+        print('Local plan saved.')
     elif args.action == 'cancel':
         cancel(store, args.id)
     else:
         check(bool(args.feature) == bool(args.title), '--feature 和 --title 必须配合使用')
         text = sys.stdin.buffer.read(65537).decode('utf-8-sig').removesuffix('\n').removesuffix('\r')
-        print(finish(store, args.id, args.files, args.agent, text, goal=args.goal,
-                     feature=args.feature or '', title=args.title, summary=args.summary))
+        msg = finish(store, args.id, args.files, args.agent, text, goal=args.goal,
+                     feature=args.feature or '', title=args.title, summary=args.summary,
+                     ai_summary=args.ai_summary, related=args.related, private=args.private)
+        if not args.private and msg.startswith('Recorded:'):
+            from export_static import sync_public_from_data
+            _, latest = store.read()
+            payload, _ = sync_public_from_data(latest)
+            if not any(p['id'] == args.id for p in payload['prompts']):
+                msg += ' (local-only: skipped public sync due to sensitive/PII filter)'
+            else:
+                msg += ' + synced to tools/roadmap/public.json'
+        print(msg)
 
 
 if __name__ == '__main__':

@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod patrol;
 const MAX_TASKS_PER_RUN: usize = 16;
 const STOP_CONFIRM_WAIT: Duration = Duration::from_secs(10);
 const START_GRACE_DEFAULT: Duration = Duration::from_millis(1500);
@@ -994,15 +995,26 @@ fn request_stop<B: Backend>(
     if let Some(ch) = channel_id {
         stop_args["channel"] = json!(ch);
     }
+    ensure!(
+        !stop_script_only || supports_stop_script_only,
+        "script-only stop unavailable; refusing broader stop"
+    );
     let applied = stop_script_only && supports_stop_script_only;
     if applied {
         stop_args["stop_script_only"] = json!(true);
     }
-    let _ = api.call("yomori_tasks", stop_args)?;
+    let receipt = api.call("yomori_tasks", stop_args)?;
+    ensure!(
+        receipt["ok"] != false
+            && receipt["stopped"] != false
+            && receipt["success"] != false
+            && receipt["error"].is_null(),
+        "stop unconfirmed; verify queue and input release"
+    );
     let start = Instant::now();
     loop {
         let status = api.call("yomori_status", json!({"log_lines":0}))?;
-        let idle = status["queue"]["isRunning"] != true;
+        let idle = status["queue"]["isRunning"] == false;
         if idle || start.elapsed() >= wait_limit {
             return Ok((idle, status, applied));
         }
@@ -1716,7 +1728,8 @@ where
         "Yomori control is currently unavailable"
     );
     ensure!(
-        status["queue"]["isRunning"] != true && status["queue"]["hasAbnormal"] != true,
+        args["patrol"] == true
+            || (status["queue"]["isRunning"] == false && status["queue"]["hasAbnormal"] == false),
         "Yomori queue is already running or abnormal"
     );
     let channel_filter = resolve_optional_channel(&status, args)?;
@@ -1731,6 +1744,9 @@ where
         .context("missing tasks array from yomori_tasks")?;
     let (channel_id, resolved) = resolve_task_refs(rows, &refs, channel_filter.as_deref())?;
     let (lock, _guard) = window::dispatch_guard_for(root, Some(&channel_id))?;
+    if args["patrol"] == true {
+        patrol::check_lane(&status, &channel_id)?;
+    }
 
     prepare_channel(&channel_id)?;
     window::channel_ready(api, &channel_id, true, true)?;
@@ -1743,8 +1759,12 @@ where
     }
 
     let task_ids: Vec<&str> = resolved.iter().map(|t| t.task_id.as_str()).collect();
-    let start_reply = api.call(
-        "yomori_tasks",
+    let start_reply = patrol::dispatch(
+        api,
+        root,
+        &channel_id,
+        &resolved,
+        args,
         json!({
             "action": "start",
             "channel": channel_id,

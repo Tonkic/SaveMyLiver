@@ -441,6 +441,7 @@ where
     let mut walk_steps = 0u32;
     let mut turn_stalls = 0u32;
     let mut walk_stalls = 0u32;
+    let mut estimated_speed: Option<f64> = None;
     let mut unstuck_attempts = 0u32;
     let mut steps = Vec::new();
 
@@ -512,18 +513,17 @@ where
             check_abort()?;
             let confirm = observe()?;
             frames += 1;
-            if confirm.stop_matched
-                || confirm
-                    .target_distance_px
-                    .is_some_and(|d| d <= cfg.arrive_radius_px)
+            if confirm.target_ambiguous || confirm.stop_matched {
+                cur = confirm;
+                continue;
+            }
+            if confirm
+                .target_distance_px
+                .is_some_and(|d| d <= cfg.arrive_radius_px)
             {
                 return Ok(ApproachReport {
                     reached: true,
-                    reason: if confirm.stop_matched {
-                        "stop_condition_matched"
-                    } else {
-                        "arrived"
-                    },
+                    reason: "arrived",
                     iterations,
                     turn_steps,
                     walk_steps,
@@ -624,12 +624,17 @@ where
         } else {
             ctrl.reset_damping();
             turn_stalls = 0;
+            let speed = estimated_speed;
             let hold_ms = compute_walk_hold_ms(
                 dist,
                 cfg.slow_down_radius_px,
                 cfg.step_hold_ms,
                 cfg.min_step_hold_ms,
             );
+            let hold_ms = speed.map_or(hold_ms, |px_per_ms| {
+                let predicted = ((dist - cfg.arrive_radius_px * 0.5) / px_per_ms).ceil() as u64;
+                hold_ms.min(predicted.max(cfg.min_step_hold_ms))
+            });
             check_abort()?;
             act(NavAction::Walk { hold_ms })?;
             iterations += 1;
@@ -646,6 +651,14 @@ where
             check_abort()?;
             let next = observe()?;
             frames += 1;
+            if next.stop_matched
+                || next.target_ambiguous
+                || next.heading_deg.is_none()
+                || next.target_bearing_deg.is_none()
+            {
+                cur = next;
+                continue;
+            }
             if let Some(next_d) = next.target_distance_px {
                 let rim_clamped = cfg
                     .rim_radius_px
@@ -665,13 +678,23 @@ where
                 }
                 let rim_progress =
                     rim_clamped && scene_delta.is_some_and(|d| d >= cfg.min_scene_change);
+                let progress = dist - next_d;
+                estimated_speed = if !rim_clamped && progress > cfg.min_progress_px && hold_ms > 0 {
+                    Some(progress / hold_ms as f64)
+                } else {
+                    None
+                };
+                if let Some(step) = steps.last_mut() {
+                    step["progress_px"] = json!(progress);
+                }
                 if dist - next_d < cfg.min_progress_px
                     && next_d > cfg.arrive_radius_px
                     && !rim_progress
                 {
                     walk_stalls += 1;
                     if cfg.walk_stall_limit > 0 && walk_stalls >= cfg.walk_stall_limit {
-                        if unstuck_attempts < cfg.max_unstuck_attempts
+                        if iterations < cfg.heading.max_iterations
+                            && unstuck_attempts < cfg.max_unstuck_attempts
                             && !cfg.unstuck_keys.is_empty()
                         {
                             let key = cfg.unstuck_keys
@@ -1943,6 +1966,11 @@ mod tests {
         assert_eq!(rep.reason, "arrived");
         assert!(rep.turn_steps >= 1);
         assert!(rep.walk_steps >= 2);
+        assert!(
+            rep.steps
+                .iter()
+                .any(|step| step["progress_px"].as_f64().is_some_and(|d| d > 0.0))
+        );
         assert!(rep.final_distance_px.unwrap() <= 8.0);
 
         // 2. Obstacle stuck guard: heading already aligned, walking yields zero distance reduction

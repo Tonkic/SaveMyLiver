@@ -61,6 +61,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `game_connect` | 按需连接已有通道（支持 `target`、`channel` 名称/ID、`channel_id`）；`full` 模式支持重连及 `disconnect: true` | 无 |
 | `yomori_call` | `full` 模式：极薄透传调用本机 Yomori 任意 MCP 工具（如 `yomori_tasks`、`yomori_scripts`）并返回完整响应 | 按需 |
 | `script_tasks` | 只读列出 Yomori 中已配置的本机脚本任务、已安装脚本包与通道/队列状态（隐藏本机绝对路径） | 无 |
+| `script_patrol` | [按通道巡检与恢复](#脚本巡检与恢复)。等待异常或结束，跨会话查看阻塞和已复核的恢复经验 | 修改需 `full` 和 `confirm_input: true` |
 | `script_run` | 受控调用或监控 Yomori 已配置脚本（`action: start/status/wait/stop`）；与 SML 共享独占派发锁及 `STOP`/`input.pending` 检查，支持启动前 `pre_check`、结束后 `post_check`、`timeout_secs`、`stop_on_timeout`、`stop_script_only`（仅停脚本尽量保留游戏窗口）、画面静默卡死检测（`stall_timeout_secs`/`stop_on_stall`）、多规则只读显存双帧 `stop_watch`（支持 `stop_on_match: false` 仅告警不杀脚本，OCR 支持 `ocr_scale`）、脱敏尾行 `recent_logs`、`remaining_windows`/`active_windows` 及 `include_image: true` 一次取图 | 按需 |
 | `guide_search` | 只读联网搜索游戏攻略/配队/装备/解谜（传 `query`，默认免 Key DuckDuckGo Lite/Wikipedia，支持宿主环境变量注入 `BOCHA_API_KEY`/`TAVILY_API_KEY`/`BRAVE_API_KEY`/`SML_SEARCH_URL`），或传 `url` 提取单个公开网页纯文本（防内网 SSRF、不绕过验证码，仅供不可信参考） | 无 |
 | `game_input` | `full` 模式：兼容新旧 Yomori 协议，直接发送单步/批量键鼠与文本动作（`click`（支持 `pre_hover_ms`）/`move`/`move_relative`/`drag`/`wheel`/`key`/`chord`（2–4 键同时按住释放）/`type`/`wait`/`raw`），v2 置前激活非前台窗口后自动短暂等待焦点稳定（`activate_settle_ms`，默认 60ms），`include_image: true` 立即返回结果画面（支持 `format`/`quality`/`max_width`/`regions`/`exclude_cursor`） | 按需 |
@@ -113,3 +114,34 @@ MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同�
 1. 将 `event_repair` 返回的 `watch` 对象传给 `event_watch`，只读复验候选入口。核对识别到的页面和预期动作；演练不发送输入，也不能证明游戏已完成该动作。
 2. 准备好发送真实输入后，按访问模式操作。在 `standard` 模式下，先在桌面端选择“启用修复版”并确认，再按标准流程批准摘要和运行。在 `full` 模式下，可向 `event_execute` 传入 `candidate` 直接运行，无需先启用候选。
 3. 运行后核对实际画面。交接或图终点不代表活动完成或奖励到账。参见[证据与恢复](evidence-memory.md)。
+
+## 减少探索中的重复调用
+
+在同一常驻 MCP 进程中，给本次探索的每个调用传相同的 `activity_id`。以下参数示例需替换通道和可执行文件名：
+
+```json
+{"channel":"demo","process_exe":"Example.exe","activity_id":"demo-01","ocr_engine":"onnx","ocr_query":"前往","include_status":true,"include_image":true,"format":"jpeg","max_width":640}
+```
+
+将参数交给 `game_observe`。状态来自本次通道检查和本地标记，预览使用第二张 OCR 帧。可传 `region` 限定区域，坐标仍以窗口为基准。只查一个按钮时，检查 `unique_button`：同一引擎在两帧各找到唯一的完整文字且中心漂移小于 5 像素才有值。为空时不要根据模糊匹配补点。定位结果不是输入授权。
+
+跑图先核对小地图、路标和朝向校准，再用 `game_navigate` 的 `minimap_approach`。本地循环根据上一步有效位移缩短接近目标时的按键时间。丢标、歧义、卡住或预算用尽时查看返回原因，不盲走。此模式不生成全地图路线。
+
+## 固定布局优先使用已验证的点位
+
+先判断当前界面是否允许目标动作，再决定点哪里。核对副会话窗口、分辨率、缩放与布局，用两张递增的新帧确认静态状态标识。若按钮位置和可用性都已确定，优先使用固定点位或快捷键，不必给每个按钮制作模板。仅当位置或可用性变化时，再用局部颜色、模板、OCR 或画面判断。
+
+例如，确认进入战斗后可以使用已验证的固定操作，但技能是否就绪仍需单独判断。操作后重新观察。遇到弹窗、剧情选择、资源消耗或未决回执时停止确认。已有活动包不得跳过必需锚点；如需精简，先重新审阅并验证新图。每日任务只运行 Yomori 中已审阅的完整条件队列。
+
+## 脚本巡检与恢复
+
+1. 用 `script_tasks` 核对完整任务和 `channel_id`。先调用 `script_patrol` 的 `status` 检查未解决的阻塞。不要靠重新启动绕过阻塞。以下操作都使用该工具。
+2. 已确认任务可启动时，传 `{"action":"start","channel_id":"CHANNEL_ID","task":"TASK_ID","confirm_input":true}`。将占位符替换为本机 ID。每个通道一次只提交一个已审阅任务，使用已连接的独立副会话。双路分别调用，另一通道运行时须能确认队列归属、目标通道无输入锁。若任务已在运行，改用 `attach`；不能确认任务身份时停止。`start_reply` 中的 `run_id` 用于后续交接，启动回执不代表脚本已执行成功。
+3. 用 `{"action":"wait","timeout_secs":600}` 等任一通道需要交接，或指定 `channel_id`。超时范围 1–3600 秒，超时不停止脚本。支持 MCP 日志的宿主可设置 `logging/setLevel` 为 `warning`，接收 `script_patrol` 的 `notifications/message`。通知不保证宿主会唤起模型；不支持时使用 `wait`。正常巡检不请求模型，也不上传截图。
+4. `handoff` 只表示需要复核。用 `script_run status` 查看该通道的窗口，必要时加 `include_image: true`。`ended_unverified` 不代表领取成功。`observer_stale` 表示超过 45 秒没有更新，可用 `reconnect` 仅重启观察器。`block` 记录人工交接，不停止脚本。后续修改均需 `full`、`confirm_input: true`、原通道和任务 ID 及当前 `run_id`。
+5. 如获授权，仅对异常通道请求 `script_run stop`，指定 `stop_script_only: true`。不支持时不会回退为更大范围的停止。复查脚本进程确已退出、队列空闲、输入已释放且无未决标记，才可操作。登录、付费、未知界面交给用户。确认恢复后，用 `resume` 传 `confirm_released: true` 和 `pre_check.require`，后者只含已核验的 `process_exe`、`region`、`sha256`。匹配两帧后重新交还同一任务，最多两次；不是从脚本内部断点继续。
+6. 问题确已解决且输入已释放后，用 `resolve` 传 `confirm_released: true` 和 `confirm_resolved: true` 清除本次阻塞。恢复后已核实成功且状态为 `ended_unverified` 时，另传 `verified_success: true` 保存该任务最近一次恢复检查摘要。用 `experience` 和通道、任务 ID 查询。经验只供参考，不代替新帧复核。
+
+**日志可选。** 在用户数据目录的 `local/patrol.json` 中按通道和任务 ID 映射本机 UTF-8 日志，格式为 `{"CHANNEL_ID":{"TASK_ID":"本机日志的绝对路径.log"}}`。只选不含账号和凭据的任务专用日志。不要把配置放入仓库。观察器从登记时的文件末尾读取新增完整行，约每 10 秒采样一次，识别异常停止、界面无法识别和 `task completed:` 等里程碑。日志截断、增量超过 64 KiB 或无法解析时交接复核。未配置时仅依赖队列和通道信号；连续 10 分钟无可确认进展会告警，长时间自动战斗也可能触发。
+
+运行记录仅保存在 `runs/patrol`。进程重启后先读 `status`，不要凭旧记录授权输入。巡检不接管 Yomori 自身的日历调度，也不阻止其他客户端在护肝酱之外启动任务。

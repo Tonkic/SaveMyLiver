@@ -75,12 +75,24 @@
 - [zzz-knight-curtain-s2](../event_packs/zzz-knight-curtain-s2/graph.json)（《绝区零》·「启幕编演：骑士初临（第二关）」，公告开始日期 `2026-12-02`）：覆盖 1920 × 1080 分辨率下在第二关「命破 · 侵扰纷纷乱郊野」空编队页按账号无关的编队计数与 UP 羁绊横幅顺序选取前 4 名推荐代理人并点击“开始战斗”交接的 5 步阶段（不覆盖战斗过程、后续章节或奖励领取，未验证奖励到账）。
 
 仓库同时提供省略 `activity_name` 的 1920 × 1080 复用辅助模块（收在“设置 → 辅助脚本”，不进入社区公开活动列表）：
-- [hsr-skip-dialogue](../event_packs/hsr-skip-dialogue/graph.json)（《崩坏：星穹铁道》）：覆盖可跳过剧情对话场景，以左上角完全不透明的 `L`/`M` 快捷键圆标双锚点点击右上角跳过按钮（`>|`），并按双分支自动适配“无梗概短弹窗”与“含主要出场角色/剧情梗概的主线弹窗”点击“确认”交接（不覆盖无跳过按钮的纯对话，连续多段剧情需在 `full` 模式下传 `ignore_loop: true`）。
+- [hsr-skip-dialogue](../event_packs/hsr-skip-dialogue/graph.json)（《崩坏：星穹铁道》）：左上角 `L`、`M` 两个精确锚点和右上角跳过图标 `>|` 的边缘模板必须同时匹配。只在识别到跳过确认框时点击确认，随后交接。已在「嗯呢」乐园交响·序奏实测带梗概分支；短弹窗沿用旧规则，本次未复测。图标半透明，背景变化可能使匹配失败，此时不要按坐标补点。
 - [hsr-yuhui-exit](../event_packs/hsr-yuhui-exit/graph.json)（《崩坏：星穹铁道》）：覆盖「余晖残卷」活动关卡结算页，以“退出关卡”白字与“重新挑战”边缘模板双锚点确认并点击“退出关卡”交接。
 - [hsr-reward-dismiss](../event_packs/hsr-reward-dismiss/graph.json)（《崩坏：星穹铁道》）：覆盖通用「获得物品」奖励弹窗，以“点击空白处关闭”白字与“获得物品”边缘模板双锚点确认并点击关闭交接。
 - [zzz-challenge-finish](../event_packs/zzz-challenge-finish/graph.json)（《绝区零》）：覆盖战斗结束后的「挑战结果」页，以“完成”与“再来一次”双白字锚点确认并点击“完成”交接（亦可直接作为 `script_run` 的 `stop_watch: {"pack": "zzz-challenge-finish"}` 视觉结束判据）。
 - [zzz-skip-direct](../event_packs/zzz-skip-direct/graph.json)（《绝区零》）：覆盖 3D 实时演出/站桩对话右上角直接“跳过”并在“是否跳过当前对话？”弹窗点击“确认”交接。
 - [zzz-skip-menu](../event_packs/zzz-skip-menu/graph.json)（《绝区零》，依赖子模块 [zzz-skip-menu-confirm](../event_packs/zzz-skip-menu-confirm/graph.json)）：覆盖 2D 分镜/黑屏剧情右上角“菜单”→ 展开点击“跳过”→ 在剧情概要确认弹窗点击“确认”交接。
+
+### 按游戏跳过剧情
+
+要求 Agent 跳过剧情时，先指定游戏和副会话。遵循[项目技能](../.agents/skills/savemyliver/SKILL.md)的 Agent 会根据已核实的窗口和 `event_catalog` 返回的 `game_name` 选择上面的专用模块。崩铁使用 `hsr-skip-dialogue`；绝区零根据画面选择直接跳过或菜单入口，不单独调用确认模块。这是 Agent 的选择规则，不是运行时自动识别任意游戏。
+
+先用 `event_context` 检查实际安装的图和依赖，再按同一窗口、包名和摘要运行 `event_watch`。只有一个入口双帧命中并返回 `before_click` 时才执行 `event_execute`。新旧安装包可能同名，检查崩铁入口是否包含图标模板。每段结束重新看图；无匹配、多个入口、需作出剧情选择或进入玩法时停止。不要跨游戏套用坐标或关闭循环保护。
+
+同一游戏有多个入口时，在 `event_watch` 传主包 `pack`、`digest` 和 `alternatives`（1–7 个含 `pack`、`digest` 的对象）。运行时核对游戏名、尺寸和摘要，在同一对新帧上比较各根图。只有两帧均命中同一个唯一点击入口才返回选中的包和摘要。执行时使用返回值，不传候选列表。
+
+明确允许连续跳过时，`full` 模式可给独立的 `click → click_handoff` 图传 `max_segments: 2`、`digest` 和 `confirm_input: true`。默认 1 段，上限 4 段，受原图预算和循环保护进一步限制。旧确认框必须连续两帧消失，下一入口仍需双帧确认。分支、未知画面转场超时或歧义均停止，不跨包续跑。绝区零菜单子模块不适用。
+
+崩铁跳过图标在亮背景下对比度不足时，可在 `event_watch` 和 `event_execute` 请求中同时指定 `adaptive_contrast: true` 和摘要。执行还要求 `full` 模式和 `confirm_input: true`。这不是图字段。仅根图中受两个精确区域保护的必需模板可使用，`any_anchors` 不变。形状相关度门槛仍为 0.99。历史实测不覆盖新开关或连续模式。
 
 ## 查看游戏资料
 

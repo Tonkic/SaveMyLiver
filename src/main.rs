@@ -116,6 +116,11 @@ fn main() -> Result<()> {
             "savemyliver pet | gui | install [TARGET|PATH.json] | mcp-config [FORMAT] | setup [PROJECT] [HOST] | yomori-launch [SECS] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
         ),
         "tools" => println!("{}", serde_json::to_string_pretty(&service::tools())?),
+        "patrol-worker" => {
+            let ch = args.next().unwrap_or_default();
+            ensure!(args.next().is_none(), "unexpected worker arguments");
+            scripts::patrol::worker(&ch)?;
+        }
         "mcp" => {
             ensure!(args.next().is_none(), "unexpected mcp arguments");
             service::serve()?;

@@ -1,0 +1,736 @@
+//! A read-only observer, not a second scheduler. Only the existing script dispatcher
+//! can return control to a task. Keep one unresolved run per isolated channel.
+use super::{ResolvedTask, channel_input_locked};
+use crate::{
+    packs, plugins, queue, repair, window,
+    yomori::{Backend, Local},
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File},
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const INTERVAL: u64 = 10;
+const STALL: u64 = 600;
+const LIMIT: u64 = 65536;
+
+fn now() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Run {
+    channel_id: String,
+    task: String,
+    run_id: String,
+    started: u64,
+    last_progress: u64,
+    checked: u64,
+    attempts: u8,
+    seen_running: bool,
+    reason: Option<String>,
+    offset: Option<u64>,
+    milestones: Vec<String>,
+    recovery: Option<Value>,
+}
+
+impl Run {
+    fn new(ch: &str, task: &str, time: u64) -> Self {
+        Self {
+            channel_id: ch.into(),
+            task: task.into(),
+            run_id: uuid::Uuid::new_v4().to_string(),
+            started: time,
+            last_progress: time,
+            checked: time,
+            attempts: 0,
+            seen_running: false,
+            reason: None,
+            offset: None,
+            milestones: vec![],
+            recovery: None,
+        }
+    }
+
+    fn observe(&mut self, time: u64, running: bool, failure: Option<&str>, progress: Vec<String>) {
+        if self.reason.is_some() {
+            return;
+        }
+        for marker in progress {
+            if self.milestones.len() < 256 && !self.milestones.contains(&marker) {
+                self.milestones.push(marker);
+                self.last_progress = time;
+            }
+        }
+        self.reason = failure
+            .or_else(|| {
+                if time < self.checked {
+                    Some("clock_changed")
+                } else if !running && self.seen_running {
+                    Some("ended_unverified")
+                } else if !running && time.saturating_sub(self.started) >= 30 {
+                    Some("start_unconfirmed")
+                } else if time.saturating_sub(self.last_progress) >= STALL {
+                    Some("no_progress")
+                } else {
+                    None
+                }
+            })
+            .map(str::to_owned);
+        self.seen_running |= running;
+        self.checked = time;
+    }
+
+    fn summary(&self, time: u64) -> Value {
+        let stale = self.reason.is_none() && time.saturating_sub(self.checked) > 45;
+        json!({"channel_id":self.channel_id,"task":self.task,"run_id":self.run_id,
+            "started":self.started,"last_progress":self.last_progress,"checked":self.checked,
+            "attempts":self.attempts,"log_enabled":self.offset.is_some(),"seen_running":self.seen_running,
+            "reason":if stale { Some("observer_stale") } else { self.reason.as_deref() },
+            "handoff":self.reason.is_some() || stale,"input_released":null})
+    }
+}
+
+fn folder(root: &Path) -> PathBuf {
+    root.join("runs/patrol")
+}
+fn state(root: &Path, ch: &str) -> PathBuf {
+    folder(root).join(format!("{}.json", plugins::hash(ch.as_bytes())))
+}
+fn lock(root: &Path, ch: &str, kind: &str) -> Result<File> {
+    fs::create_dir_all(folder(root))?;
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(state(root, ch).with_extension(kind))?;
+    file.try_lock().context("patrol busy")?;
+    Ok(file)
+}
+fn load(root: &Path, ch: &str) -> Result<Option<Run>> {
+    let path = state(root, ch);
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let run: Run = serde_json::from_slice(&fs::read(path)?)?;
+    ensure!(run.channel_id == ch, "patrol identity mismatch");
+    Ok(Some(run))
+}
+fn save(root: &Path, run: &Run) -> Result<()> {
+    plugins::atomic(&state(root, &run.channel_id), &serde_json::to_vec(run)?)
+}
+fn memory(root: &Path, ch: &str, task: &str) -> PathBuf {
+    folder(root).join(format!(
+        "{}.verified",
+        plugins::hash(format!("{ch}:{task}").as_bytes())
+    ))
+}
+
+// Only a locally provided mapping may select a file. MCP never accepts a file path,
+// patterns or raw log query. Do not return paths, substrings or log lines to callers.
+fn log_file(root: &Path, run: &Run) -> Result<Option<File>> {
+    let path = root.join("local/patrol.json");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let map: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let entry = &map[&run.channel_id][&run.task];
+    if entry.is_null() {
+        return Ok(None);
+    }
+    let path = Path::new(entry.as_str().context("invalid patrol log mapping")?);
+    ensure!(
+        path.is_absolute()
+            && !path.to_string_lossy().starts_with(r"\\")
+            && path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("log"))
+            && packs::plain(path)?.is_file(),
+        "invalid patrol log file"
+    );
+    Ok(Some(File::open(path)?))
+}
+
+fn scan(run: &mut Run, mut file: File) -> Result<(bool, Vec<String>)> {
+    let offset = run.offset.context("log mapping changed")?;
+    let length = file.metadata()?.len();
+    ensure!(length >= offset && length - offset <= LIMIT, "log gap");
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    file.take(length - offset).read_to_end(&mut bytes)?;
+    let mut progress = vec![];
+    let mut failure = false;
+    let mut consumed = 0;
+    for line in bytes.split_inclusive(|b| *b == b'\n') {
+        if !line.ends_with(b"\n") {
+            break;
+        }
+        consumed += line.len() as u64;
+        let text = std::str::from_utf8(line)?.to_ascii_lowercase();
+        failure |= [
+            "exception stopped",
+            "unhandled exception",
+            "traceback (most recent call last)",
+            "[fatal]",
+            "无法识别当前游戏界面",
+            "任务异常停止",
+            "任务执行失败",
+            "脚本执行失败",
+            "请先进入游戏世界",
+            "please start in game world",
+        ]
+        .iter()
+        .any(|s| text.contains(s));
+        // Use only the milestone suffix, never timestamp/PID, as a progress key.
+        for prefix in [
+            "任务完成：",
+            "任务完成:",
+            "完成任务：",
+            "task completed:",
+            "step completed:",
+            "progress:",
+        ] {
+            if let Some((_, suffix)) = text.split_once(prefix) {
+                let key = suffix.split_whitespace().next().unwrap_or("");
+                if !key.is_empty() {
+                    progress.push(plugins::hash(key.as_bytes()));
+                }
+                break;
+            }
+        }
+    }
+    run.offset = Some(offset + consumed);
+    Ok((failure, progress))
+}
+
+fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
+    let global = &status["queue"];
+    let channel = status["channels"]
+        .as_array()
+        .context("missing channels")?
+        .iter()
+        .find(|c| c["id"] == run.channel_id)
+        .context("missing channel")?;
+    let (failed, mut progress) = match log_file(root, run)? {
+        Some(file) => scan(run, file)?,
+        None => {
+            ensure!(run.offset.is_none(), "log removed");
+            (false, vec![])
+        }
+    };
+    let local = channel["queue"]["isRunning"].is_boolean();
+    let q = if local { &channel["queue"] } else { global };
+    let running = q["isRunning"].as_bool().context("unknown queue")?;
+    let scoped = local || q["channelId"] == run.channel_id || q["currentTaskId"] == run.task;
+    if scoped
+        && running
+        && let Some(n) = q["progress"]
+            .as_str()
+            .and_then(|s| s.split('/').next())
+            .and_then(|s| s.trim().parse::<u32>().ok())
+    {
+        progress.push(format!("queue:{n}"));
+    }
+    let failure = if failed {
+        Some("script_error")
+    } else if channel["state"] != "Connected"
+        || channel["agentOnline"] != true
+        || channel["mcpReady"] != true
+    {
+        Some("channel_offline")
+    } else if q["hasAbnormal"] != false
+        && (scoped || q["channelId"].as_str().is_none_or(str::is_empty))
+    {
+        Some("queue_abnormal")
+    } else {
+        None
+    };
+    // Global activity is not evidence of progress or a successful task result.
+    if running && !scoped && progress.is_empty() && failure.is_none() {
+        // A single global queue can describe another lane. Neither claim a start
+        // nor infer an exit; time since the last positive evidence still counts.
+        if time.saturating_sub(run.last_progress) >= STALL {
+            run.reason = Some("no_progress".into());
+        }
+        run.checked = time;
+    } else {
+        run.observe(time, running, failure, progress);
+    }
+    Ok(())
+}
+
+pub(crate) fn worker(ch: &str) -> Result<()> {
+    ensure!(queue::token(ch), "invalid channel");
+    let root = packs::home()?;
+    let _worker = lock(&root, ch, "worker")?;
+    let api = Local::new()?;
+    loop {
+        let Some(mut run) = load(&root, ch)? else {
+            return Ok(());
+        };
+        if run.reason.is_some() {
+            return Ok(());
+        }
+        let time = now()?;
+        if root.join("STOP").try_exists()? {
+            run.reason = Some("stopped".into());
+        } else {
+            match api.call("yomori_status", json!({"log_lines":0})) {
+                Ok(status) => {
+                    if sample(&root, &mut run, &status, time).is_err() {
+                        run.reason = Some("observation_gap".into());
+                    }
+                }
+                Err(_) => run.reason = Some("controller_unavailable".into()),
+            }
+        }
+        {
+            let Ok(_guard) = lock(&root, ch, "update") else {
+                thread::sleep(Duration::from_secs(1));
+                continue;
+            };
+            if load(&root, ch)?.is_none_or(|r| r.run_id != run.run_id || r.reason.is_some()) {
+                continue;
+            }
+            save(&root, &run)?;
+        }
+        if run.reason.is_some() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_secs(INTERVAL));
+    }
+}
+
+fn launch(ch: &str) -> Result<()> {
+    let mut cmd = Command::new(std::env::current_exe()?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .arg("patrol-worker")
+        .arg(ch)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+pub(crate) fn summaries(root: &Path) -> Result<Vec<Value>> {
+    let mut result = vec![];
+    if folder(root).try_exists()? {
+        for entry in fs::read_dir(folder(root))? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "json") {
+                let run: Run = serde_json::from_slice(&fs::read(path)?)?;
+                let time = now()?;
+                let mut summary = run.summary(time);
+                if run.reason.as_deref() == Some("dispatch_unconfirmed")
+                    && time.saturating_sub(run.started) < 20
+                {
+                    summary["handoff"] = json!(false);
+                    summary["reason"] = json!("dispatch_pending");
+                }
+                result.push(summary);
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn baseline(root: &Path, run: &mut Run) -> Result<()> {
+    if let Some(log) = log_file(root, run)? {
+        run.offset = Some(log.metadata()?.len());
+    }
+    Ok(())
+}
+
+fn release(status: &Value, ch: &str, args: &Value) -> Result<()> {
+    ensure!(
+        args["confirm_released"] == true
+            && channel_input_locked(status, Some(ch)) == Some(false)
+            && status["queue"]["hasAbnormal"] == false
+            && status["queue"]["isRunning"] == false,
+        "verify script exit, idle queue and released input before recovery"
+    );
+    Ok(())
+}
+
+fn candidate(root: &Path, ch: &str, task: &str, args: &Value) -> Result<Run> {
+    let mut run = Run::new(ch, task, now()?);
+    if let Some(old) = load(root, ch)? {
+        ensure!(
+            args["resume_run"] == old.run_id
+                && old.task == task
+                && old.reason.is_some()
+                && old.attempts < 2,
+            "unresolved patrol or retry limit; inspect script_patrol status"
+        );
+        let rule = &args["pre_check"]["require"];
+        ensure!(
+            queue::digest(&rule["sha256"])
+                && rule["region"].is_array()
+                && rule["process_exe"].as_str().is_some_and(|s| !s.is_empty())
+                && rule.as_object().is_some_and(|o| o
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "region" | "sha256" | "process_exe"))),
+            "recovery requires one exact process_exe/region/sha256 check"
+        );
+        run.attempts = old.attempts + 1;
+        run.recovery = Some(
+            json!({"from":old.reason,"region":rule["region"],"sha256":rule["sha256"],"process_hash":plugins::hash(rule["process_exe"].as_str().unwrap().as_bytes())}),
+        );
+    } else {
+        ensure!(args.get("resume_run").is_none(), "no blocked run");
+    }
+    baseline(root, &mut run).context("check local patrol log configuration")?;
+    Ok(run)
+}
+
+// Called under the channel dispatch lock, after the real two-frame pre_check.
+pub(super) fn dispatch(
+    api: &impl Backend,
+    root: &Path,
+    ch: &str,
+    tasks: &[ResolvedTask],
+    args: &Value,
+    req: Value,
+) -> Result<Value> {
+    ensure!(!root.join("STOP").try_exists()?, "stopped");
+    if args["patrol"] != true {
+        ensure!(
+            load(root, ch)?.is_none(),
+            "unresolved patrol; inspect script_patrol status"
+        );
+        return api.call("yomori_tasks", req);
+    }
+    ensure!(
+        tasks.len() == 1 && args["task"] == tasks[0].task_id && args["channel_id"] == ch,
+        "exact task and channel IDs required"
+    );
+    let _guard = lock(root, ch, "update")?;
+    let mut run = candidate(root, ch, &tasks[0].task_id, args)?;
+    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    check_lane(&status, ch)?;
+    if run.attempts > 0 {
+        release(&status, ch, args)?;
+    }
+    ensure!(!root.join("STOP").try_exists()?, "stopped");
+    run.reason = Some("dispatch_unconfirmed".into());
+    save(root, &run)?;
+    let reply = api
+        .call("yomori_tasks", req)
+        .context("dispatch unconfirmed; do not retry")?;
+    ensure!(
+        reply["started"] != false
+            && reply["ok"] != false
+            && reply["success"] != false
+            && reply["error"].is_null(),
+        "start rejected; inspect patrol before retrying"
+    );
+    run.reason = None;
+    save(root, &run).context("dispatched; patrol write failed, do not retry")?;
+    drop(_guard);
+    launch(ch).context("dispatched; restart observer only, do not resend start")?;
+    Ok(run.summary(run.started))
+}
+
+pub(super) fn check_lane(status: &Value, ch: &str) -> Result<()> {
+    let q = &status["queue"];
+    ensure!(
+        status["controlAllowed"] == true
+            && q["hasAbnormal"] == false
+            && channel_input_locked(status, Some(ch)) != Some(true),
+        "control unavailable or input in use"
+    );
+    ensure!(
+        q["isRunning"] == false
+            || (q["isRunning"] == true
+                && q["channelId"]
+                    .as_str()
+                    .is_some_and(|s| queue::token(s) && s != ch)
+                && channel_input_locked(status, Some(ch)) == Some(false)),
+        "queue ownership unclear or busy"
+    );
+    Ok(())
+}
+
+pub(crate) fn guard_raw(root: &Path, api: &impl Backend, args: &Value) -> Result<()> {
+    if !summaries(root)?.is_empty() {
+        let status = api.call("yomori_status", json!({"log_lines":0}))?;
+        let ch = super::resolve_optional_channel(&status, args)?
+            .context("unresolved patrol; specify channel")?;
+        ensure!(
+            load(root, &ch)?.is_none(),
+            "unresolved patrol; use script_patrol"
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn run(args: &Value) -> Result<Value> {
+    let root = packs::home()?;
+    let action = args["action"].as_str().context("action required")?;
+    if matches!(action, "status" | "wait") {
+        let limit = args
+            .get("timeout_secs")
+            .map_or(Some(600), Value::as_u64)
+            .filter(|s| (1..=3600).contains(s))
+            .context("invalid timeout")?;
+        let start = Instant::now();
+        loop {
+            let mut rows = summaries(&root)?;
+            rows.retain(|r| {
+                args.get("channel_id")
+                    .is_none_or(|ch| ch == &r["channel_id"])
+            });
+            let handoff = rows.iter().any(|r| r["handoff"] == true);
+            let timeout = start.elapsed().as_secs() >= limit;
+            if action == "status"
+                || rows.is_empty()
+                || handoff
+                || timeout
+                || root.join("STOP").try_exists()?
+            {
+                return Ok(
+                    json!({"runs":rows,"handoff":handoff,"timeout":timeout,"stop":root.join("STOP").try_exists()?}),
+                );
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+    let ch = queue::id(&args["channel_id"])?;
+    let task = queue::id(&args["task"])?;
+    if action == "experience" {
+        let path = memory(&root, ch, task);
+        return if path.try_exists()? {
+            Ok(serde_json::from_slice(&fs::read(path)?)?)
+        } else {
+            Ok(json!({"verified":false}))
+        };
+    }
+    ensure!(
+        repair::is_full_access_in(&root)? && args["confirm_input"] == true,
+        "full access and confirm_input required"
+    );
+    if matches!(action, "start" | "resume") {
+        let mut request = args.clone();
+        request["action"] = json!("start");
+        request["wait"] = json!(false);
+        request["patrol"] = json!(true);
+        request["auto_connect"] = json!(false);
+        if action == "resume" {
+            request["resume_run"] = json!(queue::id(&args["run_id"])?);
+        } else {
+            ensure!(args.get("run_id").is_none(), "use resume for blocked tasks");
+        }
+        return super::run(&request);
+    }
+    let _dispatch = window::dispatch_guard_for(&root, Some(ch))?;
+    let _guard = lock(&root, ch, "update")?;
+    if action == "attach" {
+        let api = Local::new()?;
+        let list = api.call("yomori_tasks", json!({"action":"list","channel":ch}))?;
+        ensure!(
+            list["tasks"].as_array().is_some_and(|rows| rows
+                .iter()
+                .any(|r| r["taskId"] == task && r["channelId"] == ch)),
+            "unknown task"
+        );
+        let status = api.call("yomori_status", json!({"log_lines":0}))?;
+        ensure!(
+            status["queue"]["isRunning"] == true && !root.join("STOP").try_exists()?,
+            "no running queue or STOP set"
+        );
+        ensure!(
+            status["queue"]["currentTaskId"] == task
+                || list["tasks"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|r| r["taskId"] == task
+                        && r["channelId"] == ch
+                        && (r["isRunning"] == true
+                            || r["badge"] == "运行中"
+                            || (status["queue"]["channelId"] == ch
+                                && r["name"].is_string()
+                                && r["name"] == status["queue"]["currentTask"])))),
+            "cannot verify running task on this channel"
+        );
+        let run = candidate(&root, ch, task, args)?;
+        save(&root, &run)?;
+        drop(_guard);
+        launch(ch)?;
+        return Ok(run.summary(run.started));
+    }
+    let mut run = load(&root, ch)?.context("unknown patrol")?;
+    ensure!(
+        run.task == task && args["run_id"] == run.run_id,
+        "stale patrol identity"
+    );
+    match action {
+        "reconnect" => {
+            ensure!(
+                run.reason.is_none() && !root.join("STOP").try_exists()?,
+                "already blocked or stopped"
+            );
+            let worker = lock(&root, ch, "worker")?;
+            drop(worker);
+            drop(_guard);
+            launch(ch)?;
+            Ok(json!({"observer_requested":true}))
+        }
+        "block" => {
+            if run.reason.is_none() {
+                run.reason = Some("manual_handoff".into());
+                save(&root, &run)?;
+            }
+            Ok(run.summary(now()?))
+        }
+        "resolve" => {
+            let api = Local::new()?;
+            let status = api.call("yomori_status", json!({"log_lines":0}))?;
+            release(&status, ch, args)?;
+            ensure!(
+                run.reason.is_some() && args["confirm_resolved"] == true,
+                "verify resolution first"
+            );
+            let verified = run.reason.as_deref() == Some("ended_unverified")
+                && run.recovery.is_some()
+                && args["verified_success"] == true;
+            if verified {
+                let entry = json!({"verified":true,"time":now()?,"check":run.recovery,"attempts":run.attempts});
+                plugins::atomic(&memory(&root, ch, task), &serde_json::to_vec(&entry)?)?;
+            }
+            fs::remove_file(state(&root, ch))?;
+            Ok(json!({"resolved":true,"experience_saved":verified}))
+        }
+        _ => bail!("unsupported patrol action"),
+    }
+}
+
+// Logging is opt-in. Hosts without an event bridge can hold a single wait request.
+#[derive(Default)]
+pub(crate) struct Notifier(Option<std::sync::mpsc::Sender<bool>>);
+
+impl Notifier {
+    pub(crate) fn level(&mut self, level: &Value) {
+        use std::io::Write;
+        use std::sync::mpsc::{self, RecvTimeoutError};
+        let tx=self.0.get_or_insert_with(||{
+            let (tx,rx)=mpsc::channel::<bool>();
+            thread::spawn(move ||{
+                let mut enabled=false;
+                let mut seen=Vec::new();
+                loop {
+                    match rx.recv_timeout(Duration::from_secs(2)) {
+                        Ok(on)=>{enabled=on; continue;},
+                        Err(RecvTimeoutError::Disconnected)=>break,
+                        Err(RecvTimeoutError::Timeout)=>{}
+                    }
+                    if !enabled {continue;}
+                    let Ok(rows)=packs::home().and_then(|root|summaries(&root)) else {continue;};
+                    let mut next=vec![];
+                    for row in rows.into_iter().filter(|r|r["handoff"]==true) {
+                        let key=(row["run_id"].clone(),row["reason"].clone());
+                        if !seen.contains(&key) {
+                            let msg=json!({"jsonrpc":"2.0","method":"notifications/message","params":{"level":"warning","logger":"script_patrol","data":row}});
+                            let mut stdout=std::io::stdout().lock();
+                            if writeln!(stdout,"{msg}").and_then(|()|stdout.flush()).is_err(){return;}
+                        }
+                        next.push(key);
+                    }
+                    seen=next;
+                }
+            });
+            tx
+        });
+        let _ = tx.send(matches!(
+            level.as_str(),
+            Some("warning" | "notice" | "info" | "debug")
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn log_tail_is_incremental_and_repeated_steps_are_not_progress() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("task.log");
+        let mut f = File::create(&path)?;
+        writeln!(f, "[fatal] old")?;
+        let mut run = Run::new("a", "t", 0);
+        run.offset = Some(f.metadata()?.len());
+        writeln!(f, "10:00 task completed: step1")?;
+        write!(f, "10:01 task comp")?;
+        let (failed, p) = scan(&mut run, File::open(&path)?)?;
+        assert!(!failed);
+        run.observe(10, true, None, p);
+        writeln!(f, "leted: step1")?;
+        let (_, p) = scan(&mut run, File::open(&path)?)?;
+        assert_eq!(p.len(), 1);
+        run.observe(610, true, None, p);
+        assert_eq!(run.reason.as_deref(), Some("no_progress"));
+        writeln!(f, "private stuff exception stopped")?;
+        assert!(scan(&mut run, File::open(&path)?)?.0);
+        assert!(!serde_json::to_string(&run)?.contains("private"));
+        f.set_len(0)?;
+        assert!(scan(&mut run, File::open(&path)?).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn blockers_survive_reopen_and_retries_are_bound() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let _guard = lock(root, "one", "update")?;
+        let mut old = Run::new("one", "t", 1);
+        old.observe(2, true, Some("script_error"), vec![]);
+        save(root, &old)?;
+        assert!(candidate(root, "one", "t", &json!({})).is_err());
+        assert!(candidate(root, "two", "t", &json!({})).is_ok());
+        let args = json!({"resume_run":old.run_id,"pre_check":{"require":{"region":[1,1,10,10],"sha256":"a".repeat(64),"process_exe":"test.exe"}}});
+        assert!(candidate(root, "one", "u", &args).is_err());
+        let retry = candidate(root, "one", "t", &args)?;
+        assert_eq!(retry.attempts, 1);
+        assert_ne!(retry.run_id, old.run_id);
+        old.attempts = 2;
+        save(root, &old)?;
+        assert!(candidate(root, "one", "t", &args).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn another_channel_cannot_prove_progress_or_release() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut status = json!({"controlAllowed":true,"queue":{"channelId":"other","isRunning":true,"progress":"4 / 5","hasAbnormal":false},"channels":[{"id":"local","inputLocked":false,"state":"Connected","agentOnline":true,"mcpReady":true}]});
+        let mut run = Run::new("local", "t", 0);
+        sample(dir.path(), &mut run, &status, 600)?;
+        assert_eq!(run.reason.as_deref(), Some("no_progress"));
+        check_lane(&status, "local")?;
+        let args = json!({"confirm_released":true});
+        assert!(release(&status, "local", &args).is_err());
+        status["queue"]["channelId"] = Value::Null;
+        assert!(check_lane(&status, "local").is_err());
+        status["queue"]["isRunning"] = json!(false);
+        release(&status, "local", &args)?;
+        status["channels"][0]["inputLocked"] = Value::Null;
+        assert!(release(&status, "local", &args).is_err());
+        Ok(())
+    }
+}

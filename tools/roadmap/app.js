@@ -35,7 +35,8 @@ const commit = sha => commits.find(c=>c.sha===sha);
 const promptFiles = p => [...(p.codeFiles||[]),...Object.values(p.changes).flat()];
 const files = g => [...new Set([...g.modules.flatMap(id=>mod(id).files),...records(g.id).flatMap(promptFiles)])];
 const related = list => commits.filter(c=>list.some(f=>Object.hasOwn(c.files,f)));
-const records = id => data.prompts.filter(p=>p.goal===id);
+const records = id => data.prompts.filter(p=>p.goal===id).sort((a,b)=>b.date.localeCompare(a.date));
+const provenance = p => (p.aiSummary?'AI 整理摘要':p.source)+(p.private?' · 仅本机':'');
 const badge = status => `<span class="badge s${statuses.indexOf(status)}">${status==='已实现'||status==='已验收'?icon('check',14):'<i></i>'}${esc(status)}</span>`;
 const tile = (id, size=20) => `<span class="tile t-${id}">${icon(id,size)}</span>`;
 const number = g => 'G-'+String(data.goals.indexOf(g)+1).padStart(2,'0');
@@ -63,19 +64,20 @@ function commitRow(c, scope=[]) {
 }
 function promptRow(p) {
   const who=p.agent||p.model;
-  return btn('prompt',`<span class="rowBody"><span class="meta">${esc(p.source)} · ${esc(p.date)}${who?' · '+esc(who):''} · ${new Set(promptFiles(p)).size} 文件</span><span class="summary">${esc(p.text)}</span></span>${icon('next',15)}`,p.id,'row');
+  return btn('prompt',`<span class="rowBody"><span class="meta">${esc(provenance(p))} · ${esc(p.date)}${who?' · '+esc(who):''} · ${new Set(promptFiles(p)).size} 文件</span><span class="summary">${esc(p.text)}</span></span>${icon('next',15)}`,p.id,'row');
 }
 function details() {
   const g=goal(selected), list=files(g), ps=records(g.id), cs=related(list);
   const controls=readonly?'':btn('editGoal',`${icon('edit',15)} 编辑`,g.id,'quiet');
-  const promptEmpty=readonly?'公开只读视图不包含本机私有提示词；在本机运行 server.py 查看。':'暂无记录，Git 不包含原始提示词。';
+  const promptEmpty=readonly?'暂无公开提示词。':'暂无记录，Git 不包含原始提示词。';
   $('aside').innerHTML=`<div class="asideHead">目标详情 ${controls}${btn('hide',icon('close'),'','square','收起详情')}</div>
     <div class="scroll"><div class="hero"><div class="flex">${tile(g.id,24)}<div><div class="meta">${number(g)}　${badge(g.status)}</div><h2>${esc(g.title)}</h2></div></div>
     <p>${esc(g.note)}</p><div class="relations"><span>前置目标</span>${g.deps.map(id=>jump(goal(id))).join('')||'无'}</div>
     <div class="relations"><span>后续目标</span>${data.goals.filter(n=>n.deps.includes(g.id)).map(jump).join('')||'无'}</div></div>
+    ${planRows(plans.filter(p=>p.goal===g.id||p.related.includes(g.id)))}
     ${reviewSection(g)}
     ${section('源码',btn('sources',icon('code',16)+`查看 ${list.length} 个文件及关联模块`,g.id,'moduleLink'))}
-    ${section('提示词 <em>'+ps.length+'</em>',ps.map(promptRow).join('')||none(promptEmpty),readonly?'':btn('addPrompt',icon('plus',15)+' 记录提示词',g.id,'link'))}
+    ${section('演进记录 <em>'+ps.length+'</em>',evolution(g,ps)||none(promptEmpty),readonly?'':btn('addPrompt',icon('plus',15)+' 记录提示词',g.id,'link'))}
     ${section('文件相关提交 <em>'+cs.length+'</em>',cs.slice(0,2).map(c=>commitRow(c,list)).join('')||none('暂无提交'),cs.length>2?btn('all',`全部 ${icon('next',14)}`,g.id,'link'):'')}
     ${section('验收记录',g.evidence?`<p>${esc(g.evidence)}</p>`:none('未记录验收证据'),readonly?'':btn('editGoal','填写',g.id,'link'))}</div>`;
 }
@@ -103,6 +105,13 @@ function layout() {
   const after=new Set([selected]);
   for(const col of rows) for(const g of col) if(g.deps.some(d=>after.has(d))) after.add(g.id);
   const wires=[];
+  const neighbors=new Set([...records(selected).flatMap(p=>p.related||[]),...affected(selected).map(p=>p.goal)]);
+  for(const id of neighbors){
+    const a=pos.get(selected), b=pos.get(id);
+    const x=a.x+W/2, end=b.x+W/2;
+    const lane=a.x===b.x?a.x+W+32:(x+end)/2;
+    wires.push(`<g class="impact"><title>关联优化（非依赖）</title><path d="M${x},${a.y+H/2} C${lane},${a.y-45} ${lane},${b.y-45} ${end},${b.y+H/2}"/></g>`);
+  }
   let skipIdx=0;
   for(const g of data.goals) for(const id of g.deps) {
     const a=pos.get(id), b=pos.get(g.id), x=a.x+W, y=a.y+H/2, end=b.y+H/2;
@@ -184,25 +193,26 @@ function show(title,content,wide=false) {
 }
 function moduleView(m) {
   const gs=data.goals.filter(g=>g.modules.includes(m.id));
-  const ps=data.prompts.filter(p=>gs.some(g=>p.goal===g.id)||[...Object.values(p.changes).flat(),...(p.codeFiles||[])].some(f=>m.files.includes(f)));
+  const ps=data.prompts.filter(p=>gs.some(g=>p.goal===g.id||p.related?.includes(g.id))||promptFiles(p).some(f=>m.files.includes(f)));
   show(m.name,section('功能模块',m.files.map(f=>btn('file',icon('file')+esc(f),f,'moduleLink')).join('')||none('尚无文件'),readonly?'':btn('editModule','编辑模块',m.id,'link'))+
-    section('关联目标',gs.map(jump).join('')||none('尚无目标'))+(readonly?'':section('相关提示词',ps.map(promptRow).join('')||none('未留存')))+
+    section('关联目标',gs.map(jump).join('')||none('尚无目标'))+section('相关提示词',ps.map(promptRow).join('')||none('未留存'))+
     section('文件相关提交',related(m.files).map(c=>commitRow(c,m.files)).join('')||none('无提交')));
 }
 function fileView(path) {
   const ps=data.prompts.filter(p=>p.codeFiles?.includes(path)||Object.values(p.changes).flat().includes(path));
   const ghLink=repoUrl?`<a class="moduleLink extLink" href="${esc(repoUrl)}/blob/${encodeURIComponent(branch)}/${path.split('/').map(encodeURIComponent).join('/')}" target="_blank" rel="noopener">${icon('code',16)} 在 GitHub 查看源码 ↗</a>`:'';
-  show(path,ghLink+(readonly?'':section('改动过此文件的提示词',ps.map(promptRow).join('')||none('未留存')))+
+  show(path,ghLink+section('改动过此文件的提示词',ps.map(promptRow).join('')||none('未留存'))+
     section('提交记录',related([path]).map(c=>commitRow(c,[path])).join('')||none('无提交')));
 }
 function promptView(p) {
   const rows=Object.entries(p.changes).map(([sha,list])=>commit(sha)?commitRow(commit(sha),list):none(sha.slice(0,7)+' 不在当前历史：'+list.join('、')));
   const origin=[p.agent||(p.capturedAt?'PI-Desktop':''),p.model,p.capturedAt?.replace('T',' ')||p.date].filter(Boolean);
   show('提示词溯源',`<div class="meta">${esc(origin.join(' · '))}</div>`+
-    section('提示词'+esc(p.source),`<blockquote>${esc(p.text)}</blockquote>`,btn('editPrompt','编辑记录',p.id,'link'))+
+    section('提示词 · '+esc(provenance(p)),`<blockquote>${esc(p.text)}</blockquote>`,readonly?'':btn('editPrompt','编辑记录',p.id,'link'))+
     (p.codeFiles?.length?section('同轮源码改动',p.codeFiles.map(f=>btn('file',icon('file')+esc(f),f,'moduleLink')).join('')):'')+
-    section('开发目标',jump(goal(p.goal)))+section('关联代码',rows.join('')||none('暂未关联提交'))+
-    section('决策与复核',`<p>${esc(p.note||'暂无记录')}</p>`)+btn('deletePrompt','删除此提示词',p.id,'danger'));
+    section('主目标',jump(goal(p.goal)))+(p.related?.length?section('关联目标（非依赖）',p.related.map(goal).map(jump).join('')):'')+
+    section('关联代码',rows.join('')||none('暂未关联提交'))+
+    section('决策与复核',`<p>${esc(p.note||'暂无记录')}</p>`)+(readonly?'':btn('deletePrompt','删除此提示词',p.id,'danger')));
 }
 function commitView(c,subset) {
   const list=subset.length?subset:Object.keys(c.files);
@@ -220,7 +230,7 @@ function commitView(c,subset) {
   selector.onchange=async()=>{
     const path=selector.value, pre=$('pre');
     const ps=data.prompts.filter(p=>p.changes[c.sha]?.includes(path));
-    $('#linked').innerHTML=section('关联提示词',ps.map(p=>btn('prompt',`<small>${esc(p.source)} · ${esc(p.date)}</small><p>${esc(p.text)}</p>`,p.id,'quote')).join('')||none('此文件的提示词未留存。'),btn('attach','关联',JSON.stringify([c.sha,path]),'link'));
+    $('#linked').innerHTML=section('关联提示词',ps.map(promptRow).join('')||none('此文件的提示词未留存。'),btn('attach','关联',JSON.stringify([c.sha,path]),'link'));
     pre.textContent='读取差异…';
     try {
       const {patch,clipped}=await api('diff?'+new URLSearchParams({sha:c.sha,path}));
@@ -236,7 +246,7 @@ function search() {
   const input=$('#query');input.focus();
   const all=[...data.goals.map(g=>['goal','开发项',g.title,g.id,featureOf(g)+' '+g.note]),...data.modules.map(m=>['module','模块',m.name,m.id,'']),
     ...new Set([...data.modules.flatMap(m=>m.files),...data.prompts.flatMap(promptFiles)])].map(r=>typeof r==='string'?['file','文件',r,r,'']:r);
-  all.push(...data.prompts.map(p=>['prompt','提示词',p.text,p.id,p.note]),...commits.map(c=>['commit','提交',c.sha.slice(0,7)+' '+c.title,JSON.stringify([c.sha,[]]),c.sha]));
+  all.push(...data.prompts.map(p=>['prompt','提示词',p.text,p.id,[p.note,provenance(p),...[p.goal,...(p.related||[])].map(goal).map(g=>featureOf(g)+' '+g.title)].join(' ')]),...commits.map(c=>['commit','提交',c.sha.slice(0,7)+' '+c.title,JSON.stringify([c.sha,[]]),c.sha]));
   input.oninput=()=>{
     const q=input.value.trim().toLowerCase();
     $('#results').innerHTML=all.filter(r=>(r[2]+' '+r[4]).toLowerCase().includes(q)).slice(0,60).map(([act,type,title,id])=>btn(act,`<small>${type}</small><span class="summary">${esc(title)}</span>`,id,'row')).join('')||none('没有匹配的结果。');
@@ -309,17 +319,25 @@ function editPrompt(id,goalId=selected,attachment=null,incoming=null) {
   const first=attachment?.[0]||Object.keys(changes).find(commit)||(goal(p.goal)&&related(files(goal(p.goal)))[0]?.sha);
   const goals=data.goals.map(g=>[g.id,g.title]);
   if(incoming)goals.unshift(['','请选择归属目标']);
-  editor(incoming?'复核并归档':id?'编辑提示词':'记录提示词',`<p class="notice">${icon('lock',15)} 仅保存到本机。请先移除密钥和私人信息。</p>`+
+  editor(incoming?'复核并归档':id?'编辑提示词':'记录提示词',`<p class="notice">${icon('lock',15)} 保存到本机。非私有记录可在后续同步时公开。请先移除密钥和私人信息。</p>`+
     (p.codeFiles?.length?`<p class="observed">同轮源码改动：${esc(p.codeFiles.join('、'))}</p>`:'')+
     select('开发目标','goal',goals,p.goal)+
-    `<div class="pair">${select('来源','source',[['原文','原文'],['摘要','摘要']],p.source)}${field('日期','date',p.date,'type="date" required')}</div>`+
+    checks('关联目标（不改变依赖）','related',goals.filter(([key])=>key),p.related||[])+
+    `<div class="pair">${select('来源','source',[['原文','原文'],['摘要','摘要'],['ai','AI 整理摘要']],p.aiSummary?'ai':p.source)}${field('日期','date',p.date,'type="date" required')}</div>`+
+    select('同步范围','visibility',[['local','仅本机'],['public','允许公开同步'],...(id&&p.private===undefined?[['keep','沿用原同步范围']]:[])],id&&p.private===undefined?'keep':p.private===false?'public':'local')+
     area('提示词','text',p.text,'required placeholder="粘贴已脱敏的原文，或选择摘要后填写概述"')+
     field('模型（可选）','model',p.model)+area('决策与复核（可选）','note',p.note)+
     select('关联提交 · 勾选实际改动的文件，可跨提交选择','sha',options,first)+
     '<div id="picked"></div><div id="files"></div>', 'prompts',id,f=>{
       if(!f.get('goal'))throw Error('请选择归属目标');
       f.delete('sha');f.delete('file');
-      return {...p,...Object.fromEntries(f),changes};
+      const related=f.getAll('related').filter(key=>key!==f.get('goal'));
+      const aiSummary=f.get('source')==='ai', visibility=f.get('visibility');
+      f.delete('visibility');
+      if(aiSummary)f.set('source','摘要');
+      const item={...p,...Object.fromEntries(f),changes,related,aiSummary};
+      if(visibility!=='keep')item.private=visibility==='local';
+      return item;
     },incoming?.id);
   const picker=$('select[name=sha]');
   function picked(){
@@ -394,10 +412,16 @@ async function refreshArchive(){
   refreshing=true;
   try {
     const current=rev;
-    if(await api('revision')===current||modal.open)return;
-    const next=await api('state');
-    if(modal.open||rev!==current||next.rev<=current)return;
-    ({data,rev,commits,statuses,branch,pending}=next);
+    const progress=await api('progress');
+    if(modal.open||rev!==current)return;
+    if(progress.rev===current){
+      if(JSON.stringify(plans)===JSON.stringify(progress.plans))return;
+      plans=progress.plans;
+    }else{
+      const next=await api('state');
+      if(modal.open||rev!==current||next.rev<=current)return;
+      ({data,rev,commits,statuses,branch,pending,plans}=next);
+    }
     if(tab==='features')renderFeatures();
     else {
       const scroll=$('aside .scroll').scrollTop;
@@ -414,8 +438,13 @@ const staticMeta=document.querySelector('meta[name="roadmap-static"]');
 const boot=staticMeta?fetch(staticMeta.content).then(r=>{if(!r.ok)throw Error('无法加载路线图数据');return r.json();}):api('state');
 boot.then(s=>{
   ({data,rev,commits,statuses,branch,pending}=s);
+  plans=s.plans||[];
   readonly=Boolean(s.readonly);
   repoUrl=s.repoUrl||'';
+  if(data.prompts.length){
+    const latestGoal=goal(data.prompts[0].goal);
+    if(latestGoal){selected=latestGoal.id;expanded=featureOf(latestGoal);}
+  }
   render();
   if(!readonly){
     setInterval(refreshArchive,5000);

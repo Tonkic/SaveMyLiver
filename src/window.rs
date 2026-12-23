@@ -141,11 +141,33 @@ fn node_within_area(n: &crate::event::Node, area: [u32; 4]) -> bool {
         && n.anchors.iter().all(|a| rect_within(a.region, area))
         && n.any_anchors.iter().all(|a| rect_within(a.region, area))
 }
+fn configure_overlays(
+    mut program: crate::modules::Program,
+    enabled: bool,
+) -> crate::modules::Program {
+    if enabled && let Some(root) = program.graphs.get_mut(&program.name) {
+        for n in &mut root.nodes {
+            if n.template.is_none()
+                && !n.white_text
+                && n.mask.is_none()
+                && n.anchors
+                    .iter()
+                    .any(|a| a.template.is_none() && !a.white_text && a.mask.is_none())
+            {
+                for anchor in &mut n.anchors {
+                    anchor.adaptive_contrast = anchor.template.is_some();
+                }
+            }
+        }
+    }
+    program
+}
 pub(crate) fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Result<bool> {
     let matches = |[x, y, w, h]: [u32; 4],
                    white,
                    mask,
                    digest: &str,
+                   adaptive: bool,
                    template: Option<&crate::recognition::Template>|
      -> Result<bool> {
         let local = [
@@ -155,6 +177,9 @@ pub(crate) fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4
             h,
         ];
         if let Some(template) = template {
+            if adaptive {
+                return template.matches_overlay(img, local);
+            }
             return template.matches(img, local);
         }
         Ok(anchor(img, local, white, mask)?.as_deref() == Some(digest))
@@ -164,6 +189,7 @@ pub(crate) fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4
         n.white_text,
         n.mask,
         n.sha256.as_deref().context("no digest")?,
+        false,
         n.template.as_ref(),
     )? {
         return Ok(false);
@@ -174,6 +200,7 @@ pub(crate) fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4
             a.white_text,
             a.mask,
             &a.sha256,
+            a.adaptive_contrast,
             a.template.as_ref(),
         )? {
             return Ok(false);
@@ -187,6 +214,7 @@ pub(crate) fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4
                 a.white_text,
                 a.mask,
                 &a.sha256,
+                false,
                 a.template.as_ref(),
             )? {
                 matched_any = true;
@@ -252,6 +280,15 @@ pub(crate) fn channel_ready(
     require_idle: bool,
     require_control: bool,
 ) -> Result<()> {
+    channel_snapshot(api, ch, require_idle, require_control).map(|_| ())
+}
+
+fn channel_snapshot(
+    api: &impl Backend,
+    ch: &str,
+    require_idle: bool,
+    require_control: bool,
+) -> Result<Value> {
     let status = api.call("yomori_status", json!({"log_lines":0}))?;
     let queue_busy = if require_idle {
         let resolved = if status["queue"]["isRunning"] == true {
@@ -278,7 +315,7 @@ pub(crate) fn channel_ready(
             && c["clientMode"] == "direct_gpu",
         "target not ready"
     );
-    Ok(())
+    Ok(status)
 }
 fn idle(api: &impl Backend, ch: &str, live: bool) -> Result<()> {
     channel_ready(api, ch, true, live)
@@ -1033,6 +1070,13 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     let live = name == "event_execute";
     let root = packs::home()?;
     let full = crate::repair::is_full_access_in(&root)?;
+    let adaptive = args["adaptive_contrast"] == true;
+    if adaptive {
+        ensure!(
+            args.get("digest").is_some() && (!live || (args["confirm_input"] == true && full)),
+            "adaptive contrast requires a digest and explicit full-mode input confirmation"
+        );
+    }
     let api = Local::new()?;
     let t = resolve_target(&root, &api, args, full)?;
     if name == "game_input" {
@@ -1048,8 +1092,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         name,
         "game_view" | "event_handoff" | "game_observe" | "event_record" | "game_wait"
     );
+    let mut snapshot = Value::Null;
     if read_only {
-        channel_ready(&api, &t.channel_id, false, false)?;
+        snapshot = channel_snapshot(&api, &t.channel_id, false, false)?;
         if matches!(name, "game_view" | "event_handoff") {
             return crate::vision::capture(&api, &t, args);
         }
@@ -1078,6 +1123,16 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         } else {
             idle(&api, &t.channel_id, false)?;
         }
+    }
+    if name == "game_observe" && (args["include_status"] == true || args["include_image"] == true) {
+        ensure!(
+            (args.get("ocr_query").is_some() || args.get("ocr_queries").is_some())
+                && args["auto"] != true
+                && ["frames", "regions", "minimap", "color_blob"]
+                    .iter()
+                    .all(|k| args.get(*k).is_none()),
+            "combined observation requires OCR search only"
+        );
     }
     if name == "game_observe" && (args["auto"] == true || args.get("frames").is_some()) {
         ensure!(
@@ -1513,6 +1568,29 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         ocr_scale,
                         ocr_engine,
                     )?;
+                    out["frames"] = json!(2);
+                    if args["include_image"] == true {
+                        let shot = crate::vision::encode_existing_frame(
+                            b.pixels,
+                            &t,
+                            source.transport_name(),
+                            b.meta["capturedAtMs"].clone(),
+                            area,
+                            args,
+                        )?;
+                        out.as_object_mut()
+                            .unwrap()
+                            .extend(shot.as_object().unwrap().clone());
+                    }
+                    if args["include_status"] == true {
+                        let state = crate::admin::state(&json!({}))?;
+                        let status = &snapshot;
+                        let channel = status["channels"]
+                            .as_array()
+                            .and_then(|rows| rows.iter().find(|row| row["id"] == t.channel_id))
+                            .context("missing channel")?;
+                        out["status"] = json!({"admin":state,"channel_id":t.channel_id,"process_exe":t.process_exe,"state":channel["state"],"agent_online":channel["agentOnline"],"ready":channel["mcpReady"],"client_mode":channel["clientMode"],"queue_running":status["queue"]["isRunning"],"control_allowed":status["controlAllowed"]});
+                    }
                     out["region"] = json!(area);
                     out["size"] = json!(t.size);
                     out["transport"] = json!(source.transport_name());
@@ -1649,6 +1727,62 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             Ok(result)
         });
     }
+    if name == "event_watch"
+        && let Some(alternatives) = args["alternatives"].as_array()
+    {
+        ensure!(
+            (1..=7).contains(&alternatives.len()) && args.get("candidate").is_none(),
+            "expected 1..=7 additional reviewed packs"
+        );
+        let mut choices = Vec::new();
+        for item in std::iter::once(args).chain(alternatives) {
+            let id = queue::id(&item["pack"])?;
+            let program = crate::plugins::get(id)?.program()?;
+            ensure!(
+                item["digest"] == program.digest && program.graphs[id].size == Some(t.size),
+                "pack digest or size mismatch"
+            );
+            choices.push(configure_overlays(program, adaptive));
+        }
+        let first = &choices[0];
+        let game = first.graphs[&first.name]
+            .game_name
+            .as_deref()
+            .context("missing game name")?;
+        ensure!(
+            choices
+                .iter()
+                .all(|p| p.graphs[&p.name].game_name.as_deref() == Some(game)),
+            "cross-game selection forbidden"
+        );
+        channel_ready(&api, &t.channel_id, false, false)?;
+        let area =
+            crate::modules::nodes_area(choices.iter().flat_map(|p| &p.graphs[&p.name].nodes))?;
+        return frames::with_source(&api, &t, false, area, |source| {
+            let select = |img: &RgbImage| -> Result<Value> {
+                let mut selected = None;
+                for p in &choices {
+                    let g = &p.graphs[&p.name];
+                    for n in &g.nodes {
+                        if n.call.is_none() && matches_node(n, img, area)? {
+                            ensure!(
+                                selected.is_none() && n.id == g.entry && n.click.is_some(),
+                                "ambiguous or non-entry screen; handoff"
+                            );
+                            selected = Some(
+                                json!({"mode":"watch","pack":p.name,"digest":p.digest,"node":n.id,"click":n.click,"reason":"before_click","frames":2,"input_authorized":false,"rewards_verified":false}),
+                            );
+                        }
+                    }
+                }
+                selected.context("unknown screen; handoff")
+            };
+            let a = select(&source.next()?.pixels)?;
+            let b = select(&source.next()?.pixels)?;
+            ensure!(a == b, "unstable entry; handoff");
+            Ok(b)
+        });
+    }
     let key = queue::id(&args["pack"])?;
     let program = if let Some(pin) = args.get("candidate") {
         ensure!(!live || full, "candidates are read-only");
@@ -1658,6 +1792,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     } else {
         crate::plugins::get(key)?.program()?
     };
+    let program = configure_overlays(program, adaptive);
     let digest_ok = match args.get("digest") {
         Some(d) => d == &json!(program.digest),
         None => full,
@@ -1688,7 +1823,42 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     };
     let allow_busy_queue = full && args["allow_busy_queue"] == true;
     let ignore_loop = full && args["ignore_loop"] == true;
+    let segments = args
+        .get("max_segments")
+        .map(|v| v.as_u64().unwrap_or(0))
+        .unwrap_or(1);
+    ensure!((1..=4).contains(&segments), "max_segments must be 1..=4");
+    if segments > 1 {
+        ensure!(
+            live && full
+                && args["confirm_input"] == true
+                && args.get("digest").is_some()
+                && args.get("candidate").is_none()
+                && !allow_busy_queue
+                && !ignore_loop
+                && program.graphs.len() == 1
+                && graph
+                    .nodes
+                    .iter()
+                    .all(|n| n.key.is_none() && n.call.is_none()),
+            "continuous mode requires a pinned standalone click graph, full access and explicit confirmation"
+        );
+    }
     let mut cursor = crate::modules::Cursor::new(&program)?;
+    if segments > 1 {
+        ensure!(
+            graph.nodes.iter().all(|n| {
+                if n.id == graph.entry {
+                    n.skill.as_deref() == Some("click")
+                        && !n.next.is_empty()
+                        && !n.next.contains(&graph.entry)
+                } else {
+                    n.skill.as_deref() == Some("click_handoff") && n.next.is_empty()
+                }
+            }),
+            "expected two-step click and confirm graph"
+        );
+    }
     let area = cursor.step_area(None)?;
     let stop = root.join("STOP");
     ensure!(!stop.try_exists()?, "stopped");
@@ -1721,6 +1891,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         let mode = if live { "live" } else { "watch" };
         let transport = source.transport_name();
         let mut trace = vec![];
+        let mut segment = 1;
         let start = Instant::now();
         let check = || -> Result<()> {
             ensure!(!cancel.try_exists()?, "cancelled by user");
@@ -1910,24 +2081,51 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     return Err(error.context("action journal failed; do not retry"));
                 }
                 if matches!(node.skill.as_deref(), Some("click_handoff" | "key_handoff")) {
-                    // A handoff ends the entire run, including any calling module.
+                    // Only an explicitly pinned two-step root can resume a handoff.
                     let post_area = crate::modules::nodes_area([node])?;
                     source.set_area(post_area)?;
                     monitor.area(post_area);
                     let mut still_visible = [false; 2];
-                    for visible in &mut still_visible {
-                        check()?;
-                        let post = monitor.timed("post_capture",||input.frame(source)).map_err(|error| {
+                    let can_resume =
+                        segment < segments && trace.len() + 2 <= program.graphs[key].budget;
+                    let transition_limit =
+                        Duration::from_millis(node.transition_ms.unwrap_or(limit));
+                    loop {
+                        for visible in &mut still_visible {
+                            check()?;
+                            let post = monitor.timed("post_capture",||input.frame(source)).map_err(|error| {
                         anyhow::anyhow!(
                             "input released; post-action observation failed; do not retry: {error}"
                         )
                     })?;
-                        frames += 1;
-                        monitor.frame_image(frames, &post.pixels)?;
-                        *visible = monitor
-                            .timed("post_check", || matches_node(node, &post.pixels, post_area))?;
+                            frames += 1;
+                            monitor.frame_image(frames, &post.pixels)?;
+                            *visible = monitor.timed("post_check", || {
+                                matches_node(node, &post.pixels, post_area)
+                            })?;
+                        }
+                        if !can_resume
+                            || still_visible == [false, false]
+                            || dispatched.elapsed() >= transition_limit
+                        {
+                            break;
+                        }
                     }
                     let screen_changed = post_action_changed(still_visible);
+                    if can_resume
+                        && dispatched.elapsed() < transition_limit
+                        && still_visible == [false, false]
+                    {
+                        cursor.resume_entry()?;
+                        previous = Some(node);
+                        segment += 1;
+                        monitor.start_transition(
+                            dispatched,
+                            node.transition_ms.unwrap_or(limit),
+                            cursor.position(),
+                        );
+                        continue;
+                    }
                     return Ok(json!({
                         "mode": mode,
                         "transport": transport,
@@ -1937,6 +2135,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         "screen_changed": screen_changed,
                         "progress_confirmed": false,
                         "atomic_receipt":receipt,
+                        "segments": segment,
                         "source_matches": still_visible,
                         "trace": trace,
                         "frames": frames,

@@ -15,9 +15,26 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 ## 2. 按实时性分三档路由执行与省 Token 观察
 - **低成本观察与等待**：常规看图优先传 `game_view(format: "jpeg", max_width: 640)` 或多 ROI 拼图 `regions`（需要干净无鼠标画面时可传 `exclude_cursor: true`；仅细读小字或精确采样时用原分辨率 `region`）；过场黑屏、动画过渡、自动战斗结算或等待按钮出现时优先用零 Token 的 `game_wait(until: "not_black" | "stable" | "changed" | "anchor" | "color_blob" | "ocr_contains", include_image: true)`（低实时性等待可设 `poll_ms: 5000`–`10000`、`timeout_secs` 最长 600）；定位界面文字按钮可用 `game_observe(ocr_engine: "onnx", ocr_queries: [...])`（纯 Rust DirectML PP-OCRv6，免传语言）或 `game_observe(ocr_language: "zh-Hans", ocr_queries: [...], ocr_scale: 2)` 直接获取像素坐标 `center` 以及与压缩画面对齐的 `[0..1]` 比例坐标 `norm_center`/`norm_rect`。
+- **状态驱动，固定点位优先**：先核验窗口、尺寸、布局和允许该动作的具体状态。静态锚点用递增新帧双帧确认；已知固定按钮直接用已验证的坐标或快捷键，不逐个匹配模板。仅当位置或可用性不确定时再用局部颜色、模板、OCR 或看图。战斗状态不等于技能就绪。每次输入后重新观察，未知弹窗、分支、未决回执立即停；不得绕过已审阅图的必需锚点或用固定点击替代每日队列。
 - **慢档（低实时性交互）**：配队、换装备、商店、对话、解谜、领奖、探索界面 -> 直接用 `game_view` + `game_input`（支持 `click.pre_hover_ms`、`chord` 组合键及非前台窗口自动 `activate_settle_ms` 焦点等待）边看边点，无需先录活动包。
 - **中档（确定性 UI 与 3D 跑图）**：固定多步 UI 用 `event_execute`（可用 `any_anchors` 覆盖同位置多文案，留意 `event_context` 返回的光标遮挡 `warnings`）；3D 视角对准与相机灵敏度标定用 `game_align`；小地图朝向转向/路标逼近（可选 `unstuck_keys` 侧移脱困）/屏幕 3D 信标逼近用 `game_navigate`。
 - **快档（高实时性动作战斗与日常脚本）**：需要毫秒级闪避、弹反或高频切人连招时，**不要逐帧截图硬打**；先用 `script_tasks` 检查 Yomori 已配置的本机脚本，用 `script_run`（支持 `pre_check`/`post_check`、`stall_timeout_secs` 静默卡死检测、`stop_script_only: true` 仅停脚本保留游戏、多规则 `stop_watch`（设 `stop_on_match: false` 可在登录/更新弹窗仅告警不杀游戏，OCR 建议传小框 `region`）及 `status` 的 `include_image: true` + `active_windows`）单输入源交接，结束后自动接回控制权。
+
+### 剧情跳过：按游戏和当前画面选择已有包
+
+1. 用户要求跳过剧情时，先核实副会话、游戏窗口和最新帧。用 `event_catalog` 按 `game_name` 精确筛选已安装的辅助包，再用 `event_context` 审阅当前摘要、节点与依赖。游戏不明、版本不符或缺包时停止，不跨游戏试点。
+2. 《崩坏：星穹铁道》用 `hsr-skip-dialogue`。检查入口同时要求左上 L/M 与右上跳过图标，缺图标锚点的旧版先更新。不要把旁边的快进、自动播放或剧情选项当作跳过。《绝区零》直接跳过用 `zzz-skip-direct`，菜单式分镜用 `zzz-skip-menu`，不单独执行确认子模块。其他游戏须先有按相同规则核实的专用包。
+3. 对同一窗口按相同包名和摘要先 `event_watch`，仅唯一入口双帧命中并停在 `before_click` 时才可 `event_execute`。只有明确的跳过剧情确认可继续；遇分支选择、互动教学、未知弹窗、无匹配、多匹配或未决回执立即交接。结束后重新观察目标，不能用回执代替剧情已结束的证据，不自动忽略循环保护。
+   崩铁半透明图标在亮背景下需适配时，演练和执行请求均带 `adaptive_contrast: true` 和摘要；执行还要求已有 `full` 权限和 `confirm_input: true`。演练不通过即停止。
+4. 工具列表支持时，同游戏多个已审阅入口用 `event_watch.alternatives` 同帧比较。用户明确要求连续跳过且为独立两步直跳图时，才传 `max_segments: 2`、摘要和 `confirm_input: true`；不可为此切换权限。菜单子模块保持单段。
+5. 连续探索复用常驻 MCP，每次调用带同一轮独有的 `activity_id`，结束用 `activity_metrics` 核对。宿主未计量不填 `host_tokens`。动态按钮用 `game_observe` 单个 `ocr_query` 配合 `include_status`、`include_image`，只参考 `unique_button`；路标和方向已核实后优先 `game_navigate` 的 `minimap_approach`。
+
+### 每日脚本异常交接
+
+1. 工具列表有 `script_patrol` 时，先读 `status` 和 `script_tasks`。按通道核对任务、阻塞和窗口，不把旧日志、其他通道或进程存活当成任务进展。只提交用户批准且已审阅的完整任务；已有队列只 `attach`，不重复启动。双路分别观察，单路异常不停止另一通道。
+2. 需要巡检时，使用 `script_patrol start` 并检查 `start_reply`；正常期间由本机观察。订阅 MCP 警告或用 `wait` 等待交接。`observer_stale` 先核实后 `reconnect`，不得重新派发。无进展、脚本报错或退出都不证明已经释放输入或完成奖励。
+3. handoff 后仅查看异常通道的 `script_run status`、窗口和必要的压缩截图。需要停止时先核对目标和权限，仅停该通道脚本，复查队列、进程、输入锁和未决标记。明确释放后才允许已授权的安全恢复，遇未知界面、登录、付费或资源选择交用户。
+4. 复核恢复后的游戏窗口和入口，用原 `run_id`、`confirm_released`、`pre_check.require` 的进程名和双帧区域摘要 `resume`；不得靠 `resolve` 重置重试预算。验证结果后再 `resolve`，只有实测成功才传 `verified_success`。`experience` 仅作线索。详见 `docs/agent-quickstart.md`。
 
 ## 3. 活动包组织与社区安装
 - **直接走 MCP 装社区包**：用 `plugin_manage(action: "community_list", query/game_name)` 浏览官方社区活动包目录，用 `plugin_manage(action: "community_install", pack: "<id>")` 经 SHA-256 校验直接下载安装（不依赖桌面管理器或桌宠）。

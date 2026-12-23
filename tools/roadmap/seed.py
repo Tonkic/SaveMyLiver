@@ -11,7 +11,7 @@ MODULES = [
     ('ocr', 'OCR 文字识别', 'ocr_onnx.rs recognition.rs'),
     ('run', '活动执行', 'window.rs window/direct.rs window/recording.rs'),
     ('wait', '条件等待', 'window/wait.rs'),
-    ('monitor', '监控与修复', 'monitor.rs monitor/telemetry.rs repair.rs'),
+    ('monitor', '监控与修复', 'monitor.rs monitor/telemetry.rs scripts/patrol.rs service/usage.rs repair.rs'),
     ('vision', '图像分析', 'vision.rs analysis.rs analysis/benchmark.rs'),
     ('guides', '攻略与本机资料', 'guides.rs web.rs'),
     ('admin', '访问与队列校验', 'admin.rs queue.rs'),

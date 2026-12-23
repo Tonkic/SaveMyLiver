@@ -48,6 +48,13 @@ pub fn tools() -> Vec<Value> {
         true,
     );
     add(
+        "script_patrol",
+        "双路本机巡检：status/wait 查持久化交接，experience 读复核经验。full+confirm_input 配 channel_id 和任务 ID task：start 启动并巡检，attach 仅观察已运行任务；block/reconnect/resolve/resume 另需 run_id。恢复必须先确认脚本退出和输入释放，传 confirm_released 和 pre_check.require 唯一 process_exe/region/sha256 双帧检查。异常通知不代表可操作。",
+        json!({"action":{"type":"string","enum":["status","wait","experience","start","attach","block","reconnect","resolve","resume"]},"channel_id":text,"task":text,"run_id":text,"confirm_input":yes,"confirm_released":yes,"confirm_resolved":yes,"verified_success":yes,"pre_check":{"type":"object"},"timeout_secs":{"type":"integer","minimum":1,"maximum":3600}}),
+        &["action"],
+        false,
+    );
+    add(
         "script_run",
         "受控调用或监控 Yomori 中已配置的本机脚本任务（action: start/status/wait/stop）。start 与 SML 共享独占派发锁与 STOP/pending 检查，确保单输入源交接；支持启动前 pre_check、结束后 post_check、timeout_secs、stop_on_timeout、stop_script_only（仅停脚本尽量保留游戏窗口）、画面静默卡死检测（stall_timeout_secs / stop_on_stall / stall_threshold）、多规则并集显存双帧 stop_watch（支持 pack、packs、conditions、region+sha256、color_blob、ocr（含 ocr_scale），以及 stop_on_match:false 仅告警不杀脚本）、脱敏日志尾行 recent_logs、remaining_windows/active_windows 窗口摘要与 include_image:true 一次取图。",
         json!({"action":{"type":"string","enum":["start","status","wait","stop"]},"channel":text,"channel_id":text,"process_exe":text,"task":text,"tasks":{"type":"array","items":text,"minItems":1,"maxItems":16},"confirm_input":yes,"auto_connect":flag,"wait":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":3600},"poll_ms":{"type":"integer","minimum":200,"maximum":5000},"stop_on_timeout":flag,"stop_script_only":flag,"stall_timeout_secs":{"type":"integer","minimum":10,"maximum":1800},"stop_on_stall":flag,"stall_threshold":{"type":"number","minimum":0.0005,"maximum":0.05},"pre_check":{"type":"object"},"post_check":{"type":"object"},"stop_watch":{"type":"object"},"include_image":flag,"full_resolution":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840},"regions":{"type":"array","minItems":1,"maxItems":8,"items":region},"exclude_cursor":flag}),
@@ -262,9 +269,47 @@ pub fn tools() -> Vec<Value> {
         &["target", "run_id", "digest", "version", "graphs"],
         false,
     );
+    add(
+        "activity_metrics",
+        "按活动 ID 汇总本机调用、耗时和宿主上报的 Token；缺失不视为零。",
+        json!({"activity_id":text}),
+        &["activity_id"],
+        true,
+    );
+    for tool in &mut list {
+        let name = tool["name"].as_str().unwrap().to_owned();
+        let fields = &mut tool["inputSchema"]["properties"];
+        if name != "activity_metrics" {
+            fields["activity_id"] =
+                json!({"type":"string","description":"本地活动分组 ID，建议每次探索使用新 ID"});
+            fields["host_tokens"] = json!({"type":"integer","minimum":0,"description":"宿主实测且只归属本次调用的 Token 增量；未知时省略"});
+        }
+        let hint = match name.as_str() {
+            "game_observe" => {
+                fields["include_status"] = flag.clone();
+                fields["include_image"] = flag.clone();
+                fields["format"] = json!({"type":"string","enum":["jpeg","png"]});
+                fields["max_width"] = json!({"type":"integer","minimum":160,"maximum":3840});
+                " OCR 查询可合并 include_status 和 include_image；单关键词返回双帧唯一定位 unique_button。"
+            }
+            "event_watch" => {
+                fields["adaptive_contrast"] = flag.clone();
+                fields["alternatives"] = json!({"type":"array","minItems":1,"maxItems":7,"items":{"type":"object","properties":{"pack":text,"digest":text},"required":["pack","digest"],"additionalProperties":false}});
+                " alternatives 可追加同一游戏的已审阅包和摘要，双帧唯一匹配才返回入口。"
+            }
+            "event_execute" => {
+                fields["adaptive_contrast"] = flag.clone();
+                fields["max_segments"] = json!({"type":"integer","minimum":1,"maximum":4});
+                " full 模式的独立两步点击确认图可显式传摘要、confirm_input 和 max_segments 连续交接，共享原预算。"
+            }
+            _ => continue,
+        };
+        tool["description"] = json!(format!("{}{hint}", tool["description"].as_str().unwrap()));
+    }
     list
 }
 
+mod usage;
 pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     let spec = tools()
         .into_iter()
@@ -300,6 +345,13 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
             .all(|k| fields.contains_key(k.as_str().unwrap())),
         "missing arguments"
     );
+    if name == "activity_metrics" {
+        return usage::report(queue::id(&args["activity_id"])?);
+    }
+    usage::measure(name, args, |args| invoke(name, args))
+}
+
+fn invoke(name: &str, args: Value) -> Result<Value> {
     if name == "admin_state" {
         return admin::state(&args);
     }
@@ -336,6 +388,9 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     }
     if name == "yomori_launch" {
         return crate::yomori::launch_controller(args.get("timeout_secs").and_then(Value::as_u64));
+    }
+    if name == "script_patrol" {
+        return crate::scripts::patrol::run(&args);
     }
     if name == "script_run" {
         return crate::scripts::run(&args);
@@ -406,6 +461,9 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         let api = Local::new()?;
         let tool = args["tool"].as_str().context("tool required")?;
         let tool_args = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        if tool == "yomori_tasks" && tool_args["action"] == "start" {
+            crate::scripts::patrol::guard_raw(&packs::home()?, &api, &tool_args)?;
+        }
         let timeout = args.get("timeout_secs").and_then(Value::as_u64);
         return api.raw_call(tool, tool_args, timeout);
     }
@@ -464,7 +522,24 @@ pub fn handle(req: &Value) -> Option<Value> {
                 .as_str()
                 .filter(|v| supported.contains(v))
                 .unwrap_or("2025-06-18");
-            json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"savemyliver","version":env!("CARGO_PKG_VERSION")},"instructions":MCP_INSTRUCTIONS})
+            json!({"protocolVersion":version,"capabilities":{"tools":{},"logging":{}},"serverInfo":{"name":"savemyliver","version":env!("CARGO_PKG_VERSION")},"instructions":MCP_INSTRUCTIONS})
+        }
+        "logging/setLevel"
+            if matches!(
+                params["level"].as_str(),
+                Some(
+                    "debug"
+                        | "info"
+                        | "notice"
+                        | "warning"
+                        | "error"
+                        | "critical"
+                        | "alert"
+                        | "emergency"
+                )
+            ) =>
+        {
+            json!({})
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools":tools()}),
@@ -484,6 +559,7 @@ pub fn handle(req: &Value) -> Option<Value> {
                         name,
                         "game_view"
                             | "game_wait"
+                            | "game_observe"
                             | "event_handoff"
                             | "game_input"
                             | "game_align"
@@ -506,7 +582,7 @@ pub fn handle(req: &Value) -> Option<Value> {
 }
 pub fn serve() -> Result<()> {
     let mut src = io::stdin().lock();
-    let mut dst = io::stdout().lock();
+    let mut notifier = crate::scripts::patrol::Notifier::default();
     loop {
         let mut line = Vec::new();
         let n = src.by_ref().take(1_048_577).read_until(b'\n', &mut line)?;
@@ -515,10 +591,19 @@ pub fn serve() -> Result<()> {
         }
         ensure!(n <= 1_048_576, "oversized MCP request");
         let reply = match serde_json::from_slice(&line) {
-            Ok(v) => handle(&v),
+            Ok(v) => {
+                let response = handle(&v);
+                if v["method"] == "logging/setLevel"
+                    && response.as_ref().is_some_and(|r| r.get("result").is_some())
+                {
+                    notifier.level(&v["params"]["level"]);
+                }
+                response
+            }
             Err(_) => Some(error(&Value::Null, -32700, "Parse error")),
         };
         if let Some(r) = reply {
+            let mut dst = io::stdout().lock();
             writeln!(dst, "{r}")?;
             dst.flush()?;
         }

@@ -12,6 +12,7 @@
 | [活动目录](../src/packs.rs) 和 [状态图](../src/event.rs) | 校验纯数据（含 `any_anchors`）、静态光标遮挡审计（`audit`）、生成摘要、离线回放 | 不加载包内程序 |
 | [窗口执行](../src/window.rs) | 动态/别名目标解析、D3D11 零拷贝抓帧、动态 ROI、显存等待（`game_wait`）、双帧识别、预算、输入协议适配、释放和复查 | 不使用主桌面输入 |
 | [脚本交接](../src/scripts.rs) | `script_tasks` 只读枚举与 `script_run` 受控调用 Yomori 本机任务、独占锁交接、启动前 `pre_check`、结束后 `post_check`、画面静默卡死检测、`stop_script_only`、多规则只读显存 `stop_watch`（支持非破坏告警 `stop_on_match: false`）、窗口摘要、`include_image` 与脱敏 `recent_logs` | 不保存本机路径、脚本预设或第二套每日队列 |
+| [运行巡检](../src/scripts/patrol.rs) | 每通道独立只读进程；按运行 ID 原子保存进展、异常和恢复次数；MCP 通知或本地等待交接 | 不拥有输入、不调度下一项。恢复仍走脚本派发锁、未决标记和双帧检查。外部直接启动的任务须显式关联 |
 | [基础校验](../src/queue.rs) 与 [本机管理](../src/admin.rs) | 标识符与摘要校验、可选目标别名、插件安装回滚与本地标记管理 | 不维护第二套每日配置或账号凭据 |
 | [Yomori 回环客户端](../src/yomori.rs) | HTTP JSON-RPC、新旧双协议能力探测、主控拉起、帧请求与 `yomori_call` 透传 | 不判定业务成功，不替代 Yomori 管理每日任务 |
 
@@ -88,3 +89,9 @@ SML 默认使用 `standard` 模式，活动执行前核对目标批准的摘要�
 - 只读观察与等待工具（`game_view`、`game_wait`、`game_observe`、`event_handoff`）不占用通道派发锁，也不因每日队列运行中或存在未决标记而阻塞；`game_view` 支持 `format: "png"|"jpeg"`、`quality`、`max_width`、`full_resolution: true`、单边最大 4096 像素的原始分辨率 `region` 裁剪及 1–8 个 ROI 的 `regions` 拼图。
 
 无论处于何种模式，SML 均不回退到主桌面全局键鼠、不读取账户凭据、不绕过反作弊，也不在活动包中执行代码。通道级进程间锁（`dispatch.<channel_id>.lock`）与未决输入标记（`input.<channel_id>.pending`）按副会话隔离并发写操作，互不阻塞其他通道。参见[本机接入](agent-quickstart.md)与[恢复说明](evidence-memory.md)。
+
+## 本地闭环与复用边界
+
+CLI 和 MCP 共用工具分派和活动计量。常驻 MCP 复用进程内 ONNX 会话；WinRT 按线程缓存最近成功创建的语言引擎。一次性 CLI 不跨进程复用。联合 OCR 观察复用只读通道检查和第二帧，不缓存输入许可。小地图接近循环仅用非边缘钳制的有效进展估算步速，预测只能缩短下一步。
+
+多包入口比较只读且不跨游戏。显式连续模式在同一根图、租约和帧流中消耗交接动作预算，再回到入口；不重建游标，不清空循环历史。默认交接、模块交接和离线回放仍以单段为界。详见[跳过剧情](plugins.md#按游戏跳过剧情)和[活动计量](evidence-memory.md#比较活动开销)。

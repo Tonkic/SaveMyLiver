@@ -209,6 +209,15 @@ impl<'a> Cursor<'a> {
     pub fn available(&self) -> bool {
         self.stack.iter().all(|s| s.remaining > 0)
     }
+    pub fn resume_entry(&mut self) -> Result<()> {
+        let [root] = self.stack.as_mut_slice() else {
+            anyhow::bail!("module handoff")
+        };
+        ensure!(root.remaining >= 3, "insufficient segment budget");
+        root.remaining -= 1;
+        root.expected = std::slice::from_ref(&root.graph.entry);
+        Ok(())
+    }
     pub fn advance(&mut self, node: &'a Node) -> Result<()> {
         ensure!(self.available(), "action budget exhausted");
         for scope in &mut self.stack {

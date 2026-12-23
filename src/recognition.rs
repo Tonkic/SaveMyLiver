@@ -1149,6 +1149,29 @@ impl Template {
             .sum();
         dot as f64 / ((self.energy() as f64) * (other.energy() as f64)).sqrt()
     }
+    pub(crate) fn matches_overlay(&self, img: &RgbImage, region: [u32; 4]) -> Result<bool> {
+        let mut sample = Self::extract(img, region)?;
+        if sample.distinctive() {
+            return Ok(self.score(&sample) >= MIN_SCORE);
+        }
+        if sample.energy() < 4 * sample.edges_v1.len() as i64
+            || sample
+                .edges_v1
+                .iter()
+                .filter(|v| v.unsigned_abs() >= 3)
+                .count()
+                < 32
+        {
+            return Ok(false);
+        }
+        let gain = (self.energy() as f64 / sample.energy() as f64)
+            .sqrt()
+            .clamp(1.0, 4.0);
+        for edge in &mut sample.edges_v1 {
+            *edge = (f64::from(*edge) * gain).round() as i8;
+        }
+        Ok(self.score(&sample) >= MIN_SCORE)
+    }
     pub fn matches(&self, img: &RgbImage, region: [u32; 4]) -> Result<bool> {
         Ok(self.score(&Self::extract(img, region)?) >= MIN_SCORE)
     }
@@ -1401,9 +1424,21 @@ pub fn recognize_ocr_single_scaled(
         Security::Cryptography::CryptographicBuffer,
         core::HSTRING,
     };
-    let lang = Language::CreateLanguage(&HSTRING::from(language))?;
-    let engine =
-        OcrEngine::TryCreateFromLanguage(&lang).context("Windows OCR language unavailable")?;
+    thread_local! {
+        static CACHE: std::cell::RefCell<Option<(String, OcrEngine)>> = const { std::cell::RefCell::new(None) };
+    }
+    let engine = CACHE.with(|cache| -> Result<OcrEngine> {
+        if let Some((key, engine)) = cache.borrow().as_ref()
+            && key == language
+        {
+            return Ok(engine.clone());
+        }
+        let lang = Language::CreateLanguage(&HSTRING::from(language))?;
+        let engine =
+            OcrEngine::TryCreateFromLanguage(&lang).context("Windows OCR language unavailable")?;
+        cache.replace(Some((language.to_owned(), engine.clone())));
+        Ok(engine)
+    })?;
     let (w, h) = img.dimensions();
     // Upscale small UI crops (<= 512x512) by 2x automatically, or obey explicit ocr_scale (1|2).
     let scale = resolve_ocr_scale(w, h, ocr_scale)?;
@@ -1543,7 +1578,7 @@ pub fn observe_ocr_find(
     let effective_scale = resolve_ocr_scale(w, h, ocr_scale)?;
     let (_, lines_a, _, used) =
         recognize_ocr_with_engine(a, language, white, Some(effective_scale), engine)?;
-    let (_, lines_b, _, _) =
+    let (_, lines_b, _, second_engine) =
         recognize_ocr_with_engine(b, language, white, Some(effective_scale), engine)?;
     let stable = stable_ocr_lines(&lines_a, &lines_b, 4.0);
     let matches = if queries.is_empty() {
@@ -1572,6 +1607,13 @@ pub fn observe_ocr_find(
         "input_authorized": false
     });
     if !queries.is_empty() {
+        out["unique_button"] = if let [query] = queries
+            && used == second_engine
+        {
+            unique_button(&lines_a, &lines_b, query, origin, window_size).unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
         out["queries"] = json!(queries);
         out["matched"] = json!(!matches.is_empty());
         out["matches"] = json!(matches);
@@ -2074,5 +2116,81 @@ fn minimap_heading_estimates_cone_radial_peak_waypoint_and_rejects_uniform_ring(
         hits[0]["norm_rect"],
         json!([0.8906, 0.0556, 0.0313, 0.0222])
     );
+    Ok(())
+}
+
+fn unique_button(
+    a: &[OcrLine],
+    b: &[OcrLine],
+    query: &str,
+    origin: [u32; 2],
+    size: [u32; 2],
+) -> Option<Value> {
+    let q = normalize_ocr_text(query);
+    if q.is_empty() {
+        return None;
+    }
+    let mut found: Option<[f64; 2]> = None;
+    for frame in [a, b] {
+        let mut hits = frame.iter().filter(|line| line.compact.contains(&q));
+        let line = hits.next()?;
+        if hits.next().is_some() || line.compact != q {
+            return None;
+        }
+        for i in 0..2 {
+            let p = line.center[i].round() + f64::from(origin[i]);
+            if !p.is_finite() || line.center[i] < 0.0 || p >= f64::from(size[i]) {
+                return None;
+            }
+        }
+        if let Some([x, y]) = found
+            && (line.center[0] - x).hypot(line.center[1] - y) >= 5.0
+        {
+            return None;
+        }
+        found = Some(line.center);
+    }
+    let line = b.iter().find(|line| line.compact == q)?;
+    Some(ocr_line_json(line, origin, Some(size)))
+}
+
+#[test]
+fn dynamic_button_rejects_one_frame_duplicates_and_drift() {
+    let line = |x| OcrLine {
+        text: "前往".into(),
+        compact: "前往".into(),
+        rect: [x - 2.0, 1.0, 4.0, 4.0],
+        center: [x, 3.0],
+    };
+    let locate = |a: &[OcrLine], b: &[OcrLine]| unique_button(a, b, "前往", [10, 10], [100, 100]);
+    assert_eq!(
+        locate(&[line(10.)], &[line(14.)]).unwrap()["center"],
+        json!([24, 13])
+    );
+    assert!(locate(&[line(10.), line(20.)], &[line(10.)]).is_none());
+    assert!(locate(&[line(10.)], &[line(10.), line(20.)]).is_none());
+    assert!(locate(&[line(10.)], &[line(15.)]).is_none());
+    assert!(locate(&[line(90.)], &[line(90.)]).is_none());
+    assert!(locate(&[], &[line(10.)]).is_none());
+}
+
+#[test]
+fn overlay_keeps_polarity_and_shape() -> Result<()> {
+    let image = |base: u8, contrast: u8, vertical: bool| {
+        RgbImage::from_fn(24, 24, |x, y| {
+            let pos = if vertical { y } else { x };
+            image::Rgb([base + contrast * (pos % 2) as u8; 3])
+        })
+    };
+    let r = [0, 0, 24, 24];
+    let dark = image(10, 40, false);
+    let bright = image(230, 10, false);
+    let template = Template::extract(&dark, r)?;
+    assert!(template.matches_overlay(&dark, r)?);
+    assert!(!template.matches(&bright, r)?);
+    assert!(template.matches_overlay(&bright, r)?);
+    assert!(!template.matches_overlay(&image(230, 0, false), r)?);
+    assert!(!template.matches_overlay(&image(230, 10, true), r)?);
+    assert!(!template.matches_overlay(&image(230, 10, false), [0, 0, 20, 20])?);
     Ok(())
 }

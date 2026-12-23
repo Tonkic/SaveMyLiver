@@ -347,11 +347,13 @@ fn full_access_tools_are_registered() {
         .filter_map(|t| t["name"].as_str().map(str::to_owned))
         .collect();
     let expected = [
+        "activity_metrics",
         "admin_state",
         "yomori_launch",
         "yomori_call",
         "script_tasks",
         "script_run",
+        "script_patrol",
         "game_targets",
         "game_target",
         "game_connect",
@@ -697,5 +699,28 @@ fn any_anchors_matches_any_alternative_and_skip_packs_audit_clean() -> Result<()
             "expected zero audit warnings for {id}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn continuous_handoff_consumes_root_budget() -> Result<()> {
+    let d = "a".repeat(64);
+    let raw = json!({"size":[1920,1080],"entry":"open","budget":4,"nodes":[
+        {"id":"open","region":[100,100,64,32],"sha256":d,"skill":"click","click":[120,116],"next":["ok"]},
+        {"id":"ok","region":[200,100,64,32],"sha256":d,"skill":"click_handoff","click":[220,116],"next":[]}
+    ]});
+    let p = modules::Program::from_reader("dialogue", |_| {
+        let (g, digest) = event::validate(&raw)?;
+        Ok((raw.clone(), g, digest))
+    })?;
+    let mut c = modules::Cursor::new(&p)?;
+    let entry = &c.graph().nodes[0];
+    c.advance(entry)?;
+    assert!(c.accepts("ok"));
+    c.resume_entry()?;
+    assert!(c.accepts("open"));
+    c.advance(entry)?;
+    assert!(c.available());
+    assert!(c.resume_entry().is_err());
     Ok(())
 }

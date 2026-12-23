@@ -28,7 +28,42 @@ class RecordTests(unittest.TestCase):
     def save(self, text='改进识别', paths=('src/recognition.rs',), **kw):
         return record.finish(self.store, self.key, paths, 'OtherEditor', text, **(kw or {'goal': 'ocr'}))
 
+    def test_plan_and_ai_record(self):
+        from export_static import sync_public_from_data
+        from server import validate
+        record.plan(self.store, self.key, '初稿', goal='ocr')
+        record.plan(self.store, self.key, '改进识别', goal='ocr', related=['nav'])
+        self.assertEqual([p['text'] for p in self.store.plans()], ['改进识别'])
+        self.assertEqual(self.store.revision(), 0)
+        self.source.write_text('changed')
+        with self.assertRaises(ValueError):
+            self.save('someone@private.net', goal='ocr', ai_summary=True)
+        self.save('改善  识别', feature='测试', title='测试目标', ai_summary=True, related=['nav', 'nav'])
+        self.assertFalse(self.store.plans())
+        data = self.store.read()[1]
+        p = data['prompts'][0]
+        self.assertEqual((p['source'], p['aiSummary'], p['related'], p['text']), ('摘要', True, ['nav'], '改善 识别'))
+        out = self.root / 'public.json'
+        self.assertTrue(sync_public_from_data(data, out)[0]['prompts'])
+        p['private'] = True
+        for _ in range(2):
+            public, _ = sync_public_from_data(data, out)
+            self.assertFalse(public['prompts'])
+            self.assertNotIn(p['goal'], [g['id'] for g in public['goals']])
+        p['source'] = '原文'
+        with self.assertRaises(ValueError):
+            validate(data)
+
+    def test_plan_cleanup(self):
+        record.plan(self.store, self.key, '优化', goal='nav')
+        with patch('time.time', return_value=record.time.time() + record.TTL + 1):
+            self.assertFalse(self.store.plans())
+        record.cancel(self.store, self.key)
+        self.assertFalse(self.store.plans())
+
     def test_no_net_change(self):
+        record.plan(self.store, self.key, '优化', goal='ocr')
+        self.addCleanup(lambda: self.assertFalse(self.store.plans()))
         self.source.write_text('temporary')
         self.source.write_text('already changed')
         (self.root / 'src/other.rs').write_text('parallel work')

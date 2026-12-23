@@ -43,6 +43,9 @@
 - **直接做任务**：「帮我打开《崩坏：星穹铁道》，找一个活动任务做完」
 - **清日常**：「帮我把今天《绝区零》和《鸣潮》的日常清完，完成后汇报结果」
 - **探新活动并打包**：「看看《绝区零》当前限时活动，有现成活动包就直接跑，没有就边看边打，跑通后做成活动包」
+- **跳过剧情**：「跳过当前这段崩铁剧情，遇到选择时停下。」Agent 按游戏和画面选择[崩铁或绝区零的跳过模块](docs/plugins.md#按游戏跳过剧情)，先演练再执行。
+- **减少活动往返**：常驻 MCP 可用一次 `game_observe` 获取通道状态、截图和双帧文字定位。用 `game_navigate` 在本地接近路标，用 `activity_metrics` [查看耗时、调用量和 Token 覆盖情况](docs/evidence-memory.md#比较活动开销)。这些源码变更尚待新版实机验证。
+- **异常时再交接**：用 `script_patrol` 在本机分通道巡检脚本，发现异常、长时间无进展或任务结束时再复核。查看[巡检与恢复步骤](docs/agent-quickstart.md#脚本巡检与恢复)。
 - **离线试跑（不进游戏）**：「用当前目录的 `savemyliver.exe` 跑一遍 `demo`，确认安装和 MCP 正常」
 
 > 首次游戏登录、系统管理员授权（UAC）和未知敏感弹窗仍由你本人确认；护肝酱不读取账号密码，也不会接管你的主桌面键鼠。
@@ -57,7 +60,7 @@
   <img src="docs/assets/architecture.svg" width="100%" alt="护肝酱 (SaveMyLiver) 快慢双系统与副会话隔离架构图" />
 </p>
 
-👉 [在线查看开发路线图（按功能分类 · DAG 依赖 · 主线提交）](https://tonkic.github.io/SaveMyLiver/roadmap/) · 本机编辑与自动归档：[开发路线图指南](docs/roadmap.md)
+👉 [在线查看开发路线图（功能演进 · 跨功能关联 · DAG 依赖）](https://tonkic.github.io/SaveMyLiver/roadmap/) · 本机计划、提示词归档与 AI 整理摘要：[开发路线图指南](docs/roadmap.md)
 
 ## 文档索引
 
