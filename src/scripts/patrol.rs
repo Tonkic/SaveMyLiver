@@ -211,6 +211,47 @@ fn scan(run: &mut Run, mut file: File) -> Result<(bool, Vec<String>)> {
     Ok((failure, progress))
 }
 
+// The viewer's inputLocked flag can be true on an idle, controllable session.
+// Keep it as diagnostic data, never use it as an ownership or release receipt.
+fn with_tasks(mut status: Value, list: &Value, ch: &str, task: &str) -> Result<Value> {
+    let rows = list["tasks"].as_array().context("missing task list")?;
+    let lane: Vec<_> = rows.iter().filter(|r| r["channelId"] == ch).collect();
+    let mut selected = lane.iter().filter(|r| r["taskId"] == task);
+    let row = selected.next().context("unknown task ID on channel")?;
+    ensure!(selected.next().is_none(), "ambiguous task ID");
+    let idle = lane
+        .iter()
+        .all(|r| r["badge"] == "空闲" && r["isRunning"] != true);
+    let consistent =
+        list["isRunning"].is_boolean() && list["isRunning"] == status["queue"]["isRunning"];
+    status["patrolIdle"] = json!(idle && consistent);
+    if status["queue"]["isRunning"] == true && list["isRunning"] == true {
+        let q = &mut status["queue"];
+        if q["channelId"].as_str().is_none_or(str::is_empty)
+            && let Some(name) = list["currentTask"]
+                .as_str()
+                .filter(|s| !matches!(*s, "" | "-" | "－"))
+            && q["currentTask"] == name
+        {
+            let mut matches = rows.iter().filter(|r| r["name"] == name);
+            if let Some(owner) = matches.next()
+                && matches.next().is_none()
+            {
+                q["channelId"] = owner["channelId"].clone();
+                q["currentTaskId"] = owner["taskId"].clone();
+            }
+        }
+        status["patrolActive"] = json!(row["isRunning"] == true || row["badge"] == "运行中");
+    }
+    Ok(status)
+}
+
+pub(super) fn snapshot(api: &impl Backend, ch: &str, task: &str) -> Result<Value> {
+    let list = api.call("yomori_tasks", json!({"action":"list"}))?;
+    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    with_tasks(status, &list, ch, task)
+}
+
 fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
     let global = &status["queue"];
     let channel = status["channels"]
@@ -230,6 +271,7 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
     let q = if local { &channel["queue"] } else { global };
     let running = q["isRunning"].as_bool().context("unknown queue")?;
     let scoped = local || q["channelId"] == run.channel_id || q["currentTaskId"] == run.task;
+    let active = status["patrolActive"] == true;
     if scoped
         && running
         && let Some(n) = q["progress"]
@@ -254,7 +296,9 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
         None
     };
     // Global activity is not evidence of progress or a successful task result.
-    if running && !scoped && progress.is_empty() && failure.is_none() {
+    if running && !scoped && !active && status["patrolIdle"] == true && run.seen_running {
+        run.observe(time, false, failure, progress);
+    } else if running && !scoped && !active && progress.is_empty() && failure.is_none() {
         // A single global queue can describe another lane. Neither claim a start
         // nor infer an exit; time since the last positive evidence still counts.
         if time.saturating_sub(run.last_progress) >= STALL {
@@ -262,6 +306,7 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
         }
         run.checked = time;
     } else {
+        // Scoped evidence only.
         run.observe(time, running, failure, progress);
     }
     Ok(())
@@ -283,7 +328,7 @@ pub(crate) fn worker(ch: &str) -> Result<()> {
         if root.join("STOP").try_exists()? {
             run.reason = Some("stopped".into());
         } else {
-            match api.call("yomori_status", json!({"log_lines":0})) {
+            match snapshot(&api, ch, &run.task) {
                 Ok(status) => {
                     if sample(&root, &mut run, &status, time).is_err() {
                         run.reason = Some("observation_gap".into());
@@ -361,7 +406,9 @@ fn baseline(root: &Path, run: &mut Run) -> Result<()> {
 fn release(status: &Value, ch: &str, args: &Value) -> Result<()> {
     ensure!(
         args["confirm_released"] == true
-            && channel_input_locked(status, Some(ch)) == Some(false)
+            && status["controlAllowed"] == true
+            && status["patrolIdle"] == true
+            && channel_input_locked(status, Some(ch)).is_some()
             && status["queue"]["hasAbnormal"] == false
             && status["queue"]["isRunning"] == false,
         "verify script exit, idle queue and released input before recovery"
@@ -423,7 +470,7 @@ pub(super) fn dispatch(
     );
     let _guard = lock(root, ch, "update")?;
     let mut run = candidate(root, ch, &tasks[0].task_id, args)?;
-    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    let status = snapshot(api, ch, &run.task)?;
     check_lane(&status, ch)?;
     if run.attempts > 0 {
         release(&status, ch, args)?;
@@ -453,16 +500,16 @@ pub(super) fn check_lane(status: &Value, ch: &str) -> Result<()> {
     ensure!(
         status["controlAllowed"] == true
             && q["hasAbnormal"] == false
-            && channel_input_locked(status, Some(ch)) != Some(true),
-        "control unavailable or input in use"
+            && status["patrolIdle"] == true
+            && channel_input_locked(status, Some(ch)).is_some(),
+        "control unavailable or channel tasks not idle"
     );
     ensure!(
         q["isRunning"] == false
             || (q["isRunning"] == true
                 && q["channelId"]
                     .as_str()
-                    .is_some_and(|s| queue::token(s) && s != ch)
-                && channel_input_locked(status, Some(ch)) == Some(false)),
+                    .is_some_and(|s| queue::token(s) && s != ch)),
         "queue ownership unclear or busy"
     );
     Ok(())
@@ -514,6 +561,18 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
     }
     let ch = queue::id(&args["channel_id"])?;
     let task = queue::id(&args["task"])?;
+    if action == "check" {
+        let api = Local::new()?;
+        let _guard = window::dispatch_guard_for(&root, Some(ch))?;
+        ensure!(!root.join("STOP").try_exists()?, "stopped");
+        let status = snapshot(&api, ch, task)?;
+        check_lane(&status, ch)?;
+        window::channel_ready(&api, ch, true, true)?;
+        let pending = load(&root, ch)?.is_some();
+        return Ok(
+            json!({"channel_id":ch,"task":task,"unresolved":pending,"queue_check_ok":!pending,"input_locked":channel_input_locked(&status,Some(ch)),"dispatched":false}),
+        );
+    }
     if action == "experience" {
         let path = memory(&root, ch, task);
         return if path.try_exists()? {
@@ -543,32 +602,18 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
     let _guard = lock(&root, ch, "update")?;
     if action == "attach" {
         let api = Local::new()?;
-        let list = api.call("yomori_tasks", json!({"action":"list","channel":ch}))?;
-        ensure!(
-            list["tasks"].as_array().is_some_and(|rows| rows
-                .iter()
-                .any(|r| r["taskId"] == task && r["channelId"] == ch)),
-            "unknown task"
-        );
-        let status = api.call("yomori_status", json!({"log_lines":0}))?;
+        let status = snapshot(&api, ch, task)?;
         ensure!(
             status["queue"]["isRunning"] == true && !root.join("STOP").try_exists()?,
             "no running queue or STOP set"
         );
         ensure!(
-            status["queue"]["currentTaskId"] == task
-                || list["tasks"]
-                    .as_array()
-                    .is_some_and(|rows| rows.iter().any(|r| r["taskId"] == task
-                        && r["channelId"] == ch
-                        && (r["isRunning"] == true
-                            || r["badge"] == "运行中"
-                            || (status["queue"]["channelId"] == ch
-                                && r["name"].is_string()
-                                && r["name"] == status["queue"]["currentTask"])))),
+            status["patrolActive"] == true
+                || (status["queue"]["channelId"] == ch && status["queue"]["currentTaskId"] == task),
             "cannot verify running task on this channel"
         );
-        let run = candidate(&root, ch, task, args)?;
+        let mut run = candidate(&root, ch, task, args)?;
+        run.seen_running = true;
         save(&root, &run)?;
         drop(_guard);
         launch(ch)?;
@@ -600,7 +645,7 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
         }
         "resolve" => {
             let api = Local::new()?;
-            let status = api.call("yomori_status", json!({"log_lines":0}))?;
+            let status = snapshot(&api, ch, task)?;
             release(&status, ch, args)?;
             ensure!(
                 run.reason.is_some() && args["confirm_resolved"] == true,
@@ -669,6 +714,18 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn legacy_queue_requires_unique_identity_and_consistent_idle_rows() -> Result<()> {
+        let status = json!({"controlAllowed":true,"queue":{"isRunning":true,"currentTask":"daily","hasAbnormal":false},"channels":[{"id":"two","inputLocked":true}]});
+        let mut list = json!({"isRunning":true,"currentTask":"daily","tasks":[{"channelId":"one","taskId":"x","badge":"运行中","name":"daily"},{"channelId":"two","taskId":"y","badge":"空闲","name":"other"}]});
+        check_lane(&with_tasks(status.clone(), &list, "two", "y")?, "two")?;
+        list["tasks"][1]["name"] = json!("daily");
+        assert!(check_lane(&with_tasks(status.clone(), &list, "two", "y")?, "two").is_err());
+        list["isRunning"] = json!(false);
+        assert_eq!(with_tasks(status, &list, "two", "y")?["patrolIdle"], false);
+        Ok(())
+    }
+
+    #[test]
     fn log_tail_is_incremental_and_repeated_steps_are_not_progress() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("task.log");
@@ -719,6 +776,7 @@ mod tests {
     fn another_channel_cannot_prove_progress_or_release() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut status = json!({"controlAllowed":true,"queue":{"channelId":"other","isRunning":true,"progress":"4 / 5","hasAbnormal":false},"channels":[{"id":"local","inputLocked":false,"state":"Connected","agentOnline":true,"mcpReady":true}]});
+        status["patrolIdle"] = json!(true);
         let mut run = Run::new("local", "t", 0);
         sample(dir.path(), &mut run, &status, 600)?;
         assert_eq!(run.reason.as_deref(), Some("no_progress"));
@@ -729,6 +787,11 @@ mod tests {
         assert!(check_lane(&status, "local").is_err());
         status["queue"]["isRunning"] = json!(false);
         release(&status, "local", &args)?;
+        status["channels"][0]["inputLocked"] = json!(true);
+        release(&status, "local", &args)?;
+        status["patrolIdle"] = json!(false);
+        assert!(release(&status, "local", &args).is_err());
+        status["patrolIdle"] = json!(true);
         status["channels"][0]["inputLocked"] = Value::Null;
         assert!(release(&status, "local", &args).is_err());
         Ok(())

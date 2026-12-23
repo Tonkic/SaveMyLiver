@@ -6,13 +6,13 @@
 
 公开只读版本随 `main` 分支自动构建发布到 [在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/)，可直接在浏览器查看功能分类、DAG 依赖图、**已通过安全校验的开发提示词**、各模块源码列表及最近 200 条主线提交，并点击直达 GitHub 查看源码和提交差异。
 
-在线版由[静态导出脚本](../tools/roadmap/export_static.py)合并[公开能力地图](../tools/roadmap/seed.py)、仓库内公开记录 `tools/roadmap/public.json` 和公开 Git 历史生成。写入与 CI 校验阶段均会强制拦截密钥、令牌、个人邮箱、手机号及本机绝对用户路径（如 `C:\Users\...`），含敏感信息的内容绝不会进入仓库。常用命令：
+在线版由[静态导出脚本](../tools/roadmap/export_static.py)合并[公开能力地图](../tools/roadmap/seed.py)、公开记录 `tools/roadmap/public.json` 和 Git 历史生成。同步和导出会检查已知密钥格式、个人邮箱、手机号和用户目录等模式。[离线测试工作流](../.github/workflows/offline-tests.yml)通过社区目录检查运行静态导出。自动检查不能识别所有敏感内容，也不能阻止直接提交文件。提交前请人工复核公开记录及 Git 差异。常用命令：
 
 ```powershell
 # 从本机 SQLite 同步脱敏记录到 tools/roadmap/public.json
 python -B tools/roadmap/export_static.py --sync-public
 
-# 仅校验 tools/roadmap/public.json 是否合规且不含敏感信息
+# 检查公开快照的结构和已知敏感模式
 python -B tools/roadmap/export_static.py --check-public
 
 # 本机导出完整静态只读站点

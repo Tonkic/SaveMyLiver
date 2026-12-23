@@ -35,7 +35,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 2. **窗口目标无需强制预先登记**：`game_view`、`game_wait`、`game_observe`、`game_input`、`game_align`、`game_navigate`、`event_record`、`event_watch`、`event_execute` 和 `event_handoff` 均支持不查 `local/targets.json`，直接传 `channel`（通道名或 ID）和可选 `process_exe`（单通道在线时甚至可省略），自动识别通道分辨率、窗口客户区偏移与尺寸；可先用 `game_targets`（传 `channel`）列出副会话中的可见窗口。如果希望复用固定别名或在 `standard` 模式下保存 `approved` 摘要，可用 `game_target`（`action: "save"`）登记，其中 `process_exe`、`adapter_luid`、`size`、`port` 和 `transport`（默认 `auto`）均为可选字段。
 3. `game_targets` 始终只读，返回新旧两代 Yomori 能力探测（包括 `screenshot`、`window_input`、`move_relative`、`input_protocol`、`window_manage`、`scripts` 等）、通道状态及本地 `registered_targets`；传 `channel`/`process_exe` 可枚举可见窗口，传 `scope: "registered"` 可离线查看本地登记目标，传 `include_yomori_tools: true` 可附带 Yomori 工具清单。`game_connect` 支持传 `target`（兼容已登记别名或直接传实时通道名/ID）、`channel`（名称或 ID）或 `channel_id` 连接或（`full` 模式下）断开副会话。`game_target`（`action: "save"`）在 Yomori 在线时会自动把传入的通道名解析为真实通道 ID 后保存。
 4. **每日任务统一归口 Yomori**：日常脚本安装、通道绑定与队列调度全部保存在 Yomori 中。需要从活动流程受控调用本机脚本时使用 `script_tasks` + `script_run`；如需编辑配置，AI Agent 可直接连接 Yomori MCP，或在 SML `full` 模式下通过 `game_targets(include_yomori_tools:true)` 发现能力并用 `yomori_call` 极薄透传调用 `yomori_tasks`、`yomori_scripts`、`yomori_config` 等主控工具；SML 不再维护第二套每日状态或白名单。
-5. `game_observe` 采双帧并返回稳定区域摘要，不返回截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`；`standard` 模式需将包 ID 与摘要写入目标的 `approved`，`full` 模式可直接运行。
+5. `game_observe` 采双帧，默认只返回识别信息；OCR 查询可选 `include_image: true` 附带第二帧截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`；`standard` 模式需将包 ID 与摘要写入目标的 `approved`，`full` 模式可直接运行。
 6. 用 `event_watch` 只读演练（`full` 模式可省略 `digest`），用 `event_execute` 发送真实输入（同时兼容旧版租约协议 `yomori_window_input` 与新版无状态协议 `yomori_input`）。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。遇到意外请遵循[恢复步骤](evidence-memory.md)。
 
 ### 验证列表选择
@@ -136,10 +136,11 @@ MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同�
 ## 脚本巡检与恢复
 
 1. 用 `script_tasks` 核对完整任务和 `channel_id`。先调用 `script_patrol` 的 `status` 检查未解决的阻塞。不要靠重新启动绕过阻塞。以下操作都使用该工具。
-2. 已确认任务可启动时，传 `{"action":"start","channel_id":"CHANNEL_ID","task":"TASK_ID","confirm_input":true}`。将占位符替换为本机 ID。每个通道一次只提交一个已审阅任务，使用已连接的独立副会话。双路分别调用，另一通道运行时须能确认队列归属、目标通道无输入锁。若任务已在运行，改用 `attach`；不能确认任务身份时停止。`start_reply` 中的 `run_id` 用于后续交接，启动回执不代表脚本已执行成功。
+2. 先用 `{"action":"check","channel_id":"CHANNEL_ID","task":"TASK_ID"}` 核对队列前提，不派发输入。将占位符替换为本机 ID。`input_locked` 是通道诊断值，不证明脚本占用或释放。确认任务可启动后，将 `action` 改为 `start` 并加 `confirm_input: true`。每条已连接通道一次提交一个已审阅任务，双路分别调用。另一通道运行时须能确认队列归属及目标通道任务空闲。任务已在运行时用 `attach`，不能确认身份时停止。`start_reply.run_id` 用于后续交接，启动回执不代表脚本执行成功。
 3. 用 `{"action":"wait","timeout_secs":600}` 等任一通道需要交接，或指定 `channel_id`。超时范围 1–3600 秒，超时不停止脚本。支持 MCP 日志的宿主可设置 `logging/setLevel` 为 `warning`，接收 `script_patrol` 的 `notifications/message`。通知不保证宿主会唤起模型；不支持时使用 `wait`。正常巡检不请求模型，也不上传截图。
 4. `handoff` 只表示需要复核。用 `script_run status` 查看该通道的窗口，必要时加 `include_image: true`。`ended_unverified` 不代表领取成功。`observer_stale` 表示超过 45 秒没有更新，可用 `reconnect` 仅重启观察器。`block` 记录人工交接，不停止脚本。后续修改均需 `full`、`confirm_input: true`、原通道和任务 ID 及当前 `run_id`。
 5. 如获授权，仅对异常通道请求 `script_run stop`，指定 `stop_script_only: true`。不支持时不会回退为更大范围的停止。复查脚本进程确已退出、队列空闲、输入已释放且无未决标记，才可操作。登录、付费、未知界面交给用户。确认恢复后，用 `resume` 传 `confirm_released: true` 和 `pre_check.require`，后者只含已核验的 `process_exe`、`region`、`sha256`。匹配两帧后重新交还同一任务，最多两次；不是从脚本内部断点继续。
+   恢复派发后改用此次返回的 **新** `start_reply.run_id`；旧 ID 不能用于下一次恢复或关闭记录。
 6. 问题确已解决且输入已释放后，用 `resolve` 传 `confirm_released: true` 和 `confirm_resolved: true` 清除本次阻塞。恢复后已核实成功且状态为 `ended_unverified` 时，另传 `verified_success: true` 保存该任务最近一次恢复检查摘要。用 `experience` 和通道、任务 ID 查询。经验只供参考，不代替新帧复核。
 
 **日志可选。** 在用户数据目录的 `local/patrol.json` 中按通道和任务 ID 映射本机 UTF-8 日志，格式为 `{"CHANNEL_ID":{"TASK_ID":"本机日志的绝对路径.log"}}`。只选不含账号和凭据的任务专用日志。不要把配置放入仓库。观察器从登记时的文件末尾读取新增完整行，约每 10 秒采样一次，识别异常停止、界面无法识别和 `task completed:` 等里程碑。日志截断、增量超过 64 KiB 或无法解析时交接复核。未配置时仅依赖队列和通道信号；连续 10 分钟无可确认进展会告警，长时间自动战斗也可能触发。

@@ -49,8 +49,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "script_patrol",
-        "双路本机巡检：status/wait 查持久化交接，experience 读复核经验。full+confirm_input 配 channel_id 和任务 ID task：start 启动并巡检，attach 仅观察已运行任务；block/reconnect/resolve/resume 另需 run_id。恢复必须先确认脚本退出和输入释放，传 confirm_released 和 pre_check.require 唯一 process_exe/region/sha256 双帧检查。异常通知不代表可操作。",
-        json!({"action":{"type":"string","enum":["status","wait","experience","start","attach","block","reconnect","resolve","resume"]},"channel_id":text,"task":text,"run_id":text,"confirm_input":yes,"confirm_released":yes,"confirm_resolved":yes,"verified_success":yes,"pre_check":{"type":"object"},"timeout_secs":{"type":"integer","minimum":1,"maximum":3600}}),
+        "双路本机巡检：check 只查队列前提不派发，status/wait 查持久化交接，experience 读复核经验。full+confirm_input 配 channel_id 和任务 ID task：start 启动并巡检，attach 仅观察已运行任务；block/reconnect/resolve/resume 另需 run_id。恢复必须先确认脚本退出和输入释放，传 confirm_released 和 pre_check.require 唯一 process_exe/region/sha256 双帧检查。异常通知不代表可操作。",
+        json!({"action":{"type":"string","enum":["check","status","wait","experience","start","attach","block","reconnect","resolve","resume"]},"channel_id":text,"task":text,"run_id":text,"confirm_input":yes,"confirm_released":yes,"confirm_resolved":yes,"verified_success":yes,"pre_check":{"type":"object"},"timeout_secs":{"type":"integer","minimum":1,"maximum":3600}}),
         &["action"],
         false,
     );

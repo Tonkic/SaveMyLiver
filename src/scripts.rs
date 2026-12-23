@@ -1745,7 +1745,8 @@ where
     let (channel_id, resolved) = resolve_task_refs(rows, &refs, channel_filter.as_deref())?;
     let (lock, _guard) = window::dispatch_guard_for(root, Some(&channel_id))?;
     if args["patrol"] == true {
-        patrol::check_lane(&status, &channel_id)?;
+        let lane = patrol::snapshot(api, &channel_id, &resolved[0].task_id)?;
+        patrol::check_lane(&lane, &channel_id)?;
     }
 
     prepare_channel(&channel_id)?;

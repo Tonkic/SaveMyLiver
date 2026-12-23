@@ -48,6 +48,29 @@
   ],
   "prompts": [
     {
+      "id": "64d38f7ae1a64d91a97ccbf4cc0fa100",
+      "goal": "monitor",
+      "text": "修正双通道巡检在队列空闲时误判占用的问题，结合任务身份、队列归属和本机阻塞交叉核对，增加不派发输入的只读预检。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T04:35:23+08:00",
+      "codeFiles": [
+        "src/scripts.rs",
+        "src/scripts/patrol.rs",
+        "src/service.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts",
+        "session"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "e298cb2b92eb4871a02045304d1601d0",
       "goal": "monitor",
       "text": "为独立副会话的每日脚本增加轻量巡检。按通道监听任务异常和有效进展，保留未解决阻塞并通知宿主；确认输入释放和双帧入口后再交还原任务，限制重试并保存已复核的恢复经验。正常运行无需模型持续看图。",
