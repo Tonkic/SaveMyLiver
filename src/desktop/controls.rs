@@ -170,7 +170,34 @@ pub(super) fn hairline(ui: &mut Ui) {
     );
 }
 
-/// Consistent section micro-heading aligned across Monitor, Community, and Settings.
+/// Game titles are the primary landmarks in the community and script lists.
+pub(super) fn game_heading(ui: &mut Ui, name: &str) {
+    let pal = palette(ui);
+    ui.add_space(8.);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 9.;
+        let (badge, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
+        let (glyph, fill, ink) = if name == "未分类" {
+            (icon::FOLDER, pal.control_gray, pal.muted)
+        } else {
+            (icon::GAME_CONTROLLER, pal.active_tint, pal.link_blue)
+        };
+        ui.painter().rect_filled(badge, 10., fill);
+        ui.painter().text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(22.),
+            ink,
+        );
+        let title = RichText::new(name).size(20.).strong().color(pal.ink);
+        ui.add(egui::Label::new(title).truncate())
+            .on_hover_text(name);
+    });
+    ui.add_space(2.);
+}
+
+/// Compact section heading for Monitor and Settings.
 pub(super) fn group_heading(ui: &mut Ui, text: &str) {
     let pal = palette(ui);
     ui.horizontal(|ui| {
@@ -704,6 +731,26 @@ pub(super) fn activities(rows: &[Value], query: &str) -> Vec<Value> {
             })
     });
     result
+}
+
+#[test]
+fn game_headings_fit_small_windows() {
+    let ctx = egui::Context::default();
+    super::theme(&ctx);
+    for size in [vec2(340., 460.), vec2(420., 680.)] {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let width = ui.available_width();
+                game_heading(ui, &"Long game name ".repeat(3));
+                game_heading(ui, "未分类");
+                assert!(ui.min_rect().width() <= width + 1.);
+            });
+        });
+    }
 }
 
 #[test]

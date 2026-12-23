@@ -691,14 +691,75 @@ fn any_anchors_matches_any_alternative_and_skip_packs_audit_clean() -> Result<()
     img.put_pixel(25, 25, image::Rgb([255, 0, 0]));
     assert!(!window::matches_node(node, &img, [0, 0, 64, 64])?);
 
-    // Both fixed ZZZ skip packs validate cleanly with zero cursor self-occlusion warnings
-    for id in ["zzz-skip-menu", "zzz-skip-direct"] {
-        let (_, g, _) = packs::read_graph(std::path::Path::new("event_packs"), id)?;
-        assert!(
-            event::audit(&g).is_empty(),
-            "expected zero audit warnings for {id}"
+    Ok(())
+}
+
+#[test]
+fn shared_packs_select_one_branch_and_stop_at_handoff() -> Result<()> {
+    for (id, paths) in [
+        (
+            "zzz-knight-curtain",
+            [
+                "pick_evelyn pick_astra pick_seed pick_anby start_battle",
+                "pick_slot_1 pick_slot_2 pick_slot_3 pick_slot_4 start_battle_s2",
+            ],
+        ),
+        (
+            "zzz-skip-dialogue",
+            [
+                "click_skip confirm_skip",
+                "open_menu click_menu_skip confirm_menu_skip",
+            ],
+        ),
+    ] {
+        let p = modules::Program::resolve(std::path::Path::new("event_packs"), id)?;
+        let g = &p.graphs[id];
+        assert!(event::audit(g).is_empty(), "unexpected warning for {id}");
+        assert_eq!(g.entries.len(), 2);
+        assert!(p.dependencies.is_empty());
+        let mut cursor = modules::Cursor::new(&p)?;
+        assert!(cursor.resume_entry().is_err());
+        let starts = paths.map(|path| path.split_whitespace().next().unwrap());
+        let ambiguous = json!([{"id":"a", "hits":starts}]);
+        assert_eq!(
+            event::simulate(&p, &ambiguous)?["reason"],
+            "unknown_or_ambiguous"
         );
+        for (i, path) in paths.iter().enumerate() {
+            let frames: Vec<_> = path
+                .split_whitespace()
+                .enumerate()
+                .map(|(i, node)| json!({"id":format!("f{i}"),"hits":[node]}))
+                .collect();
+            let result = event::simulate(&p, &json!(frames))?;
+            assert_eq!(result["reason"], "after_click_handoff");
+            assert_eq!(result["trace"].as_array().unwrap().len(), frames.len());
+            let crossed = json!([frames[0], {"id":"b", "hits":[starts[1-i]]}]);
+            assert_eq!(event::simulate(&p, &crossed)?["reason"], "unexpected_state");
+        }
     }
+    Ok(())
+}
+
+#[test]
+fn validate_visual_entries_and_capture_their_union() -> Result<()> {
+    let p = modules::Program::resolve(std::path::Path::new("event_packs"), "zzz-skip-dialogue")?;
+    let cursor = modules::Cursor::new(&p)?;
+    assert_eq!(cursor.step_area(None)?, [1636, 46, 182, 110]);
+    assert!(!cursor.accepts("confirm_menu_skip"));
+    let mut raw = p.raw;
+    for invalid in [
+        json!([]),
+        json!(["open_menu"]),
+        json!(vec!["open_menu"; 9]),
+        json!(["open_menu", "open_menu"]),
+        json!(["open_menu", "absent"]),
+    ] {
+        raw["entry"] = invalid;
+        assert!(event::validate(&raw).is_err());
+    }
+    raw["entry"] = json!("click_skip");
+    assert_eq!(event::validate(&raw)?.0.entries, ["click_skip"]);
     Ok(())
 }
 

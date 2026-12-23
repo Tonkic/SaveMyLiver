@@ -48,6 +48,37 @@
   ],
   "prompts": [
     {
+      "id": "873540b8ea0b42c0b4d6f6586a87da67",
+      "goal": "packs",
+      "text": "优化 SML 社区和辅助脚本展示：将「启幕编演：骑士初临」的不同关卡合并为一个活动包，将同一游戏中功能相同的辅助脚本合并，保留各自的识别条件和操作流程。加大游戏分组标题并配上小图标。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T05:23:42+08:00",
+      "codeFiles": [
+        "event_packs/zzz-knight-curtain-s2/graph.json",
+        "event_packs/zzz-knight-curtain/graph.json",
+        "event_packs/zzz-skip-dialogue/graph.json",
+        "event_packs/zzz-skip-direct/graph.json",
+        "event_packs/zzz-skip-menu-confirm/graph.json",
+        "event_packs/zzz-skip-menu/graph.json",
+        "src/desktop.rs",
+        "src/desktop/controls.rs",
+        "src/event.rs",
+        "src/modules.rs",
+        "src/service.rs",
+        "src/tests.rs",
+        "src/window.rs",
+        "tools/build_community_catalog.py",
+        "tools/test_mail_pack_intake.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "3ae08c64f5fe47caa162708c3e7b8b41",
       "goal": "monitor",
       "text": "修复 Windows 后台巡检继承宿主标准流、导致脚本启动调用迟迟不返回的问题，验证宿主管道仍可读写。",

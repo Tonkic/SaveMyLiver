@@ -1,0 +1,77 @@
+{
+  "game_name": "绝区零",
+  "size": [1920, 1080],
+  "entry": ["click_skip", "open_menu"],
+  "budget": 4,
+  "nodes": [
+    {
+      "id": "click_skip",
+      "region": [1718, 46, 86, 32],
+      "white_text": true,
+      "sha256": "a680bbc1823795168e430b1a58471e2c7bf9e8c52883026e2e3051aca23f60f2",
+      "skill": "click",
+      "click": [1756, 62],
+      "transition_ms": 4000,
+      "next": ["confirm_skip"]
+    },
+    {
+      "id": "confirm_skip",
+      "region": [1050, 630, 150, 38],
+      "sha256": "714928759ba1f28d7d4474674ccbf9fd35c8db55cd45cd854686cb6411900e49",
+      "anchors": [
+        {
+          "region": [810, 482, 300, 44],
+          "white_text": true,
+          "sha256": "55f4dde61826118f01afb1dfc622a23b07ce2c2ef6ff59059b844d6f1c7d94cf"
+        }
+      ],
+      "skill": "click_handoff",
+      "click": [1120, 648],
+      "next": []
+    },
+    {
+      "id": "open_menu",
+      "region": [1636, 112, 44, 44],
+      "sha256": "b1e77f7c398d2528692131f55803caf628dce74381fc3e78aa23c337557063f9",
+      "anchors": [
+        {
+          "region": [1722, 112, 96, 40],
+          "white_text": true,
+          "sha256": "862f98767a39bd319532698eca8cb3b59e0babb05cad34c38f13ba701604fab9"
+        }
+      ],
+      "skill": "click",
+      "click": [1691, 132],
+      "transition_ms": 4000,
+      "next": ["click_menu_skip"]
+    },
+    {
+      "id": "click_menu_skip",
+      "region": [1722, 112, 96, 40],
+      "white_text": true,
+      "sha256": "eeb0da09824df6f68a9137a5473dbc19cd9f8d68448d3c0030f2d4191d85d45a",
+      "anchors": [
+        {
+          "region": [1636, 112, 44, 44],
+          "sha256": "0fd19dc298347272430e2105dd308d1b2d46eb2a6b40e98960961c597370fda0"
+        },
+        {
+          "region": [1636, 192, 44, 44],
+          "sha256": "da3d57fc64ef16981dc8ec2065e120cacfa9cb7a90af1e5c0430357ddd1be0df"
+        }
+      ],
+      "skill": "click",
+      "click": [1762, 132],
+      "transition_ms": 4000,
+      "next": ["confirm_menu_skip"]
+    },
+    {
+      "id": "confirm_menu_skip",
+      "region": [1050, 644, 150, 38],
+      "sha256": "892dba78af2fe50064b53b2803358b7748da182b50da04d25634756412656d9b",
+      "skill": "click_handoff",
+      "click": [1120, 663],
+      "next": []
+    }
+  ]
+}

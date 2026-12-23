@@ -85,28 +85,20 @@ def run_sml(exe: Path, args: list[str], *, env: dict[str, str], cwd: Path) -> An
 
 def render_landing_html(entries: list[dict[str, Any]]) -> str:
     rows: list[str] = []
+    groups: dict[str, list[dict[str, Any]]] = {}
     for item in entries:
-        activity = html.escape(str(item.get("activity_name") or item["id"]))
-        game = html.escape(str(item.get("game_name") or "未分类"))
-        start = html.escape(str(item.get("start_date") or "日期未公布"))
-        pack_id = html.escape(str(item["id"]))
-        version = html.escape(str(item["version"]))
-        sha = html.escape(str(item["sha256"]))
-        file_name = html.escape(str(item["file"]))
+        groups.setdefault(item.get("game_name") or "未分类", []).append(item)
+    for name in sorted(groups, key=lambda key: (key == "未分类", key)):
+        glyph = "📁" if name == "未分类" else "🎮"
         rows.append(
-            "<tr>"
-            f"<td>{game}</td>"
-            f"<td><strong>{activity}</strong><br><code>{pack_id}</code></td>"
-            f"<td>v{version}</td>"
-            f"<td>{start}</td>"
-            f"<td><code>{sha[:16]}…</code></td>"
-            f'<td><a href="community/{file_name}">{file_name}</a></td>'
-            "</tr>"
+            '<tbody><tr><th class="game" scope="rowgroup" colspan="5">'
+            f'<span aria-hidden="true">{glyph}</span>{html.escape(name)}</th></tr>'
         )
-    table_body = (
-        "\n".join(rows)
-        if rows
-        else '<tr><td colspan="6">当前目录暂无已发布活动包。欢迎通过 PR 或投稿邮箱提交声明式活动包。</td></tr>'
+        items = sorted(groups[name], key=lambda item: item.get("start_date") or "", reverse=True)
+        rows.extend(render_pack_row(item) for item in items)
+        rows.append("</tbody>")
+    table_body = "\n".join(rows) or (
+        '<tbody><tr><td colspan="5">当前目录暂无已发布活动包。欢迎通过 PR 或投稿邮箱提交声明式活动包。</td></tr></tbody>'
     )
     return f"""<!doctype html>
 <html lang="zh-CN">
@@ -121,6 +113,10 @@ def render_landing_html(entries: list[dict[str, Any]]) -> str:
     pre {{ padding: 0.85rem 1rem; border-radius: 8px; overflow-x: auto; border: 1px solid #8884; }}
     table {{ width: 100%; border-collapse: collapse; margin-top: 1rem; }}
     th, td {{ text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid #8884; vertical-align: top; }}
+    .game {{ font-size: 1.25rem; padding-top: 1.4rem; overflow-wrap: anywhere; }}
+    .game span {{ display: inline-grid; place-items: center; margin-right: .55rem; width: 2rem; height: 2rem; border-radius: .6rem; background: #408cff22; }}
+    .catalog {{ overflow-x: auto; }}
+    .catalog td {{ overflow-wrap: anywhere; min-width: 6rem; }}
     .meta {{ color: #666; font-size: 0.95rem; }}
   </style>
 </head>
@@ -132,10 +128,10 @@ def render_landing_html(entries: list[dict[str, Any]]) -> str:
   <pre>savemyliver.exe plugin community {OFFICIAL_FEED_URL}</pre>
   <p>目录索引 JSON：<a href="community/index.json"><code>community/index.json</code></a>（共 {len(entries)} 个公开活动包）</p>
   <h2>已发布活动包</h2>
+  <div class="catalog">
   <table>
     <thead>
       <tr>
-        <th>游戏</th>
         <th>活动</th>
         <th>版本</th>
         <th>开始日期</th>
@@ -143,10 +139,9 @@ def render_landing_html(entries: list[dict[str, Any]]) -> str:
         <th>下载</th>
       </tr>
     </thead>
-    <tbody>
-      {table_body}
-    </tbody>
+    {table_body}
   </table>
+  </div>
   <h2>提交活动包</h2>
   <ul>
     <li><strong>GitHub PR</strong>：在 <a href="https://github.com/Tonkic/SaveMyLiver">Tonkic/SaveMyLiver</a> 提交 <code>event_packs/&lt;id&gt;/graph.json</code>，通过离线 Rust 校验与 AI 审阅后自动发布。</li>
@@ -155,6 +150,24 @@ def render_landing_html(entries: list[dict[str, Any]]) -> str:
 </body>
 </html>
 """
+
+
+def render_pack_row(item: dict[str, Any]) -> str:
+    activity = html.escape(str(item.get("activity_name") or item["id"]))
+    start = html.escape(str(item.get("start_date") or "日期未公布"))
+    pack_id = html.escape(str(item["id"]))
+    version = html.escape(str(item["version"]))
+    sha = html.escape(str(item["sha256"]))
+    file_name = html.escape(str(item["file"]))
+    return (
+        "<tr>"
+        f"<td><strong>{activity}</strong><br><code>{pack_id}</code></td>"
+        f"<td>v{version}</td>"
+        f"<td>{start}</td>"
+        f"<td><code>{sha[:16]}…</code></td>"
+        f'<td><a href="community/{file_name}">{file_name}</a></td>'
+        "</tr>"
+    )
 
 
 def build_catalog(

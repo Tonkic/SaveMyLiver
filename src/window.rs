@@ -1766,7 +1766,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     for n in &g.nodes {
                         if n.call.is_none() && matches_node(n, img, area)? {
                             ensure!(
-                                selected.is_none() && n.id == g.entry && n.click.is_some(),
+                                selected.is_none()
+                                    && g.entries.contains(&n.id)
+                                    && n.click.is_some(),
                                 "ambiguous or non-entry screen; handoff"
                             );
                             selected = Some(
@@ -1837,6 +1839,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 && !allow_busy_queue
                 && !ignore_loop
                 && program.graphs.len() == 1
+                && graph.entries.len() == 1
                 && graph
                     .nodes
                     .iter()
@@ -1848,10 +1851,10 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     if segments > 1 {
         ensure!(
             graph.nodes.iter().all(|n| {
-                if n.id == graph.entry {
+                if n.id == graph.entries[0] {
                     n.skill.as_deref() == Some("click")
                         && !n.next.is_empty()
-                        && !n.next.contains(&graph.entry)
+                        && !n.next.contains(&graph.entries[0])
                 } else {
                     n.skill.as_deref() == Some("click_handoff") && n.next.is_empty()
                 }

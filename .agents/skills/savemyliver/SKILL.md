@@ -23,10 +23,10 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 ### 剧情跳过：按游戏和当前画面选择已有包
 
 1. 用户要求跳过剧情时，先核实副会话、游戏窗口和最新帧。用 `event_catalog` 按 `game_name` 精确筛选已安装的辅助包，再用 `event_context` 审阅当前摘要、节点与依赖。游戏不明、版本不符或缺包时停止，不跨游戏试点。
-2. 《崩坏：星穹铁道》用 `hsr-skip-dialogue`。检查入口同时要求左上 L/M 与右上跳过图标，缺图标锚点的旧版先更新。不要把旁边的快进、自动播放或剧情选项当作跳过。《绝区零》直接跳过用 `zzz-skip-direct`，菜单式分镜用 `zzz-skip-menu`，不单独执行确认子模块。其他游戏须先有按相同规则核实的专用包。
+2. 《崩坏：星穹铁道》用 `hsr-skip-dialogue`。检查入口同时要求左上 L/M 与右上跳过图标，缺图标锚点的旧版先更新。不要把旁边的快进、自动播放或剧情选项当作跳过。《绝区零》用 `zzz-skip-dialogue`，直接跳过和菜单式分镜在同一图内识别，不从确认弹窗启动。其他游戏须先有按相同规则核实的专用包。
 3. 对同一窗口按相同包名和摘要先 `event_watch`，仅唯一入口双帧命中并停在 `before_click` 时才可 `event_execute`。只有明确的跳过剧情确认可继续；遇分支选择、互动教学、未知弹窗、无匹配、多匹配或未决回执立即交接。结束后重新观察目标，不能用回执代替剧情已结束的证据，不自动忽略循环保护。
    崩铁半透明图标在亮背景下需适配时，演练和执行请求均带 `adaptive_contrast: true` 和摘要；执行还要求已有 `full` 权限和 `confirm_input: true`。演练不通过即停止。
-4. 工具列表支持时，同游戏多个已审阅入口用 `event_watch.alternatives` 同帧比较。用户明确要求连续跳过且为独立两步直跳图时，才传 `max_segments: 2`、摘要和 `confirm_input: true`；不可为此切换权限。菜单子模块保持单段。
+4. 同一图的多个入口不传 `alternatives`；比较同一游戏的多个已审阅包时，才用 `event_watch.alternatives`。用户明确要求连续跳过且为独立单入口两步直跳图时，才传 `max_segments: 2`、摘要和 `confirm_input: true`；不可为此切换权限。多入口图保持单段。
 5. 连续探索复用常驻 MCP，每次调用带同一轮独有的 `activity_id`，结束用 `activity_metrics` 核对。宿主未计量不填 `host_tokens`。动态按钮用 `game_observe` 单个 `ocr_query` 配合 `include_status`、`include_image`，只参考 `unique_button`；路标和方向已核实后优先 `game_navigate` 的 `minimap_approach`。
 
 ### 每日脚本异常交接
@@ -38,7 +38,7 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 ## 3. 活动包组织与社区安装
 - **直接走 MCP 装社区包**：用 `plugin_manage(action: "community_list", query/game_name)` 浏览官方社区活动包目录，用 `plugin_manage(action: "community_install", pack: "<id>")` 经 SHA-256 校验直接下载安装（不依赖桌面管理器或桌宠）。
-- **单主包 + 模块复用**：一个限时活动只维护 **1 个主活动包**（填写 `activity_name`），不要按第 1 关、第 2 关平级新建多个主包；多关流程写在同根图状态分支中，或拆为**省略 `activity_name` 的子模块**通过 `call` 串联（自动收归辅助脚本）。已有分关旧包用 `event_organize` 传空字符串收起。
+- **单主包 + 模块复用**：一个限时活动只维护 **1 个主活动包**（填写 `activity_name`），同一游戏同一辅助功能优先维护一个脚本。多关或多种起始界面可用同一图的 `entry` 数组声明 2–8 个可区分的点击入口，各自沿 `next` 继续。跨流程复用的子模块省略 `activity_name`，通过 `call` 调用。已有分关旧包用 `event_organize` 传空字符串收起。
 
 ## 4. 安全底线
 - 仅经由 Yomori 独立副会话执行输入，绝不回退主桌面全局键鼠。
