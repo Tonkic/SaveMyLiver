@@ -1,0 +1,75 @@
+"""Curated SML capability map. Edges express planning, not Rust calls or chronology."""
+
+MODULES = [
+    ('agent', 'Agent 接入', 'main.rs service.rs connect.rs'),
+    ('session', '副会话连接', 'yomori.rs channel.rs'),
+    ('packs', '活动包管理', 'packs.rs plugins.rs bundle.rs community.rs'),
+    ('scripts', '脚本交接', 'scripts.rs'),
+    ('frames', '显存取帧', 'frames.rs gpu.rs'),
+    ('events', '活动编排', 'event.rs modules.rs'),
+    ('nav', '视觉导航', 'window/navigate.rs window/align.rs'),
+    ('ocr', 'OCR 文字识别', 'ocr_onnx.rs recognition.rs'),
+    ('run', '活动执行', 'window.rs window/direct.rs window/recording.rs'),
+    ('wait', '条件等待', 'window/wait.rs'),
+    ('monitor', '监控与修复', 'monitor.rs monitor/telemetry.rs repair.rs'),
+    ('vision', '图像分析', 'vision.rs analysis.rs analysis/benchmark.rs'),
+    ('guides', '攻略与本机资料', 'guides.rs web.rs'),
+    ('admin', '访问与队列校验', 'admin.rs queue.rs'),
+    ('desktop', '桌面管理器', 'desktop.rs desktop/activity.rs desktop/assistance.rs desktop/assistance/pi.rs desktop/controls.rs desktop/download.rs desktop/overview.rs desktop/pet.rs desktop/tray.rs'),
+    ('tests', '回归测试', 'tests.rs analysis_tests.rs window/recognition_tests.rs'),
+]
+
+GOALS = [
+    ('agent', '', '通过 CLI 和 MCP 暴露同一套工具及参数校验。'),
+    ('session', '', '连接 Yomori 独立副会话，识别通道和可用窗口。'),
+    ('packs', '', '读取、安装与校验纯数据活动包，支持社区分发。'),
+    ('scripts', 'agent session', '把控制权交给本机脚本，检查启动条件和结束状态。'),
+    ('frames', 'session', '读取共享显存帧，在只读路径支持截图回退。'),
+    ('events', 'packs', '解析活动图和模块依赖，共享预算并阻止递归调用。'),
+    ('nav', 'frames', '根据视觉目标和小地图朝向调整视角，执行闭环导航。'),
+    ('ocr', 'frames', '在本地识别游戏画面中的文字，支持 WinRT 与 ONNX 引擎，按帧复核识别结果。'),
+    ('run', 'events frames', '在独立窗口执行已审阅的活动步骤，异常时停止输入。'),
+    ('wait', 'ocr', '等待文字、画面稳定或其他视觉条件，响应中止信号。'),
+    ('monitor', 'run', '保留运行时间线，将异常交给人工或 Agent 复核。'),
+]
+
+
+def initial():
+    modules = [{'id': key, 'name': name, 'files': ['src/' + f for f in paths.split()]}
+               for key, name, paths in MODULES]
+    names = {m['id']: m['name'] for m in modules}
+    goals = []
+    for key, deps, note in GOALS:
+        goals.append(dict(id=key, title='API 接入' if key == 'agent' else names[key],
+                          status='已实现', deps=deps.split(), modules=[key], note=note, evidence='',
+                          reviews=[navigation_review()] if key == 'nav' else []))
+    return dict(version=1, modules=modules, goals=goals, prompts=[])
+
+
+def navigation_review():
+    return dict(title='实机复核', note='按实际场景复核导航收敛、卡墙检测和停止条件。',
+                evidence='', status='待复核')
+
+
+def migrate_features(data):
+    """Fold only the old built-in check into navigation without losing its history."""
+    by_id = {g['id']: g for g in data['goals']}
+    nav, check = by_id.get('nav'), by_id.get('nav-check')
+    if not nav or not check:
+        return False
+    review = dict(check)
+    if review['title'] == '导航实机复核':
+        review['title'] = '实机复核'
+    review['status'] = '已复核' if check['status'] == '已验收' and check['evidence'].strip() else '待复核'
+    review['previousStatus'] = check['status']
+    nav.setdefault('reviews', []).append(review)
+    data['goals'].remove(check)
+    for item in data['goals']:
+        item['deps'] = list(dict.fromkeys('nav' if d == 'nav-check' else d for d in item['deps']
+                                         if not (item is nav and d == 'nav-check')))
+    for p in data['prompts']:
+        if p['goal'] == 'nav-check':
+            p['goal'] = 'nav'
+    if by_id.get('agent', {}).get('title') == 'Agent 接入':
+        by_id['agent']['title'] = 'API 接入'
+    return True

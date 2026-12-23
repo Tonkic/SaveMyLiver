@@ -72,6 +72,7 @@ flowchart LR
 | 识别规则、双帧确认、快慢双系统与安全边界 | [架构与执行边界](docs/design.md) |
 | 活动包插件、社区目录订阅、AI 修复与投稿（PR / `savemyliver@163.com`） | [插件、社区与修复](docs/plugins.md) |
 | 运行记录、排障与未决状态恢复 | [证据与恢复](docs/evidence-memory.md) |
+| 按功能分类或 DAG 查看开发项；让编码 Agent 自动归档提示词，按文件对照提交差异 | [本地开发路线图](docs/roadmap.md) |
 
 ## 开源与致谢
 
