@@ -48,6 +48,26 @@
   ],
   "prompts": [
     {
+      "id": "3ae08c64f5fe47caa162708c3e7b8b41",
+      "goal": "monitor",
+      "text": "修复 Windows 后台巡检继承宿主标准流、导致脚本启动调用迟迟不返回的问题，验证宿主管道仍可读写。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T04:48:25+08:00",
+      "codeFiles": [
+        "src/scripts/patrol.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "64d38f7ae1a64d91a97ccbf4cc0fa100",
       "goal": "monitor",
       "text": "修正双通道巡检在队列空闲时误判占用的问题，结合任务身份、队列归属和本机阻塞交叉核对，增加不派发输入的只读预检。",

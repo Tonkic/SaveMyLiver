@@ -354,11 +354,40 @@ pub(crate) fn worker(ch: &str) -> Result<()> {
     }
 }
 
+#[cfg(windows)]
+fn isolate_handle(handle: windows::Win32::Foundation::HANDLE) -> Result<()> {
+    use windows::Win32::Foundation::{
+        GetHandleInformation, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation,
+    };
+    let mut flags = 0;
+    // SAFETY: the handle is borrowed for these calls only; no ownership transfer.
+    unsafe {
+        GetHandleInformation(handle, &mut flags)?;
+        if flags & HANDLE_FLAG_INHERIT.0 != 0 {
+            SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0))?;
+        }
+    }
+    Ok(())
+}
+
 fn launch(ch: &str) -> Result<()> {
     let mut cmd = Command::new(std::env::current_exe()?);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        use windows::Win32::System::Console::{
+            GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
+        // Stdio::null redirects the child's stdio but Windows can also copy the
+        // caller's original inheritable pipes, keeping CLI/MCP readers open.
+        for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: borrow the current process's standard handles without closing them.
+            if let Ok(handle) = unsafe { GetStdHandle(id) }
+                && !handle.is_invalid()
+            {
+                isolate_handle(handle)?;
+            }
+        }
         cmd.creation_flags(0x08000000);
     }
     let mut child = cmd
@@ -712,6 +741,31 @@ impl Notifier {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[cfg(windows)]
+    #[test]
+    fn worker_does_not_inherit_the_host_output_pipe() -> Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::{
+            GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+        };
+        let (mut reader, mut writer) = std::io::pipe()?;
+        let handle = HANDLE(writer.as_raw_handle());
+        let mut flags = 0;
+        // SAFETY: writer owns the handle until after both queries.
+        unsafe {
+            SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT)?;
+            isolate_handle(handle)?;
+            GetHandleInformation(handle, &mut flags)?;
+        }
+        assert_eq!(flags & HANDLE_FLAG_INHERIT.0, 0);
+        writer.write_all(b"ok")?;
+        drop(writer);
+        let mut text = String::new();
+        reader.read_to_string(&mut text)?;
+        assert_eq!(text, "ok");
+        Ok(())
+    }
 
     #[test]
     fn legacy_queue_requires_unique_identity_and_consistent_idle_rows() -> Result<()> {
