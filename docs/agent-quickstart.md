@@ -64,18 +64,26 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `script_run` | 受控调用或监控 Yomori 已配置脚本（`action: start/status/wait/stop`）；与 SML 共享独占派发锁及 `STOP`/`input.pending` 检查，支持启动前 `pre_check`、结束后 `post_check`、`timeout_secs`、`stop_on_timeout`、`stop_script_only`（仅停脚本尽量保留游戏窗口）、画面静默卡死检测（`stall_timeout_secs`/`stop_on_stall`）、多规则只读显存双帧 `stop_watch`（支持 `stop_on_match: false` 仅告警不杀脚本，OCR 支持 `ocr_scale`）、脱敏尾行 `recent_logs`、`remaining_windows`/`active_windows` 及 `include_image: true` 一次取图 | 按需 |
 | `guide_search` | 只读联网搜索游戏攻略/配队/装备/解谜（传 `query`，默认免 Key DuckDuckGo Lite/Wikipedia，支持宿主环境变量注入 `BOCHA_API_KEY`/`TAVILY_API_KEY`/`BRAVE_API_KEY`/`SML_SEARCH_URL`），或传 `url` 提取单个公开网页纯文本（防内网 SSRF、不绕过验证码，仅供不可信参考） | 无 |
 | `game_input` | `full` 模式：兼容新旧 Yomori 协议，直接发送单步/批量键鼠与文本动作（`click`（支持 `pre_hover_ms`）/`move`/`move_relative`/`drag`/`wheel`/`key`/`chord`（2–4 键同时按住释放）/`type`/`wait`/`raw`），v2 置前激活非前台窗口后自动短暂等待焦点稳定（`activate_settle_ms`，默认 60ms），`include_image: true` 立即返回结果画面（支持 `format`/`quality`/`max_width`/`regions`/`exclude_cursor`） | 按需 |
-| `game_align` | `full` 模式（需 Yomori 3.2.20+）：在实时帧中用 `color_blob` 或 `template` 定位目标并通过 `move_relative` 比例阻尼闭环对准 `reference_point`（默认屏幕中心，双帧确认）；传 `calibrate: true` 自动测算相机 `gain` 与轴向反转，`include_image: true` 可附带结果画面（支持 JPEG/`max_width`，内置逐帧收敛标定，已实机 D3D11 验证） | 按需 |
+| `game_align` | `full` 模式（需 Yomori 3.2.20+）：用 `color_blob` 或 `template` 定位目标，再通过 `move_relative` 对准 `reference_point`（默认客户区中心，双帧确认）。传 `calibrate: true` 测算推荐 `gain` 和 `invert`；传 `include_image: true` 附带结果画面（支持 JPEG 和 `max_width`）。 | 按需 |
 | `game_navigate` | `full` 模式（需 Yomori 3.2.20+）：通用 3D 闭环导航，支持 `turn_to_heading`（小地图朝向转向及 `calibrate: true` 每度灵敏度标定，默认开启 `exclude_target_mask: true`）、`minimap_approach`（小地图环形掩码 `target_min_radius`/`target_max_radius` 路标跟踪、边缘贴边帧变化判据 `rim_radius_px`/`min_scene_change`、障碍卡死检测与可选 `unstuck_keys` 侧移脱困）和 `beacon_approach`（屏幕 3D/HUD 信标居中与前进，结合场景帧变化量 `min_scene_change` 避免恒定尺寸 HUD 信标误报卡死）；支持可选视觉 `stop_on` 停止条件与 `include_image: true`（支持 JPEG/`max_width`） | 按需 |
 | `plugin_manage` | 管理本机与社区声明式活动包插件：`community_list`（`standard`/`full` 均可只读浏览/搜索官方或指定社区目录）；`full` 模式支持 `community_install`（经 SHA-256 校验安装/更新社区活动包）、`save`、`promote`、`rollback`、`uninstall` | 无 |
 | `admin_state` | 查看或设置访问模式（`mode: "standard" \| "full"`）及 `STOP`/`pending` 标记；`full` 模式可传 `clear` 或 `set_stop` 清理或设置 | 无 |
 | `event_watch` | 只读演练（动态 ROI 显存采集），可带 `candidate`；`full` 模式可省略 `digest` | 无 |
-| `event_execute` | 执行活动包（动态 ROI 显存采集）；`standard` 需本机批准摘要与 `confirm_input: true`，`full` 可省略并支持 `candidate`、`timeout_secs`、`ignore_loop`、`allow_busy_queue` | 无 |
+| `event_execute` | 执行活动包（动态 ROI 显存采集）；`standard` 需本机批准摘要与 `confirm_input: true`，不能直接运行未启用的修复候选。`full` 可省略 `digest` 和 `confirm_input`，并支持 `candidate`、`timeout_secs`、`ignore_loop`、`allow_busy_queue`。 | 无 |
 
 图片通过 MCP `content` 的 `image` 项直接传递。除指定历史帧外，交接图是新采的当前画面。宿主可能保存对话图片，优先选小范围裁剪。新工具未显示时请重新加载 MCP 服务。
 
 传上次的 `image_digest` 或 `change_digest` 给 `if_changed_since` 可省略相同图片。使用 `game_view` 的 `filter:{}` 取得基线；后续将返回的 48 个值传给 `filter.baseline`。可设置 `threshold`（0–0.25，默认 0.01）和 `ignore`（最多 48 个窗口矩形）。更改排除区或窗口后重新取基线。三帧中最后两帧都超过阈值才返回变化图。此过滤不影响执行识别。
 
 录制示例：先调用 `event_record`，参数为 `{"target":"demo","region":[100,100,80,32],"action":"click","click":[140,116]}`。手动操作后，在新页面传回 `draft`、同一 `target`、新的 `region` 和 `action:"finish"`，核对返回的 `graph` 与 `digest`。中间步骤可用 `wait` 或 `click`；单步交接用 `click_handoff` 或 `key_handoff`（指定 `key`）。`base_size` 可将参考尺寸的框映射到当前窗口，点击仍用当前窗口坐标。
+
+### 核对视角对准与导航效果
+
+`game_align` 和 `game_navigate` 会向目标游戏窗口发送真实输入。仅在允许操作的副会话中使用。两个工具都要求 `full` 模式及 Yomori 3.2.20 或更高版本。
+
+1. 用 `game_targets` 确认目标窗口和 `move_relative` 能力。用 `game_observe` 只读检查目标是否能稳定识别。
+2. 调用所需工具并传 `include_image: true` 查看结果画面。如果要靠近屏幕尺寸不随距离变化的 HUD 标记，设置可从画面确认的 `stop_on`，不要仅依赖标记的尺寸判断是否到达。
+3. 在目标游戏场景中核对相机灵敏度、对准收敛和导航停止位置。若启用了侧移脱困，也要核对脱困后的画面。未达到预期时，先检查画面和停止原因，不要直接重试。只读识别不能验证这些实机效果。
 
 ## 每日任务与 Yomori 脚本交接
 
@@ -93,9 +101,15 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 - **`standard`（默认）**：要求活动包摘要批准与显式 `confirm_input: true` 确认参数；禁止通过 MCP 修改目标登记、安装/启用插件、清理标记或直调 Yomori。
 - **`full`（完全访问模式）**：向用户的 Agent 开放完整控制权限以实现一句话自动化：
-  - 跳过活动摘要批准及 `confirm_input` 确认参数；`event_execute` / `event_watch` 可省略 `digest`，并支持最高 512 步、最长 600 秒、运行修复候选及 `ignore_loop`。
+  - 跳过活动摘要批准及 `confirm_input` 确认参数；`event_execute` 和 `event_watch` 可省略 `digest`。`event_execute` 支持最高 512 步、最长 600 秒及 `ignore_loop`，也可直接运行修复候选。
   - 解锁 `yomori_call`（透传直调 Yomori 全部 MCP 工具以操控每日队列与脚本）、`game_input`（通过副会话直接点击/移动/相对鼠标位移/拖拽/滚轮/按键/输入/等待，并可附带动作后截图）、`game_align`（通用视觉伺服视角对准与灵敏度标定，需 Yomori 3.2.20+）、`game_navigate`（通用 3D 闭环导航与小地图灵敏度标定，需 Yomori 3.2.20+）、`game_target`（窗口别名 `save`/`remove`）、`plugin_manage`（社区活动包 `community_install` 与本机插件 `save`/`promote`/`rollback`/`uninstall`）和 `admin_state`（查询/切换模式及清理 `STOP`/`input.pending` 标记）。
   - 桌面端在完全访问模式下点击“运行”或“启用修复版”直接执行，不再弹出二次确认窗口。
   - 所有窗口输入仍只经由 Yomori 独立副会话执行并确保租约与按键释放，不回退主桌面全局键鼠，不读取凭据。
 
 MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同一选项。
+
+### 复验并运行修复候选
+
+1. 将 `event_repair` 返回的 `watch` 对象传给 `event_watch`，只读复验候选入口。核对识别到的页面和预期动作；演练不发送输入，也不能证明游戏已完成该动作。
+2. 准备好发送真实输入后，按访问模式操作。在 `standard` 模式下，先在桌面端选择“启用修复版”并确认，再按标准流程批准摘要和运行。在 `full` 模式下，可向 `event_execute` 传入 `candidate` 直接运行，无需先启用候选。
+3. 运行后核对实际画面。交接或图终点不代表活动完成或奖励到账。参见[证据与恢复](evidence-memory.md)。
