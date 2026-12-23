@@ -89,6 +89,9 @@ impl Reader {
             })
         }
     }
+    pub fn reset_source(&mut self) {
+        self.source = None;
+    }
     pub fn set_area(&mut self, area: [u32; 4]) -> Result<()> {
         let [x, y, w, h] = area;
         ensure!(

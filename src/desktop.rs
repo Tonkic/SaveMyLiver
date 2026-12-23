@@ -21,12 +21,9 @@ mod assistance;
 mod controls;
 mod download;
 mod overview;
-use controls::{BLUE, activities, empty, game, section};
+use controls::{Palette, activities, empty, game, section};
 mod pet;
 mod tray;
-const INK: Color32 = Color32::from_gray(19);
-const MUTED: Color32 = Color32::from_gray(101);
-const SURFACE: Color32 = Color32::from_rgb(244, 245, 247);
 const ICONS: [&str; 3] = [icon::PULSE, icon::COMPASS, icon::FADERS_HORIZONTAL];
 const SHORT: [&str; 3] = ["监控", "社区", "设置"];
 const TITLES: [&str; 3] = ["运行监控", "社区", "设置"];
@@ -205,65 +202,102 @@ fn manager_window() -> egui::ViewportBuilder {
         .with_icon(app_icon())
         .with_taskbar(true)
         .with_minimize_button(true)
-        .with_inner_size([420., 680.])
+        .with_inner_size([440., 680.])
         .with_min_inner_size([340., 460.])
 }
-fn theme(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    if let Some(data) = ["msyh.ttc", "simhei.ttf", "simsun.ttc"]
-        .iter()
-        .find_map(|n| {
-            fs::read(
-                std::path::PathBuf::from(std::env::var_os("WINDIR")?)
-                    .join("Fonts")
-                    .join(n),
-            )
-            .ok()
-        })
-    {
-        fonts
-            .font_data
-            .insert("zh".into(), egui::FontData::from_owned(data).into());
-        for family in fonts.families.values_mut() {
-            family.push("zh".into());
-        }
-    }
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-    ctx.set_fonts(fonts);
-    let mut style = (*ctx.style()).clone();
+fn build_style(base: &egui::Style, dark: bool) -> egui::Style {
+    let pal = Palette::for_mode(dark);
+    let mut style = base.clone();
     let v = &mut style.visuals;
-    *v = egui::Visuals::light();
-    v.panel_fill = controls::CANVAS;
-    v.window_fill = Color32::WHITE;
-    v.extreme_bg_color = SURFACE;
-    v.selection.bg_fill = controls::BLUE_BG;
-    v.selection.stroke = egui::Stroke::new(1_f32, BLUE);
+    *v = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    v.panel_fill = pal.canvas;
+    v.window_fill = pal.card_bg;
+    v.extreme_bg_color = pal.surface;
+    v.selection.bg_fill = Color32::from_rgba_unmultiplied(0, 113, 227, if dark { 72 } else { 32 });
+    v.selection.stroke = egui::Stroke::new(1_f32, pal.apple_blue);
     v.window_corner_radius = 16.into();
-    v.hyperlink_color = BLUE;
+    v.window_stroke = egui::Stroke::new(1_f32, pal.border);
+    v.window_shadow = egui::epaint::Shadow::NONE;
+    v.popup_shadow = egui::epaint::Shadow::NONE;
+    v.hyperlink_color = pal.link_blue;
     let w = &mut v.widgets;
-    for (state, shade) in [
-        (&mut w.noninteractive, 255),
-        (&mut w.inactive, 241),
-        (&mut w.hovered, 231),
-        (&mut w.active, 220),
-        (&mut w.open, 232),
+    let (inactive, hovered, active, open) = if dark {
+        (
+            pal.surface,
+            pal.control_gray,
+            Color32::from_rgb(72, 72, 74),
+            pal.control_gray,
+        )
+    } else {
+        (pal.card_bg, pal.surface, pal.control_gray, pal.surface)
+    };
+    for (state, bg, stroke) in [
+        (&mut w.noninteractive, pal.card_bg, pal.border),
+        (&mut w.inactive, inactive, pal.border),
+        (&mut w.hovered, hovered, pal.steel),
+        (&mut w.active, active, pal.steel),
+        (&mut w.open, open, pal.apple_blue),
     ] {
-        state.weak_bg_fill = Color32::from_gray(shade);
-        state.bg_fill = state.weak_bg_fill;
-        state.bg_stroke = egui::Stroke::NONE;
-        state.fg_stroke = egui::Stroke::new(1.4_f32, INK);
-        state.corner_radius = 14.into();
+        state.weak_bg_fill = bg;
+        state.bg_fill = bg;
+        state.bg_stroke = egui::Stroke::new(1_f32, stroke);
+        state.fg_stroke = egui::Stroke::new(1.3_f32, pal.ink);
+        state.corner_radius = 10.into();
         state.expansion = 0.;
     }
-    w.noninteractive.bg_stroke = egui::Stroke::new(1_f32, controls::BORDER);
-    style.spacing.item_spacing = vec2(8., 10.);
-    style.spacing.button_padding = vec2(12., 7.);
-    style.spacing.interact_size.y = 32.;
+    style.spacing.item_spacing = vec2(8., 6.);
+    style.spacing.button_padding = vec2(12., 6.);
+    style.spacing.interact_size.y = 20.;
     for f in style.text_styles.values_mut() {
-        f.size += 3.;
+        f.size += 2.;
     }
-    ctx.set_theme(egui::Theme::Light);
-    ctx.set_style_of(egui::Theme::Light, style);
+    style
+}
+fn theme(ctx: &egui::Context) {
+    theme_mode(ctx, false);
+}
+fn app_fonts() -> egui::FontDefinitions {
+    static FONTS: OnceLock<egui::FontDefinitions> = OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            let mut fonts = egui::FontDefinitions::default();
+            if let Some(data) = ["msyh.ttc", "simhei.ttf", "simsun.ttc"]
+                .iter()
+                .find_map(|n| {
+                    fs::read(
+                        std::path::PathBuf::from(std::env::var_os("WINDIR")?)
+                            .join("Fonts")
+                            .join(n),
+                    )
+                    .ok()
+                })
+            {
+                fonts
+                    .font_data
+                    .insert("zh".into(), egui::FontData::from_owned(data).into());
+                for family in fonts.families.values_mut() {
+                    family.push("zh".into());
+                }
+            }
+            egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+            fonts
+        })
+        .clone()
+}
+fn theme_mode(ctx: &egui::Context, dark: bool) {
+    ctx.set_fonts(app_fonts());
+    let base = egui::Style::default();
+    ctx.set_style_of(egui::Theme::Light, build_style(&base, false));
+    ctx.set_style_of(egui::Theme::Dark, build_style(&base, true));
+    ctx.set_theme(if dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    });
 }
 pub fn open_pet_overlay() -> Result<()> {
     unsafe {
@@ -325,8 +359,8 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
         },
         options,
         Box::new(move |cc| {
-            theme(&cc.egui_ctx);
             let mut desktop = Desktop::new();
+            theme_mode(&cc.egui_ctx, desktop.dark_mode);
             if companion {
                 desktop.standalone_pet = true;
                 desktop.pet_enabled = true;
@@ -342,14 +376,17 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
     )
     .map_err(|e| anyhow::anyhow!("GUI: {e}"))
 }
-fn primary(text: impl Into<String>) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.into()).color(Color32::WHITE))
-        .fill(INK)
-        .min_size(vec2(88., 38.))
-        .corner_radius(19)
+fn primary(ui: &Ui, text: impl Into<String>) -> egui::Button<'static> {
+    let pal = controls::palette(ui);
+    egui::Button::new(RichText::new(text.into()).size(14.).color(Color32::WHITE))
+        .fill(pal.apple_blue)
+        .stroke(egui::Stroke::NONE)
+        .min_size(vec2(84., 34.))
+        .corner_radius(255)
 }
 fn caption(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text.into()).size(14.).color(MUTED));
+    let pal = controls::palette(ui);
+    ui.label(RichText::new(text.into()).size(14.).color(pal.muted));
 }
 fn targets() -> Result<Vec<String>> {
     let path = packs::home()?.join("local/targets.json");
@@ -392,9 +429,11 @@ struct Desktop {
     expanded: Option<String>,
     compatibility: bool,
     full_access: bool,
+    dark_mode: bool,
     pet_enabled: bool,
     standalone_pet: bool,
     pet_overlay: Option<pet::OverlayChild>,
+    brand_tex: Option<egui::TextureHandle>,
     edit_version: String,
     target: String,
     targets: Vec<assistance::TargetOption>,
@@ -434,9 +473,11 @@ impl Desktop {
             expanded: None,
             full_access: crate::repair::access_mode().unwrap_or("standard") == "full",
             compatibility: crate::repair::enabled().unwrap_or(false),
-            pet_enabled: false,
+            dark_mode: false,
+            pet_enabled: true,
             standalone_pet: false,
             pet_overlay: None,
+            brand_tex: None,
             edit_version: "1.0.0".into(),
             target: String::new(),
             targets: vec![],
@@ -461,7 +502,8 @@ impl Desktop {
     }
     fn new() -> Self {
         let mut s = Self::initial();
-        s.pet_enabled = pet::enabled().unwrap_or(false);
+        s.pet_enabled = pet::enabled().unwrap_or(true);
+        s.dark_mode = controls::dark_mode_enabled().unwrap_or(false);
         s.reload();
         if !s.feed.is_empty() && !s.feed.starts_with("https://") {
             match community::list(&s.feed) {
@@ -774,7 +816,7 @@ impl Desktop {
         self.game_guides(ui);
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_sized([72., 36.], primary(format!("{} 导入", icon::PLUS)))
+                .add_sized([72., 36.], primary(ui, format!("{} 导入", icon::PLUS)))
                 .clicked()
             {
                 self.import("install");
@@ -828,7 +870,7 @@ impl Desktop {
             if group != game(row) {
                 group = game(row);
                 ui.add_space(6.);
-                ui.strong(group);
+                controls::group_heading(ui, group);
             }
             let expanded = self.expanded.as_deref() == Some(id);
             let sub = if let Some(date) = row["start_date"].as_str() {
@@ -840,28 +882,31 @@ impl Desktop {
             } else {
                 "离线回放".into()
             };
-            if list_row(
-                ui,
-                if row["visual"] == true {
-                    icon::MONITOR
-                } else {
-                    icon::PACKAGE
-                },
-                name.unwrap_or(id),
-                &sub,
-                expanded,
-            ) {
-                self.expanded = (!expanded).then(|| id.to_owned());
-            }
-            if self.expanded.as_deref() == Some(id) {
-                ui.push_id(id, |ui| {
-                    if !scripts {
-                        caption(ui, id);
-                    }
-                    self.actions(ui, id, row);
-                });
-            }
-            ui.separator();
+            controls::card(ui, |ui| {
+                if card_row_header(
+                    ui,
+                    if row["visual"] == true {
+                        icon::MONITOR
+                    } else {
+                        icon::PACKAGE
+                    },
+                    name.unwrap_or(id),
+                    &sub,
+                    expanded,
+                ) {
+                    self.expanded = (!expanded).then(|| id.to_owned());
+                }
+                if self.expanded.as_deref() == Some(id) {
+                    controls::hairline(ui);
+                    ui.push_id(id, |ui| {
+                        if !scripts {
+                            caption(ui, id);
+                        }
+                        self.actions(ui, id, row);
+                    });
+                }
+            });
+            ui.add_space(4.);
         }
     }
     fn no_activities(&self, ui: &mut Ui) {
@@ -889,96 +934,116 @@ impl Desktop {
             ui.add_enabled_ui(!self.target.is_empty(), |ui| {
                 ui.horizontal(|ui| {
                     let args = json!({"target":self.target,"pack":id,"digest":row["digest"]});
-                    if ui.button("只读演练").clicked() {
-                        self.page = 0;
-                        let a = args.clone();
-                        self.start(move || service::dispatch("event_watch", a));
-                    }
                     if ui
-                        .add(primary(if self.full_access {
-                            "运行"
-                        } else {
-                            "运行…"
-                        }))
+                        .add(primary(
+                            ui,
+                            if self.full_access {
+                                "运行"
+                            } else {
+                                "运行…"
+                            },
+                        ))
                         .clicked()
                     {
                         if self.full_access {
                             self.page = 0;
-                            let mut run_args = args;
+                            let mut run_args = args.clone();
                             run_args["confirm_input"] = json!(true);
                             self.start(move || service::dispatch("event_execute", run_args));
                         } else {
-                            self.confirm = Some(args);
+                            self.confirm = Some(args.clone());
                         }
+                    }
+                    if controls::outlined_pill(ui, "只读演练", true, !self.target.is_empty())
+                        .clicked()
+                    {
+                        self.page = 0;
+                        let a = args;
+                        self.start(move || service::dispatch("event_watch", a));
                     }
                 });
             });
         }
         ui.horizontal_wrapped(|ui| {
-            if ui.button("查看流程").clicked() {
+            if controls::outlined_pill(ui, "查看流程", false, true).clicked() {
                 self.detail = Some(
                     plugins::get(id)
                         .and_then(|b| Ok(serde_json::to_string_pretty(&b.graphs)?))
                         .unwrap_or_else(|e| e.to_string()),
                 );
             }
-            ui.menu_button("更多", |ui| {
-                if ui.button("导出").clicked() {
-                    ui.close_menu();
-                    if let Some(p) = rfd::FileDialog::new()
-                        .set_file_name(format!("{id}.smlpack"))
-                        .save_file()
+            ui.scope(|ui| {
+                let pal = controls::palette(ui);
+                let w = &mut ui.visuals_mut().widgets;
+                for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+                    s.corner_radius = 255.into();
+                    s.bg_stroke = egui::Stroke::new(1_f32, pal.steel);
+                }
+                ui.spacing_mut().button_padding = vec2(14., 6.);
+                ui.menu_button(RichText::new("更多").size(13.5).color(pal.ink), |ui| {
+                    if ui.button("导出").clicked() {
+                        ui.close_menu();
+                        if let Some(p) = rfd::FileDialog::new()
+                            .set_file_name(format!("{id}.smlpack"))
+                            .save_file()
+                        {
+                            self.plugin("export", vec![id.into(), p.display().to_string()]);
+                        }
+                    }
+                    if ui.button("编辑副本").clicked() {
+                        ui.close_menu();
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            self.plugin(
+                                "unpack",
+                                vec![
+                                    id.into(),
+                                    dir.join(format!("{id}-edit")).display().to_string(),
+                                ],
+                            );
+                        }
+                    }
+                    if row["rollback"] == true && ui.button("回滚").clicked() {
+                        ui.close_menu();
+                        self.plugin("rollback", vec![id.into()]);
+                    }
+                    if row["activity_name"].is_string() && ui.button("收为辅助脚本").clicked()
                     {
-                        self.plugin("export", vec![id.into(), p.display().to_string()]);
+                        ui.close_menu();
+                        let pack = id.to_owned();
+                        let digest = row["digest"].as_str().unwrap_or_default().to_owned();
+                        self.start(move || {
+                            service::dispatch(
+                                "event_organize",
+                                json!({"pack": pack, "digest": digest, "activity_name": ""}),
+                            )
+                        });
                     }
-                }
-                if ui.button("编辑副本").clicked() {
-                    ui.close_menu();
-                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                        self.plugin(
-                            "unpack",
-                            vec![
-                                id.into(),
-                                dir.join(format!("{id}-edit")).display().to_string(),
-                            ],
-                        );
+                    if row["installed"] == true && ui.button("卸载").clicked() {
+                        ui.close_menu();
+                        self.confirm = Some(json!({"uninstall":id}));
                     }
-                }
-                if row["rollback"] == true && ui.button("回滚").clicked() {
-                    ui.close_menu();
-                    self.plugin("rollback", vec![id.into()]);
-                }
-                if row["installed"] == true && ui.button("卸载").clicked() {
-                    ui.close_menu();
-                    self.confirm = Some(json!({"uninstall":id}));
-                }
+                });
             });
         });
     }
     fn community(&mut self, ui: &mut Ui) {
+        let pal = controls::palette(ui);
+        if ui
+            .ctx()
+            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K))
+        {
+            ui.ctx()
+                .memory_mut(|m| m.request_focus(egui::Id::new("community-search")));
+        }
         controls::search(ui, &mut self.filter);
+        ui.add_space(4.);
         ui.horizontal(|ui| {
-            for (mine, label) in [(false, "发现"), (true, "我的活动")] {
-                let active = self.mine == mine;
-                let resp = ui.add(
-                    egui::Button::new(RichText::new(label).size(16.).color(if active {
-                        INK
-                    } else {
-                        MUTED
-                    }))
-                    .frame(false),
-                );
-                if active {
-                    ui.painter().rect_filled(
-                        egui::Rect::from_center_size(resp.rect.center_bottom(), vec2(22., 3.)),
-                        2.,
-                        INK,
-                    );
-                }
-                if resp.clicked() {
+            let seg_w = (ui.available_width() - 40.).max(140.);
+            ui.allocate_ui(vec2(seg_w, 34.), |ui| {
+                if let Some(mine) = controls::segmented(ui, self.mine, "发现", "我的活动") {
                     self.mine = mine;
                 }
-            }
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if controls::icon_btn(ui, icon::ARROW_CLOCKWISE, "刷新本机活动", true) {
                     self.reload();
@@ -996,7 +1061,7 @@ impl Desktop {
             if self.filter.trim().is_empty() {
                 ui.add_space(6.);
                 ui.horizontal(|ui| {
-                    if ui.add(primary("获取官方社区目录")).clicked() {
+                    if ui.add(primary(ui, "获取官方社区目录")).clicked() {
                         self.feed = community::OFFICIAL_FEED.into();
                         self.online.clear();
                         let src = self.feed.clone();
@@ -1012,7 +1077,7 @@ impl Desktop {
             if group != game(item) {
                 group = game(item);
                 ui.add_space(6.);
-                ui.strong(group);
+                controls::group_heading(ui, group);
             }
             let name = item["activity_name"].as_str().unwrap_or_default();
             let id = item["id"].as_str().unwrap_or_default();
@@ -1034,28 +1099,37 @@ impl Desktop {
                     .as_str()
                     .map(|d| format!("{d} 开始"))
                     .unwrap_or_else(|| "日期未公布".into());
-                ui.horizontal(|ui| {
-                    let w = (ui.available_width() - 64.).max(100.);
-                    ui.allocate_ui(vec2(w, 62.), |ui| {
-                        if list_row(ui, icon::CALENDAR, name, &date, expanded) {
-                            self.expanded = (!expanded).then(|| id.to_owned());
-                        }
+                controls::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let right_w = if action == "已安装" { 68. } else { 54. };
+                        let row_w = (ui.available_width() - right_w - 8.).max(100.);
+                        ui.allocate_ui(vec2(row_w, 46.), |ui| {
+                            if card_row_header(ui, icon::CALENDAR, name, &date, expanded) {
+                                self.expanded = (!expanded).then(|| id.to_owned());
+                            }
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if action == "已安装" {
+                                controls::status_chip(ui, pal.green_bg, pal.green, action);
+                            } else if download::button(ui, action) {
+                                self.plugin(
+                                    "fetch",
+                                    vec![self.feed.clone(), id.into(), hash.into()],
+                                );
+                            }
+                        });
                     });
-                    if action == "已安装" {
-                        caption(ui, action);
-                    } else if download::button(ui, action) {
-                        self.plugin("fetch", vec![self.feed.clone(), id.into(), hash.into()]);
+                    if self.expanded.as_deref() == Some(id) {
+                        controls::hairline(ui);
+                        caption(
+                            ui,
+                            format!("{id} · v{}", item["version"].as_str().unwrap_or_default()),
+                        );
+                        ui.add(egui::Label::new(RichText::new(hash).monospace()).wrap());
                     }
                 });
-                if self.expanded.as_deref() == Some(id) {
-                    caption(
-                        ui,
-                        format!("{id} · v{}", item["version"].as_str().unwrap_or_default()),
-                    );
-                    ui.add(egui::Label::new(RichText::new(hash).monospace()).wrap());
-                }
             });
-            ui.separator();
+            ui.add_space(4.);
         }
         ui.add_space(10.);
         controls::card(ui, |ui| {
@@ -1071,8 +1145,15 @@ impl Desktop {
                 {
                     self.online.clear();
                 }
-                ui.horizontal(|ui| {
-                    if ui.button("官方社区").clicked() {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add(primary(ui, "获取目录")).clicked() {
+                        let src = self.feed.clone();
+                        self.online.clear();
+                        self.start_kind(JobKind::CommunityFeed, false, move || {
+                            community::list(&src)
+                        });
+                    }
+                    if controls::outlined_pill(ui, "官方社区", true, true).clicked() {
                         self.feed = community::OFFICIAL_FEED.into();
                         self.online.clear();
                         let src = self.feed.clone();
@@ -1080,7 +1161,7 @@ impl Desktop {
                             community::list(&src)
                         });
                     }
-                    if ui.button("本地目录").clicked()
+                    if controls::outlined_pill(ui, "本地目录", false, true).clicked()
                         && let Some(p) = rfd::FileDialog::new()
                             .add_filter("索引", &["json"])
                             .pick_file()
@@ -1088,18 +1169,12 @@ impl Desktop {
                         self.feed = p.display().to_string();
                         self.online.clear();
                     }
-                    if ui.add(primary("获取目录")).clicked() {
-                        let src = self.feed.clone();
-                        self.online.clear();
-                        self.start_kind(JobKind::CommunityFeed, false, move || {
-                            community::list(&src)
-                        });
-                    }
                 });
             });
         });
     }
     fn yomori_card(&mut self, ui: &mut Ui) {
+        let pal = controls::palette(ui);
         let busy = self.job.is_some();
         let queue_banner = assistance::queue_banner(self.connection_state.as_ref());
         let ready = assistance::ready_channel_ids(self.connection_state.as_ref());
@@ -1109,34 +1184,17 @@ impl Desktop {
         let mut stop_queue_clicked = false;
         controls::card(ui, |ui| {
             ui.horizontal(|ui| {
-                let (badge_fill, badge_ink, badge_tip) = if self.yomori_offline {
-                    (controls::DANGER_BG, controls::DANGER, "离线")
+                ui.label(RichText::new("Yomori").size(16.5).strong().color(pal.ink));
+                let (chip_bg, chip_fg, chip_text) = if self.yomori_offline {
+                    (pal.danger_bg, pal.danger, "离线")
                 } else if queue_banner.is_some() {
-                    (controls::AMBER_BG, controls::AMBER, "队列运行中")
+                    (pal.orange_bg, pal.launch_orange, "队列中")
                 } else if !ready.is_empty() {
-                    (controls::GREEN_BG, controls::GREEN, "主控在线")
+                    (pal.green_bg, pal.green, "在线")
                 } else {
-                    (SURFACE, MUTED, "等待连接")
+                    (pal.surface, pal.muted, "等待连接")
                 };
-                controls::icon_badge(ui, icon::PLUG, badge_fill, badge_ink, badge_tip);
-                ui.strong("Yomori");
-                if self.full_access {
-                    controls::pill(
-                        ui,
-                        Some(icon::SHIELD_WARNING),
-                        "完全访问",
-                        controls::AMBER_BG,
-                        controls::AMBER,
-                    );
-                } else {
-                    controls::pill(
-                        ui,
-                        Some(icon::SHIELD_CHECK),
-                        "标准",
-                        controls::BLUE_BG,
-                        BLUE,
-                    );
-                }
+                controls::status_chip(ui, chip_bg, chip_fg, chip_text);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if controls::icon_btn(
                         ui,
@@ -1153,50 +1211,112 @@ impl Desktop {
                     }
                 });
             });
-            ui.add_space(2.);
-            if self.launching || self.connecting || (self.checking && self.connection.is_empty()) {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    caption(
-                        ui,
-                        if self.launching {
-                            "启动中"
-                        } else if self.connecting {
-                            "连接中"
-                        } else {
-                            "检测中"
-                        },
-                    );
+            ui.add_space(4.);
+            egui::Frame::new()
+                .fill(pal.surface)
+                .corner_radius(12)
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    let full_w = ui.available_width();
+                    ui.set_width(full_w);
+                    let col_w = ((full_w - 17.) * 0.5).max(80.);
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            vec2(col_w, 38.),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_min_width(col_w);
+                                ui.spacing_mut().item_spacing.y = 2.;
+                                ui.label(RichText::new("连接状态").size(12.).color(pal.muted));
+                                if self.launching
+                                    || self.connecting
+                                    || (self.checking && self.connection.is_empty())
+                                {
+                                    ui.horizontal(|ui| {
+                                        ui.spinner();
+                                        ui.label(
+                                            RichText::new(if self.launching {
+                                                "启动中"
+                                            } else if self.connecting {
+                                                "连接中"
+                                            } else {
+                                                "检测中"
+                                            })
+                                            .size(14.)
+                                            .color(pal.ink),
+                                        );
+                                    });
+                                } else {
+                                    let text = if self.connection.is_empty() {
+                                        "—"
+                                    } else {
+                                        self.connection.as_str()
+                                    };
+                                    controls::left_label(
+                                        ui,
+                                        col_w,
+                                        20.,
+                                        RichText::new(text).size(14.).strong().color(pal.ink),
+                                    )
+                                    .on_hover_text(text);
+                                }
+                            },
+                        );
+                        let (div_r, _) =
+                            ui.allocate_exact_size(vec2(1., 34.), egui::Sense::hover());
+                        ui.painter().vline(
+                            div_r.center().x,
+                            div_r.y_range(),
+                            egui::Stroke::new(1_f32, pal.border),
+                        );
+                        ui.allocate_ui_with_layout(
+                            vec2(col_w, 38.),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_min_width(col_w);
+                                ui.spacing_mut().item_spacing.y = 2.;
+                                ui.label(RichText::new("访问模式").size(12.).color(pal.muted));
+                                let (mode_icon, mode_text, mode_color) = if self.full_access {
+                                    (icon::SHIELD_WARNING, "完全访问", pal.launch_orange)
+                                } else {
+                                    (icon::SHIELD_CHECK, "标准模式", pal.ink)
+                                };
+                                controls::left_label(
+                                    ui,
+                                    col_w,
+                                    20.,
+                                    RichText::new(format!("{mode_icon} {mode_text}"))
+                                        .size(14.)
+                                        .strong()
+                                        .color(mode_color),
+                                );
+                            },
+                        );
+                    });
                 });
-            } else if !self.connection.is_empty() {
-                ui.label(RichText::new(&self.connection).size(15.).color(MUTED));
-            }
             if let Some(banner) = &queue_banner {
-                ui.add_space(4.);
+                ui.add_space(6.);
                 egui::Frame::new()
-                    .fill(controls::DANGER_BG)
-                    .stroke(egui::Stroke::new(1_f32, controls::DANGER_BORDER))
+                    .fill(pal.danger_bg)
+                    .stroke(egui::Stroke::new(1_f32, pal.danger_border))
                     .corner_radius(12)
-                    .inner_margin(egui::Margin::symmetric(12, 9))
+                    .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         ui.add(
                             egui::Label::new(
-                                RichText::new(banner)
-                                    .size(15.)
-                                    .color(controls::DANGER)
-                                    .strong(),
+                                RichText::new(banner).size(13.5).color(pal.danger).strong(),
                             )
-                            .truncate(),
-                        )
-                        .on_hover_text(banner);
-                        ui.add_space(6.);
+                            .wrap(),
+                        );
+                        ui.add_space(4.);
                         if controls::action_pill(
                             ui,
                             format!("{} 停止队列", icon::STOP),
-                            Color32::WHITE,
-                            controls::DANGER_HOVER,
-                            controls::DANGER,
-                            Some(controls::DANGER_BORDER),
+                            pal.card_bg,
+                            pal.danger_hover,
+                            pal.danger,
+                            Some(pal.danger_border),
                             !busy,
                         )
                         .clicked()
@@ -1206,8 +1326,8 @@ impl Desktop {
                     });
             }
             if self.yomori_offline {
-                ui.add_space(4.);
-                if ui.add_enabled(!busy, primary("启动 Yomori")).clicked() {
+                ui.add_space(6.);
+                if ui.add_enabled(!busy, primary(ui, "启动 Yomori")).clicked() {
                     launch_clicked = true;
                 }
             }
@@ -1234,23 +1354,26 @@ impl Desktop {
         if activity::compact(r) {
             let label = match (r["mode"] == "event_watch", r["state"] == "confirmed") {
                 (true, true) => "演练结束",
-                (false, true) => "实机结束",
+                (false, true) => "流程结束",
                 (true, false) => "演练已停止",
                 (false, false) => "实机已停止",
             };
-            egui::CollapsingHeader::new(format!(
-                "{}  {label} · {title}",
-                icon::CLOCK_COUNTER_CLOCKWISE
-            ))
-            .id_salt(("history", target_id))
-            .show(ui, |ui| {
-                activity::timing(ui, r);
-                Self::run_details(ui, target_id, pack, r);
-            });
+            let meta = activity::compact_meta(r);
+            controls::disclosure(
+                ui,
+                ("history", target_id),
+                &format!("{label} · {title}"),
+                meta.as_deref(),
+                |ui| {
+                    activity::timing(ui, r);
+                    Self::run_details_body(ui, target_id, pack, r);
+                },
+            );
             return;
         }
         activity::summary(ui, title, r);
         if self.compatibility && (r["route"] == "slow" || r["candidate"].is_string()) {
+            ui.add_space(2.);
             ui.add_enabled_ui(self.job.is_none(), |ui| self.repair_actions(ui, r));
         }
         if r["state"] == "running"
@@ -1258,8 +1381,8 @@ impl Desktop {
             && r["stopping"] != true
             && ui
                 .add_sized(
-                    [ui.available_width(), 36.],
-                    primary(format!("{}  停止本次活动", icon::STOP)),
+                    [ui.available_width(), 34.],
+                    primary(ui, format!("{}  停止本次活动", icon::STOP)),
                 )
                 .clicked()
         {
@@ -1274,48 +1397,46 @@ impl Desktop {
             }
             return;
         }
-        Self::run_details(ui, target_id, pack, r);
+        controls::disclosure(ui, ("run", target_id), "技术详情", None, |ui| {
+            Self::run_details_body(ui, target_id, pack, r);
+        });
     }
-    fn run_details(ui: &mut Ui, target_id: &str, pack: &str, r: &Value) {
-        egui::CollapsingHeader::new("技术详情")
-            .id_salt(("run", target_id))
-            .show(ui, |ui| {
-                caption(ui, format!("目标 {target_id} · 活动包 {pack}"));
-                let mut metrics = Vec::new();
-                for (title, key) in [("节点", "node"), ("帧", "frames"), ("ms", "elapsed_ms")] {
-                    if !r[key].is_null() {
-                        metrics.push(format!("{title} {}", r[key].to_string().trim_matches('"')));
-                    }
-                }
-                if !metrics.is_empty() {
-                    caption(ui, metrics.join(" · "));
-                }
-                if let Some(t) = r.get("transition") {
-                    let status = match t["state"].as_str() {
-                        Some("waiting") => "等待",
-                        Some("matched") => "已切换",
-                        Some("timeout") => "切换超时",
-                        _ => "切换中止",
-                    };
-                    let target = t["to"]
-                        .as_str()
-                        .or_else(|| t["target"]["expected"][0].as_str())
-                        .unwrap_or("—");
-                    caption(
-                        ui,
-                        format!(
-                            "{status} {target} · {} ms · 旧页 {} 帧",
-                            t["elapsed_ms"], t["old_frames"]
-                        ),
-                    );
-                }
-                if let Some(reason) = r["reason"]
-                    .as_str()
-                    .filter(|s| *s != "cancelled by user" && *s != "confirmed")
-                {
-                    caption(ui, reason);
-                }
-            });
+    fn run_details_body(ui: &mut Ui, target_id: &str, pack: &str, r: &Value) {
+        caption(ui, format!("目标 {target_id} · 活动包 {pack}"));
+        let mut metrics = Vec::new();
+        for (title, key) in [("节点", "node"), ("帧", "frames"), ("ms", "elapsed_ms")] {
+            if !r[key].is_null() {
+                metrics.push(format!("{title} {}", r[key].to_string().trim_matches('"')));
+            }
+        }
+        if !metrics.is_empty() {
+            caption(ui, metrics.join(" · "));
+        }
+        if let Some(t) = r.get("transition") {
+            let status = match t["state"].as_str() {
+                Some("waiting") => "等待",
+                Some("matched") => "已切换",
+                Some("timeout") => "切换超时",
+                _ => "切换中止",
+            };
+            let target = t["to"]
+                .as_str()
+                .or_else(|| t["target"]["expected"][0].as_str())
+                .unwrap_or("—");
+            caption(
+                ui,
+                format!(
+                    "{status} {target} · {} ms · 旧页 {} 帧",
+                    t["elapsed_ms"], t["old_frames"]
+                ),
+            );
+        }
+        if let Some(reason) = r["reason"]
+            .as_str()
+            .filter(|s| *s != "cancelled by user" && *s != "confirmed")
+        {
+            caption(ui, reason);
+        }
     }
     fn monitor(&mut self, ui: &mut Ui) {
         if self.last.elapsed() > Duration::from_millis(500) {
@@ -1356,7 +1477,12 @@ impl Desktop {
         let mut connect_channel: Option<String> = None;
         let mut shown_run_ids = std::collections::BTreeSet::new();
 
+        if !ready_channels.is_empty() || !offline_channels.is_empty() {
+            controls::group_heading(ui, "副会话通道");
+        }
+
         if !ready_channels.is_empty() {
+            let pal = controls::palette(ui);
             for (index, c) in &ready_channels {
                 let id = c["id"].as_str().unwrap_or_default().to_owned();
                 let name = assistance::channel_label(c, *index);
@@ -1375,28 +1501,22 @@ impl Desktop {
                 ui.push_id(&id, |ui| {
                     controls::card(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if running_task.is_some() {
-                                controls::icon_badge(
-                                    ui,
-                                    icon::PULSE,
-                                    controls::AMBER_BG,
-                                    controls::AMBER,
-                                    "运行中",
-                                );
+                            ui.spacing_mut().item_spacing.x = 6.;
+                            let dot_color = if running_task.is_some() {
+                                pal.launch_orange
                             } else {
-                                controls::icon_badge(
-                                    ui,
-                                    icon::CHECK_CIRCLE,
-                                    controls::GREEN_BG,
-                                    controls::GREEN,
-                                    "已连接",
-                                );
-                            }
-                            let width = (ui.available_width() - 124.).max(48.);
-                            ui.add_sized(
-                                [width, 32.],
-                                egui::Label::new(RichText::new(&name).size(16.).strong())
-                                    .truncate(),
+                                pal.green
+                            };
+                            let (dot_r, _) =
+                                ui.allocate_exact_size(vec2(10., 32.), egui::Sense::hover());
+                            ui.painter().circle_filled(dot_r.center(), 4., dot_color);
+                            let right_reserve = if running_task.is_some() { 112. } else { 42. };
+                            let width = (ui.available_width() - right_reserve).max(60.);
+                            controls::left_label(
+                                ui,
+                                width,
+                                32.,
+                                RichText::new(&name).size(16.).strong().color(pal.ink),
                             )
                             .on_hover_text(format!("{name} · {id}"));
                             ui.with_layout(
@@ -1421,10 +1541,10 @@ impl Desktop {
                                         && controls::action_pill(
                                             ui,
                                             format!("{} 停止", icon::STOP),
-                                            controls::DANGER_BG,
-                                            controls::DANGER_HOVER,
-                                            controls::DANGER,
-                                            Some(controls::DANGER_BORDER),
+                                            pal.danger_bg,
+                                            pal.danger_hover,
+                                            pal.danger,
+                                            Some(pal.danger_border),
                                             !busy,
                                         )
                                         .on_hover_text("停止此通道")
@@ -1435,26 +1555,31 @@ impl Desktop {
                                 },
                             );
                         });
-                        ui.add_space(4.);
                         if let Some(rt) = running_task {
                             let task_name = rt["name"].as_str().unwrap_or("运行中");
                             let elapsed = rt["elapsed"]
                                 .as_str()
                                 .map(str::trim)
                                 .filter(|s| !s.is_empty());
-                            ui.horizontal_wrapped(|ui| {
-                                ui.add(
-                                    egui::Label::new(RichText::new(task_name).size(15.).color(INK))
-                                        .truncate(),
+                            ui.horizontal(|ui| {
+                                let name_w = (ui.available_width() - 84.).max(80.);
+                                controls::left_label(
+                                    ui,
+                                    name_w,
+                                    22.,
+                                    RichText::new(task_name).size(14.).color(pal.ink),
                                 )
                                 .on_hover_text(task_name);
                                 if let Some(el) = elapsed {
-                                    controls::pill(
-                                        ui,
-                                        Some(icon::CLOCK),
-                                        el,
-                                        controls::AMBER_BG,
-                                        controls::AMBER,
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(format!("{} {el}", icon::CLOCK))
+                                                    .size(13.)
+                                                    .color(pal.launch_orange),
+                                            );
+                                        },
                                     );
                                 }
                             });
@@ -1462,8 +1587,8 @@ impl Desktop {
                                 caption(ui, "进程退出后释放队列");
                             }
                         } else if let Some(exe) = overview::foreground(c) {
-                            ui.horizontal_wrapped(|ui| {
-                                controls::pill(ui, Some(icon::MONITOR), exe, SURFACE, INK);
+                            ui.horizontal(|ui| {
+                                controls::pill(ui, Some(icon::MONITOR), exe, pal.surface, pal.ink);
                             });
                         } else if sml_run.is_none() {
                             if enabled_tasks.is_empty() {
@@ -1474,15 +1599,14 @@ impl Desktop {
                                         "空闲 · 待跑 {} 项",
                                         enabled_tasks.len()
                                     ))
-                                    .size(14.)
-                                    .color(MUTED),
+                                    .size(13.5)
+                                    .color(pal.muted),
                                 )
                                 .on_hover_text(enabled_tasks.join("、"));
                             }
                         }
                         if let Some(run) = sml_run {
-                            ui.add_space(2.);
-                            ui.separator();
+                            controls::hairline(ui);
                             self.sml_run_inline(ui, &id, &run);
                         }
                     });
@@ -1492,6 +1616,7 @@ impl Desktop {
         }
 
         if !offline_channels.is_empty() {
+            let pal = controls::palette(ui);
             for (index, c) in &offline_channels {
                 let id = c["id"].as_str().unwrap_or_default().to_owned();
                 let name = assistance::channel_label(c, *index);
@@ -1509,12 +1634,17 @@ impl Desktop {
                 ui.push_id(&id, |ui| {
                     controls::card(ui, |ui| {
                         ui.horizontal(|ui| {
-                            controls::icon_badge(ui, icon::PLUG, SURFACE, MUTED, state);
-                            let width = (ui.available_width() - 124.).max(48.);
-                            ui.add_sized(
-                                [width, 32.],
-                                egui::Label::new(RichText::new(&name).size(16.).color(MUTED))
-                                    .truncate(),
+                            ui.spacing_mut().item_spacing.x = 6.;
+                            let (dot_r, _) =
+                                ui.allocate_exact_size(vec2(10., 32.), egui::Sense::hover());
+                            ui.painter().circle_filled(dot_r.center(), 4., pal.steel);
+                            let right_reserve = if can_connect { 112. } else { 42. };
+                            let width = (ui.available_width() - right_reserve).max(60.);
+                            controls::left_label(
+                                ui,
+                                width,
+                                32.,
+                                RichText::new(&name).size(15.5).color(pal.muted),
                             )
                             .on_hover_text(format!("{name} · {id} · {state}"));
                             ui.with_layout(
@@ -1536,17 +1666,14 @@ impl Desktop {
                                         ));
                                     }
                                     if can_connect
-                                        && controls::action_pill(
+                                        && controls::outlined_pill(
                                             ui,
                                             if state == "连接中" {
                                                 state
                                             } else {
                                                 "连接"
                                             },
-                                            SURFACE,
-                                            controls::BLUE_BG,
-                                            INK,
-                                            Some(controls::BORDER),
+                                            true,
                                             !busy,
                                         )
                                         .clicked()
@@ -1586,7 +1713,8 @@ impl Desktop {
                         .find(|(_, c)| c["id"] == target_id)
                         .map(|(i, c)| assistance::channel_label(c, i))
                         .unwrap_or_else(|| target_id.clone());
-                    ui.label(RichText::new(format!("{}  {label}", icon::MONITOR)).color(MUTED));
+                    let pal = controls::palette(ui);
+                    ui.label(RichText::new(format!("{}  {label}", icon::MONITOR)).color(pal.muted));
                     self.sml_run_inline(ui, &target_id, &run);
                 });
                 ui.add_space(6.);
@@ -1604,7 +1732,9 @@ impl Desktop {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
+        controls::group_heading(ui, "常规与安全");
         controls::card(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
             if let Some(result) = controls::toggle(
                 ui,
                 "中断时交给 AI",
@@ -1614,7 +1744,7 @@ impl Desktop {
             ) {
                 self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
-            ui.separator();
+            controls::hairline(ui);
             if let Some(result) = controls::toggle(
                 ui,
                 "完全访问模式",
@@ -1624,21 +1754,40 @@ impl Desktop {
             ) {
                 self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
-            ui.separator();
+            controls::hairline(ui);
             if let Some(result) = controls::toggle(
                 ui,
                 "桌面小人（2D 桌宠）",
-                "在屏幕右下角显示护肝酱，默认关闭",
+                "在屏幕右下角显示护肝酱，默认开启",
                 &mut self.pet_enabled,
                 pet::configure_enabled,
             ) {
                 self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
+            controls::hairline(ui);
+            if let Some(result) = controls::toggle(
+                ui,
+                "深色外观",
+                "切换暗色主题（默认浅色）",
+                &mut self.dark_mode,
+                controls::configure_dark_mode,
+            ) {
+                if result.is_ok() {
+                    ui.ctx().set_theme(if self.dark_mode {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                }
+                self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
+            }
         });
-        ui.add_space(8.);
+        ui.add_space(6.);
+        controls::group_heading(ui, "工具与接入");
         controls::card(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
             section(ui, "辅助脚本", icon::STACK, |ui| self.scripts(ui));
-            ui.separator();
+            controls::hairline(ui);
             section(ui, "插件打包", icon::PACKAGE, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("版本");
@@ -1668,7 +1817,7 @@ impl Desktop {
                     );
                 }
             });
-            ui.separator();
+            controls::hairline(ui);
             section(ui, "高级", icon::FADERS_HORIZONTAL, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("注册 AI 客户端").clicked() {
@@ -1710,19 +1859,93 @@ impl Desktop {
             });
         });
     }
+    fn brand_avatar(&mut self, ctx: &egui::Context) -> &egui::TextureHandle {
+        self.brand_tex.get_or_insert_with(|| {
+            let icon = app_icon();
+            ctx.load_texture(
+                "brand-avatar",
+                egui::ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                ),
+                egui::TextureOptions::LINEAR,
+            )
+        })
+    }
     fn panel(&mut self, ctx: &egui::Context) {
+        let pal = Palette::for_mode(ctx.style().visuals.dark_mode);
         let busy = self.job.is_some();
+        let narrow = ctx.screen_rect().width() < 380.;
+        let avatar_id = self.brand_avatar(ctx).id();
+        let mut toggle_theme = false;
+
+        // Unified clean header bar
+        egui::TopBottomPanel::top("topbar")
+            .frame(
+                egui::Frame::new()
+                    .fill(pal.nav_bg)
+                    .inner_margin(egui::Margin::symmetric(if narrow { 12 } else { 16 }, 9)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let (avatar_rect, _) =
+                        ui.allocate_exact_size(vec2(26., 26.), egui::Sense::hover());
+                    ui.painter().image(
+                        avatar_id,
+                        avatar_rect,
+                        egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
+                        Color32::WHITE,
+                    );
+                    ui.label(
+                        RichText::new(TITLES[self.page])
+                            .size(17.5)
+                            .strong()
+                            .color(pal.ink),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (glyph, tip) = if self.dark_mode {
+                            (icon::SUN, "切换浅色外观")
+                        } else {
+                            (icon::MOON, "切换深色外观")
+                        };
+                        if controls::icon_btn(ui, glyph, tip, true) {
+                            toggle_theme = true;
+                        }
+                    });
+                });
+                let bottom_y = ui.max_rect().bottom() + 8.;
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    bottom_y,
+                    egui::Stroke::new(1_f32, pal.border),
+                );
+            });
+        if toggle_theme {
+            let next = !self.dark_mode;
+            match controls::configure_dark_mode(next) {
+                Ok(_) => {
+                    self.dark_mode = next;
+                    ctx.set_theme(if next {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                }
+                Err(e) => self.message = e.to_string(),
+            }
+        }
+
         egui::TopBottomPanel::bottom("nav")
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::WHITE)
-                    .inner_margin(egui::Margin::symmetric(14, 8)),
+                    .fill(pal.nav_bg)
+                    .inner_margin(egui::Margin::symmetric(12, 6)),
             )
             .show(ctx, |ui| {
                 ui.painter().hline(
                     ui.max_rect().x_range(),
-                    ui.cursor().top() - 7.,
-                    egui::Stroke::new(1_f32, Color32::from_gray(236)),
+                    ui.cursor().top() - 5.,
+                    egui::Stroke::new(1_f32, pal.border),
                 );
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
@@ -1736,37 +1959,34 @@ impl Desktop {
                     }
                 });
             });
+
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(controls::CANVAS)
-                    .inner_margin(egui::Margin::symmetric(16, 14)),
+                    .fill(pal.canvas)
+                    .inner_margin(egui::Margin::symmetric(if narrow { 12 } else { 14 }, 12)),
             )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(TITLES[self.page]).size(20.).strong());
-                });
                 if !self.message.is_empty() {
-                    ui.add_space(6.);
                     let mut clear_msg = false;
                     let mut show_result = false;
                     egui::Frame::new()
-                        .fill(controls::BLUE_BG)
-                        .stroke(egui::Stroke::new(1_f32, Color32::from_rgb(206, 223, 250)))
-                        .corner_radius(12)
-                        .inner_margin(egui::Margin::symmetric(12, 7))
+                        .fill(pal.card_bg)
+                        .stroke(egui::Stroke::new(1_f32, pal.border))
+                        .corner_radius(14)
+                        .inner_margin(egui::Margin::symmetric(12, 6))
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 if busy {
                                     ui.spinner();
                                 }
                                 let reserve = if self.result.is_some() { 94. } else { 42. };
-                                ui.add_sized(
-                                    [(ui.available_width() - reserve).max(60.), 24.],
-                                    egui::Label::new(
-                                        RichText::new(&self.message).size(14.).color(INK),
-                                    )
-                                    .truncate(),
+                                controls::left_label(
+                                    ui,
+                                    (ui.available_width() - reserve).max(60.),
+                                    24.,
+                                    RichText::new(&self.message).size(13.5).color(pal.ink),
                                 )
                                 .on_hover_text(&self.message);
                                 ui.with_layout(
@@ -1783,7 +2003,17 @@ impl Desktop {
                                             clear_msg = true;
                                         }
                                         if self.result.is_some()
-                                            && ui.small_button("详情").clicked()
+                                            && ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("详情")
+                                                            .size(13.5)
+                                                            .color(pal.link_blue),
+                                                    )
+                                                    .frame(false),
+                                                )
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .clicked()
                                         {
                                             show_result = true;
                                         }
@@ -1797,8 +2027,8 @@ impl Desktop {
                     if clear_msg {
                         self.message.clear();
                     }
+                    ui.add_space(6.);
                 }
-                ui.add_space(8.);
                 egui::ScrollArea::vertical()
                     .id_salt((self.page, self.mine))
                     .auto_shrink([false, false])
@@ -1810,7 +2040,7 @@ impl Desktop {
                         });
                     });
             });
-        let width = (ctx.screen_rect().width() - 52.).min(420.);
+        let width = (ctx.screen_rect().width() - 40.).min(400.);
         if let Some(text) = &self.detail {
             let mut open = true;
             egui::Window::new("详情")
@@ -1820,12 +2050,15 @@ impl Desktop {
                 .vscroll(true)
                 .show(ctx, |ui| {
                     egui::Frame::new()
-                        .fill(SURFACE)
+                        .fill(pal.surface)
                         .corner_radius(12)
                         .inner_margin(12)
                         .show(ui, |ui| {
                             ui.add(
-                                egui::Label::new(RichText::new(text).monospace().size(14.)).wrap(),
+                                egui::Label::new(
+                                    RichText::new(text).monospace().size(13.5).color(pal.ink),
+                                )
+                                .wrap(),
                             );
                         });
                 });
@@ -1850,12 +2083,12 @@ impl Desktop {
                         } else {
                             "将发送真实输入。请核对目标和摘要。"
                         })
-                        .size(16.)
+                        .size(15.5)
                         .strong(),
                     );
                     ui.add_space(4.);
                     egui::Frame::new()
-                        .fill(SURFACE)
+                        .fill(pal.surface)
                         .corner_radius(12)
                         .inner_margin(10)
                         .show(ui, |ui| {
@@ -1863,17 +2096,15 @@ impl Desktop {
                                 egui::Label::new(
                                     RichText::new(serde_json::to_string_pretty(&args).unwrap())
                                         .monospace()
-                                        .size(14.),
+                                        .size(13.5)
+                                        .color(pal.ink),
                                 )
                                 .wrap(),
                             );
                         });
-                    ui.add_space(6.);
+                    ui.add_space(8.);
                     ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
-                            self.confirm = None;
-                        }
-                        if ui.add_enabled(!busy, primary("确认本次操作")).clicked() {
+                        if ui.add_enabled(!busy, primary(ui, "确认本次操作")).clicked() {
                             self.confirm = None;
                             if let Some(id) = args["uninstall"].as_str() {
                                 self.plugin("uninstall", vec![id.into()]);
@@ -1896,56 +2127,68 @@ impl Desktop {
                                 self.start(move || service::dispatch("event_execute", args));
                             }
                         }
+                        if controls::outlined_pill(ui, "取消", false, true).clicked() {
+                            self.confirm = None;
+                        }
                     });
                 });
         }
     }
 }
-fn list_row(ui: &mut Ui, glyph: &str, title: &str, sub: &str, expanded: bool) -> bool {
+fn card_row_header(ui: &mut Ui, glyph: &str, title: &str, sub: &str, expanded: bool) -> bool {
+    let pal = controls::palette(ui);
     let (rect, resp) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 64.), egui::Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), 44.), egui::Sense::click());
     let p = ui.painter();
     let hover = ui.ctx().animate_bool_with_time(
         resp.id.with("hover"),
         resp.hovered() || resp.has_focus(),
         0.12,
     );
-    let fill = Color32::WHITE.lerp_to_gamma(SURFACE, hover);
-    p.rect_filled(rect, 14., fill);
+    if hover > 0.01 {
+        p.rect_filled(
+            rect.expand(4.),
+            10.,
+            Color32::TRANSPARENT.lerp_to_gamma(pal.surface, hover),
+        );
+    }
     let mid = rect.left_center();
-    p.circle_filled(mid + vec2(24., 0.), 17., SURFACE);
+    p.circle_filled(mid + vec2(17., 0.), 16., pal.surface);
     p.text(
-        mid + vec2(24., 0.),
+        mid + vec2(17., 0.),
         egui::Align2::CENTER_CENTER,
         glyph,
-        egui::FontId::proportional(20.),
-        INK,
+        egui::FontId::proportional(17.),
+        pal.link_blue,
     );
-    let text = p.with_clip_rect(rect.shrink2(vec2(34., 0.)));
+    let text = p.with_clip_rect(egui::Rect::from_min_max(
+        rect.min + vec2(40., 0.),
+        egui::pos2((rect.right() - 24.).max(rect.left() + 60.), rect.bottom()),
+    ));
     text.text(
-        mid + vec2(52., -10.),
+        mid + vec2(42., -9.),
         egui::Align2::LEFT_CENTER,
         title,
-        egui::FontId::proportional(16.),
-        INK,
+        egui::FontId::proportional(15.),
+        pal.ink,
     );
     text.text(
-        mid + vec2(52., 12.),
+        mid + vec2(42., 10.),
         egui::Align2::LEFT_CENTER,
         sub,
-        egui::FontId::proportional(14.),
-        MUTED,
+        egui::FontId::proportional(12.5),
+        pal.muted,
     );
     p.text(
-        rect.right_center() - vec2(16., 0.),
+        rect.right_center() - vec2(8., 0.),
         egui::Align2::CENTER_CENTER,
         if expanded {
             icon::CARET_DOWN
         } else {
             icon::CARET_RIGHT
         },
-        egui::FontId::proportional(16.),
-        MUTED,
+        egui::FontId::proportional(14.),
+        pal.muted,
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(title)

@@ -8,12 +8,20 @@ pub(crate) enum DirectAction {
         point: [u32; 2],
         button: String,
         hold_ms: u64,
+        pre_hover_ms: u64,
         preposition: bool,
         atomic: bool,
         double: bool,
     },
     Move {
         point: [u32; 2],
+    },
+    MoveRelative {
+        dx: i32,
+        dy: i32,
+        steps: Option<u32>,
+        step_delay_ms: Option<u64>,
+        button: Option<String>,
     },
     Drag {
         from: [u32; 2],
@@ -28,6 +36,10 @@ pub(crate) enum DirectAction {
     },
     Key {
         key: String,
+        hold_ms: u64,
+    },
+    Chord {
+        keys: Vec<String>,
         hold_ms: u64,
     },
     Type {
@@ -100,6 +112,16 @@ pub(crate) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAc
                 let point = check_point([x, y], size)?;
                 let button = parse_button(item.get("button").and_then(Value::as_str))?;
                 let hold_ms = parse_hold(item.get("hold_ms").and_then(Value::as_u64))?;
+                let pre_hover_ms = match item.get("pre_hover_ms") {
+                    None | Some(Value::Null) => 0u64,
+                    Some(v) => {
+                        let ms = v
+                            .as_u64()
+                            .context("click.pre_hover_ms must be an integer")?;
+                        ensure!(ms <= 500, "click.pre_hover_ms must be 0..=500");
+                        ms
+                    }
+                };
                 let preposition = item["preposition"] == true;
                 let atomic = item["atomic"] == true;
                 let double = item["double"] == true;
@@ -110,6 +132,7 @@ pub(crate) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAc
                     point,
                     button,
                     hold_ms,
+                    pre_hover_ms,
                     preposition,
                     atomic,
                     double,
@@ -120,6 +143,84 @@ pub(crate) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAc
                 let y = parse_coord(item, "y", "move")?;
                 out.push(DirectAction::Move {
                     point: check_point([x, y], size)?,
+                });
+            }
+            "move_relative" => {
+                let parse_delta = |field: &str| -> Result<Option<i32>> {
+                    match item.get(field) {
+                        None | Some(Value::Null) => Ok(None),
+                        Some(v) => {
+                            let raw = v.as_i64().with_context(|| {
+                                format!("move_relative.{field} must be an integer")
+                            })?;
+                            ensure!(
+                                (-20_000..=20_000).contains(&raw),
+                                "move_relative.{field} must be -20000..=20000"
+                            );
+                            Ok(Some(raw as i32))
+                        }
+                    }
+                };
+                let dx_opt = parse_delta("dx")?;
+                let dy_opt = parse_delta("dy")?;
+                ensure!(
+                    dx_opt.is_some() || dy_opt.is_some(),
+                    "move_relative requires dx or dy"
+                );
+                let dx = dx_opt.unwrap_or(0);
+                let dy = dy_opt.unwrap_or(0);
+                ensure!(
+                    dx != 0 || dy != 0,
+                    "move_relative requires non-zero dx or dy"
+                );
+                let steps = match item.get("steps") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => {
+                        let raw = v
+                            .as_u64()
+                            .context("move_relative.steps must be an integer")?;
+                        ensure!(
+                            (1..=100).contains(&raw),
+                            "move_relative.steps must be 1..=100"
+                        );
+                        Some(raw as u32)
+                    }
+                };
+                let step_delay_ms = match item.get("step_delay_ms") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => {
+                        let raw = v
+                            .as_u64()
+                            .context("move_relative.step_delay_ms must be an integer")?;
+                        ensure!(raw <= 200, "move_relative.step_delay_ms must be 0..=200");
+                        Some(raw)
+                    }
+                };
+                let eff_steps = u64::from(steps.unwrap_or(1));
+                let eff_delay = step_delay_ms.unwrap_or(if eff_steps > 1 { 8 } else { 0 });
+                ensure!(
+                    eff_steps.saturating_sub(1).saturating_mul(eff_delay) <= 6000,
+                    "move_relative total step delay must be <= 6000ms"
+                );
+                let button = match item.get("button") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => {
+                        let btn = v
+                            .as_str()
+                            .context("move_relative.button must be a string")?;
+                        ensure!(
+                            matches!(btn, "left" | "right" | "middle"),
+                            "move_relative.button must be left, right, or middle"
+                        );
+                        Some(btn.to_owned())
+                    }
+                };
+                out.push(DirectAction::MoveRelative {
+                    dx,
+                    dy,
+                    steps,
+                    step_delay_ms,
+                    button,
                 });
             }
             "drag" => {
@@ -166,6 +267,34 @@ pub(crate) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAc
                     key: key.to_owned(),
                     hold_ms,
                 });
+            }
+            "chord" => {
+                let arr = item["keys"]
+                    .as_array()
+                    .context("chord.keys array required")?;
+                ensure!(
+                    (2..=4).contains(&arr.len()),
+                    "chord.keys must have 2..=4 keys"
+                );
+                let mut keys = Vec::with_capacity(arr.len());
+                for kv in arr {
+                    let k = kv.as_str().context("chord.keys entries must be strings")?;
+                    ensure!(
+                        (1..=32).contains(&k.len())
+                            && k.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
+                        "invalid chord key name"
+                    );
+                    ensure!(
+                        !keys
+                            .iter()
+                            .any(|prev: &String| prev.eq_ignore_ascii_case(k)),
+                        "duplicate key in chord.keys"
+                    );
+                    keys.push(k.to_owned());
+                }
+                let hold_ms = parse_hold(item.get("hold_ms").and_then(Value::as_u64))?;
+                out.push(DirectAction::Chord { keys, hold_ms });
             }
             "type" => {
                 let text = item["text"].as_str().context("type.text required")?;
@@ -270,6 +399,7 @@ where
                     point,
                     button,
                     hold_ms,
+                    pre_hover_ms,
                     preposition,
                     atomic,
                     double,
@@ -277,8 +407,11 @@ where
                     let count = if *double { 2 } else { 1 };
                     let mut receipts = vec![];
                     for i in 0..count {
-                        if *preposition || *atomic {
+                        if *preposition || *atomic || *pre_hover_ms > 0 {
                             input.position(&meta, *point, *atomic)?;
+                            if *pre_hover_ms > 0 {
+                                std::thread::sleep(Duration::from_millis(*pre_hover_ms));
+                            }
                         }
                         if *atomic {
                             input.uncertain = true;
@@ -319,6 +452,11 @@ where
                 DirectAction::Move { point } => {
                     input.position(&meta, *point, false)?;
                     results.push(json!({"type":"move","point":point,"ok":true}));
+                }
+                DirectAction::MoveRelative { .. } => {
+                    bail!(
+                        "move_relative action requires Yomori v2 yomori_input protocol (Yomori 3.2.20+)"
+                    );
                 }
                 DirectAction::Drag {
                     from,
@@ -396,6 +534,41 @@ where
                     input.uncertain = false;
                     results.push(json!({"type":"key","key":key,"hold_ms":hold_ms,"ok":true}));
                 }
+                DirectAction::Chord { keys, hold_ms } => {
+                    input.uncertain = true;
+                    let mut pressed: Vec<&str> = Vec::with_capacity(keys.len());
+                    let mut down_err = None;
+                    for key in keys {
+                        let payload = json!({"lease_id": lease_id, "key": key});
+                        match send(api, &meta, "key_down", payload) {
+                            Ok(_) => pressed.push(key.as_str()),
+                            Err(e) => {
+                                down_err = Some(e);
+                                break;
+                            }
+                        }
+                    }
+                    if down_err.is_none() {
+                        std::thread::sleep(Duration::from_millis(*hold_ms));
+                    }
+                    let mut up_err = None;
+                    for key in pressed.into_iter().rev() {
+                        let payload = json!({"lease_id": lease_id, "key": key});
+                        if let Err(e) = send(api, &meta, "key_up", payload)
+                            && up_err.is_none()
+                        {
+                            up_err = Some(e);
+                        }
+                    }
+                    if let Some(e) = down_err {
+                        return Err(e);
+                    }
+                    if let Some(e) = up_err {
+                        return Err(e);
+                    }
+                    input.uncertain = false;
+                    results.push(json!({"type":"chord","keys":keys,"hold_ms":hold_ms,"ok":true}));
+                }
                 DirectAction::Wait { ms } => {
                     let mut remaining = *ms;
                     while remaining > 0 {
@@ -439,6 +612,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
     channel_id: &str,
     origin: [u32; 2],
     has_stop: bool,
+    native_keys_chord: bool,
     actions: &[DirectAction],
 ) -> Result<Vec<Value>> {
     let mut results = Vec::with_capacity(actions.len());
@@ -473,6 +647,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
                 point,
                 button,
                 hold_ms,
+                pre_hover_ms,
                 preposition,
                 atomic,
                 double,
@@ -480,7 +655,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
                 let dx = origin[0].saturating_add(point[0]);
                 let dy = origin[1].saturating_add(point[1]);
                 let mut receipts = vec![];
-                if *preposition {
+                if *preposition || *pre_hover_ms > 0 {
                     let r = dispatch(json!({
                         "action": "move",
                         "channel": channel_id,
@@ -488,6 +663,9 @@ pub(crate) fn run_actions_v2<B: Backend>(
                         "y": dy
                     }))?;
                     receipts.push(r);
+                    if *pre_hover_ms > 0 {
+                        std::thread::sleep(Duration::from_millis(*pre_hover_ms));
+                    }
                 }
                 let kind = if *double { "double_click" } else { "click" };
                 let r = dispatch(json!({
@@ -520,6 +698,47 @@ pub(crate) fn run_actions_v2<B: Backend>(
                     "y": dy
                 }))?;
                 results.push(json!({"type":"move","point":point,"desktop_point":[dx,dy],"reply":reply,"ok":true}));
+            }
+            DirectAction::MoveRelative {
+                dx,
+                dy,
+                steps,
+                step_delay_ms,
+                button,
+            } => {
+                let mut payload = json!({
+                    "action": "move_relative",
+                    "channel": channel_id,
+                    "dx": dx,
+                    "dy": dy
+                });
+                if let Some(s) = steps {
+                    payload["steps"] = json!(s);
+                }
+                if let Some(d) = step_delay_ms {
+                    payload["step_delay_ms"] = json!(d);
+                }
+                if let Some(b) = button {
+                    payload["button"] = json!(b);
+                }
+                let reply = dispatch(payload)?;
+                let mut entry = json!({
+                    "type": "move_relative",
+                    "dx": dx,
+                    "dy": dy,
+                    "reply": reply,
+                    "ok": true
+                });
+                if let Some(s) = steps {
+                    entry["steps"] = json!(s);
+                }
+                if let Some(d) = step_delay_ms {
+                    entry["step_delay_ms"] = json!(d);
+                }
+                if let Some(b) = button {
+                    entry["button"] = json!(b);
+                }
+                results.push(entry);
             }
             DirectAction::Drag {
                 from,
@@ -578,6 +797,34 @@ pub(crate) fn run_actions_v2<B: Backend>(
                     json!({"type":"key","key":mapped,"hold_ms":hold_ms,"reply":reply,"ok":true}),
                 );
             }
+            DirectAction::Chord { keys, hold_ms } => {
+                let mapped: Vec<String> = keys.iter().map(|k| normalize_key_v2(k)).collect();
+                let joined = mapped.join("+");
+                let payload = if native_keys_chord {
+                    json!({
+                        "action": "key",
+                        "channel": channel_id,
+                        "keys": mapped,
+                        "hold_ms": hold_ms
+                    })
+                } else {
+                    json!({
+                        "action": "key",
+                        "channel": channel_id,
+                        "key": joined,
+                        "hold_ms": hold_ms
+                    })
+                };
+                let reply = dispatch(payload)?;
+                results.push(json!({
+                    "type": "chord",
+                    "keys": keys,
+                    "combo": joined,
+                    "hold_ms": hold_ms,
+                    "reply": reply,
+                    "ok": true
+                }));
+            }
             DirectAction::Type { text } => {
                 let reply = dispatch(json!({
                     "action": "type",
@@ -611,6 +858,31 @@ pub(crate) fn run_actions_v2<B: Backend>(
     Ok(results)
 }
 
+fn parse_activate_settle_ms(args: &Value) -> Result<u64> {
+    match args.get("activate_settle_ms") {
+        None | Some(Value::Null) => Ok(60),
+        Some(v) => {
+            let ms = v
+                .as_u64()
+                .context("activate_settle_ms must be an integer")?;
+            ensure!(ms <= 500, "activate_settle_ms must be 0..=500");
+            Ok(ms)
+        }
+    }
+}
+
+fn should_settle_after_activate(reply: &Result<Value>) -> bool {
+    match reply {
+        Ok(v) => {
+            if v["status"] == "already_foreground" || v["dispatched"] == false {
+                return false;
+            }
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Result<Value> {
     ensure!(
         crate::repair::is_full_access_in(root)?,
@@ -620,6 +892,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     ensure!(!stop.try_exists()?, "stopped");
 
     let actions = parse_actions(args, t.size)?;
+    let activate_settle_ms = parse_activate_settle_ms(args)?;
     let auto_connect = args.get("auto_connect").is_none_or(|v| v == true);
     let allow_busy_queue = args.get("allow_busy_queue").is_none_or(|v| v == true);
     if auto_connect {
@@ -627,17 +900,8 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     }
     channel_ready(api, &t.channel_id, !allow_busy_queue, true)?;
 
-    let _lock = dispatch_lock(root)?;
-    let guard = root.join("runs/rust-daily/input.pending");
-    if guard.try_exists()? {
-        if args["force"] == true {
-            fs::remove_file(&guard)?;
-        } else {
-            bail!(
-                "input.pending exists; pass force:true or call admin_state clear:[input_pending]"
-            );
-        }
-    }
+    let _lock = dispatch_lock_for(root, Some(&t.channel_id))?;
+    let guard = clear_or_reject_pending(root, &t.channel_id, args["force"] == true)?;
 
     let proto = api.protocol()?;
     let start = Instant::now();
@@ -651,10 +915,22 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         })?;
         ("v1_lease", executed)
     } else if proto.input_v2 {
+        if actions
+            .iter()
+            .any(|a| matches!(a, DirectAction::MoveRelative { .. }))
+        {
+            ensure!(
+                proto.move_relative_v2,
+                "Yomori controller does not expose yomori_input(action=\"move_relative\"); update Yomori to 3.2.20+"
+            );
+        }
         if proto.window_v2
             && let Some(exe) = t.process_exe.as_deref()
         {
-            let _ = api.activate_window(&t.channel_id, exe, t.window_ref.as_deref());
+            let reply = api.activate_window(&t.channel_id, exe, t.window_ref.as_deref());
+            if activate_settle_ms > 0 && should_settle_after_activate(&reply) {
+                std::thread::sleep(Duration::from_millis(activate_settle_ms));
+            }
         }
         let executed = run_actions_v2(
             api,
@@ -662,6 +938,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             &t.channel_id,
             t.client_origin,
             proto.stop_v2,
+            proto.input_keys_v2,
             &actions,
         )?;
         ("v2_stateless", json!(executed))
@@ -683,17 +960,17 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         "rewards_verified": false
     });
     if args["include_image"] == true {
-        let mut shot_args = json!({});
-        if args["full_resolution"] == true {
-            shot_args["full_resolution"] = json!(true);
-        }
+        let shot_args = crate::vision::forward_image_args(args);
         let shot = crate::vision::capture(api, t, &shot_args)?;
         if let Some(image) = shot.get("image") {
             out["image"] = image.clone();
         }
         out["capture"] = json!({
+            "transport": shot["transport"],
             "captured_at_ms": shot["captured_at_ms"],
             "image_size": shot["image_size"],
+            "format": shot["format"],
+            "mean_luma": shot["mean_luma"],
             "image_digest": shot["image_digest"]
         });
     }
@@ -942,7 +1219,7 @@ mod tests {
             [200, 200],
         )
         .unwrap();
-        let out = run_actions_v2(&mock, &guard, "ch1", [100, 50], true, &actions).unwrap();
+        let out = run_actions_v2(&mock, &guard, "ch1", [100, 50], true, false, &actions).unwrap();
         assert_eq!(out.len(), 4);
         assert!(!guard.exists());
         let calls = mock.calls.borrow();
@@ -961,10 +1238,208 @@ mod tests {
         };
         let err_actions =
             parse_actions(&json!({"action":{"type":"click","x":1,"y":1}}), [50, 50]).unwrap();
-        assert!(run_actions_v2(&failing, &guard, "ch1", [0, 0], true, &err_actions).is_err());
+        assert!(
+            run_actions_v2(&failing, &guard, "ch1", [0, 0], true, false, &err_actions).is_err()
+        );
         assert!(guard.exists());
         let fcalls = failing.calls.borrow();
         assert_eq!(fcalls.len(), 2);
         assert_eq!(fcalls[1].0, "yomori_stop");
+    }
+
+    #[test]
+    fn move_relative_parses_validates_and_omits_default_button_on_v2() {
+        struct V2Mock {
+            calls: RefCell<Vec<(String, Value)>>,
+        }
+        impl Backend for V2Mock {
+            fn call(&self, name: &str, args: Value) -> Result<Value> {
+                self.calls
+                    .borrow_mut()
+                    .push((name.to_owned(), args.clone()));
+                Ok(json!({"dispatched": true, "executedAtMs": 456}))
+            }
+        }
+        let parsed = parse_actions(
+            &json!({"actions":[
+                {"type":"move_relative","dx":180},
+                {"type":"move_relative","dx":-120,"dy":45,"steps":10,"step_delay_ms":8,"button":"right"}
+            ]}),
+            [1920, 1080],
+        )
+        .unwrap();
+        assert_eq!(parsed.len(), 2);
+
+        // Invalid cases: zero displacement, missing dx/dy, out-of-range, excessive duration, bad button
+        for bad in [
+            json!({"action":{"type":"move_relative"}}),
+            json!({"action":{"type":"move_relative","dx":0,"dy":0}}),
+            json!({"action":{"type":"move_relative","dx":20001}}),
+            json!({"action":{"type":"move_relative","dy":-20001}}),
+            json!({"action":{"type":"move_relative","dx":"10"}}),
+            json!({"action":{"type":"move_relative","dx":10,"steps":0}}),
+            json!({"action":{"type":"move_relative","dx":10,"steps":101}}),
+            json!({"action":{"type":"move_relative","dx":10,"step_delay_ms":201}}),
+            json!({"action":{"type":"move_relative","dx":10,"steps":40,"step_delay_ms":200}}),
+            json!({"action":{"type":"move_relative","dx":10,"button":"x1"}}),
+        ] {
+            assert!(
+                parse_actions(&bad, [1920, 1080]).is_err(),
+                "expected error for {bad}"
+            );
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let guard = dir.path().join("input.pending");
+        let mock = V2Mock {
+            calls: RefCell::new(vec![]),
+        };
+        let out = run_actions_v2(&mock, &guard, "ch1", [100, 50], true, false, &parsed).unwrap();
+        assert_eq!(out.len(), 2);
+        assert!(!guard.exists());
+        let calls = mock.calls.borrow();
+        assert_eq!(calls[0].0, "yomori_input");
+        assert_eq!(calls[0].1["action"], "move_relative");
+        assert_eq!(calls[0].1["dx"], 180);
+        assert_eq!(calls[0].1["dy"], 0);
+        assert!(
+            calls[0].1.get("button").is_none(),
+            "button must be omitted when not specified"
+        );
+        assert!(calls[0].1.get("steps").is_none());
+        assert_eq!(calls[1].1["dx"], -120);
+        assert_eq!(calls[1].1["dy"], 45);
+        assert_eq!(calls[1].1["steps"], 10);
+        assert_eq!(calls[1].1["step_delay_ms"], 8);
+        assert_eq!(calls[1].1["button"], "right");
+
+        // v1 lease protocol must reject move_relative clearly
+        let v1_mock = MockBackend {
+            calls: RefCell::new(vec![]),
+            fail_action: None,
+        };
+        let err = run_actions(&v1_mock, &guard, &parsed[..1], |_| Ok(fresh_meta())).unwrap_err();
+        assert!(err.to_string().contains("move_relative"));
+    }
+
+    #[test]
+    fn click_pre_hover_and_chord_dispatch_cleanly_on_v1_and_v2() {
+        struct V2Mock {
+            calls: RefCell<Vec<(String, Value)>>,
+        }
+        impl Backend for V2Mock {
+            fn call(&self, name: &str, args: Value) -> Result<Value> {
+                self.calls.borrow_mut().push((name.to_owned(), args));
+                Ok(json!({"dispatched": true}))
+            }
+        }
+        let actions = parse_actions(
+            &json!({"actions":[
+                {"type":"click","x":1705,"y":1020,"pre_hover_ms":10},
+                {"type":"chord","keys":["W","D"],"hold_ms":20}
+            ]}),
+            [1920, 1080],
+        )
+        .unwrap();
+        assert_eq!(actions.len(), 2);
+        // Reject invalid pre_hover_ms and invalid chords
+        assert!(
+            parse_actions(
+                &json!({"action":{"type":"click","x":10,"y":10,"pre_hover_ms":600}}),
+                [1920, 1080]
+            )
+            .is_err()
+        );
+        assert!(
+            parse_actions(
+                &json!({"action":{"type":"chord","keys":["W"],"hold_ms":20}}),
+                [1920, 1080]
+            )
+            .is_err()
+        );
+        assert!(
+            parse_actions(
+                &json!({"action":{"type":"chord","keys":["W","w"],"hold_ms":20}}),
+                [1920, 1080]
+            )
+            .is_err()
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let guard = dir.path().join("input.pending");
+        let v2 = V2Mock {
+            calls: RefCell::new(vec![]),
+        };
+        let out_v2 = run_actions_v2(&v2, &guard, "ch1", [0, 0], true, false, &actions).unwrap();
+        assert_eq!(out_v2.len(), 2);
+        let calls_v2 = v2.calls.borrow();
+        assert_eq!(calls_v2[0].1["action"], "move");
+        assert_eq!(calls_v2[1].1["action"], "click");
+        assert_eq!(calls_v2[2].1["action"], "key");
+        assert_eq!(calls_v2[2].1["key"], "W+D");
+
+        // Native keys[] chord path when Yomori advertises input_keys_v2
+        let v2_native = V2Mock {
+            calls: RefCell::new(vec![]),
+        };
+        let out_native =
+            run_actions_v2(&v2_native, &guard, "ch1", [0, 0], true, true, &actions).unwrap();
+        assert_eq!(out_native.len(), 2);
+        let calls_native = v2_native.calls.borrow();
+        assert_eq!(calls_native[2].1["action"], "key");
+        assert_eq!(calls_native[2].1["keys"], json!(["W", "D"]));
+
+        // activate_settle_ms parsing and focus-settle gating
+        assert_eq!(parse_activate_settle_ms(&json!({})).unwrap(), 60);
+        assert_eq!(
+            parse_activate_settle_ms(&json!({"activate_settle_ms": 0})).unwrap(),
+            0
+        );
+        assert_eq!(
+            parse_activate_settle_ms(&json!({"activate_settle_ms": 120})).unwrap(),
+            120
+        );
+        assert!(parse_activate_settle_ms(&json!({"activate_settle_ms": 501})).is_err());
+        assert!(!should_settle_after_activate(&Ok(
+            json!({"status": "already_foreground"})
+        )));
+        assert!(!should_settle_after_activate(&Ok(
+            json!({"status": "foreground", "dispatched": false})
+        )));
+        assert!(should_settle_after_activate(&Ok(
+            json!({"status": "activated"})
+        )));
+        assert!(should_settle_after_activate(&Ok(
+            json!({"status": "foreground", "dispatched": true})
+        )));
+        assert!(!should_settle_after_activate(&Err(anyhow::anyhow!(
+            "offline"
+        ))));
+
+        // v1 sends move before mouse_down, and key_down/key_up in reverse order for chord
+        let v1 = MockBackend {
+            calls: RefCell::new(vec![]),
+            fail_action: None,
+        };
+        let out_v1 = run_actions(&v1, &guard, &actions, |_| Ok(fresh_meta())).unwrap();
+        assert_eq!(out_v1.len(), 2);
+        let seq: Vec<String> = v1
+            .calls
+            .borrow()
+            .iter()
+            .map(|c| {
+                format!(
+                    "{}:{}",
+                    c["action"].as_str().unwrap_or(""),
+                    c["key"].as_str().unwrap_or("")
+                )
+            })
+            .collect();
+        assert!(seq.contains(&"move:".to_owned()));
+        let idx_down_w = seq.iter().position(|s| s == "key_down:W").unwrap();
+        let idx_down_d = seq.iter().position(|s| s == "key_down:D").unwrap();
+        let idx_up_d = seq.iter().position(|s| s == "key_up:D").unwrap();
+        let idx_up_w = seq.iter().position(|s| s == "key_up:W").unwrap();
+        assert!(idx_down_w < idx_down_d && idx_down_d < idx_up_d && idx_up_d < idx_up_w);
     }
 }

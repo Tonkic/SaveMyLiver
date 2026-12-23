@@ -36,12 +36,12 @@ pub(super) fn enabled() -> Result<bool> {
 fn enabled_in(root: &Path) -> Result<bool> {
     let dir = root.join("local");
     if !dir.try_exists()? {
-        return Ok(false);
+        return Ok(true);
     }
     ensure!(packs::plain(&dir)?.is_dir(), "invalid settings folder");
     let path = dir.join("desktop_pet.json");
     if !path.try_exists()? {
-        return Ok(false);
+        return Ok(true);
     }
     let meta = packs::plain(&path)?;
     ensure!(
@@ -749,13 +749,13 @@ mod tests {
     }
 
     #[test]
-    fn desktop_pet_setting_defaults_off_and_persists_atomically() {
+    fn desktop_pet_setting_defaults_on_and_persists_atomically() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!enabled_in(dir.path()).unwrap());
-        configure_enabled_in(dir.path(), true).unwrap();
         assert!(enabled_in(dir.path()).unwrap());
         configure_enabled_in(dir.path(), false).unwrap();
         assert!(!enabled_in(dir.path()).unwrap());
+        configure_enabled_in(dir.path(), true).unwrap();
+        assert!(enabled_in(dir.path()).unwrap());
     }
 
     #[test]

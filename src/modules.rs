@@ -23,6 +23,7 @@ pub fn nodes_area<'a>(nodes: impl IntoIterator<Item = &'a Node>) -> Result<[u32;
         n.region
             .into_iter()
             .chain(n.anchors.iter().map(|a| a.region))
+            .chain(n.any_anchors.iter().map(|a| a.region))
     }) {
         left = left.min(x);
         top = top.min(y);

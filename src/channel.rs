@@ -107,11 +107,6 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
     if disconnect {
         ensure!(full, "full access mode required to disconnect a channel");
     }
-    let _lock = if full {
-        window::dispatch_lock(&root)?
-    } else {
-        window::dispatch_guard(&root)?.0
-    };
     let initial = api.targets()?;
     ensure!(
         initial["capabilities"]["connect"] == true,
@@ -126,6 +121,11 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
         }
     } else {
         choose(&initial, channel_id)?
+    };
+    let _lock = if full {
+        window::dispatch_lock_for(&root, Some(&selected))?
+    } else {
+        window::dispatch_guard_for(&root, Some(&selected))?.0
     };
 
     if disconnect {

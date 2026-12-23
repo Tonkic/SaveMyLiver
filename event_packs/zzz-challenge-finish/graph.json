@@ -1,0 +1,24 @@
+{
+  "game_name": "绝区零",
+  "size": [1920, 1080],
+  "entry": "click_finish",
+  "budget": 1,
+  "nodes": [
+    {
+      "id": "click_finish",
+      "region": [1630, 1005, 150, 38],
+      "white_text": true,
+      "sha256": "2ff1ec6cbce0b5c416e506c66ead080462a8d8791217d0f3b17922c013e59369",
+      "anchors": [
+        {
+          "region": [1300, 1005, 150, 38],
+          "white_text": true,
+          "sha256": "92f8cd70183398752965a829e1c1dcaa32db426bf15b57f2d5d11e84f374d19e"
+        }
+      ],
+      "skill": "click_handoff",
+      "click": [1705, 1024],
+      "next": []
+    }
+  ]
+}

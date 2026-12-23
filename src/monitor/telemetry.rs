@@ -44,7 +44,13 @@ impl Run {
         self.data["area"] = json!(r);
     }
     pub fn focus(&mut self, node: &crate::event::Node) {
-        let focus = json!({"region":node.region,"point":node.click,"anchors":node.anchors.iter().map(|a|a.region).collect::<Vec<_>>()});
+        let anchors: Vec<_> = node
+            .anchors
+            .iter()
+            .chain(node.any_anchors.iter())
+            .map(|a| a.region)
+            .collect();
+        let focus = json!({"region":node.region,"point":node.click,"anchors":anchors});
         self.data["focus"] = focus.clone();
         if let Some(last) = self.data["frame_ring"]
             .as_array_mut()

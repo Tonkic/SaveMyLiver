@@ -284,4 +284,296 @@ mod tests {
         app.job_kind = JobKind::StopQueue;
         assert!(app.blocks_close());
     }
+
+    #[test]
+    fn render_ui_visual_snapshots_when_requested() {
+        let Ok(out_dir) = std::env::var("SML_UI_SNAPSHOT_DIR") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(out_dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        struct Tex {
+            w: usize,
+            h: usize,
+            px: Vec<[u8; 4]>,
+        }
+        impl Tex {
+            fn sample(&self, u: f32, v: f32) -> [f32; 4] {
+                if self.w == 0 || self.h == 0 {
+                    return [1., 1., 1., 1.];
+                }
+                let fx = (u.clamp(0., 1.) * self.w as f32 - 0.5).clamp(0., (self.w - 1) as f32);
+                let fy = (v.clamp(0., 1.) * self.h as f32 - 0.5).clamp(0., (self.h - 1) as f32);
+                let x0 = fx.floor() as usize;
+                let y0 = fy.floor() as usize;
+                let x1 = (x0 + 1).min(self.w - 1);
+                let y1 = (y0 + 1).min(self.h - 1);
+                let tx = fx - x0 as f32;
+                let ty = fy - y0 as f32;
+                let p = |x, y| self.px[y * self.w + x];
+                let (c00, c10, c01, c11) = (p(x0, y0), p(x1, y0), p(x0, y1), p(x1, y1));
+                let mut out = [0f32; 4];
+                for i in 0..4 {
+                    let top = c00[i] as f32 * (1. - tx) + c10[i] as f32 * tx;
+                    let bot = c01[i] as f32 * (1. - tx) + c11[i] as f32 * tx;
+                    out[i] = (top * (1. - ty) + bot * ty) / 255.;
+                }
+                out
+            }
+        }
+
+        let capture = |name: &str, size: egui::Vec2, dark: bool, app: &mut Desktop| {
+            let ppp = 1.5_f32;
+            let ctx = egui::Context::default();
+            theme_mode(&ctx, dark);
+            app.dark_mode = dark;
+            app.brand_tex = None;
+            app.last = Instant::now();
+            let mut textures: BTreeMap<egui::TextureId, Tex> = BTreeMap::new();
+            let apply_delta = |textures: &mut BTreeMap<egui::TextureId, Tex>,
+                               delta: &egui::TexturesDelta| {
+                for (id, d) in &delta.set {
+                    let (w, h, pixels): (usize, usize, Vec<[u8; 4]>) = match &d.image {
+                        egui::ImageData::Color(c) => (
+                            c.size[0],
+                            c.size[1],
+                            c.pixels.iter().map(|p| p.to_array()).collect(),
+                        ),
+                        egui::ImageData::Font(f) => (
+                            f.size[0],
+                            f.size[1],
+                            f.srgba_pixels(None).map(|p| p.to_array()).collect(),
+                        ),
+                    };
+                    if let Some([px, py]) = d.pos {
+                        if let Some(tex) = textures.get_mut(id) {
+                            for y in 0..h {
+                                for x in 0..w {
+                                    tex.px[(py + y) * tex.w + (px + x)] = pixels[y * w + x];
+                                }
+                            }
+                        }
+                    } else {
+                        textures.insert(*id, Tex { w, h, px: pixels });
+                    }
+                }
+            };
+            let mut last_out = None;
+            for frame in 0..3 {
+                let mut raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    time: Some(frame as f64 * 0.25),
+                    ..Default::default()
+                };
+                raw.viewports
+                    .entry(egui::ViewportId::ROOT)
+                    .or_default()
+                    .native_pixels_per_point = Some(ppp);
+                let out = ctx.run(raw, |ctx| app.panel(ctx));
+                apply_delta(&mut textures, &out.textures_delta);
+                last_out = Some(out);
+            }
+            let out = last_out.unwrap();
+            let primitives = ctx.tessellate(out.shapes, ppp);
+            let pw = (size.x * ppp).round() as usize;
+            let ph = (size.y * ppp).round() as usize;
+            let bg = controls::Palette::for_mode(dark).canvas.to_array();
+            let mut buf = vec![
+                [
+                    bg[0] as f32 / 255.,
+                    bg[1] as f32 / 255.,
+                    bg[2] as f32 / 255.,
+                    1.
+                ];
+                pw * ph
+            ];
+
+            for prim in primitives {
+                let egui::epaint::Primitive::Mesh(mesh) = prim.primitive else {
+                    continue;
+                };
+                let tex = textures.get(&mesh.texture_id);
+                let cx0 = (prim.clip_rect.min.x * ppp).floor().max(0.) as usize;
+                let cy0 = (prim.clip_rect.min.y * ppp).floor().max(0.) as usize;
+                let cx1 = (prim.clip_rect.max.x * ppp).ceil().min(pw as f32) as usize;
+                let cy1 = (prim.clip_rect.max.y * ppp).ceil().min(ph as f32) as usize;
+                if cx0 >= cx1 || cy0 >= cy1 {
+                    continue;
+                }
+                for tri in mesh.indices.chunks_exact(3) {
+                    let v0 = mesh.vertices[tri[0] as usize];
+                    let v1 = mesh.vertices[tri[1] as usize];
+                    let v2 = mesh.vertices[tri[2] as usize];
+                    let (x0, y0) = (v0.pos.x * ppp, v0.pos.y * ppp);
+                    let (x1, y1) = (v1.pos.x * ppp, v1.pos.y * ppp);
+                    let (x2, y2) = (v2.pos.x * ppp, v2.pos.y * ppp);
+                    let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+                    if area.abs() < 1e-5 {
+                        continue;
+                    }
+                    let inv = 1. / area;
+                    let bx0 = x0.min(x1).min(x2).floor().max(cx0 as f32) as usize;
+                    let by0 = y0.min(y1).min(y2).floor().max(cy0 as f32) as usize;
+                    let bx1 = (x0.max(x1).max(x2).ceil().min(cx1 as f32) as usize).min(pw);
+                    let by1 = (y0.max(y1).max(y2).ceil().min(cy1 as f32) as usize).min(ph);
+                    let c0 = v0.color.to_array().map(|c| c as f32 / 255.);
+                    let c1 = v1.color.to_array().map(|c| c as f32 / 255.);
+                    let c2 = v2.color.to_array().map(|c| c as f32 / 255.);
+                    for py in by0..by1 {
+                        let fy = py as f32 + 0.5;
+                        for px in bx0..bx1 {
+                            let fx = px as f32 + 0.5;
+                            let w0 = ((x1 - fx) * (y2 - fy) - (y1 - fy) * (x2 - fx)) * inv;
+                            let w1 = ((x2 - fx) * (y0 - fy) - (y2 - fy) * (x0 - fx)) * inv;
+                            let w2 = 1. - w0 - w1;
+                            if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+                                continue;
+                            }
+                            let u = w0 * v0.uv.x + w1 * v1.uv.x + w2 * v2.uv.x;
+                            let v = w0 * v0.uv.y + w1 * v1.uv.y + w2 * v2.uv.y;
+                            let tc = tex.map_or([1., 1., 1., 1.], |t| t.sample(u, v));
+                            let sr = (w0 * c0[0] + w1 * c1[0] + w2 * c2[0]) * tc[0];
+                            let sg = (w0 * c0[1] + w1 * c1[1] + w2 * c2[1]) * tc[1];
+                            let sb = (w0 * c0[2] + w1 * c1[2] + w2 * c2[2]) * tc[2];
+                            let sa = (w0 * c0[3] + w1 * c1[3] + w2 * c2[3]) * tc[3];
+                            let dst = &mut buf[py * pw + px];
+                            let inv_a = 1. - sa;
+                            dst[0] = (sr + dst[0] * inv_a).clamp(0., 1.);
+                            dst[1] = (sg + dst[1] * inv_a).clamp(0., 1.);
+                            dst[2] = (sb + dst[2] * inv_a).clamp(0., 1.);
+                        }
+                    }
+                }
+            }
+            let mut img = image::RgbaImage::new(pw as u32, ph as u32);
+            for (idx, px) in buf.iter().enumerate() {
+                let x = (idx % pw) as u32;
+                let y = (idx / pw) as u32;
+                img.put_pixel(
+                    x,
+                    y,
+                    image::Rgba([
+                        (px[0] * 255.).round() as u8,
+                        (px[1] * 255.).round() as u8,
+                        (px[2] * 255.).round() as u8,
+                        255,
+                    ]),
+                );
+            }
+            img.save(dir.join(format!("{name}.png"))).unwrap();
+        };
+
+        let live_state = json!({
+            "control_allowed": true,
+            "queue_running": false,
+            "capabilities": {"connect": true},
+            "channels": [
+                {
+                    "id": "ch1",
+                    "name": "camera",
+                    "state": "Connected",
+                    "online": true,
+                    "ready": true,
+                    "width": 1920,
+                    "height": 1080,
+                    "windows": [{"process_exe": "StarRail.exe", "foreground": true, "shell": false}],
+                    "enabled_tasks": [{"name": "每日实训"}, {"name": "清体力"}]
+                },
+                {
+                    "id": "ch2",
+                    "name": "gamer2",
+                    "state": "Disconnected",
+                    "online": false,
+                    "ready": false
+                }
+            ]
+        });
+
+        let mut app = Desktop::initial();
+        app.full_access = true;
+        app.compatibility = true;
+        app.connection = assistance::connection_summary(&live_state);
+        app.connection_detail = Some(live_state.to_string());
+        app.connection_state = Some(live_state.clone());
+        app.rows = vec![json!({
+            "pack": "zzz-knight-curtain",
+            "digest": "a".repeat(64),
+            "activity_name": "骑士帷幕限时活动",
+            "game_name": "绝区零",
+            "start_date": "2026-04-10",
+            "visual": true,
+            "installed": true,
+            "version": "1.0.0"
+        })];
+        app.runs.insert(
+            "ch1".into(),
+            json!({
+                "target": "ch1",
+                "pack": "zzz-knight-curtain",
+                "digest": "a".repeat(64),
+                "mode": "event_execute",
+                "state": "confirmed",
+                "elapsed_ms": 14200
+            }),
+        );
+        capture("01_monitor_live", vec2(440., 680.), false, &mut app);
+        capture("06_monitor_dark", vec2(440., 680.), true, &mut app);
+
+        let running_state = json!({
+            "control_allowed": true,
+            "queue_running": true,
+            "queue": {"isRunning": true, "currentTask": "崩铁货币战争 cwagent", "progress": "1 / 2", "elapsed": "00:18:42"},
+            "channels": [
+                {"id": "ch1", "name": "camera", "state": "Connected", "online": true, "ready": true, "running_task": {"name": "崩铁货币战争 cwagent", "elapsed": "00:18:42", "type": "wrapper"}}
+            ]
+        });
+        let mut run_app = Desktop::initial();
+        run_app.compatibility = true;
+        run_app.connection = assistance::connection_summary(&running_state);
+        run_app.connection_detail = Some(running_state.to_string());
+        run_app.connection_state = Some(running_state);
+        run_app.runs.insert(
+            "ch1".into(),
+            json!({
+                "target": "ch1",
+                "id": "run-1",
+                "pack": "knight-event",
+                "digest": "b".repeat(64),
+                "mode": "event_execute",
+                "state": "handoff",
+                "route": "slow",
+                "reason": "unknown_screen",
+                "elapsed_ms": 9500
+            }),
+        );
+        capture("02_monitor_running", vec2(440., 680.), false, &mut run_app);
+
+        let mut comm_app = Desktop::initial();
+        comm_app.page = 1;
+        comm_app.mine = false;
+        comm_app.online = vec![
+            json!({"id": "zzz-knight-curtain", "activity_name": "骑士帷幕限时活动", "game_name": "绝区零", "start_date": "2026-04-10", "version": "1.0.0", "sha256": "c".repeat(64)}),
+            json!({"id": "hsr-currency-war", "activity_name": "货币战争活动指引", "game_name": "崩坏：星穹铁道", "start_date": "2026-04-02", "version": "1.1.0", "sha256": "d".repeat(64)}),
+        ];
+        comm_app.rows = app.rows.clone();
+        comm_app.targets = assistance::merge_targets(&[], Some(&live_state));
+        comm_app.target = "ch1".into();
+        capture(
+            "03_community_discover",
+            vec2(440., 680.),
+            false,
+            &mut comm_app,
+        );
+
+        comm_app.mine = true;
+        comm_app.expanded = Some("zzz-knight-curtain".into());
+        capture("04_community_mine", vec2(440., 680.), false, &mut comm_app);
+
+        let mut set_app = Desktop::initial();
+        set_app.page = 2;
+        set_app.full_access = true;
+        set_app.compatibility = true;
+        capture("05_settings", vec2(440., 680.), false, &mut set_app);
+    }
 }

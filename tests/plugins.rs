@@ -228,6 +228,7 @@ fn full_access_unlocks_admin_tools_via_cli_and_mcp() {
     let call = |name: &str, args: Value, ok| run(home, &["call", name, &args.to_string()], ok);
 
     let target_args = json!({
+        "action": "save",
         "target": "gacha",
         "channel_id": "ch1",
         "process_exe": "game.exe",
@@ -239,44 +240,51 @@ fn full_access_unlocks_admin_tools_via_cli_and_mcp() {
 
     // Standard mode refuses admin writes.
     assert_eq!(
-        call("access_mode", json!({}), true)["access_mode"],
+        call("admin_state", json!({}), true)["access_mode"],
         "standard"
     );
-    call("game_target_save", target_args.clone(), false);
+    call("game_target", target_args.clone(), false);
     call(
-        "plugin_save",
-        json!({"id": "agent_pack", "graph": graph}),
+        "plugin_manage",
+        json!({"action": "save", "id": "agent_pack", "graph": graph}),
         false,
     );
     call("admin_state", json!({"clear": ["all"]}), false);
     call("yomori_call", json!({"tool": "yomori_status"}), false);
 
-    // Enable full access via CLI.
+    // Enable full access via CLI and verify via admin_state.
     assert_eq!(
         run(home, &["access-mode", "full"], true)["full_access"],
         true
     );
-    assert_eq!(call("access_mode", json!({}), true)["access_mode"], "full");
+    assert_eq!(call("admin_state", json!({}), true)["access_mode"], "full");
 
-    // Target lifecycle works end to end.
-    assert_eq!(call("game_target_save", target_args, true)["saved"], true);
-    assert_eq!(call("game_target_list", json!({}), true)["count"], 1);
+    // Target lifecycle works end to end via game_target & game_targets(scope=registered).
+    assert_eq!(call("game_target", target_args, true)["saved"], true);
     assert_eq!(
-        call("game_target_remove", json!({"target": "gacha"}), true)["removed"],
+        call("game_targets", json!({"scope": "registered"}), true)["count"],
+        1
+    );
+    assert_eq!(
+        call(
+            "game_target",
+            json!({"action": "remove", "target": "gacha"}),
+            true
+        )["removed"],
         true
     );
 
-    // Plugin install, auto-versioned update, rollback, and uninstall work via MCP.
+    // Plugin install, auto-versioned update, rollback, and uninstall work via plugin_manage.
     let v1 = call(
-        "plugin_save",
-        json!({"id": "agent_pack", "graph": graph}),
+        "plugin_manage",
+        json!({"action": "save", "id": "agent_pack", "graph": graph}),
         true,
     );
     assert_eq!(v1["version"], "1.0.0");
     graph["nodes"][0]["key"] = json!("esc");
     let v2 = call(
-        "plugin_save",
-        json!({"id": "agent_pack", "graph": graph}),
+        "plugin_manage",
+        json!({"action": "save", "id": "agent_pack", "graph": graph}),
         true,
     );
     assert_eq!(v2["version"], "1.0.1");
@@ -293,7 +301,7 @@ fn full_access_unlocks_admin_tools_via_cli_and_mcp() {
         true,
     );
 
-    // Guard markers can be set and cleared cleanly.
+    // Guard markers and mode switching work cleanly via admin_state.
     call("admin_state", json!({"set_stop": true}), true);
     assert_eq!(
         call("admin_state", json!({}), true)["markers"]["stop"],
@@ -301,6 +309,14 @@ fn full_access_unlocks_admin_tools_via_cli_and_mcp() {
     );
     let cleared = call("admin_state", json!({"clear": ["all"]}), true);
     assert_eq!(cleared["markers"]["stop"], false);
+    assert_eq!(
+        call("admin_state", json!({"mode": "standard"}), true)["access_mode"],
+        "standard"
+    );
+    assert_eq!(
+        call("admin_state", json!({"mode": "full"}), true)["full_access"],
+        true
+    );
 
     // Guides can be updated directly without passing previous in full mode.
     let g1 =
@@ -313,4 +329,55 @@ fn full_access_unlocks_admin_tools_via_cli_and_mcp() {
         call("game_guide", json!({"game_name": "测试"}), true)["guide"],
         g2
     );
+
+    // Community list (standard & full) and community_install (full only) work via MCP plugin_manage.
+    let feed_dir = home.join("feed");
+    let pack_src = feed_dir.join("comm_demo");
+    fs::create_dir_all(&pack_src).unwrap();
+    let mut cg: Value =
+        serde_json::from_str(include_str!("../event_packs/walkthrough/graph.json")).unwrap();
+    cg["activity_name"] = json!("社区演示活动");
+    cg["game_name"] = json!("测试游戏");
+    cg["start_date"] = json!("2026-12-20");
+    fs::write(pack_src.join("graph.json"), cg.to_string()).unwrap();
+    run(
+        home,
+        &[
+            "plugin",
+            "pack",
+            pack_src.to_str().unwrap(),
+            "1.0.0",
+            feed_dir.join("comm_demo.smlpack").to_str().unwrap(),
+        ],
+        true,
+    );
+    run(home, &["plugin", "index", feed_dir.to_str().unwrap()], true);
+    let feed_index = feed_dir.join("index.json");
+    let feed_str = feed_index.to_str().unwrap();
+
+    // Standard mode allows read-only community_list but rejects community_install.
+    call("admin_state", json!({"mode": "standard"}), true);
+    let listed = call(
+        "plugin_manage",
+        json!({"action": "community_list", "feed": feed_str, "query": "演示"}),
+        true,
+    );
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["packs"][0]["id"], "comm_demo");
+    assert_eq!(listed["input_authorized"], false);
+    call(
+        "plugin_manage",
+        json!({"action": "community_install", "feed": feed_str, "pack": "comm_demo"}),
+        false,
+    );
+
+    // Full mode installs cleanly from the community feed via MCP with SHA-256 verification.
+    call("admin_state", json!({"mode": "full"}), true);
+    let installed = call(
+        "plugin_manage",
+        json!({"action": "community_install", "feed": feed_str, "pack": "comm_demo"}),
+        true,
+    );
+    assert_eq!(installed["pack"], "comm_demo");
+    assert_eq!(installed["version"], "1.0.0");
 }

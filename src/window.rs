@@ -139,6 +139,7 @@ fn rect_within([x, y, w, h]: [u32; 4], [ax, ay, aw, ah]: [u32; 4]) -> bool {
 fn node_within_area(n: &crate::event::Node, area: [u32; 4]) -> bool {
     n.region.is_some_and(|r| rect_within(r, area))
         && n.anchors.iter().all(|a| rect_within(a.region, area))
+        && n.any_anchors.iter().all(|a| rect_within(a.region, area))
 }
 pub(crate) fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Result<bool> {
     let matches = |[x, y, w, h]: [u32; 4],
@@ -178,6 +179,24 @@ pub(crate) fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4
             return Ok(false);
         }
     }
+    if !n.any_anchors.is_empty() {
+        let mut matched_any = false;
+        for a in &n.any_anchors {
+            if matches(
+                a.region,
+                a.white_text,
+                a.mask,
+                &a.sha256,
+                a.template.as_ref(),
+            )? {
+                matched_any = true;
+                break;
+            }
+        }
+        if !matched_any {
+            return Ok(false);
+        }
+    }
     Ok(true)
 }
 fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::event::Node> {
@@ -193,6 +212,40 @@ fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::ev
 fn post_action_changed(still_visible: [bool; 2]) -> bool {
     still_visible.iter().any(|visible| !visible)
 }
+fn queue_running_channel(api: &impl Backend, queue: &Value) -> Option<String> {
+    if let Some(ch) = queue["channelId"].as_str().filter(|s| !s.is_empty()) {
+        return Some(ch.to_owned());
+    }
+    let current = queue["currentTask"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "-" && *s != "－")?;
+    let reply = api.call("yomori_tasks", json!({"action": "list"})).ok()?;
+    let rows = reply["tasks"].as_array()?;
+    let mut matches = rows
+        .iter()
+        .filter(|t| t["name"].as_str().is_some_and(|n| n.trim() == current))
+        .filter_map(|t| t["channelId"].as_str().filter(|s| !s.is_empty()));
+    let first = matches.next()?;
+    if matches.all(|id| id == first) {
+        Some(first.to_owned())
+    } else {
+        None
+    }
+}
+
+fn queue_blocks_channel(queue: &Value, ch: &str, resolved_channel: Option<&str>) -> bool {
+    if queue["hasAbnormal"] == true {
+        return true;
+    }
+    if queue["isRunning"] != true {
+        return false;
+    }
+    resolved_channel
+        .or_else(|| queue["channelId"].as_str().filter(|s| !s.is_empty()))
+        .is_none_or(|qch| qch == ch)
+}
+
 pub(crate) fn channel_ready(
     api: &impl Backend,
     ch: &str,
@@ -200,10 +253,18 @@ pub(crate) fn channel_ready(
     require_control: bool,
 ) -> Result<()> {
     let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    let queue_busy = if require_idle {
+        let resolved = if status["queue"]["isRunning"] == true {
+            queue_running_channel(api, &status["queue"])
+        } else {
+            None
+        };
+        queue_blocks_channel(&status["queue"], ch, resolved.as_deref())
+    } else {
+        false
+    };
     ensure!(
-        (!require_idle
-            || (status["queue"]["isRunning"] == false && status["queue"]["hasAbnormal"] == false))
-            && (!require_control || status["controlAllowed"] == true),
+        !queue_busy && (!require_control || status["controlAllowed"] == true),
         "queue busy or control unavailable"
     );
     let rows = status["channels"].as_array().context("missing channels")?;
@@ -325,6 +386,9 @@ pub(crate) fn normalize_key_v2(raw: &str) -> String {
                 && s.len() >= 2
                 && s[1..].bytes().all(|b| b.is_ascii_digit()) =>
             {
+                s.to_ascii_uppercase()
+            }
+            s if s.len() == 1 && s.bytes().all(|b| b.is_ascii_alphabetic()) => {
                 s.to_ascii_uppercase()
             }
             _ => trimmed.to_owned(),
@@ -974,31 +1038,38 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     if name == "game_input" {
         return direct::execute(&root, &api, &t, args);
     }
+    if name == "game_align" {
+        return align::execute(&root, &api, &t, args);
+    }
+    if name == "game_navigate" {
+        return navigate::execute(&root, &api, &t, args);
+    }
     let read_only = matches!(
         name,
-        "game_view"
-            | "game_inspect"
-            | "event_handoff"
-            | "game_observe"
-            | "game_analyze"
-            | "event_record"
+        "game_view" | "event_handoff" | "game_observe" | "event_record" | "game_wait"
     );
     if read_only {
         channel_ready(&api, &t.channel_id, false, false)?;
-        if matches!(name, "game_view" | "game_inspect" | "event_handoff") {
+        if matches!(name, "game_view" | "event_handoff") {
             return crate::vision::capture(&api, &t, args);
+        }
+        if name == "game_wait" {
+            return wait::execute(&root, &api, &t, args);
         }
         if name == "event_record" {
             return recording::sample(&api, &t, args);
         }
     }
-    let (_lock, guard) = if read_only || (full && !live) {
+    let (_lock, guard) = if read_only {
+        (None, input_pending_path(&root, Some(&t.channel_id)))
+    } else if full && !live {
         (
-            dispatch_lock(&root)?,
-            root.join("runs/rust-daily/input.pending"),
+            Some(dispatch_lock_for(&root, Some(&t.channel_id))?),
+            input_pending_path(&root, Some(&t.channel_id)),
         )
     } else {
-        dispatch_guard(&root)?
+        let (lock, guard) = dispatch_guard_for(&root, Some(&t.channel_id))?;
+        (Some(lock), guard)
     };
     if !live && !read_only {
         if full {
@@ -1008,7 +1079,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             idle(&api, &t.channel_id, false)?;
         }
     }
-    if name == "game_analyze" || (name == "game_observe" && args["auto"] == true) {
+    if name == "game_observe" && (args["auto"] == true || args.get("frames").is_some()) {
         ensure!(
             args.as_object().unwrap().keys().all(|k| matches!(
                 k.as_str(),
@@ -1065,6 +1136,103 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         });
     }
     if name == "game_observe" {
+        if let Some(raw_minimap) = args.get("minimap") {
+            ensure!(
+                args.get("color_blob").is_none()
+                    && args.get("region").is_none()
+                    && args.get("regions").is_none()
+                    && args.get("template_reference").is_none()
+                    && args.get("search_region").is_none()
+                    && args.get("template_scales").is_none()
+                    && args.get("template_size").is_none()
+                    && args.get("ocr_language").is_none()
+                    && args.get("ocr_query").is_none()
+                    && args.get("ocr_queries").is_none()
+                    && args.get("mask").is_none()
+                    && args["template"] != true
+                    && args["white_text"] != true,
+                "minimap cannot be combined with other recognition modes"
+            );
+            let mut spec: crate::recognition::MinimapHeadingSpec =
+                serde_json::from_value(raw_minimap.clone())?;
+            if let Some(base) = args.get("base_size") {
+                scale_minimap_spec(&mut spec, base, t.size)?;
+            }
+            let validated = spec.validate(t.size)?;
+            let area = validated.capture_area;
+            let origin = [area[0], area[1]];
+            return frames::with_source(&api, &t, false, area, |source| {
+                let start = Instant::now();
+                let a = source.next()?;
+                let first = start.elapsed().as_micros();
+                let b = source.next()?;
+                let second = start.elapsed().as_micros() - first;
+                let minimap = crate::recognition::confirm_minimap_heading(
+                    &a.pixels, &b.pixels, &spec, &validated, origin,
+                )?;
+                Ok(json!({
+                    "minimap": minimap,
+                    "capture_area": area,
+                    "size": t.size,
+                    "transport": source.transport_name(),
+                    "first_us": first,
+                    "second_us": second,
+                    "input_authorized": false
+                }))
+            });
+        }
+        if let Some(raw_blob) = args.get("color_blob") {
+            ensure!(
+                args.get("regions").is_none()
+                    && args.get("template_reference").is_none()
+                    && args.get("search_region").is_none()
+                    && args.get("template_scales").is_none()
+                    && args.get("template_size").is_none()
+                    && args.get("ocr_language").is_none()
+                    && args.get("ocr_query").is_none()
+                    && args.get("ocr_queries").is_none()
+                    && args.get("mask").is_none()
+                    && args["template"] != true
+                    && args["white_text"] != true,
+                "color_blob cannot be combined with other recognition modes"
+            );
+            let mut spec: crate::recognition::ColorBlobSpec =
+                serde_json::from_value(raw_blob.clone())?;
+            if spec.search_region.is_none() && args.get("region").is_some() {
+                spec.search_region = Some(recording::map_region(args, t.size)?);
+            } else if let Some(sr) = spec.search_region
+                && let Some(base) = args.get("base_size")
+            {
+                spec.search_region = Some(recording::map_region(
+                    &json!({"region": sr, "base_size": base}),
+                    t.size,
+                )?);
+            } else if args.get("base_size").is_some() {
+                anyhow::bail!("base_size requires region or color_blob.search_region");
+            }
+            let area = spec.validate(t.size)?;
+            let local = [0, 0, area[2], area[3]];
+            let origin = [area[0], area[1]];
+            return frames::with_source(&api, &t, false, area, |source| {
+                let start = Instant::now();
+                let a = source.next()?;
+                let first = start.elapsed().as_micros();
+                let b = source.next()?;
+                let second = start.elapsed().as_micros() - first;
+                let blob = crate::recognition::confirm_color_blob(
+                    &a.pixels, &b.pixels, &spec, local, origin,
+                )?;
+                Ok(json!({
+                    "color_blob": blob,
+                    "search_region": area,
+                    "size": t.size,
+                    "transport": source.transport_name(),
+                    "first_us": first,
+                    "second_us": second,
+                    "input_authorized": false
+                }))
+            });
+        }
         if let Some(raw_list) = args.get("regions") {
             ensure!(
                 args.get("region").is_none()
@@ -1073,6 +1241,8 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     && args.get("template_scales").is_none()
                     && args.get("template_size").is_none()
                     && args.get("ocr_language").is_none()
+                    && args.get("ocr_query").is_none()
+                    && args.get("ocr_queries").is_none()
                     && args.get("mask").is_none(),
                 "regions cannot be combined with single-region search/mask/ocr options"
             );
@@ -1251,6 +1421,87 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 }))
             });
         }
+        let has_ocr_query = args.get("ocr_query").is_some() || args.get("ocr_queries").is_some();
+        let ocr_scale = crate::recognition::parse_ocr_scale(args.get("ocr_scale"))?;
+        if has_ocr_query || ocr_scale.is_some() {
+            ensure!(
+                args.get("ocr_language").is_some(),
+                "ocr_query/ocr_queries/ocr_scale requires ocr_language"
+            );
+        }
+        if let Some(lang) = args.get("ocr_language").and_then(Value::as_str) {
+            let mapped_region = if args.get("region").is_some() {
+                Some(recording::map_region(args, t.size)?)
+            } else {
+                None
+            };
+            let large_region = mapped_region.is_some_and(|[_, _, w, h]| w > 512 || h > 512);
+            if mapped_region.is_none() || has_ocr_query || large_region {
+                ensure!(
+                    args.get("template_reference").is_none()
+                        && args.get("search_region").is_none()
+                        && args.get("template_scales").is_none()
+                        && args.get("template_size").is_none()
+                        && args.get("mask").is_none()
+                        && args["template"] != true,
+                    "ocr locator cannot be combined with template or mask options"
+                );
+                let area = match mapped_region {
+                    Some(r) => {
+                        ensure!(
+                            r[2] >= 8
+                                && r[3] >= 8
+                                && r[0].saturating_add(r[2]) <= t.size[0]
+                                && r[1].saturating_add(r[3]) <= t.size[1],
+                            "OCR region outside window or too small"
+                        );
+                        r
+                    }
+                    None => {
+                        ensure!(args.get("base_size").is_none(), "base_size requires region");
+                        [0, 0, t.size[0], t.size[1]]
+                    }
+                };
+                let white_text = args["white_text"] == true;
+                crate::recognition::validate_mode(area, white_text, false, false, Some(lang))?;
+                crate::recognition::resolve_ocr_scale(area[2], area[3], ocr_scale)?;
+                let mut queries = Vec::new();
+                if let Some(q) = args.get("ocr_query").and_then(Value::as_str) {
+                    ensure!(!q.trim().is_empty(), "ocr_query must not be empty");
+                    queries.push(q.to_owned());
+                }
+                if let Some(arr) = args.get("ocr_queries").and_then(Value::as_array) {
+                    ensure!(
+                        (1..=16).contains(&arr.len()),
+                        "ocr_queries must have 1..=16 entries"
+                    );
+                    for v in arr {
+                        let s = v.as_str().context("ocr_queries entries must be strings")?;
+                        ensure!(!s.trim().is_empty(), "ocr_queries entry must not be empty");
+                        queries.push(s.to_owned());
+                    }
+                }
+                return frames::with_source(&api, &t, false, area, |source| {
+                    let start = Instant::now();
+                    let a = source.next()?;
+                    let b = source.next()?;
+                    let mut out = crate::recognition::observe_ocr_find(
+                        &a.pixels,
+                        &b.pixels,
+                        lang,
+                        white_text,
+                        [area[0], area[1]],
+                        &queries,
+                        ocr_scale,
+                    )?;
+                    out["region"] = json!(area);
+                    out["size"] = json!(t.size);
+                    out["transport"] = json!(source.transport_name());
+                    out["elapsed_us"] = json!(start.elapsed().as_micros());
+                    Ok(out)
+                });
+            }
+        }
         ensure!(args.get("region").is_some(), "region or regions required");
         let region = recording::map_region(args, t.size)?;
         let [x, y, w, h] = region;
@@ -1350,10 +1601,11 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
             if template || language.is_some() {
                 let a = source.next()?;
                 let b = source.next()?;
-                let mut result = crate::recognition::observe(
+                let mut result = crate::recognition::observe_scaled(
                     &a.pixels,
                     &b.pixels,
                     language.map(|tag| (tag, white_text)),
+                    ocr_scale,
                 )?;
                 recording::locate(&mut result, x, y);
                 result["region"] = json!(region);
@@ -1567,6 +1819,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             check()?;
                             input.position(&control, point, node.atomic_click)
                         })?;
+                        if input.v2.is_some() {
+                            source.reopen_after_input()?;
+                        }
                         for _ in 0..2 {
                             check()?;
                             let hover = monitor.timed("hover_capture", || input.frame(source))?;
@@ -1601,6 +1856,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             input.press(&control, point)
                         })?;
                     }
+                    if input.v2.is_some() {
+                        source.reopen_after_input()?;
+                    }
                     2000
                 } else if let Some(key) = node.key.as_deref() {
                     if !live {
@@ -1616,6 +1874,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         check()?;
                         input.tap(&b.meta, key)
                     })?;
+                    if input.v2.is_some() {
+                        source.reopen_after_input()?;
+                    }
                     2000
                 } else {
                     ensure!(node.skill.as_deref() == Some("wait"), "unsupported action");
@@ -1722,30 +1983,121 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     Ok(output)
 }
 
-pub(crate) fn dispatch_lock(root: &std::path::Path) -> Result<File> {
+fn channel_lock_key(channel_id: &str) -> String {
+    if !channel_id.is_empty()
+        && channel_id.len() <= 64
+        && channel_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        channel_id.to_owned()
+    } else {
+        let hex = format!("{:x}", Sha256::digest(channel_id.as_bytes()));
+        format!("ch_{}", &hex[..16])
+    }
+}
+
+pub(crate) fn input_pending_path(
+    root: &std::path::Path,
+    channel_id: Option<&str>,
+) -> std::path::PathBuf {
+    let dir = root.join("runs/rust-daily");
+    match channel_id.filter(|s| !s.is_empty()) {
+        Some(ch) => dir.join(format!("input.{}.pending", channel_lock_key(ch))),
+        None => dir.join("input.pending"),
+    }
+}
+
+pub(crate) fn list_input_pending_paths(root: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
+    let dir = root.join("runs/rust-daily");
+    let mut paths = Vec::new();
+    let legacy = dir.join("input.pending");
+    if legacy.try_exists()? {
+        paths.push(legacy);
+    }
+    if dir.try_exists()? {
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(s) = name.to_str() else {
+                continue;
+            };
+            if s.starts_with("input.") && s.ends_with(".pending") && s != "input.pending" {
+                paths.push(entry.path());
+            }
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+pub(crate) fn has_any_input_pending(root: &std::path::Path) -> Result<bool> {
+    Ok(!list_input_pending_paths(root)?.is_empty())
+}
+
+pub(crate) fn clear_or_reject_pending(
+    root: &std::path::Path,
+    channel_id: &str,
+    force: bool,
+) -> Result<std::path::PathBuf> {
+    let scoped = input_pending_path(root, Some(channel_id));
+    for candidate in [input_pending_path(root, None), scoped.clone()] {
+        if candidate.try_exists()? {
+            if force {
+                fs::remove_file(&candidate)?;
+            } else {
+                anyhow::bail!(
+                    "input.pending exists; pass force:true or call admin_state clear:[input_pending]"
+                );
+            }
+        }
+    }
+    Ok(scoped)
+}
+
+pub(crate) fn dispatch_lock_for(root: &std::path::Path, channel_id: Option<&str>) -> Result<File> {
     let dir = root.join("runs/rust-daily");
     fs::create_dir_all(&dir)?;
+    let filename = match channel_id.filter(|s| !s.is_empty()) {
+        Some(ch) => format!("dispatch.{}.lock", channel_lock_key(ch)),
+        None => "dispatch.lock".to_owned(),
+    };
     let lock = File::options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(dir.join("dispatch.lock"))?;
+        .open(dir.join(filename))?;
     lock.try_lock()?;
     Ok(lock)
 }
 
-pub(crate) fn dispatch_guard(root: &std::path::Path) -> Result<(File, std::path::PathBuf)> {
+#[cfg(test)]
+pub(crate) fn dispatch_lock(root: &std::path::Path) -> Result<File> {
+    dispatch_lock_for(root, None)
+}
+
+pub(crate) fn dispatch_guard_for(
+    root: &std::path::Path,
+    channel_id: Option<&str>,
+) -> Result<(File, std::path::PathBuf)> {
     let dir = root.join("runs/rust-daily");
-    let lock = dispatch_lock(root)?;
-    let guard = dir.join("input.pending");
+    let lock = dispatch_lock_for(root, channel_id)?;
+    let legacy = input_pending_path(root, None);
+    let guard = input_pending_path(root, channel_id);
     ensure!(
-        !guard.try_exists()?
+        !legacy.try_exists()?
+            && !guard.try_exists()?
             && !dir.join("pending.json").try_exists()?
             && !root.join("runs/daily/pending-scope.json").try_exists()?,
         "unresolved operation"
     );
     Ok((lock, guard))
+}
+
+#[cfg(test)]
+pub(crate) fn dispatch_guard(root: &std::path::Path) -> Result<(File, std::path::PathBuf)> {
+    dispatch_guard_for(root, None)
 }
 
 #[test]
@@ -1759,6 +2111,64 @@ fn dispatch_requires_idle_and_no_pending() {
     assert!(dispatch_guard(root).is_err());
     fs::remove_file(pending).unwrap();
     assert!(dispatch_guard(root).is_ok());
+}
+
+#[test]
+fn dispatch_lock_is_isolated_per_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (lock_a, pending_a) = dispatch_guard_for(root, Some("ch_a")).unwrap();
+    assert!(dispatch_guard_for(root, Some("ch_a")).is_err());
+    let (lock_b, pending_b) = dispatch_guard_for(root, Some("ch_b")).unwrap();
+    assert_ne!(pending_a, pending_b);
+    drop(lock_a);
+    drop(lock_b);
+    fs::write(&pending_a, []).unwrap();
+    assert!(dispatch_guard_for(root, Some("ch_a")).is_err());
+    assert!(dispatch_guard_for(root, Some("ch_b")).is_ok());
+    assert!(has_any_input_pending(root).unwrap());
+    fs::remove_file(&pending_a).unwrap();
+    assert!(!has_any_input_pending(root).unwrap());
+    // Legacy global input.pending still blocks every channel
+    let legacy = input_pending_path(root, None);
+    fs::write(&legacy, []).unwrap();
+    assert!(dispatch_guard_for(root, Some("ch_b")).is_err());
+    assert!(dispatch_lock(root).is_ok());
+    fs::remove_file(&legacy).unwrap();
+}
+
+#[test]
+fn queue_busy_only_blocks_matching_or_unscoped_channel() {
+    assert!(!queue_blocks_channel(
+        &json!({"isRunning": false, "hasAbnormal": false}),
+        "20a1dbbf",
+        None
+    ));
+    assert!(!queue_blocks_channel(
+        &json!({"isRunning": true, "hasAbnormal": false, "channelId": "1acafc0f"}),
+        "20a1dbbf",
+        None
+    ));
+    assert!(!queue_blocks_channel(
+        &json!({"isRunning": true, "hasAbnormal": false}),
+        "20a1dbbf",
+        Some("1acafc0f")
+    ));
+    assert!(queue_blocks_channel(
+        &json!({"isRunning": true, "hasAbnormal": false, "channelId": "20a1dbbf"}),
+        "20a1dbbf",
+        None
+    ));
+    assert!(queue_blocks_channel(
+        &json!({"isRunning": true, "hasAbnormal": false}),
+        "20a1dbbf",
+        None
+    ));
+    assert!(queue_blocks_channel(
+        &json!({"isRunning": false, "hasAbnormal": true, "channelId": "1acafc0f"}),
+        "20a1dbbf",
+        Some("1acafc0f")
+    ));
 }
 
 #[test]
@@ -1830,7 +2240,52 @@ fn read_targets_file_surfaces_invalid_json() {
     assert!(read_targets_file(dir.path()).is_err());
 }
 
+pub(crate) fn scale_minimap_spec(
+    spec: &mut crate::recognition::MinimapHeadingSpec,
+    base_val: &Value,
+    frame_size: [u32; 2],
+) -> Result<()> {
+    let base: [u32; 2] = serde_json::from_value(base_val.clone())?;
+    ensure!(
+        (8..=8192).contains(&base[0]) && (8..=8192).contains(&base[1]),
+        "invalid base_size"
+    );
+    let sx = f64::from(frame_size[0]) / f64::from(base[0]);
+    let sy = f64::from(frame_size[1]) / f64::from(base[1]);
+    let sr = sx.min(sy);
+    spec.region = recording::map_region(
+        &json!({"region": spec.region, "base_size": base_val}),
+        frame_size,
+    )?;
+    if let Some([cx, cy]) = spec.center {
+        spec.center = Some([cx * sx, cy * sy]);
+    }
+    spec.inner_radius *= sr;
+    if let Some(r) = spec.outer_radius {
+        spec.outer_radius = Some(r * sr);
+    }
+    spec.target_min_radius *= sr;
+    if let Some(r) = spec.target_max_radius {
+        spec.target_max_radius = Some(r * sr);
+    }
+    if let Some(tb) = &mut spec.target_blob {
+        if let Some(r) = tb.search_region {
+            tb.search_region = Some(recording::map_region(
+                &json!({"region": r, "base_size": base_val}),
+                frame_size,
+            )?);
+        }
+        if let Some([rx, ry]) = tb.reference_point {
+            tb.reference_point = Some([rx * sx, ry * sy]);
+        }
+    }
+    Ok(())
+}
+
+mod align;
 mod direct;
+mod navigate;
 #[cfg(test)]
 mod recognition_tests;
 mod recording;
+mod wait;

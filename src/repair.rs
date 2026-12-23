@@ -137,6 +137,10 @@ pub fn check_ready() -> Result<()> {
             "stopped or unresolved operation"
         );
     }
+    ensure!(
+        !crate::window::has_any_input_pending(&home)?,
+        "stopped or unresolved operation"
+    );
     Ok(())
 }
 pub(crate) fn max_budget(full: bool) -> usize {

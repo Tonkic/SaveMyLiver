@@ -55,43 +55,48 @@ pub(super) fn button(ui: &mut Ui, action: &str) -> bool {
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let center = rect.center();
-        let shadow = egui::epaint::Shadow {
-            offset: [2, 2],
-            blur: 10,
-            spread: 0,
-            color: Color32::from_black_alpha(28),
-        };
-        p.add(shadow.as_shape(rect, 25));
-        let blend = |channel: f32| (27. + bg * (channel - 27.)).round() as u8;
-        p.circle_filled(
-            center,
-            25.,
-            Color32::from_rgb(blend(150.), blend(94.), blend(255.)),
-        );
-        let tray = if active {
-            Color32::from_gray(235)
+        let idle_bg = if ui.visuals().dark_mode {
+            Color32::from_rgb(44, 44, 46)
         } else {
-            Color32::from_rgb(182, 143, 255)
+            Color32::from_rgb(245, 245, 247)
         };
+        let apple_blue = Color32::from_rgb(0, 113, 227);
+        let fill = idle_bg.lerp_to_gamma(apple_blue, bg);
+        p.circle_filled(center, 22., fill);
+        if bg < 0.05 {
+            p.circle_stroke(
+                center,
+                22.,
+                Stroke::new(
+                    1_f32,
+                    if ui.visuals().dark_mode {
+                        Color32::from_rgb(56, 56, 58)
+                    } else {
+                        Color32::from_rgb(214, 214, 214)
+                    },
+                ),
+            );
+        }
+        let tray = if active { Color32::WHITE } else { apple_blue };
         p.add(Shape::line(
             vec![
-                center + vec2(-10., 4.),
-                center + vec2(-10., 10.),
-                center + vec2(10., 10.),
-                center + vec2(10., 4.),
+                center + vec2(-9., 3.5),
+                center + vec2(-9., 9.),
+                center + vec2(9., 9.),
+                center + vec2(9., 3.5),
             ],
-            Stroke::new(2_f32, tray),
+            Stroke::new(1.8_f32, tray),
         ));
         let arrow = if active {
             Color32::WHITE.linear_multiply(slide)
         } else {
-            Color32::from_rgb(214, 178, 255)
+            apple_blue
         };
-        let at = |x, y| center + vec2(x, y - 10. * (1. - slide));
+        let at = |x, y| center + vec2(x, y - 9. * (1. - slide));
         let stroke = Stroke::new(1.8_f32, arrow);
-        p.line_segment([at(0., -9.), at(0., 1.)], stroke);
+        p.line_segment([at(0., -8.), at(0., 1.)], stroke);
         p.add(Shape::line(
-            vec![at(-4.5, -3.), at(0., 1.5), at(4.5, -3.)],
+            vec![at(-4., -2.5), at(0., 1.5), at(4., -2.5)],
             stroke,
         ));
         if tip > 0. {
@@ -101,14 +106,14 @@ pub(super) fn button(ui: &mut Ui, action: &str) -> bool {
                 -1.
             };
             let bubble = Rect::from_center_size(center + vec2(83. * side, 0.), vec2(92., 29.));
-            let color = Color32::from_gray(12).linear_multiply(tip);
-            p.rect_filled(bubble, 5., color);
+            let color = Color32::from_rgb(29, 29, 31).linear_multiply(tip);
+            p.rect_filled(bubble, 10., color);
             let edge = bubble.center() - vec2(46. * side, 0.);
             p.add(Shape::convex_polygon(
                 vec![
-                    edge - vec2(0., 7.),
-                    edge - vec2(7. * side, 0.),
-                    edge + vec2(0., 7.),
+                    edge - vec2(0., 6.),
+                    edge - vec2(6. * side, 0.),
+                    edge + vec2(0., 6.),
                 ],
                 color,
                 Stroke::NONE,
@@ -150,7 +155,9 @@ fn hover_on_right_edge_fits_and_reverses() {
         let mut tooltip = false;
         for shape in out.shapes {
             match shape.shape {
-                Shape::Circle(c) if c.radius == 25. => fill = Some(c.fill),
+                Shape::Circle(c) if c.radius == 22. && c.fill != Color32::TRANSPARENT => {
+                    fill = Some(c.fill)
+                }
                 Shape::Rect(r) if r.rect.width() == 92. => {
                     assert!(r.rect.left() > 0. && r.rect.right() < 280.);
                     tooltip = true;
@@ -160,12 +167,12 @@ fn hover_on_right_edge_fits_and_reverses() {
         }
         (fill.unwrap(), tooltip)
     };
-    let idle = (Color32::from_gray(27), false);
+    let idle = (Color32::from_rgb(44, 44, 46), false);
     assert_eq!(frame(0, false), idle);
     for i in 1..40 {
         frame(i, true);
     }
-    assert_eq!(frame(40, true), (Color32::from_rgb(150, 94, 255), true));
+    assert_eq!(frame(40, true), (Color32::from_rgb(0, 113, 227), true));
     for i in 41..62 {
         frame(i, false);
     }

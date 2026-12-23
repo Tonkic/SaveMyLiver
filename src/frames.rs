@@ -24,6 +24,7 @@ enum SourceMode<'a> {
     PngV1,
     ScreenshotV2 {
         prefer_window: bool,
+        exclude_cursor: bool,
     },
     #[cfg(windows)]
     D3d11(Stream<'a>),
@@ -35,9 +36,20 @@ pub struct Source<'a> {
     api: &'a Local,
     target: &'a Target,
     live: bool,
+    fallback_screenshot_v2: bool,
+    exclude_cursor_screenshot: bool,
     area: [u32; 4],
     previous: Option<Value>,
     mode: SourceMode<'a>,
+}
+
+#[cfg(any(windows, test))]
+fn should_fallback_to_screenshot_v2(
+    live: bool,
+    fallback_screenshot_v2: bool,
+    v2_open: bool,
+) -> bool {
+    !live && fallback_screenshot_v2 && v2_open
 }
 
 impl Source<'_> {
@@ -50,6 +62,17 @@ impl Source<'_> {
             #[cfg(not(windows))]
             SourceMode::_Phantom(_) => unreachable!(),
         }
+    }
+
+    pub fn reopen_after_input(&mut self) -> Result<()> {
+        #[cfg(windows)]
+        if let SourceMode::D3d11(stream) = &mut self.mode
+            && stream.v2_open
+        {
+            stream.reopen(self.target, self.live)?;
+            self.previous = None;
+        }
+        Ok(())
     }
 
     pub fn set_area(&mut self, area: [u32; 4]) -> Result<()> {
@@ -135,11 +158,14 @@ impl Source<'_> {
                     pixels,
                 })
             }
-            SourceMode::ScreenshotV2 { prefer_window } => {
+            SourceMode::ScreenshotV2 {
+                prefer_window,
+                exclude_cursor,
+            } => {
                 let mut attempt = 0u8;
                 loop {
                     let (mut meta, pixels) =
-                        capture_v2_once(self.api, t, self.area, prefer_window)?;
+                        capture_v2_once(self.api, t, self.area, prefer_window, *exclude_cursor)?;
                     fresh(&meta)?;
                     ensure!(
                         meta["channelId"] == t.channel_id,
@@ -168,7 +194,28 @@ impl Source<'_> {
             }
             #[cfg(windows)]
             SourceMode::D3d11(stream) => {
-                let (meta, pixels) = stream.read(after)?;
+                let (meta, pixels) = match stream.read(after) {
+                    Ok(pair) => pair,
+                    Err(_err)
+                        if should_fallback_to_screenshot_v2(
+                            self.live,
+                            self.fallback_screenshot_v2,
+                            stream.v2_open,
+                        ) =>
+                    {
+                        let _ = stream.close();
+                        // Reset previous sequence baseline when transitioning from D3D11
+                        // QPC sourceSeq to screenshot_v2 so mid-stream fallback on static
+                        // read-only screens does not trip monotonic sequence comparison.
+                        self.previous = None;
+                        self.mode = SourceMode::ScreenshotV2 {
+                            prefer_window: t.process_exe.is_some(),
+                            exclude_cursor: self.exclude_cursor_screenshot,
+                        };
+                        return self.next_with_lease(lease, after);
+                    }
+                    Err(err) => return Err(err),
+                };
                 if stream.v2_open {
                     fresh(&meta)?;
                     ensure!(meta["channelId"] == t.channel_id, "invalid frame identity");
@@ -222,13 +269,18 @@ fn capture_v2_once(
     t: &Target,
     area: [u32; 4],
     prefer_window: &mut bool,
+    exclude_cursor: bool,
 ) -> Result<(Value, RgbImage)> {
     let [ax, ay, aw, ah] = area;
     if *prefer_window && let Some(exe) = t.process_exe.as_deref() {
-        match api.screenshot(json!({
+        let mut req = json!({
             "channel": t.channel_id,
             "process_exe": exe
-        })) {
+        });
+        if exclude_cursor {
+            req["exclude_cursor"] = json!(true);
+        }
+        match api.screenshot(req) {
             Ok((meta, b64)) => {
                 let png = STANDARD.decode(b64)?;
                 let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png)?;
@@ -253,10 +305,14 @@ fn capture_v2_once(
         aw,
         ah,
     ];
-    let (meta, b64) = api.screenshot(json!({
+    let mut req = json!({
         "channel": t.channel_id,
         "xywh": crop
-    }))?;
+    });
+    if exclude_cursor {
+        req["exclude_cursor"] = json!(true);
+    }
+    let (meta, b64) = api.screenshot(req)?;
     let png = STANDARD.decode(b64)?;
     let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png)?;
     ensure!(
@@ -277,23 +333,37 @@ pub fn with_source(
     area: [u32; 4],
     work: impl FnOnce(&mut Source) -> Result<Value>,
 ) -> Result<Value> {
+    with_source_opts(api, t, live, area, false, work)
+}
+
+pub fn with_source_opts(
+    api: &Local,
+    t: &Target,
+    live: bool,
+    area: [u32; 4],
+    exclude_cursor: bool,
+    work: impl FnOnce(&mut Source) -> Result<Value>,
+) -> Result<Value> {
     let [x, y, w, h] = area;
     ensure!(
         w > 0 && h > 0 && x.saturating_add(w) <= t.size[0] && y.saturating_add(h) <= t.size[1],
         "invalid capture area"
     );
     let proto = api.protocol()?;
+    let exclude_cursor_screenshot = exclude_cursor && proto.screenshot_exclude_cursor;
+    let exclude_cursor_frames = exclude_cursor && proto.frames_exclude_cursor;
     let mode = match t.transport {
         Transport::Auto => {
             #[cfg(windows)]
             {
                 if proto.frames_open_v2 && proto.frames {
-                    match Stream::open(api, t, live, area, true) {
+                    match Stream::open(api, t, live, area, true, exclude_cursor_frames) {
                         Ok(stream) => SourceMode::D3d11(stream),
                         Err(err) if proto.screenshot_v2 => {
                             let _ = err;
                             SourceMode::ScreenshotV2 {
                                 prefer_window: t.process_exe.is_some(),
+                                exclude_cursor: exclude_cursor_screenshot,
                             }
                         }
                         Err(err) => return Err(err),
@@ -301,13 +371,14 @@ pub fn with_source(
                 } else if proto.screenshot_v2 {
                     SourceMode::ScreenshotV2 {
                         prefer_window: t.process_exe.is_some(),
+                        exclude_cursor: exclude_cursor_screenshot,
                     }
                 } else if proto.window_frames_open_v1
                     && proto.frames
                     && t.adapter_luid.is_some()
                     && t.process_exe.is_some()
                 {
-                    SourceMode::D3d11(Stream::open(api, t, live, area, false)?)
+                    SourceMode::D3d11(Stream::open(api, t, live, area, false, false)?)
                 } else if proto.window_screenshot_v1 {
                     SourceMode::PngV1
                 } else {
@@ -319,6 +390,7 @@ pub fn with_source(
                 if proto.screenshot_v2 {
                     SourceMode::ScreenshotV2 {
                         prefer_window: t.process_exe.is_some(),
+                        exclude_cursor: exclude_cursor_screenshot,
                     }
                 } else if proto.window_screenshot_v1 {
                     SourceMode::PngV1
@@ -333,6 +405,7 @@ pub fn with_source(
             } else if proto.screenshot_v2 {
                 SourceMode::ScreenshotV2 {
                     prefer_window: t.process_exe.is_some(),
+                    exclude_cursor: exclude_cursor_screenshot,
                 }
             } else {
                 bail!("Yomori screenshot tool unavailable");
@@ -342,12 +415,20 @@ pub fn with_source(
             #[cfg(windows)]
             {
                 if proto.window_frames_open_v1 && proto.frames {
-                    SourceMode::D3d11(Stream::open(api, t, live, area, false)?)
+                    SourceMode::D3d11(Stream::open(api, t, live, area, false, false)?)
                 } else if proto.frames_open_v2 && proto.frames {
-                    SourceMode::D3d11(Stream::open(api, t, live, area, true)?)
+                    SourceMode::D3d11(Stream::open(
+                        api,
+                        t,
+                        live,
+                        area,
+                        true,
+                        exclude_cursor_frames,
+                    )?)
                 } else if proto.screenshot_v2 {
                     SourceMode::ScreenshotV2 {
                         prefer_window: t.process_exe.is_some(),
+                        exclude_cursor: exclude_cursor_screenshot,
                     }
                 } else {
                     bail!("Yomori D3D11 frame stream unavailable");
@@ -358,6 +439,7 @@ pub fn with_source(
                 if proto.screenshot_v2 {
                     SourceMode::ScreenshotV2 {
                         prefer_window: t.process_exe.is_some(),
+                        exclude_cursor: exclude_cursor_screenshot,
                     }
                 } else {
                     bail!("D3D11 requires Windows");
@@ -369,6 +451,10 @@ pub fn with_source(
         api,
         target: t,
         live,
+        fallback_screenshot_v2: !live
+            && matches!(t.transport, Transport::Auto)
+            && proto.screenshot_v2,
+        exclude_cursor_screenshot,
         area,
         previous: None,
         mode,
@@ -445,10 +531,18 @@ struct Stream<'a> {
     pinned: Option<String>,
     closed: bool,
     v2_open: bool,
+    exclude_cursor: bool,
 }
 #[cfg(windows)]
 impl<'a> Stream<'a> {
-    fn open(api: &'a Local, t: &Target, live: bool, area: [u32; 4], v2_open: bool) -> Result<Self> {
+    fn open(
+        api: &'a Local,
+        t: &Target,
+        live: bool,
+        area: [u32; 4],
+        v2_open: bool,
+        exclude_cursor: bool,
+    ) -> Result<Self> {
         let open = if v2_open {
             let scope = if t.process_exe.is_some() {
                 "window"
@@ -470,6 +564,9 @@ impl<'a> Stream<'a> {
             }
             if let Some(wref) = t.window_ref.as_deref() {
                 req["window_ref"] = json!(wref);
+            }
+            if exclude_cursor {
+                req["exclude_cursor"] = json!(true);
             }
             api.call("yomori_frames", req)?
         } else {
@@ -549,8 +646,77 @@ impl<'a> Stream<'a> {
             pinned: None,
             closed: false,
             v2_open,
+            exclude_cursor,
         })
     }
+    fn reopen(&mut self, t: &Target, live: bool) -> Result<()> {
+        if let Some(reader) = self.reader.as_mut() {
+            reader.reset_source();
+        }
+        let old_stream = self.open["stream"].as_str().map(str::to_owned);
+        self.closed = true;
+        if let Some(id) = old_stream {
+            let _ = self
+                .api
+                .call("yomori_frames", json!({"action":"close","stream":id}));
+        }
+        let scope = if t.process_exe.is_some() {
+            "window"
+        } else {
+            "channel"
+        };
+        let mut req = json!({
+            "action": "open",
+            "channel_id": t.channel_id,
+            "scope": scope,
+            "format": "d3d11",
+            "access": if live { "control" } else { "observe" }
+        });
+        if let Some(exe) = t.process_exe.as_deref() {
+            req["process_exe"] = json!(exe);
+        }
+        if let Some(luid) = t.adapter_luid.as_deref() {
+            req["adapter_luid"] = json!(luid);
+        }
+        if let Some(wref) = t.window_ref.as_deref() {
+            req["window_ref"] = json!(wref);
+        }
+        if self.exclude_cursor {
+            req["exclude_cursor"] = json!(true);
+        }
+        let open = self.api.call("yomori_frames", req)?;
+        ensure!(
+            open["stream"].as_str().is_some_and(|s| !s.is_empty()),
+            "no stream id"
+        );
+        let width = u32::try_from(open["width"].as_u64().context("missing stream width")?)
+            .context("stream width out of range")?;
+        let height = u32::try_from(open["height"].as_u64().context("missing stream height")?)
+            .context("stream height out of range")?;
+        let same_identity = open["channelId"] == t.channel_id
+            && open["sessionGeneration"]
+                .as_str()
+                .is_some_and(|g| !g.is_empty())
+            && open["format"] == "d3d11"
+            && open["forInput"] == live
+            && width == t.size[0]
+            && height == t.size[1]
+            && open["adapterLuid"] == self.open["adapterLuid"];
+        if !same_identity {
+            let _ = self.api.call(
+                "yomori_frames",
+                json!({"action":"close","stream":open["stream"]}),
+            );
+            self.closed = true;
+            bail!("window stream identity mismatch after input");
+        }
+        self.open = open;
+        self.last = 0;
+        self.pinned = None;
+        self.closed = false;
+        Ok(())
+    }
+
     fn set_area(&mut self, area: [u32; 4]) -> Result<()> {
         self.reader
             .as_mut()
@@ -599,5 +765,21 @@ impl Drop for Stream<'_> {
         if !self.closed {
             let _ = self.close();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_fallback_to_screenshot_v2;
+
+    #[test]
+    fn observe_auto_d3d11_fallback_policy() {
+        // Read-only auto v2 streams allow both first-frame and mid-stream fallback
+        // (e.g. static desktop or sleeping producer during game_wait / stop_watch).
+        assert!(should_fallback_to_screenshot_v2(false, true, true));
+        // Input-authorized live streams NEVER fall back from D3D11.
+        assert!(!should_fallback_to_screenshot_v2(true, true, true));
+        assert!(!should_fallback_to_screenshot_v2(false, false, true));
+        assert!(!should_fallback_to_screenshot_v2(false, true, false));
     }
 }

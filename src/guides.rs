@@ -12,6 +12,8 @@ struct Guide {
     source: String,
     screens: BTreeMap<String, String>,
     keys: BTreeMap<String, String>,
+    #[serde(default)]
+    notes: BTreeMap<String, String>,
 }
 fn validate(v: &Value) -> Result<String> {
     let g: Guide = serde_json::from_value(v.clone())?;
@@ -19,14 +21,25 @@ fn validate(v: &Value) -> Result<String> {
     let text = |s: &str| {
         !s.trim().is_empty() && s.chars().count() <= 512 && !s.chars().any(char::is_control)
     };
+    let note_text = |s: &str| {
+        !s.trim().is_empty()
+            && s.chars().count() <= 1024
+            && !s.chars().any(|c| c.is_control() && c != '\n')
+    };
     ensure!(
-        text(&g.source) && (1..=128).contains(&(g.screens.len() + g.keys.len())),
+        text(&g.source) && (1..=256).contains(&(g.screens.len() + g.keys.len() + g.notes.len())),
         "invalid source or empty guide"
     );
     for (k, v) in g.screens.iter().chain(&g.keys) {
         ensure!(
             text(k) && k.chars().count() <= 48 && text(v),
             "invalid guide entry"
+        );
+    }
+    for (k, v) in &g.notes {
+        ensure!(
+            text(k) && k.chars().count() <= 64 && note_text(v),
+            "invalid guide note entry"
         );
     }
     Ok(g.game_name)
@@ -91,4 +104,38 @@ pub fn read(args: &Value) -> Result<Value> {
         );
     }
     Ok(json!({"games":load()?.keys().collect::<Vec<_>>()}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_accepts_optional_notes_and_rejects_control_chars() {
+        let legacy = json!({
+            "game_name": "测试游戏",
+            "source": "实机核对",
+            "screens": {"主界面": "右上角活动入口"},
+            "keys": {"交互": "F"}
+        });
+        assert_eq!(validate(&legacy).unwrap(), "测试游戏");
+
+        let with_notes = json!({
+            "game_name": "测试游戏",
+            "source": "攻略核对",
+            "screens": {},
+            "keys": {},
+            "notes": {"配队思路": "1号位主C\n2号位副C\n3号位治疗"}
+        });
+        assert_eq!(validate(&with_notes).unwrap(), "测试游戏");
+
+        let bad_ctrl = json!({
+            "game_name": "测试游戏",
+            "source": "攻略",
+            "screens": {},
+            "keys": {},
+            "notes": {"bad": "ok\u{0007}bell"}
+        });
+        assert!(validate(&bad_ctrl).is_err());
+    }
 }

@@ -1,4 +1,4 @@
-use super::{Ui, Value, caption};
+use super::{RichText, Ui, Value, caption, egui};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) fn compact(r: &Value) -> bool {
@@ -65,44 +65,10 @@ fn age(seconds: u64) -> String {
     }
 }
 
-pub(super) fn summary(ui: &mut Ui, title: &str, r: &Value) {
-    let (symbol, fill, color) = match r["state"].as_str() {
-        Some("confirmed") => (
-            super::icon::CHECK_CIRCLE,
-            super::controls::GREEN_BG,
-            super::controls::GREEN,
-        ),
-        Some("running") => (
-            super::icon::PULSE,
-            super::controls::BLUE_BG,
-            super::controls::BLUE,
-        ),
-        _ => (
-            super::icon::WARNING_CIRCLE,
-            super::controls::AMBER_BG,
-            super::controls::AMBER,
-        ),
-    };
-    ui.horizontal_wrapped(|ui| {
-        ui.strong(title);
-        super::controls::pill(ui, Some(symbol), outcome(r), fill, color);
-    });
-    timing(ui, r);
-}
-
-pub(super) fn timing(ui: &mut Ui, r: &Value) {
-    let (mode, fill, color) = match r["mode"].as_str() {
-        Some("event_watch") => ("只读演练", super::controls::BLUE_BG, super::controls::BLUE),
-        Some("event_execute") => (
-            "实机运行",
-            super::controls::DANGER_BG,
-            super::controls::DANGER,
-        ),
-        _ => ("活动记录", super::SURFACE, super::MUTED),
-    };
+pub(super) fn compact_meta(r: &Value) -> Option<String> {
     let mut info = Vec::new();
     if let Some(ms) = r["elapsed_ms"].as_u64() {
-        info.push(format!("{} {}", super::icon::CLOCK, elapsed(ms)));
+        info.push(elapsed(ms));
     }
     if let Some(ms) = r["updated_ms"].as_u64().filter(|v| *v > 0)
         && let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH)
@@ -110,10 +76,46 @@ pub(super) fn timing(ui: &mut Ui, r: &Value) {
     {
         info.push(age(delta));
     }
-    ui.horizontal_wrapped(|ui| {
-        super::controls::pill(ui, None, mode, fill, color);
-        if !info.is_empty() {
-            caption(ui, info.join(" · "));
+    (!info.is_empty()).then(|| info.join(" · "))
+}
+
+pub(super) fn summary(ui: &mut Ui, title: &str, r: &Value) {
+    let pal = super::controls::palette(ui);
+    let (symbol, color) = match r["state"].as_str() {
+        Some("confirmed") => (super::icon::CHECK_CIRCLE, pal.green),
+        Some("running") => (super::icon::PULSE, pal.apple_blue),
+        _ => (super::icon::WARNING_CIRCLE, pal.launch_orange),
+    };
+    let status = format!("{symbol} {}", outcome(r));
+    ui.horizontal(|ui| {
+        let left_w = (ui.available_width() - 124.).max(80.);
+        super::controls::left_label(
+            ui,
+            left_w,
+            22.,
+            RichText::new(title).size(14.5).strong().color(pal.ink),
+        )
+        .on_hover_text(title);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(status).size(13.).color(color));
+        });
+    });
+    timing(ui, r);
+}
+
+pub(super) fn timing(ui: &mut Ui, r: &Value) {
+    let pal = super::controls::palette(ui);
+    let (mode, color) = match r["mode"].as_str() {
+        Some("event_watch") => ("只读演练", pal.link_blue),
+        Some("event_execute") => ("实机运行", pal.launch_orange),
+        _ => ("活动记录", pal.muted),
+    };
+    let meta = compact_meta(r);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.;
+        ui.label(RichText::new(mode).size(13.).color(color));
+        if let Some(text) = meta {
+            caption(ui, format!("· {} {text}", super::icon::CLOCK));
         }
     });
 }

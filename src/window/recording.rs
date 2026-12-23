@@ -35,6 +35,20 @@ pub(super) fn locate(v: &mut Value, x: u32, y: u32) {
             ]);
         }
     }
+    if let Some(lines) = v["lines"].as_array_mut() {
+        for line in lines {
+            let r = &line["rect"];
+            let wx = x as f64 + r[0].as_f64().unwrap_or_default();
+            let wy = y as f64 + r[1].as_f64().unwrap_or_default();
+            let w = r[2].as_f64().unwrap_or_default();
+            let h = r[3].as_f64().unwrap_or_default();
+            line["window_rect"] = json!([wx, wy, w, h]);
+            line["center"] = json!([
+                (wx + w / 2.0).round().max(0.0) as u32,
+                (wy + h / 2.0).round().max(0.0) as u32
+            ]);
+        }
+    }
 }
 
 pub(super) fn sample(api: &Local, t: &Target, args: &Value) -> Result<Value> {
@@ -125,12 +139,17 @@ fn append(
         serde_json::to_vec(&graph)?.len() < 262144,
         "draft too large"
     );
-    let (_, digest) = crate::event::validate(&graph)?;
-    Ok(if pending {
+    let (parsed, digest) = crate::event::validate(&graph)?;
+    let warnings = crate::event::audit(&parsed);
+    let mut out = if pending {
         json!({"draft":{"target":target_alias,"size":size,"nodes":nodes},"input_authorized":false})
     } else {
         json!({"graph":graph,"digest":digest,"review_required":true,"input_authorized":false})
-    })
+    };
+    if !warnings.is_empty() {
+        out["warnings"] = json!(warnings);
+    }
+    Ok(out)
 }
 
 #[test]

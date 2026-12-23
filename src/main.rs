@@ -21,6 +21,7 @@ mod repair;
 mod scripts;
 mod service;
 mod vision;
+mod web;
 mod window;
 mod yomori;
 
@@ -102,7 +103,7 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         "" | "gui" | "pet" => {
             let retry = args.next().as_deref() == Some("--uac-relaunch");
-            desktop::open(command != "gui", retry)?;
+            desktop::open(command == "pet", retry)?;
         }
         #[cfg(windows)]
         "pet-overlay" => {

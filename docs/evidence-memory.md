@@ -19,7 +19,7 @@
 
 查看最近一次切换时，核对监控或 `event_handoff` 中的 `transition`。`from` 是源节点，`target.expected` 列出最多 8 个预期后继，`to` 只在双帧确认后出现。`old_frames` 是仍唯一匹配旧节点的帧数，`elapsed_ms` 和 `limit_ms` 分别表示观察耗时和期限。`waiting` 表示仍在等待，`matched` 表示已确认这次切换，`timeout` 和 `stopped` 表示超时或中止。最近 5 个动作也保留各自的切换记录。切换成功不等于活动结算或领奖成功。
 
-在用户目录创建 `STOP` 文件可阻止后续活动点击、按键和 `game_input`，不中断已经发出的输入，也不取消队列。只读观察工具（`game_view`、`game_inspect`、`game_observe`、`game_analyze`、`event_handoff`）不受 `input.pending`、`pending.json` 或队列运行中状态阻塞，便于随时检查现场。执行器在动作前建立 `runs/rust-daily/input.pending`；正常结束或租约确认释放后自动移除。若动作或释放存疑，先查看画面和主控状态；在 `standard` 模式下由本人手动移除标记，在 `full` 模式下 Agent 可用 `admin_state` 检查并清理这些本地标记（或向 `game_input` 传 `force: true`）。不要把未知结果直接当作领奖成功。
+在用户目录创建 `STOP` 文件可阻止后续活动点击、按键和 `game_input`，不中断已经发出的输入，也不取消队列。只读观察工具（`game_view`、`game_observe`、`event_handoff`）不占用通道派发锁，也不受 `input.pending`、`pending.json` 或队列运行中状态阻塞，便于随时检查现场。执行器在动作前建立按通道隔离的 `runs/rust-daily/input.<channel_id>.pending`（并继续识别旧版全局 `runs/rust-daily/input.pending`）；正常结束或租约确认释放后自动移除。若动作或释放存疑，先查看画面和主控状态；在 `standard` 模式下由本人手动移除标记，在 `full` 模式下 Agent 可用 `admin_state` 检查并清理全部通道及旧版未决标记（或向 `game_input` 传 `force: true`）。不要把未知结果直接当作领奖成功。
 
 即使 `source_matches` 为 `[true, true]`，也只能说明松开后的前两帧仍匹配原区域。实机切换活动列表时曾出现这两帧未变、随后选中样式和详情正文都切换的情况。不要补点。只读检查原行、目标行和详情区，确认目标特有的内容在后续新帧中稳定出现。只有高亮变化可能是悬停，不能据此认定选中。
 

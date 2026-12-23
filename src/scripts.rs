@@ -39,16 +39,29 @@ struct AnchorWatch {
     mask: Option<[u32; 4]>,
 }
 
-enum WatchSpec {
-    Anchors {
-        items: Vec<AnchorWatch>,
-        area: [u32; 4],
+enum WatchRule {
+    Anchors(Vec<AnchorWatch>),
+    Packs(Vec<(String, Graph)>),
+    ColorBlob {
+        id: String,
+        spec: crate::recognition::ColorBlobSpec,
+        region: [u32; 4],
     },
-    Pack {
-        pack_id: String,
-        graph: Graph,
-        area: [u32; 4],
+    Ocr {
+        id: String,
+        language: String,
+        white_text: bool,
+        contains: Vec<String>,
+        region: [u32; 4],
+        ocr_scale: Option<u32>,
     },
+}
+
+struct WatchSpec {
+    rules: Vec<WatchRule>,
+    area: [u32; 4],
+    stop_on_match: bool,
+    stop_script_only: bool,
 }
 
 struct PreparedWatch {
@@ -56,9 +69,72 @@ struct PreparedWatch {
     spec: WatchSpec,
 }
 
+struct PreparedPreCheck {
+    reject_if: Option<PreparedWatch>,
+    require: Option<PreparedWatch>,
+}
+
 struct WatchHit {
     matched: String,
     transport: &'static str,
+}
+
+fn sanitize_log_line(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(160));
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && out.chars().count() < 160 {
+        let is_win_path = i + 2 < bytes.len()
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/');
+        if is_win_path {
+            out.push_str("<host_path>");
+            i += 3;
+            while i < bytes.len()
+                && !bytes[i].is_ascii_whitespace()
+                && !matches!(bytes[i], b'"' | b'\'' | b')' | b']' | b',' | b';')
+            {
+                i += 1;
+            }
+            continue;
+        }
+        let ch = raw[i..].chars().next().unwrap();
+        if !ch.is_control() || ch == ' ' {
+            out.push(ch);
+        }
+        i += ch.len_utf8();
+    }
+    out.trim().to_owned()
+}
+
+fn recent_log_tail(status: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    let candidates = status
+        .get("recentLogs")
+        .or_else(|| status.get("logs"))
+        .or_else(|| status["queue"].get("recentLogs"))
+        .or_else(|| status["queue"].get("logs"))
+        .and_then(Value::as_array);
+    if let Some(arr) = candidates {
+        for item in arr.iter().rev().take(6) {
+            let text = item
+                .as_str()
+                .or_else(|| item.get("message").and_then(Value::as_str))
+                .or_else(|| item.get("text").and_then(Value::as_str));
+            if let Some(s) = text {
+                let clean = sanitize_log_line(s);
+                if !clean.is_empty() {
+                    lines.push(clean);
+                    if lines.len() >= 3 {
+                        break;
+                    }
+                }
+            }
+        }
+        lines.reverse();
+    }
+    lines
 }
 
 fn summarize_task(row: &Value) -> Value {
@@ -109,6 +185,133 @@ fn summarize_installed_scripts(reply: &Value) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+fn is_shell_window(exe: &str, class_name: &str) -> bool {
+    exe.eq_ignore_ascii_case("explorer.exe")
+        || matches!(
+            class_name,
+            "Shell_TrayWnd" | "Progman" | "WorkerW" | "Microsoft.UI.Content.PopupWindowSiteBridge"
+        )
+}
+
+fn summarize_channel_windows<B: Backend>(
+    api: &B,
+    has_window_v2: bool,
+    channel_id: Option<&str>,
+) -> Option<Vec<Value>> {
+    if !has_window_v2 {
+        return None;
+    }
+    let ch = channel_id?;
+    let reply = api
+        .call("yomori_window", json!({"action": "list", "channel": ch}))
+        .ok()?;
+    let rows = reply["windows"].as_array()?;
+    let mut windows = Vec::new();
+    for w in rows {
+        if w["visible"] == false {
+            continue;
+        }
+        let exe = w["processExe"]
+            .as_str()
+            .or_else(|| w["process_exe"].as_str())
+            .unwrap_or_default();
+        let class_name = w["className"]
+            .as_str()
+            .or_else(|| w["class_name"].as_str())
+            .unwrap_or_default();
+        if exe.is_empty() || is_shell_window(exe, class_name) {
+            continue;
+        }
+        let title = w["title"].as_str().unwrap_or_default();
+        let width = w["clientWidth"]
+            .as_u64()
+            .or_else(|| w["width"].as_u64())
+            .unwrap_or(0);
+        let height = w["clientHeight"]
+            .as_u64()
+            .or_else(|| w["height"].as_u64())
+            .unwrap_or(0);
+        windows.push(json!({
+            "process_exe": exe,
+            "title": title,
+            "size": [width, height]
+        }));
+    }
+    Some(windows)
+}
+
+fn channel_input_locked(status: &Value, channel_id: Option<&str>) -> Option<bool> {
+    let channels = status["channels"].as_array()?;
+    let row = match channel_id {
+        Some(ch) => channels.iter().find(|c| c["id"].as_str() == Some(ch)),
+        None if channels.len() == 1 => channels.first(),
+        None => None,
+    }?;
+    row.get("inputLocked").and_then(Value::as_bool)
+}
+
+fn sample_stall_frame(api: &Local, target: &Target) -> Result<Option<image::RgbImage>> {
+    let area = [0, 0, target.size[0], target.size[1]];
+    let mut thumb: Option<image::RgbImage> = None;
+    frames::with_source(api, target, false, area, |source| {
+        let frame = source.next()?;
+        thumb = Some(image::imageops::resize(
+            &frame.pixels,
+            32,
+            18,
+            image::imageops::FilterType::Nearest,
+        ));
+        Ok(Value::Null)
+    })?;
+    Ok(thumb)
+}
+
+fn attach_optional_image(
+    root: &Path,
+    api: &Local,
+    channel_id: Option<&str>,
+    args: &Value,
+    full: bool,
+    out: &mut Value,
+) {
+    if args["include_image"] != true {
+        return;
+    }
+    let mut target_args = json!({"auto_connect": false});
+    if let Some(ch) = channel_id {
+        target_args["channel_id"] = json!(ch);
+    } else if let Some(ch) = args.get("channel") {
+        target_args["channel"] = ch.clone();
+    } else if let Some(ch) = args.get("channel_id") {
+        target_args["channel_id"] = ch.clone();
+    }
+    if let Some(exe) = args.get("process_exe") {
+        target_args["process_exe"] = exe.clone();
+    }
+    let shot_args = crate::vision::forward_image_args(args);
+    match window::resolve_target(root, api, &target_args, full)
+        .and_then(|t| crate::vision::capture(api, &t, &shot_args))
+    {
+        Ok(shot) => {
+            if let Some(img) = shot.get("image") {
+                out["image"] = img.clone();
+            }
+            out["capture"] = json!({
+                "transport": shot["transport"],
+                "captured_at_ms": shot["captured_at_ms"],
+                "image_size": shot["image_size"],
+                "format": shot["format"],
+                "mean_luma": shot["mean_luma"],
+                "image_digest": shot["image_digest"],
+                "collage_layout": shot["collage_layout"]
+            });
+        }
+        Err(err) => {
+            out["image_error"] = json!(err.to_string());
+        }
+    }
 }
 
 fn queue_summary(status: &Value) -> Value {
@@ -406,15 +609,32 @@ fn prepare_watch(
             "target"
                 | "process_exe"
                 | "pack"
+                | "packs"
                 | "conditions"
+                | "color_blob"
+                | "ocr"
                 | "id"
                 | "region"
                 | "sha256"
                 | "white_text"
                 | "mask"
+                | "stop_on_match"
+                | "stop_script_only"
         )),
         "invalid stop_watch field"
     );
+    let stop_on_match = match obj.get("stop_on_match") {
+        None | Some(Value::Null) => true,
+        Some(v) => v
+            .as_bool()
+            .context("stop_watch.stop_on_match must be boolean")?,
+    };
+    let stop_script_only = match obj.get("stop_script_only") {
+        None | Some(Value::Null) => false,
+        Some(v) => v
+            .as_bool()
+            .context("stop_watch.stop_script_only must be boolean")?,
+    };
 
     let mut target_args = json!({"channel_id": channel_id, "auto_connect": false});
     if let Some(t) = obj.get("target") {
@@ -430,30 +650,65 @@ fn prepare_watch(
     );
 
     let has_pack = obj.contains_key("pack");
+    let has_packs = obj.contains_key("packs");
     let has_conditions = obj.contains_key("conditions");
     let has_single = obj.contains_key("region") || obj.contains_key("sha256");
-    let mode_count = usize::from(has_pack) + usize::from(has_conditions) + usize::from(has_single);
+    let has_blob = obj.contains_key("color_blob");
+    let has_ocr = obj.contains_key("ocr");
     ensure!(
-        mode_count == 1,
-        "stop_watch must specify exactly one of: (region+sha256), conditions, or pack"
+        !(has_pack && has_packs),
+        "stop_watch cannot combine pack and packs"
+    );
+    ensure!(
+        !(has_conditions && has_single),
+        "stop_watch cannot combine conditions and single region+sha256"
+    );
+    ensure!(
+        has_pack || has_packs || has_conditions || has_single || has_blob || has_ocr,
+        "stop_watch requires at least one of: pack, packs, conditions, region+sha256, color_blob, or ocr"
     );
 
-    let spec = if has_pack {
-        let key = queue::id(&obj["pack"])?;
-        let mut program = crate::plugins::get(key)?.program()?;
-        let graph = program.graphs.remove(key).context("missing root graph")?;
-        ensure!(
-            graph.size == Some(target.size),
-            "stop_watch pack size does not match target window"
-        );
-        let visual: Vec<&Node> = graph.nodes.iter().filter(|n| n.call.is_none()).collect();
-        let area = crate::modules::nodes_area(visual)?;
-        WatchSpec::Pack {
-            pack_id: key.to_owned(),
-            graph,
-            area,
+    let mut rules = Vec::new();
+    let mut union_area: Option<[u32; 4]> = None;
+    let mut extend_area = |r: [u32; 4]| {
+        union_area = Some(match union_area {
+            None => r,
+            Some(prev) => crate::recognition::union_rect(prev, r),
+        });
+    };
+
+    if has_pack || has_packs {
+        let ids: Vec<String> = if has_pack {
+            vec![queue::id(&obj["pack"])?.to_owned()]
+        } else {
+            let arr = obj["packs"]
+                .as_array()
+                .context("stop_watch.packs must be an array")?;
+            ensure!(
+                (1..=8).contains(&arr.len()),
+                "stop_watch.packs must have 1..=8 entries"
+            );
+            arr.iter()
+                .map(|v| queue::id(v).map(str::to_owned))
+                .collect::<Result<Vec<_>>>()?
+        };
+        let mut loaded = Vec::with_capacity(ids.len());
+        for key in ids {
+            let mut program = crate::plugins::get(&key)?.program()?;
+            let graph = program.graphs.remove(&key).context("missing root graph")?;
+            ensure!(
+                graph.size == Some(target.size),
+                "stop_watch pack '{key}' size does not match target window"
+            );
+            let visual: Vec<&Node> = graph.nodes.iter().filter(|n| n.call.is_none()).collect();
+            let a = crate::modules::nodes_area(visual)?;
+            extend_area(a);
+            loaded.push((key, graph));
         }
-    } else if has_conditions {
+        rules.push(WatchRule::Packs(loaded));
+    }
+
+    if has_conditions {
         let list = obj["conditions"]
             .as_array()
             .context("stop_watch.conditions must be an array")?;
@@ -472,24 +727,153 @@ fn prepare_watch(
                 target.size,
             )?);
         }
-        let area = anchors_area(&items)?;
-        WatchSpec::Anchors { items, area }
-    } else {
-        let item = parse_anchor_watch(obj, "watch".into(), target.size)?;
-        let area = item.region;
-        WatchSpec::Anchors {
-            items: vec![item],
-            area,
+        let a = anchors_area(&items)?;
+        extend_area(a);
+        rules.push(WatchRule::Anchors(items));
+    } else if has_single {
+        let mut single_map = serde_json::Map::new();
+        for k in ["id", "region", "sha256", "white_text", "mask"] {
+            if let Some(v) = obj.get(k) {
+                single_map.insert(k.to_owned(), v.clone());
+            }
         }
-    };
+        let item = parse_anchor_watch(&single_map, "watch".into(), target.size)?;
+        extend_area(item.region);
+        rules.push(WatchRule::Anchors(vec![item]));
+    }
 
-    Ok(PreparedWatch { target, spec })
+    if has_blob {
+        let raw_blob = obj["color_blob"]
+            .as_object()
+            .context("stop_watch.color_blob must be an object")?;
+        let mut blob_val = Value::Object(raw_blob.clone());
+        let id = blob_val
+            .as_object_mut()
+            .and_then(|m| m.remove("id"))
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "color_blob".to_owned());
+        let spec: crate::recognition::ColorBlobSpec = serde_json::from_value(blob_val)?;
+        let area = spec.validate(target.size)?;
+        extend_area(area);
+        rules.push(WatchRule::ColorBlob {
+            id,
+            spec,
+            region: area,
+        });
+    }
+
+    if has_ocr {
+        let ocr_obj = obj["ocr"]
+            .as_object()
+            .context("stop_watch.ocr must be an object")?;
+        ensure!(
+            ocr_obj.keys().all(|k| matches!(
+                k.as_str(),
+                "id" | "language" | "region" | "contains" | "white_text" | "ocr_scale"
+            )),
+            "invalid stop_watch.ocr field"
+        );
+        let id = ocr_obj
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("ocr")
+            .to_owned();
+        let language = ocr_obj
+            .get("language")
+            .and_then(Value::as_str)
+            .context("stop_watch.ocr.language required")?
+            .to_owned();
+        let white_text = ocr_obj
+            .get("white_text")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let ocr_scale = crate::recognition::parse_ocr_scale(ocr_obj.get("ocr_scale"))?;
+        let contains_arr = ocr_obj
+            .get("contains")
+            .and_then(Value::as_array)
+            .context("stop_watch.ocr.contains array required")?;
+        ensure!(
+            (1..=16).contains(&contains_arr.len()),
+            "stop_watch.ocr.contains must have 1..=16 entries"
+        );
+        let mut contains = Vec::with_capacity(contains_arr.len());
+        for v in contains_arr {
+            let s = v
+                .as_str()
+                .context("stop_watch.ocr.contains entries must be strings")?;
+            ensure!(
+                !s.trim().is_empty(),
+                "stop_watch.ocr.contains entry must not be empty"
+            );
+            contains.push(s.to_owned());
+        }
+        let region: [u32; 4] = match ocr_obj.get("region") {
+            Some(v) => serde_json::from_value(v.clone())?,
+            None => [0, 0, target.size[0], target.size[1]],
+        };
+        ensure!(
+            region[2] > 0
+                && region[3] > 0
+                && region[0].saturating_add(region[2]) <= target.size[0]
+                && region[1].saturating_add(region[3]) <= target.size[1],
+            "stop_watch.ocr.region outside window"
+        );
+        crate::recognition::resolve_ocr_scale(region[2], region[3], ocr_scale)?;
+        crate::recognition::validate_mode(region, white_text, false, false, Some(&language))?;
+        extend_area(region);
+        rules.push(WatchRule::Ocr {
+            id,
+            language,
+            white_text,
+            contains,
+            region,
+            ocr_scale,
+        });
+    }
+
+    let area = union_area.context("empty stop_watch area")?;
+    Ok(PreparedWatch {
+        target,
+        spec: WatchSpec {
+            rules,
+            area,
+            stop_on_match,
+            stop_script_only,
+        },
+    })
+}
+
+fn prepare_pre_check(
+    root: &Path,
+    api: &Local,
+    channel_id: &str,
+    raw: &Value,
+    full: bool,
+) -> Result<PreparedPreCheck> {
+    let obj = raw.as_object().context("pre_check must be a JSON object")?;
+    ensure!(
+        obj.keys()
+            .all(|k| matches!(k.as_str(), "reject_if" | "require")),
+        "pre_check only supports reject_if and require"
+    );
+    let reject_if = match obj.get("reject_if") {
+        Some(v) if !v.is_null() => Some(prepare_watch(root, api, channel_id, v, full)?),
+        _ => None,
+    };
+    let require = match obj.get("require") {
+        Some(v) if !v.is_null() => Some(prepare_watch(root, api, channel_id, v, full)?),
+        _ => None,
+    };
+    ensure!(
+        reject_if.is_some() || require.is_some(),
+        "pre_check requires reject_if or require"
+    );
+    Ok(PreparedPreCheck { reject_if, require })
 }
 
 fn check_watch_once(api: &Local, watch: &PreparedWatch) -> Result<Option<WatchHit>> {
-    let area = match &watch.spec {
-        WatchSpec::Anchors { area, .. } | WatchSpec::Pack { area, .. } => *area,
-    };
+    let area = watch.spec.area;
     let res = frames::with_source(api, &watch.target, false, area, |source| {
         let a = source.next()?;
         let first = match_watch_frame(&watch.spec, &a.pixels, area)?;
@@ -520,32 +904,80 @@ fn match_watch_frame(
     img: &image::RgbImage,
     area: [u32; 4],
 ) -> Result<Option<String>> {
-    match spec {
-        WatchSpec::Anchors { items, .. } => {
-            for item in items {
+    // Evaluate cheap pixel/anchor/blob checks before OCR rules so fast paths stay sub-millisecond.
+    for rule in &spec.rules {
+        match rule {
+            WatchRule::Anchors(items) => {
+                for item in items {
+                    let local = [
+                        item.region[0] - area[0],
+                        item.region[1] - area[1],
+                        item.region[2],
+                        item.region[3],
+                    ];
+                    if window::anchor(img, local, item.white_text, item.mask)?.as_deref()
+                        == Some(item.sha256.as_str())
+                    {
+                        return Ok(Some(item.id.clone()));
+                    }
+                }
+            }
+            WatchRule::Packs(packs) => {
+                for (pack_id, graph) in packs {
+                    for node in &graph.nodes {
+                        if node.call.is_none() && window::matches_node(node, img, area)? {
+                            return Ok(Some(format!("{pack_id}::{}", node.id)));
+                        }
+                    }
+                }
+            }
+            WatchRule::ColorBlob {
+                id,
+                spec: bspec,
+                region,
+            } => {
                 let local = [
-                    item.region[0] - area[0],
-                    item.region[1] - area[1],
-                    item.region[2],
-                    item.region[3],
+                    region[0] - area[0],
+                    region[1] - area[1],
+                    region[2],
+                    region[3],
                 ];
-                if window::anchor(img, local, item.white_text, item.mask)?.as_deref()
-                    == Some(item.sha256.as_str())
-                {
-                    return Ok(Some(item.id.clone()));
+                let outcome =
+                    crate::recognition::find_color_blob(img, bspec, local, [area[0], area[1]])?;
+                if outcome.matched {
+                    return Ok(Some(format!("color_blob::{id}")));
                 }
             }
-            Ok(None)
-        }
-        WatchSpec::Pack { pack_id, graph, .. } => {
-            for node in &graph.nodes {
-                if node.call.is_none() && window::matches_node(node, img, area)? {
-                    return Ok(Some(format!("{pack_id}::{}", node.id)));
-                }
-            }
-            Ok(None)
+            WatchRule::Ocr { .. } => {}
         }
     }
+    for rule in &spec.rules {
+        if let WatchRule::Ocr {
+            id,
+            language,
+            white_text,
+            contains,
+            region,
+            ocr_scale,
+        } = rule
+        {
+            let lx = region[0] - area[0];
+            let ly = region[1] - area[1];
+            let cropped = image::imageops::crop_imm(img, lx, ly, region[2], region[3]).to_image();
+            if let Some(hit) = crate::recognition::ocr_contains_in_frame(
+                &cropped,
+                language,
+                *white_text,
+                [region[0], region[1]],
+                contains,
+                *ocr_scale,
+            )? {
+                let q = hit["query"].as_str().unwrap_or("");
+                return Ok(Some(format!("ocr::{id}:{q}")));
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn request_stop<B: Backend>(
@@ -553,10 +985,16 @@ fn request_stop<B: Backend>(
     channel_id: Option<&str>,
     wait_limit: Duration,
     poll: Duration,
-) -> Result<(bool, Value)> {
+    stop_script_only: bool,
+    supports_stop_script_only: bool,
+) -> Result<(bool, Value, bool)> {
     let mut stop_args = json!({"action": "stop"});
     if let Some(ch) = channel_id {
         stop_args["channel"] = json!(ch);
+    }
+    let applied = stop_script_only && supports_stop_script_only;
+    if applied {
+        stop_args["stop_script_only"] = json!(true);
     }
     let _ = api.call("yomori_tasks", stop_args)?;
     let start = Instant::now();
@@ -564,7 +1002,7 @@ fn request_stop<B: Backend>(
         let status = api.call("yomori_status", json!({"log_lines":0}))?;
         let idle = status["queue"]["isRunning"] != true;
         if idle || start.elapsed() >= wait_limit {
-            return Ok((idle, status));
+            return Ok((idle, status, applied));
         }
         thread::sleep(poll.min(Duration::from_millis(250)));
     }
@@ -576,31 +1014,52 @@ struct MonitorConfig {
     start_grace: Duration,
     stop_wait: Duration,
     stop_on_timeout: bool,
+    stop_script_only: bool,
+    supports_stop_script_only: bool,
+    stop_on_watch_match: bool,
+    watch_stop_script_only: bool,
+    stall_timeout: Option<Duration>,
+    stop_on_stall: bool,
+    stall_threshold: f64,
+    stall_sample_interval: Duration,
     initially_running: bool,
 }
 
-fn monitor_queue<B, W>(
+fn monitor_queue<B, W, S>(
     api: &B,
     root: &Path,
     channel_id: Option<&str>,
     cfg: MonitorConfig,
     mut check_watch: W,
+    mut sample_stall: S,
 ) -> Result<Value>
 where
     B: Backend,
     W: FnMut() -> Result<Option<WatchHit>>,
+    S: FnMut() -> Result<Option<image::RgbImage>>,
 {
     let stop_file = root.join("STOP");
     let start = Instant::now();
     let mut seen_running = cfg.initially_running;
     let mut checks = 0u32;
     let mut last_watch_error: Option<String> = None;
+    let mut stall_baseline: Option<image::RgbImage> = None;
+    let mut stall_since: Option<Instant> = None;
+    let mut last_stall_sample: Option<Instant> = None;
 
     loop {
         if stop_file.try_exists()? {
-            let (idle, status) = request_stop(api, channel_id, cfg.stop_wait, cfg.poll)?;
+            let (idle, status, applied) = request_stop(
+                api,
+                channel_id,
+                cfg.stop_wait,
+                cfg.poll,
+                cfg.stop_script_only,
+                cfg.supports_stop_script_only,
+            )?;
             return Ok(json!({
                 "reason": "stopped_by_user",
+                "stop_script_only_applied": applied,
                 "queue_idle": idle,
                 "elapsed_ms": start.elapsed().as_millis(),
                 "checks": checks,
@@ -627,15 +1086,36 @@ where
         checks = checks.saturating_add(1);
         match check_watch() {
             Ok(Some(hit)) => {
-                let (idle, final_status) = request_stop(api, channel_id, cfg.stop_wait, cfg.poll)?;
+                if cfg.stop_on_watch_match {
+                    let (idle, final_status, applied) = request_stop(
+                        api,
+                        channel_id,
+                        cfg.stop_wait,
+                        cfg.poll,
+                        cfg.watch_stop_script_only || cfg.stop_script_only,
+                        cfg.supports_stop_script_only,
+                    )?;
+                    return Ok(json!({
+                        "reason": "stop_watch_matched",
+                        "matched": hit.matched,
+                        "transport": hit.transport,
+                        "stopped": true,
+                        "stop_script_only_applied": applied,
+                        "queue_idle": idle,
+                        "elapsed_ms": start.elapsed().as_millis(),
+                        "checks": checks,
+                        "queue": queue_summary(&final_status)
+                    }));
+                }
                 return Ok(json!({
-                    "reason": "stop_watch_matched",
+                    "reason": "stop_watch_alert",
                     "matched": hit.matched,
                     "transport": hit.transport,
-                    "queue_idle": idle,
+                    "stopped": false,
+                    "queue_idle": !running,
                     "elapsed_ms": start.elapsed().as_millis(),
                     "checks": checks,
-                    "queue": queue_summary(&final_status)
+                    "queue": queue_summary(&status)
                 }));
             }
             Ok(None) => {}
@@ -644,12 +1124,82 @@ where
             }
         }
 
+        if let Some(stall_limit) = cfg.stall_timeout
+            && last_stall_sample.is_none_or(|t| t.elapsed() >= cfg.stall_sample_interval)
+        {
+            last_stall_sample = Some(Instant::now());
+            match sample_stall() {
+                Ok(Some(sample)) => {
+                    let now = Instant::now();
+                    if let Some(base) = &stall_baseline {
+                        let diff = crate::vision::frame_diff(base, &sample);
+                        if diff > cfg.stall_threshold {
+                            stall_baseline = Some(sample);
+                            stall_since = Some(now);
+                        } else if let Some(since) = stall_since
+                            && since.elapsed() >= stall_limit
+                        {
+                            let stalled_secs = since.elapsed().as_secs_f64();
+                            if cfg.stop_on_stall {
+                                let (idle, final_status, applied) = request_stop(
+                                    api,
+                                    channel_id,
+                                    cfg.stop_wait,
+                                    cfg.poll,
+                                    cfg.stop_script_only,
+                                    cfg.supports_stop_script_only,
+                                )?;
+                                return Ok(json!({
+                                    "reason": "screen_stalled",
+                                    "stopped": true,
+                                    "stop_script_only_applied": applied,
+                                    "stalled_secs": (stalled_secs * 10.0).round() / 10.0,
+                                    "frame_diff": (diff * 10000.0).round() / 10000.0,
+                                    "queue_idle": idle,
+                                    "elapsed_ms": start.elapsed().as_millis(),
+                                    "checks": checks,
+                                    "queue": queue_summary(&final_status),
+                                    "last_watch_error": last_watch_error
+                                }));
+                            }
+                            return Ok(json!({
+                                "reason": "screen_stalled",
+                                "stopped": false,
+                                "stalled_secs": (stalled_secs * 10.0).round() / 10.0,
+                                "frame_diff": (diff * 10000.0).round() / 10000.0,
+                                "queue_idle": !running,
+                                "elapsed_ms": start.elapsed().as_millis(),
+                                "checks": checks,
+                                "queue": queue_summary(&status),
+                                "last_watch_error": last_watch_error
+                            }));
+                        }
+                    } else {
+                        stall_baseline = Some(sample);
+                        stall_since = Some(now);
+                    }
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    last_watch_error = Some(err.to_string());
+                }
+            }
+        }
+
         if start.elapsed() >= cfg.timeout {
             if cfg.stop_on_timeout {
-                let (idle, final_status) = request_stop(api, channel_id, cfg.stop_wait, cfg.poll)?;
+                let (idle, final_status, applied) = request_stop(
+                    api,
+                    channel_id,
+                    cfg.stop_wait,
+                    cfg.poll,
+                    cfg.stop_script_only,
+                    cfg.supports_stop_script_only,
+                )?;
                 return Ok(json!({
                     "reason": "timeout",
                     "stopped": true,
+                    "stop_script_only_applied": applied,
                     "queue_idle": idle,
                     "elapsed_ms": start.elapsed().as_millis(),
                     "checks": checks,
@@ -671,6 +1221,40 @@ where
         let remaining = cfg.timeout.saturating_sub(start.elapsed());
         thread::sleep(cfg.poll.min(remaining));
     }
+}
+
+fn evaluate_post_check<F>(
+    post_check: Option<&PreparedPreCheck>,
+    mut check_watch: F,
+    out: &mut Value,
+) -> Result<()>
+where
+    F: FnMut(&PreparedWatch) -> Result<Option<WatchHit>>,
+{
+    let Some(pc) = post_check else {
+        return Ok(());
+    };
+    if out["reason"] != "completed" {
+        return Ok(());
+    }
+    if let Some(rej) = &pc.reject_if
+        && let Some(hit) = check_watch(rej)?
+    {
+        out["reason"] = json!("post_check_rejected");
+        out["post_check_ok"] = json!(false);
+        out["post_check_matched"] = json!(hit.matched);
+        out["post_check_transport"] = json!(hit.transport);
+        return Ok(());
+    }
+    if let Some(req) = &pc.require
+        && check_watch(req)?.is_none()
+    {
+        out["reason"] = json!("post_check_unmet");
+        out["post_check_ok"] = json!(false);
+        return Ok(());
+    }
+    out["post_check_ok"] = json!(true);
+    Ok(())
 }
 
 pub fn run(args: &Value) -> Result<Value> {
@@ -706,9 +1290,49 @@ pub fn run(args: &Value) -> Result<Value> {
         .get("stop_on_timeout")
         .and_then(Value::as_bool)
         .unwrap_or(true);
+    let stop_script_only = args
+        .get("stop_script_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let stall_timeout = match args.get("stall_timeout_secs") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let s = v
+                .as_u64()
+                .context("stall_timeout_secs must be an integer")?;
+            ensure!(
+                (10..=1800).contains(&s),
+                "stall_timeout_secs must be 10..=1800"
+            );
+            Some(Duration::from_secs(s))
+        }
+    };
+    let stop_on_stall = args
+        .get("stop_on_stall")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let stall_threshold = match args.get("stall_threshold") {
+        None | Some(Value::Null) => 0.003f64,
+        Some(v) => {
+            let th = v.as_f64().context("stall_threshold must be a number")?;
+            ensure!(
+                th.is_finite() && (0.0005..=0.05).contains(&th),
+                "stall_threshold must be 0.0005..=0.05"
+            );
+            th
+        }
+    };
+    if args["include_image"] == true {
+        crate::vision::EncodeOpts::from_args(args)?;
+    }
 
     match action {
-        "status" => status_with_backend(&api, &root, args),
+        "status" => {
+            let mut out = status_with_backend(&api, &root, args, proto.window_v2)?;
+            let ch = out["channel_id"].as_str().map(str::to_owned);
+            attach_optional_image(&root, &api, ch.as_deref(), args, full, &mut out);
+            Ok(out)
+        }
         "stop" => {
             ensure!(
                 full || confirm,
@@ -716,40 +1340,87 @@ pub fn run(args: &Value) -> Result<Value> {
             );
             let status = api.call("yomori_status", json!({"log_lines":0}))?;
             let channel_id = resolve_optional_channel(&status, args)?;
-            let (idle, final_status) = request_stop(
+            let (idle, final_status, applied) = request_stop(
                 &api,
                 channel_id.as_deref(),
                 STOP_CONFIRM_WAIT,
                 Duration::from_millis(poll_ms),
+                stop_script_only,
+                proto.tasks_stop_script_only,
             )?;
-            Ok(json!({
+            let mut out = json!({
                 "action": "stop",
                 "channel_id": channel_id,
                 "reason": if idle { "stopped" } else { "stop_requested" },
+                "stop_script_only_applied": applied,
                 "queue_idle": idle,
                 "queue": queue_summary(&final_status)
-            }))
+            });
+            if let Some(windows) =
+                summarize_channel_windows(&api, proto.window_v2, channel_id.as_deref())
+            {
+                out["remaining_windows"] = json!(windows);
+            }
+            attach_optional_image(&root, &api, channel_id.as_deref(), args, full, &mut out);
+            Ok(out)
         }
         "wait" => {
             let has_watch = args.get("stop_watch").is_some();
-            if has_watch || stop_on_timeout {
+            if has_watch || stop_on_timeout || stop_on_stall {
                 ensure!(
                     full || confirm,
-                    "confirm_input: true required for wait with stop_watch or stop_on_timeout in standard mode"
+                    "confirm_input: true required for wait with stop_watch, stop_on_timeout, or stop_on_stall in standard mode"
                 );
             }
-            let _lock = window::dispatch_lock(&root)?;
             let status = api.call("yomori_status", json!({"log_lines":0}))?;
             let channel_id = resolve_optional_channel(&status, args)?;
+            let lock_channel = channel_id.as_deref().or_else(|| {
+                status["queue"]["channelId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+            });
+            let _lock = window::dispatch_lock_for(&root, lock_channel)?;
+            let resolved_ch = match &channel_id {
+                Some(c) => Some(c.clone()),
+                None => window::resolve_channel_from_status(&status, None)
+                    .ok()
+                    .map(|(id, _)| id),
+            };
             let watch = if let Some(raw_watch) = args.get("stop_watch") {
-                let ch = match &channel_id {
-                    Some(c) => c.clone(),
-                    None => window::resolve_channel_from_status(&status, None)?.0,
-                };
+                let ch = resolved_ch
+                    .clone()
+                    .context("channel required for stop_watch")?;
                 Some(prepare_watch(&root, &api, &ch, raw_watch, full)?)
             } else {
                 None
             };
+            let post_check = if let Some(raw_post) = args.get("post_check")
+                && !raw_post.is_null()
+            {
+                let ch = resolved_ch
+                    .clone()
+                    .context("channel required for post_check")?;
+                Some(prepare_pre_check(&root, &api, &ch, raw_post, full)?)
+            } else {
+                None
+            };
+            let stall_target = if stall_timeout.is_some() {
+                if let Some(w) = &watch {
+                    Some(w.target.clone())
+                } else if let Some(ch) = &resolved_ch {
+                    let mut ta = json!({"channel_id": ch, "auto_connect": false});
+                    if let Some(exe) = args.get("process_exe") {
+                        ta["process_exe"] = exe.clone();
+                    }
+                    window::resolve_target(&root, &api, &ta, full).ok()
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let stop_on_watch_match = watch.as_ref().is_none_or(|w| w.spec.stop_on_match);
+            let watch_stop_script_only = watch.as_ref().is_some_and(|w| w.spec.stop_script_only);
             let mut out = monitor_queue(
                 &api,
                 &root,
@@ -760,15 +1431,34 @@ pub fn run(args: &Value) -> Result<Value> {
                     start_grace: Duration::from_millis(0),
                     stop_wait: STOP_CONFIRM_WAIT,
                     stop_on_timeout,
+                    stop_script_only,
+                    supports_stop_script_only: proto.tasks_stop_script_only,
+                    stop_on_watch_match,
+                    watch_stop_script_only,
+                    stall_timeout,
+                    stop_on_stall,
+                    stall_threshold,
+                    stall_sample_interval: Duration::from_secs(2),
                     initially_running: status["queue"]["isRunning"] == true,
                 },
                 || match &watch {
                     Some(w) => check_watch_once(&api, w),
                     None => Ok(None),
                 },
+                || match &stall_target {
+                    Some(t) => sample_stall_frame(&api, t),
+                    None => Ok(None),
+                },
             )?;
+            evaluate_post_check(post_check.as_ref(), |w| check_watch_once(&api, w), &mut out)?;
             out["action"] = json!("wait");
             out["channel_id"] = json!(channel_id);
+            if let Some(windows) =
+                summarize_channel_windows(&api, proto.window_v2, resolved_ch.as_deref())
+            {
+                out["remaining_windows"] = json!(windows);
+            }
+            attach_optional_image(&root, &api, resolved_ch.as_deref(), args, full, &mut out);
             Ok(out)
         }
         "start" => {
@@ -777,7 +1467,17 @@ pub fn run(args: &Value) -> Result<Value> {
                 wait || args.get("stop_watch").is_none(),
                 "stop_watch requires wait: true"
             );
+            ensure!(
+                wait || args.get("post_check").is_none(),
+                "post_check requires wait: true"
+            );
+            ensure!(
+                wait || stall_timeout.is_none(),
+                "stall_timeout_secs requires wait: true"
+            );
             let watch_raw = args.get("stop_watch").cloned();
+            let pre_check_raw = args.get("pre_check").cloned();
+            let post_check_raw = args.get("post_check").cloned();
             let (channel_id, resolved, start_reply, _lock) = start_checked(
                 &api,
                 &root,
@@ -789,12 +1489,56 @@ pub fn run(args: &Value) -> Result<Value> {
                     }
                     Ok(())
                 },
-                |ch| match &watch_raw {
-                    Some(raw) => Ok(Some(prepare_watch(&root, &api, ch, raw, full)?)),
-                    None => Ok(None),
+                |ch| {
+                    let prepared_watch = match &watch_raw {
+                        Some(raw) => Some(prepare_watch(&root, &api, ch, raw, full)?),
+                        None => None,
+                    };
+                    let prepared_post = match &post_check_raw {
+                        Some(raw) if !raw.is_null() => {
+                            Some(prepare_pre_check(&root, &api, ch, raw, full)?)
+                        }
+                        _ => None,
+                    };
+                    let pre = match &pre_check_raw {
+                        Some(raw) if !raw.is_null() => {
+                            Some(prepare_pre_check(&root, &api, ch, raw, full)?)
+                        }
+                        _ => None,
+                    };
+                    if let Some(pc) = pre {
+                        if let Some(rej) = &pc.reject_if
+                            && let Some(hit) = check_watch_once(&api, rej)?
+                        {
+                            return Ok(PreStartResult::Rejected(json!({
+                                "reason": "pre_check_rejected",
+                                "matched": hit.matched,
+                                "transport": hit.transport
+                            })));
+                        }
+                        if let Some(req) = &pc.require
+                            && check_watch_once(&api, req)?.is_none()
+                        {
+                            return Ok(PreStartResult::Rejected(json!({
+                                "reason": "pre_check_unmet"
+                            })));
+                        }
+                    }
+                    Ok(PreStartResult::Proceed((prepared_watch, prepared_post)))
                 },
             )?;
-            let (start_reply, prepared_watch) = start_reply;
+            let (start_reply, pre_outcome) = start_reply;
+            let (prepared_watch, prepared_post) = match pre_outcome {
+                PreStartResult::Proceed(pair) => pair,
+                PreStartResult::Rejected(mut info) => {
+                    info["action"] = json!("start");
+                    info["channel_id"] = json!(channel_id);
+                    info["started"] = json!(false);
+                    info["queue_idle"] = json!(true);
+                    info["input_handed_off"] = json!(false);
+                    return Ok(info);
+                }
+            };
             let started_summary: Vec<Value> = resolved
                 .iter()
                 .map(|t| {
@@ -820,6 +1564,23 @@ pub fn run(args: &Value) -> Result<Value> {
                     "start_reply": start_reply
                 }));
             }
+            let stall_target = if stall_timeout.is_some() {
+                if let Some(w) = &prepared_watch {
+                    Some(w.target.clone())
+                } else {
+                    let mut ta = json!({"channel_id": channel_id, "auto_connect": false});
+                    if let Some(exe) = args.get("process_exe") {
+                        ta["process_exe"] = exe.clone();
+                    }
+                    window::resolve_target(&root, &api, &ta, full).ok()
+                }
+            } else {
+                None
+            };
+            let stop_on_watch_match = prepared_watch.as_ref().is_none_or(|w| w.spec.stop_on_match);
+            let watch_stop_script_only = prepared_watch
+                .as_ref()
+                .is_some_and(|w| w.spec.stop_script_only);
             let mut out = monitor_queue(
                 &api,
                 &root,
@@ -830,29 +1591,68 @@ pub fn run(args: &Value) -> Result<Value> {
                     start_grace: START_GRACE_DEFAULT,
                     stop_wait: STOP_CONFIRM_WAIT,
                     stop_on_timeout,
+                    stop_script_only,
+                    supports_stop_script_only: proto.tasks_stop_script_only,
+                    stop_on_watch_match,
+                    watch_stop_script_only,
+                    stall_timeout,
+                    stop_on_stall,
+                    stall_threshold,
+                    stall_sample_interval: Duration::from_secs(2),
                     initially_running: false,
                 },
                 || match &prepared_watch {
                     Some(w) => check_watch_once(&api, w),
                     None => Ok(None),
                 },
+                || match &stall_target {
+                    Some(t) => sample_stall_frame(&api, t),
+                    None => Ok(None),
+                },
+            )?;
+            evaluate_post_check(
+                prepared_post.as_ref(),
+                |w| check_watch_once(&api, w),
+                &mut out,
             )?;
             out["action"] = json!("start");
             out["channel_id"] = json!(channel_id);
             out["started_tasks"] = json!(started_summary);
             out["input_handed_off"] = json!(true);
+            if let Some(windows) =
+                summarize_channel_windows(&api, proto.window_v2, Some(&channel_id))
+            {
+                out["remaining_windows"] = json!(windows);
+            }
+            attach_optional_image(&root, &api, Some(&channel_id), args, full, &mut out);
             Ok(out)
         }
         other => bail!("unsupported action '{other}'"),
     }
 }
 
-fn status_with_backend<B: Backend>(api: &B, root: &Path, args: &Value) -> Result<Value> {
-    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+fn status_with_backend<B: Backend>(
+    api: &B,
+    root: &Path,
+    args: &Value,
+    has_window_v2: bool,
+) -> Result<Value> {
+    let status = api.call("yomori_status", json!({"log_lines": 5}))?;
     let channel_id = resolve_optional_channel(&status, args)?;
+    let effective_ch = channel_id.clone().or_else(|| {
+        window::resolve_channel_from_status(&status, None)
+            .ok()
+            .map(|(id, _)| id)
+    });
     let stop_exists = root.join("STOP").try_exists()?;
-    let input_pending = root.join("runs/rust-daily/input.pending").try_exists()?;
-    Ok(json!({
+    let input_pending = match channel_id.as_deref() {
+        Some(ch) => {
+            window::input_pending_path(root, None).try_exists()?
+                || window::input_pending_path(root, Some(ch)).try_exists()?
+        }
+        None => window::has_any_input_pending(root)?,
+    };
+    let mut out = json!({
         "action": "status",
         "channel_id": channel_id,
         "control_allowed": status["controlAllowed"] == true,
@@ -862,7 +1662,23 @@ fn status_with_backend<B: Backend>(api: &B, root: &Path, args: &Value) -> Result
             "stop": stop_exists,
             "input_pending": input_pending
         }
-    }))
+    });
+    if let Some(locked) = channel_input_locked(&status, effective_ch.as_deref()) {
+        out["input_locked"] = json!(locked);
+    }
+    if let Some(windows) = summarize_channel_windows(api, has_window_v2, effective_ch.as_deref()) {
+        out["active_windows"] = json!(windows);
+    }
+    let log_tail = recent_log_tail(&status);
+    if !log_tail.is_empty() {
+        out["recent_logs"] = json!(log_tail);
+    }
+    Ok(out)
+}
+
+enum PreStartResult<W> {
+    Proceed(W),
+    Rejected(Value),
 }
 
 #[allow(clippy::type_complexity)]
@@ -873,11 +1689,16 @@ fn start_checked<B, P, V, W>(
     full: bool,
     prepare_channel: P,
     validate_watch: V,
-) -> Result<(String, Vec<ResolvedTask>, (Value, W), std::fs::File)>
+) -> Result<(
+    String,
+    Vec<ResolvedTask>,
+    (Value, PreStartResult<W>),
+    std::fs::File,
+)>
 where
     B: Backend,
     P: FnOnce(&str) -> Result<()>,
-    V: FnOnce(&str) -> Result<W>,
+    V: FnOnce(&str) -> Result<PreStartResult<W>>,
 {
     let confirm = args["confirm_input"] == true;
     ensure!(
@@ -885,7 +1706,6 @@ where
         "confirm_input: true required to start Yomori script tasks in standard mode"
     );
     ensure!(!root.join("STOP").try_exists()?, "stopped");
-    let (lock, _guard) = window::dispatch_guard(root)?;
 
     let refs = collect_requested_refs(args)?;
     let status = api.call("yomori_status", json!({"log_lines":0}))?;
@@ -908,12 +1728,17 @@ where
         .as_array()
         .context("missing tasks array from yomori_tasks")?;
     let (channel_id, resolved) = resolve_task_refs(rows, &refs, channel_filter.as_deref())?;
+    let (lock, _guard) = window::dispatch_guard_for(root, Some(&channel_id))?;
 
     prepare_channel(&channel_id)?;
     window::channel_ready(api, &channel_id, true, true)?;
 
-    // Validate stop_watch BEFORE dispatching start so invalid watch specs never launch scripts.
-    let prepared_watch = validate_watch(&channel_id)?;
+    // Validate stop_watch & evaluate pre_check BEFORE dispatching start so invalid specs
+    // or blocked screens (e.g., modal popups) never launch scripts.
+    let pre_outcome = validate_watch(&channel_id)?;
+    if matches!(pre_outcome, PreStartResult::Rejected(_)) {
+        return Ok((channel_id, resolved, (Value::Null, pre_outcome), lock));
+    }
 
     let task_ids: Vec<&str> = resolved.iter().map(|t| t.task_id.as_str()).collect();
     let start_reply = api.call(
@@ -924,7 +1749,7 @@ where
             "tasks": task_ids
         }),
     )?;
-    Ok((channel_id, resolved, (start_reply, prepared_watch), lock))
+    Ok((channel_id, resolved, (start_reply, pre_outcome), lock))
 }
 
 #[cfg(test)]
@@ -1034,6 +1859,12 @@ mod tests {
                     _ => bail!("unexpected action"),
                 },
                 "yomori_scripts" => Ok(self.scripts_reply.clone()),
+                "yomori_window" => Ok(json!({
+                    "windows": [
+                        {"processExe": "explorer.exe", "className": "Shell_TrayWnd", "visible": true, "title": "", "width": 1920, "height": 40},
+                        {"processExe": "Client-Win64-Shipping.exe", "className": "UnrealWindow", "visible": true, "title": "Wuthering Waves", "clientWidth": 1920, "clientHeight": 1080}
+                    ]
+                })),
                 _ => bail!("unexpected tool {name}"),
             }
         }
@@ -1065,6 +1896,7 @@ mod tests {
                     "state": "Connected",
                     "agentOnline": true,
                     "mcpReady": true,
+                    "inputLocked": true,
                     "clientMode": "direct_gpu",
                     "width": 1920,
                     "height": 1080
@@ -1108,7 +1940,7 @@ mod tests {
                 &json!({"task": "Auto Battle Helper"}),
                 false,
                 |_| Ok(()),
-                |_| Ok(()),
+                |_| Ok(PreStartResult::Proceed(())),
             )
             .is_err()
         );
@@ -1121,7 +1953,7 @@ mod tests {
                 &json!({"task": "Auto Battle Helper", "confirm_input": true}),
                 true,
                 |_| Ok(()),
-                |_| Ok(()),
+                |_| Ok(PreStartResult::Proceed(())),
             )
             .is_err()
         );
@@ -1136,7 +1968,7 @@ mod tests {
                 &json!({"task": "Auto Battle Helper", "confirm_input": true}),
                 true,
                 |_| Ok(()),
-                |_| Ok(()),
+                |_| Ok(PreStartResult::Proceed(())),
             )
             .is_err()
         );
@@ -1150,7 +1982,7 @@ mod tests {
                 &json!({"task": "Auto Battle Helper", "confirm_input": true}),
                 true,
                 |_| Ok(()),
-                |_| Ok(()),
+                |_| Ok(PreStartResult::Proceed(())),
             )
             .is_err()
         );
@@ -1162,75 +1994,211 @@ mod tests {
                 &json!({"task": "Shared Name"}),
                 true,
                 |_| Ok(()),
-                |_| Ok(()),
+                |_| Ok(PreStartResult::Proceed(())),
             )
             .is_err()
         );
+        // Pre-check rejection must prevent dispatching yomori_tasks start!
+        let pre_mock = MockYomori::new(vec![status_json(false)]);
+        let (_, _, (_, pre_res), _lock0) = start_checked(
+            &pre_mock,
+            root,
+            &json!({"channel": "Gamer2", "task": "Shared Name"}),
+            true,
+            |_| Ok(()),
+            |_| {
+                Ok(PreStartResult::<()>::Rejected(json!({
+                    "reason": "pre_check_rejected",
+                    "matched": "ocr::guide:战斗引导"
+                })))
+            },
+        )
+        .unwrap();
+        assert!(matches!(pre_res, PreStartResult::Rejected(_)));
+        assert!(
+            !pre_mock
+                .calls
+                .borrow()
+                .iter()
+                .any(|(t, a)| t == "yomori_tasks" && a["action"] == "start")
+        );
+        drop(_lock0);
+
         let (ch, tasks, _, _lock) = start_checked(
             &mock,
             root,
             &json!({"channel": "Gamer2", "task": "Shared Name"}),
             true,
             |_| Ok(()),
-            |_| Ok(()),
+            |_| Ok(PreStartResult::Proceed(())),
         )
         .unwrap();
         assert_eq!(ch, "ch2");
         assert_eq!(tasks[0].task_id, "t_dup2");
+
+        // Host path sanitization & color_blob watch matching
+        let cleaned = sanitize_log_line(r"Starting D:\private\runner.py with C:\Users\alice\a.log");
+        assert!(!cleaned.contains("D:\\private"));
+        assert!(!cleaned.contains("C:\\Users"));
+        assert!(cleaned.contains("<host_path>"));
+
+        let mut frame = image::RgbImage::new(60, 40);
+        for y in 10..20 {
+            for x in 15..25 {
+                frame.put_pixel(x, y, image::Rgb([250, 120, 10]));
+            }
+        }
+        let blob_spec = crate::recognition::ColorBlobSpec {
+            search_region: Some([0, 0, 60, 40]),
+            rgb_min: Some([220, 90, 0]),
+            rgb_max: Some([255, 160, 40]),
+            hsv_min: None,
+            hsv_max: None,
+            min_area: 50,
+            max_area: None,
+            aspect_range: None,
+            min_fill_ratio: None,
+            select: "largest".into(),
+            reference_point: None,
+            max_drift_px: 4.0,
+        };
+        let watch = WatchSpec {
+            rules: vec![WatchRule::ColorBlob {
+                id: "s_badge".into(),
+                spec: blob_spec,
+                region: [0, 0, 60, 40],
+            }],
+            area: [0, 0, 60, 40],
+            stop_on_match: true,
+            stop_script_only: false,
+        };
+        assert_eq!(
+            match_watch_frame(&watch, &frame, [0, 0, 60, 40])
+                .unwrap()
+                .as_deref(),
+            Some("color_blob::s_badge")
+        );
     }
 
     #[test]
     fn monitor_completes_stops_on_watch_and_stops_on_timeout() -> Result<()> {
         let tmp = tempfile::tempdir()?;
+        let base_cfg = |timeout: Duration, initially_running: bool| MonitorConfig {
+            timeout,
+            poll: Duration::from_millis(5),
+            start_grace: Duration::from_millis(50),
+            stop_wait: Duration::from_secs(1),
+            stop_on_timeout: true,
+            stop_script_only: false,
+            supports_stop_script_only: true,
+            stop_on_watch_match: true,
+            watch_stop_script_only: false,
+            stall_timeout: None,
+            stop_on_stall: false,
+            stall_threshold: 0.003,
+            stall_sample_interval: Duration::ZERO,
+            initially_running,
+        };
+
         // 1. Completes cleanly when queue transitions true -> false
         let m1 = MockYomori::new(vec![status_json(true), status_json(false)]);
         let r1 = monitor_queue(
             &m1,
             tmp.path(),
             Some("ch2"),
-            MonitorConfig {
-                timeout: Duration::from_secs(5),
-                poll: Duration::from_millis(5),
-                start_grace: Duration::from_millis(50),
-                stop_wait: Duration::from_secs(1),
-                stop_on_timeout: true,
-                initially_running: false,
-            },
+            base_cfg(Duration::from_secs(5), false),
+            || Ok(None),
             || Ok(None),
         )?;
         assert_eq!(r1["reason"], "completed");
         assert_eq!(r1["queue_idle"], true);
 
-        // 2. stop_watch hit issues yomori_tasks stop and confirms idle
+        // 2. stop_watch hit issues yomori_tasks stop (with stop_script_only when set) and confirms idle
         let m2 = MockYomori::new(vec![status_json(true), status_json(false)]);
+        let mut cfg2 = base_cfg(Duration::from_secs(5), false);
+        cfg2.watch_stop_script_only = true;
         let r2 = monitor_queue(
             &m2,
             tmp.path(),
             Some("ch2"),
-            MonitorConfig {
-                timeout: Duration::from_secs(5),
-                poll: Duration::from_millis(5),
-                start_grace: Duration::from_millis(50),
-                stop_wait: Duration::from_secs(1),
-                stop_on_timeout: true,
-                initially_running: false,
-            },
+            cfg2,
             || {
                 Ok(Some(WatchHit {
                     matched: "victory_banner".into(),
                     transport: "d3d11",
                 }))
             },
+            || Ok(None),
         )?;
         assert_eq!(r2["reason"], "stop_watch_matched");
         assert_eq!(r2["matched"], "victory_banner");
         assert_eq!(r2["transport"], "d3d11");
+        assert_eq!(r2["stop_script_only_applied"], true);
         assert_eq!(r2["queue_idle"], true);
+        assert!(m2.calls.borrow().iter().any(|(t, a)| {
+            t == "yomori_tasks" && a["action"] == "stop" && a["stop_script_only"] == true
+        }));
+
+        // 2b. stop_watch with stop_on_match=false returns stop_watch_alert WITHOUT killing script
+        let m2b = MockYomori::new(vec![status_json(true)]);
+        let mut cfg2b = base_cfg(Duration::from_secs(5), true);
+        cfg2b.stop_on_watch_match = false;
+        let r2b = monitor_queue(
+            &m2b,
+            tmp.path(),
+            Some("ch2"),
+            cfg2b,
+            || {
+                Ok(Some(WatchHit {
+                    matched: "ocr::login:点击登录".into(),
+                    transport: "d3d11",
+                }))
+            },
+            || Ok(None),
+        )?;
+        assert_eq!(r2b["reason"], "stop_watch_alert");
+        assert_eq!(r2b["stopped"], false);
         assert!(
-            m2.calls
+            !m2b.calls
                 .borrow()
                 .iter()
                 .any(|(t, a)| t == "yomori_tasks" && a["action"] == "stop")
+        );
+
+        // 2c. Screen stall detector triggers screen_stalled without killing when stop_on_stall=false
+        let static_frame = image::RgbImage::from_pixel(32, 18, image::Rgb([80, 90, 100]));
+        let m_stall = MockYomori::new(vec![status_json(true)]);
+        let mut cfg_stall = base_cfg(Duration::from_secs(5), true);
+        cfg_stall.stall_timeout = Some(Duration::from_millis(10));
+        cfg_stall.stop_on_stall = false;
+        let r_stall = monitor_queue(
+            &m_stall,
+            tmp.path(),
+            Some("ch2"),
+            cfg_stall,
+            || Ok(None),
+            || {
+                thread::sleep(Duration::from_millis(8));
+                Ok(Some(static_frame.clone()))
+            },
+        )?;
+        assert_eq!(r_stall["reason"], "screen_stalled");
+        assert_eq!(r_stall["stopped"], false);
+        assert!(
+            !m_stall
+                .calls
+                .borrow()
+                .iter()
+                .any(|(t, a)| t == "yomori_tasks" && a["action"] == "stop")
+        );
+
+        // 2d. status includes active_windows (excluding shell) and input_locked
+        let st = status_with_backend(&m2, tmp.path(), &json!({"channel": "Gamer2"}), true)?;
+        assert_eq!(st["input_locked"], true);
+        assert_eq!(st["active_windows"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            st["active_windows"][0]["process_exe"],
+            "Client-Win64-Shipping.exe"
         );
 
         // 3. Timeout with stop_on_timeout issues stop
@@ -1243,18 +2211,12 @@ mod tests {
             &m3,
             tmp.path(),
             Some("ch2"),
-            MonitorConfig {
-                timeout: Duration::from_millis(10),
-                poll: Duration::from_millis(5),
-                start_grace: Duration::from_millis(50),
-                stop_wait: Duration::from_secs(1),
-                stop_on_timeout: true,
-                initially_running: true,
-            },
+            base_cfg(Duration::from_millis(10), true),
             || {
                 thread::sleep(Duration::from_millis(15));
                 Ok(None)
             },
+            || Ok(None),
         )?;
         assert_eq!(r3["reason"], "timeout");
         assert_eq!(r3["stopped"], true);
@@ -1273,18 +2235,30 @@ mod tests {
             &m4,
             tmp.path(),
             Some("ch2"),
-            MonitorConfig {
-                timeout: Duration::from_secs(5),
-                poll: Duration::from_millis(5),
-                start_grace: Duration::from_millis(50),
-                stop_wait: Duration::from_secs(1),
-                stop_on_timeout: true,
-                initially_running: true,
-            },
+            base_cfg(Duration::from_secs(5), true),
+            || Ok(None),
             || Ok(None),
         )?;
         assert_eq!(r4["reason"], "stopped_by_user");
         assert_eq!(r4["queue_idle"], true);
+
+        // 5. recent_log_tail supports Yomori's camelCase recentLogs and redacts host paths
+        let logs = recent_log_tail(&json!({
+            "recentLogs": [
+                "[21:35:49] running D:\\Games\\Secret\\tool.exe ok",
+                "[21:36:49] step 2",
+                "[21:37:49] step 3",
+                "[21:38:49] step 4 C:/Users/alice/app.bat done"
+            ]
+        }));
+        assert_eq!(
+            logs,
+            vec![
+                "[21:36:49] step 2",
+                "[21:37:49] step 3",
+                "[21:38:49] step 4 <host_path> done"
+            ]
+        );
         Ok(())
     }
 }

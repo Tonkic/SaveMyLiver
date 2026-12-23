@@ -10,27 +10,27 @@
     {
       "id": "open_menu",
       "region": [
-        1722,
+        1636,
         112,
-        96,
-        40
+        44,
+        44
       ],
-      "white_text": true,
-      "sha256": "862f98767a39bd319532698eca8cb3b59e0babb05cad34c38f13ba701604fab9",
+      "sha256": "b1e77f7c398d2528692131f55803caf628dce74381fc3e78aa23c337557063f9",
       "anchors": [
         {
           "region": [
-            1636,
+            1722,
             112,
-            44,
-            44
+            96,
+            40
           ],
-          "sha256": "b1e77f7c398d2528692131f55803caf628dce74381fc3e78aa23c337557063f9"
+          "white_text": true,
+          "sha256": "862f98767a39bd319532698eca8cb3b59e0babb05cad34c38f13ba701604fab9"
         }
       ],
       "skill": "click",
       "click": [
-        1762,
+        1691,
         132
       ],
       "transition_ms": 4000,

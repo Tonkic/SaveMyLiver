@@ -14,16 +14,22 @@ pub trait Backend {
 #[derive(Debug, Clone, Default)]
 pub struct Protocol {
     pub screenshot_v2: bool,
+    pub screenshot_exclude_cursor: bool,
     pub window_screenshot_v1: bool,
     pub frames: bool,
     pub frames_open_v2: bool,
+    pub frames_exclude_cursor: bool,
     pub window_frames_open_v1: bool,
     pub input_v2: bool,
+    pub input_keys_v2: bool,
+    pub move_relative_v2: bool,
     pub window_input_v1: bool,
     pub window_v2: bool,
+    pub window_close_v2: bool,
     pub stop_v2: bool,
     pub conditional_queue: bool,
     pub tasks: bool,
+    pub tasks_stop_script_only: bool,
     pub scripts: bool,
     pub config: bool,
     pub connect: bool,
@@ -32,6 +38,14 @@ pub struct Protocol {
 impl Protocol {
     pub fn from_definitions(definitions: &[Value]) -> Self {
         let has = |name: &str| definitions.iter().any(|d| d["name"] == name);
+        let has_prop = |name: &str, field: &str| {
+            definitions.iter().any(|d| {
+                d["name"] == name
+                    && d["inputSchema"]["properties"]
+                        .as_object()
+                        .is_some_and(|props| props.contains_key(field))
+            })
+        };
         let schema = |name: &str, field: &str, key: &str| {
             definitions.iter().any(|d| {
                 d["name"] == name
@@ -42,16 +56,22 @@ impl Protocol {
         };
         Self {
             screenshot_v2: has("yomori_screenshot"),
+            screenshot_exclude_cursor: has_prop("yomori_screenshot", "exclude_cursor"),
             window_screenshot_v1: has("yomori_window_screenshot"),
             frames: has("yomori_frames"),
             frames_open_v2: schema("yomori_frames", "action", "open"),
+            frames_exclude_cursor: has_prop("yomori_frames", "exclude_cursor"),
             window_frames_open_v1: has("yomori_window_frames_open"),
             input_v2: has("yomori_input"),
+            input_keys_v2: has_prop("yomori_input", "keys"),
+            move_relative_v2: schema("yomori_input", "action", "move_relative"),
             window_input_v1: has("yomori_window_input"),
             window_v2: has("yomori_window"),
+            window_close_v2: schema("yomori_window", "action", "close"),
             stop_v2: has("yomori_stop"),
             conditional_queue: has("yomori_conditional_queue"),
             tasks: has("yomori_tasks"),
+            tasks_stop_script_only: has_prop("yomori_tasks", "stop_script_only"),
             scripts: has("yomori_scripts"),
             config: has("yomori_config"),
             connect: has("yomori_connect"),
@@ -350,6 +370,9 @@ impl Local {
                         row[key] = v.clone();
                     }
                 }
+                if let Some(locked) = c.get("inputLocked").and_then(Value::as_bool) {
+                    row["input_locked"] = json!(locked);
+                }
                 row
             })
             .collect();
@@ -383,8 +406,13 @@ impl Local {
                 "scripts": proto.scripts,
                 "config": proto.config,
                 "window_manage": proto.window_v2,
+                "window_close": proto.window_close_v2,
                 "stop": proto.stop_v2,
+                "stop_script_only": proto.tasks_stop_script_only,
+                "exclude_cursor": proto.screenshot_exclude_cursor || proto.frames_exclude_cursor,
                 "window_input": proto.window_input_v1 || proto.input_v2,
+                "move_relative": proto.move_relative_v2,
+                "native_chord": proto.input_keys_v2,
                 "input_protocol": input_protocol,
                 "settings_read": schema("yomori_config", "section", "script_settings")
                     || schema("yomori_config", "section", "settings"),
@@ -623,14 +651,36 @@ pub fn launch_controller(timeout_secs: Option<u64>) -> Result<Value> {
         };
         let work_dir = exe.parent().context("missing Yomori directory")?;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        Command::new(&exe)
+        const ERROR_ELEVATION_REQUIRED: i32 = 740;
+        if let Err(err) = Command::new(&exe)
             .current_dir(work_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .creation_flags(CREATE_NEW_PROCESS_GROUP)
             .spawn()
-            .with_context(|| format!("failed to start {}", exe.display()))?;
+        {
+            if err.raw_os_error() == Some(ERROR_ELEVATION_REQUIRED) {
+                use windows::Win32::UI::Shell::ShellExecuteW;
+                use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+                use windows::core::{HSTRING, w};
+
+                let exe_h = HSTRING::from(exe.as_os_str());
+                let dir_h = HSTRING::from(work_dir.as_os_str());
+                // SAFETY: UTF-16 HSTRING values live for the duration of the synchronous ShellExecuteW call.
+                let result = unsafe {
+                    ShellExecuteW(None, w!("runas"), &exe_h, None, &dir_h, SW_SHOWNORMAL)
+                };
+                let code = result.0 as isize;
+                anyhow::ensure!(
+                    code > 32,
+                    "failed to start {} with UAC elevation (ShellExecute: {code}); approve the UAC prompt or launch Yomori manually",
+                    exe.display()
+                );
+            } else {
+                return Err(err).with_context(|| format!("failed to start {}", exe.display()));
+            }
+        }
         let limit = Duration::from_secs(timeout_secs.unwrap_or(20).clamp(1, 60));
         let start = Instant::now();
         while start.elapsed() < limit {
@@ -743,5 +793,48 @@ mod tests {
         assert_eq!(out["channels"][1]["enabled_tasks"][0]["name"], "绝区零日常");
         assert_eq!(out["channels"][1]["enabled_tasks"][1]["name"], "崩铁每日");
         assert_eq!(out["channels"][2]["activity_summary"], "未连接");
+    }
+
+    #[test]
+    fn protocol_detects_new_yomori_capabilities() {
+        let defs = vec![
+            json!({
+                "name": "yomori_window",
+                "inputSchema": {"properties": {"action": {"enum": ["list", "activate", "restore", "close"]}}}
+            }),
+            json!({
+                "name": "yomori_tasks",
+                "inputSchema": {"properties": {"action": {"enum": ["list", "start", "stop"]}, "stop_script_only": {"type": "boolean"}}}
+            }),
+            json!({
+                "name": "yomori_screenshot",
+                "inputSchema": {"properties": {"exclude_cursor": {"type": "boolean"}}}
+            }),
+            json!({
+                "name": "yomori_frames",
+                "inputSchema": {"properties": {"action": {"enum": ["open", "acquire", "release", "close"]}, "exclude_cursor": {"type": "boolean"}}}
+            }),
+            json!({
+                "name": "yomori_input",
+                "inputSchema": {"properties": {"action": {"enum": ["click", "key", "chord", "move_relative"]}, "keys": {"type": "array"}}}
+            }),
+        ];
+        let proto = Protocol::from_definitions(&defs);
+        assert!(proto.window_close_v2);
+        assert!(proto.tasks_stop_script_only);
+        assert!(proto.screenshot_exclude_cursor);
+        assert!(proto.frames_exclude_cursor);
+        assert!(proto.input_keys_v2);
+        assert!(proto.move_relative_v2);
+
+        let older = Protocol::from_definitions(&[json!({
+            "name": "yomori_window",
+            "inputSchema": {"properties": {"action": {"enum": ["list", "activate", "restore"]}}}
+        })]);
+        assert!(!older.window_close_v2);
+        assert!(!older.tasks_stop_script_only);
+        assert!(!older.screenshot_exclude_cursor);
+        assert!(!older.frames_exclude_cursor);
+        assert!(!older.input_keys_v2);
     }
 }

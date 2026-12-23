@@ -1,0 +1,94 @@
+{
+  "activity_name": "启幕编演：骑士初临（第二关）",
+  "game_name": "绝区零",
+  "start_date": "2026-12-02",
+  "size": [1920, 1080],
+  "entry": "pick_slot_1",
+  "budget": 8,
+  "nodes": [
+    {
+      "id": "pick_slot_1",
+      "region": [1072, 378, 96, 32],
+      "sha256": "f53ed9ad5c18e34017551669b38d17767e8964aaec494c5b4a3028e0e8625be3",
+      "anchors": [
+        {
+          "region": [1135, 218, 220, 38],
+          "white_text": true,
+          "sha256": "9a9983c35aa4c6c1f83582273e2d6b9bb562f9810e8323b4565d8c0e13ef0c3c"
+        }
+      ],
+      "skill": "click",
+      "click": [265, 530],
+      "transition_ms": 4000,
+      "next": ["pick_slot_2"]
+    },
+    {
+      "id": "pick_slot_2",
+      "region": [1072, 378, 96, 32],
+      "sha256": "5ed6e521b586cabf17a79d5323396e4cd92a7ee39976c0230ce30b057209eac6",
+      "anchors": [
+        {
+          "region": [1135, 218, 220, 38],
+          "white_text": true,
+          "sha256": "9a9983c35aa4c6c1f83582273e2d6b9bb562f9810e8323b4565d8c0e13ef0c3c"
+        }
+      ],
+      "skill": "click",
+      "click": [420, 530],
+      "transition_ms": 4000,
+      "next": ["pick_slot_3"]
+    },
+    {
+      "id": "pick_slot_3",
+      "region": [1072, 378, 96, 32],
+      "sha256": "e66858dcde086ceba5a6e4d67d84edf827046093b10d8a2c806cf2123bacb20c",
+      "anchors": [
+        {
+          "region": [1135, 218, 220, 38],
+          "white_text": true,
+          "sha256": "9a9983c35aa4c6c1f83582273e2d6b9bb562f9810e8323b4565d8c0e13ef0c3c"
+        }
+      ],
+      "skill": "click",
+      "click": [575, 530],
+      "transition_ms": 4000,
+      "next": ["pick_slot_4"]
+    },
+    {
+      "id": "pick_slot_4",
+      "region": [1072, 378, 96, 32],
+      "sha256": "2df6e10dc3b2a1072d44062f62d037ef623e423e4f6058cff4a3e46cc24e0e9d",
+      "anchors": [
+        {
+          "region": [1135, 218, 220, 38],
+          "white_text": true,
+          "sha256": "9a9983c35aa4c6c1f83582273e2d6b9bb562f9810e8323b4565d8c0e13ef0c3c"
+        }
+      ],
+      "skill": "click",
+      "click": [730, 530],
+      "transition_ms": 4000,
+      "next": ["start_battle"]
+    },
+    {
+      "id": "start_battle",
+      "region": [1072, 378, 96, 32],
+      "sha256": "b0fb42e1132d645b8a8dca853cd88ad96fa0b8ed965aaf7922676f250b0921a5",
+      "anchors": [
+        {
+          "region": [1135, 218, 220, 38],
+          "white_text": true,
+          "sha256": "9a9983c35aa4c6c1f83582273e2d6b9bb562f9810e8323b4565d8c0e13ef0c3c"
+        },
+        {
+          "region": [1620, 1005, 200, 44],
+          "white_text": true,
+          "sha256": "aafbb3a5a73ecd1a83aeeeebd5c0bbecc7c314ec0ed848ae9de80854927b422a"
+        }
+      ],
+      "skill": "click_handoff",
+      "click": [1720, 1025],
+      "next": []
+    }
+  ]
+}

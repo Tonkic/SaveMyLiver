@@ -17,17 +17,6 @@
       ],
       "white_text": true,
       "sha256": "a680bbc1823795168e430b1a58471e2c7bf9e8c52883026e2e3051aca23f60f2",
-      "anchors": [
-        {
-          "region": [
-            1638,
-            50,
-            22,
-            22
-          ],
-          "sha256": "475cd0e297f41011d6dfbf6f074efbf911f352df086d20eab14299b49021a582"
-        }
-      ],
       "skill": "click",
       "click": [
         1756,

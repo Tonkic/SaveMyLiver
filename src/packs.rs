@@ -129,7 +129,7 @@ pub fn call(name: &str, args: &Value) -> Result<Value> {
             info["local_guide"] = crate::guides::get(game)?;
         }
         info["version"] = serde_json::json!(bundle.meta.version);
-        if let Some(module) = args.get("module") {
+        let target_module = if let Some(module) = args.get("module") {
             let module = queue::id(module)?;
             info["graph"] = bundle
                 .graphs
@@ -137,6 +137,15 @@ pub fn call(name: &str, args: &Value) -> Result<Value> {
                 .context("module not in this plugin")?
                 .clone();
             info["module"] = serde_json::json!(module);
+            module
+        } else {
+            id
+        };
+        if let Some(graph) = program.graphs.get(target_module) {
+            let warnings = event::audit(graph);
+            if !warnings.is_empty() {
+                info["warnings"] = serde_json::json!(warnings);
+            }
         }
         return Ok(info);
     }

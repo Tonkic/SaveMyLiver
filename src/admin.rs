@@ -78,6 +78,15 @@ pub(crate) fn resolve_channel_id_from_status(
     Ok(None)
 }
 
+pub fn target_manage(args: &Value) -> Result<Value> {
+    let action = args["action"].as_str().context("action required")?;
+    match action {
+        "save" => target_save(args),
+        "remove" => target_remove(args),
+        _ => bail!("action must be save or remove"),
+    }
+}
+
 pub fn target_save(args: &Value) -> Result<Value> {
     repair::require_full_access()?;
     let local = Local::new().ok();
@@ -228,11 +237,13 @@ pub fn state(args: &Value) -> Result<Value> {
 
 pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
     let stop_path = root.join("STOP");
-    let input_pending = root.join("runs/rust-daily/input.pending");
     let daily_pending = root.join("runs/rust-daily/pending.json");
     let legacy_pending = root.join("runs/daily/pending-scope.json");
 
     let mut cleared = vec![];
+    if let Some(mode) = args.get("mode").and_then(Value::as_str) {
+        repair::configure_access_mode_in(root, mode)?;
+    }
     let mutating = args.get("clear").is_some() || args.get("set_stop").is_some();
     if mutating {
         ensure!(
@@ -243,27 +254,34 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
             let list = items.as_array().context("clear must be an array")?;
             for item in list {
                 let name = item.as_str().context("clear items must be strings")?;
-                let targets: &[(&str, &Path)] = match name {
-                    "stop" => &[("stop", &stop_path)],
-                    "input_pending" => &[("input_pending", &input_pending)],
-                    "daily_pending" => &[
-                        ("daily_pending", &daily_pending),
-                        ("legacy_daily_pending", &legacy_pending),
-                    ],
-                    "all" => &[
-                        ("stop", &stop_path),
-                        ("input_pending", &input_pending),
-                        ("daily_pending", &daily_pending),
-                        ("legacy_daily_pending", &legacy_pending),
-                    ],
+                let mut targets: Vec<(&str, std::path::PathBuf)> = Vec::new();
+                match name {
+                    "stop" => targets.push(("stop", stop_path.clone())),
+                    "input_pending" => {
+                        for p in crate::window::list_input_pending_paths(root)? {
+                            targets.push(("input_pending", p));
+                        }
+                    }
+                    "daily_pending" => {
+                        targets.push(("daily_pending", daily_pending.clone()));
+                        targets.push(("legacy_daily_pending", legacy_pending.clone()));
+                    }
+                    "all" => {
+                        targets.push(("stop", stop_path.clone()));
+                        for p in crate::window::list_input_pending_paths(root)? {
+                            targets.push(("input_pending", p));
+                        }
+                        targets.push(("daily_pending", daily_pending.clone()));
+                        targets.push(("legacy_daily_pending", legacy_pending.clone()));
+                    }
                     _ => bail!("unknown marker: {name}"),
-                };
+                }
                 for (label, path) in targets {
                     if path.try_exists()? {
-                        ensure!(packs::plain(path)?.is_file(), "invalid marker file");
-                        fs::remove_file(path)?;
-                        if !cleared.contains(&(*label).to_owned()) {
-                            cleared.push((*label).to_owned());
+                        ensure!(packs::plain(&path)?.is_file(), "invalid marker file");
+                        fs::remove_file(&path)?;
+                        if !cleared.contains(&label.to_owned()) {
+                            cleared.push(label.to_owned());
                         }
                     }
                 }
@@ -287,13 +305,15 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
         }
     }
 
+    let access_mode = repair::access_mode_in(root)?;
     Ok(json!({
-        "access_mode": repair::access_mode_in(root)?,
+        "access_mode": access_mode,
+        "full_access": access_mode == "full",
         "yomori_port": port,
         "home": root.display().to_string(),
         "markers": {
             "stop": stop_path.try_exists()?,
-            "input_pending": input_pending.try_exists()?,
+            "input_pending": crate::window::has_any_input_pending(root)?,
             "daily_pending": daily_pending.try_exists()?,
             "legacy_daily_pending": legacy_pending.try_exists()?
         },
@@ -303,7 +323,11 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
 
 pub fn plugin_save(args: &Value) -> Result<Value> {
     repair::require_full_access()?;
-    let id = queue::id(&args["id"])?;
+    let id_val = args
+        .get("id")
+        .or_else(|| args.get("pack"))
+        .context("pack or id required")?;
+    let id = queue::id(id_val)?;
     valid(id)?;
     let mut graphs = BTreeMap::new();
     if let Some(raw_graphs) = args.get("graphs").and_then(Value::as_object) {
@@ -362,13 +386,105 @@ pub fn plugin_promote(args: &Value) -> Result<Value> {
     plugins::command(&["promote".into(), candidate.into()])
 }
 
-pub fn plugin_manage(args: &Value) -> Result<Value> {
+pub fn plugin_community_list(args: &Value) -> Result<Value> {
+    let feed = args
+        .get("feed")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(crate::community::OFFICIAL_FEED);
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_default();
+    let game_filter = args
+        .get("game_name")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_default();
+    let raw = crate::community::list(feed)?;
+    let packs: Vec<Value> = raw
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|item| {
+            let game = item["game_name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase();
+            let act = item["activity_name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase();
+            let id = item["id"].as_str().unwrap_or_default().to_lowercase();
+            let ok_game = game_filter.is_empty() || game.contains(&game_filter);
+            let ok_q = query.is_empty()
+                || act.contains(&query)
+                || game.contains(&query)
+                || id.contains(&query);
+            ok_game && ok_q
+        })
+        .collect();
+    Ok(json!({
+        "feed": feed,
+        "count": packs.len(),
+        "packs": packs,
+        "input_authorized": false
+    }))
+}
+
+pub fn plugin_community_install(args: &Value) -> Result<Value> {
     repair::require_full_access()?;
+    let feed = args
+        .get("feed")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(crate::community::OFFICIAL_FEED);
+    let pack_val = args
+        .get("pack")
+        .or_else(|| args.get("id"))
+        .context("pack or id required")?;
+    let id = queue::id(pack_val)?;
+    let pin = if let Some(hash) = args.get("sha256").and_then(Value::as_str) {
+        ensure!(queue::digest(&json!(hash)), "invalid sha256 digest");
+        hash.to_owned()
+    } else {
+        let rows = crate::community::list(feed)?;
+        rows.as_array()
+            .and_then(|arr| arr.iter().find(|r| r["id"].as_str() == Some(id)))
+            .and_then(|r| r["sha256"].as_str())
+            .map(str::to_owned)
+            .with_context(|| format!("pack `{id}` not found in community feed `{feed}`"))?
+    };
+    let mut installed = crate::community::fetch(feed, id, &pin)?;
+    installed["feed"] = json!(feed);
+    installed["sha256"] = json!(pin);
+    Ok(installed)
+}
+
+pub fn plugin_manage(args: &Value) -> Result<Value> {
     let action = args["action"].as_str().context("action required")?;
-    let pack = queue::id(&args["pack"])?;
-    ensure!(
-        matches!(action, "rollback" | "uninstall"),
-        "action must be rollback or uninstall"
-    );
-    plugins::command(&[action.into(), pack.into()])
+    if action == "community_list" {
+        return plugin_community_list(args);
+    }
+    repair::require_full_access()?;
+    match action {
+        "save" => plugin_save(args),
+        "promote" => plugin_promote(args),
+        "community_install" => plugin_community_install(args),
+        "rollback" | "uninstall" => {
+            let pack_val = args
+                .get("pack")
+                .or_else(|| args.get("id"))
+                .context("pack required")?;
+            let pack = queue::id(pack_val)?;
+            plugins::command(&[action.into(), pack.into()])
+        }
+        _ => bail!(
+            "action must be save, promote, rollback, uninstall, community_list, or community_install"
+        ),
+    }
 }

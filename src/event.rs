@@ -29,6 +29,8 @@ pub struct Node {
     pub region: Option<[u32; 4]>,
     #[serde(default)]
     pub anchors: Vec<Anchor>,
+    #[serde(default)]
+    pub any_anchors: Vec<Anchor>,
     pub mask: Option<[u32; 4]>,
     pub template: Option<crate::recognition::Template>,
     pub transition_ms: Option<u64>,
@@ -135,7 +137,11 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
     for n in nodes.values() {
         ensure!(
             n.anchors.len() <= 3
-                && ((n.anchors.is_empty() && n.mask.is_none() && n.template.is_none())
+                && n.any_anchors.len() <= 6
+                && ((n.anchors.is_empty()
+                    && n.any_anchors.is_empty()
+                    && n.mask.is_none()
+                    && n.template.is_none())
                     || (graph.size.is_some() && n.call.is_none())),
             "invalid extra regions"
         );
@@ -211,10 +217,10 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
                 );
                 template.validate(region, n.sha256.as_deref().unwrap_or_default())?;
                 if n.click.is_some() || n.key.is_some() {
-                    ensure!(
-                        n.anchors.iter().any(|a| a.template.is_none()),
-                        "input requires an exact anchor"
-                    );
+                    let has_exact = n.anchors.iter().any(|a| a.template.is_none())
+                        || (!n.any_anchors.is_empty()
+                            && n.any_anchors.iter().all(|a| a.template.is_none()));
+                    ensure!(has_exact, "input requires an exact anchor");
                 }
                 if let Some([px, py]) = n.click {
                     let [x, y, w, h] = region;
@@ -227,6 +233,22 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
             let mut seen = HashSet::from([region]);
             for a in &n.anchors {
                 ensure!(seen.insert(a.region), "duplicate anchor region");
+                validate_anchor(a.region, &a.sha256, a.white_text, [width, height])?;
+                validate_mask(a.region, a.white_text, a.mask, n.click)?;
+                if let Some(template) = &a.template {
+                    ensure!(
+                        !a.white_text && a.mask.is_none(),
+                        "conflicting template mode"
+                    );
+                    template.validate(a.region, &a.sha256)?;
+                }
+            }
+            let mut seen_any = HashSet::new();
+            for a in &n.any_anchors {
+                ensure!(
+                    seen_any.insert((a.region, a.sha256.as_str(), a.white_text)),
+                    "duplicate any_anchor"
+                );
                 validate_anchor(a.region, &a.sha256, a.white_text, [width, height])?;
                 validate_mask(a.region, a.white_text, a.mask, n.click)?;
                 if let Some(template) = &a.template {
@@ -440,4 +462,187 @@ pub fn validate_schedule(game: Option<&str>, date: Option<&str>) -> Result<()> {
         "invalid activity date"
     );
     Ok(())
+}
+
+fn rects_overlap(a: [u32; 4], b: [u32; 4]) -> bool {
+    let ax2 = a[0].saturating_add(a[2]);
+    let ay2 = a[1].saturating_add(a[3]);
+    let bx2 = b[0].saturating_add(b[2]);
+    let by2 = b[1].saturating_add(b[3]);
+    a[0] < bx2 && b[0] < ax2 && a[1] < by2 && b[1] < ay2
+}
+
+/// Static graph audit: detect cursor self-occlusion where a click coordinate leaves
+/// the Windows pointer footprint overlapping a visual anchor of an immediate next node.
+pub fn audit(graph: &Graph) -> Vec<Value> {
+    const CURSOR_W: u32 = 20;
+    const CURSOR_H: u32 = 24;
+    let nodes: HashMap<&str, &Node> = graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let mut warnings = Vec::new();
+    for u in &graph.nodes {
+        let Some([cx, cy]) = u.click else {
+            continue;
+        };
+        let cursor = [cx, cy, CURSOR_W, CURSOR_H];
+        for next_id in &u.next {
+            let Some(v) = nodes.get(next_id.as_str()) else {
+                continue;
+            };
+            if v.call.is_some() {
+                continue;
+            }
+            let mut overlapping = Vec::new();
+            if let Some(r) = v.region
+                && rects_overlap(cursor, r)
+            {
+                overlapping.push(json!({"kind": "region", "region": r}));
+            }
+            for (idx, a) in v.anchors.iter().enumerate() {
+                if rects_overlap(cursor, a.region) {
+                    overlapping.push(json!({"kind": "anchor", "index": idx, "region": a.region}));
+                }
+            }
+            for (idx, a) in v.any_anchors.iter().enumerate() {
+                if rects_overlap(cursor, a.region) {
+                    overlapping
+                        .push(json!({"kind": "any_anchor", "index": idx, "region": a.region}));
+                }
+            }
+            if !overlapping.is_empty() {
+                warnings.push(json!({
+                    "code": "cursor_overlap_next",
+                    "from": u.id,
+                    "to": v.id,
+                    "click": [cx, cy],
+                    "cursor_footprint": cursor,
+                    "overlapping": overlapping,
+                    "hint": "Clicking here leaves the mouse cursor overlapping the next node's anchor; shift click to a non-overlapping edge of the button or move the anchor outside the cursor footprint."
+                }));
+            }
+        }
+    }
+    warnings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_anchors_allows_same_region_alternatives_and_rejects_duplicates() {
+        let h1 = "a".repeat(64);
+        let h2 = "b".repeat(64);
+        let h3 = "c".repeat(64);
+        let valid = json!({
+            "size": [1920, 1080],
+            "entry": "done",
+            "budget": 1,
+            "nodes": [{
+                "id": "done",
+                "region": [1500, 1000, 120, 40],
+                "white_text": true,
+                "sha256": h1,
+                "any_anchors": [
+                    {"region": [1300, 1000, 150, 40], "white_text": true, "sha256": h2},
+                    {"region": [1300, 1000, 150, 40], "white_text": true, "sha256": h3}
+                ],
+                "next": []
+            }]
+        });
+        assert!(validate(&valid).is_ok());
+
+        let dup = json!({
+            "size": [1920, 1080],
+            "entry": "done",
+            "budget": 1,
+            "nodes": [{
+                "id": "done",
+                "region": [1500, 1000, 120, 40],
+                "white_text": true,
+                "sha256": h1,
+                "any_anchors": [
+                    {"region": [1300, 1000, 150, 40], "white_text": true, "sha256": h2},
+                    {"region": [1300, 1000, 150, 40], "white_text": true, "sha256": h2}
+                ],
+                "next": []
+            }]
+        });
+        assert!(validate(&dup).is_err());
+
+        let too_many = json!({
+            "size": [1920, 1080],
+            "entry": "done",
+            "budget": 1,
+            "nodes": [{
+                "id": "done",
+                "region": [1500, 1000, 120, 40],
+                "sha256": h1,
+                "any_anchors": (0..7).map(|i| json!({"region": [100 + i * 20, 100, 16, 16], "sha256": h2})).collect::<Vec<_>>(),
+                "next": []
+            }]
+        });
+        assert!(validate(&too_many).is_err());
+    }
+
+    #[test]
+    fn audit_flags_cursor_overlap_with_next_node_anchor() -> Result<()> {
+        let h = "a".repeat(64);
+        let raw_bad = json!({
+            "size": [1920, 1080],
+            "entry": "open_menu",
+            "budget": 2,
+            "nodes": [
+                {
+                    "id": "open_menu",
+                    "region": [1722, 112, 96, 40],
+                    "white_text": true,
+                    "sha256": h,
+                    "skill": "click",
+                    "click": [1762, 132],
+                    "next": ["click_skip"]
+                },
+                {
+                    "id": "click_skip",
+                    "region": [1722, 112, 96, 40],
+                    "white_text": true,
+                    "sha256": h,
+                    "next": []
+                }
+            ]
+        });
+        let (g_bad, _) = validate(&raw_bad)?;
+        let warnings = audit(&g_bad);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0]["code"], "cursor_overlap_next");
+        assert_eq!(warnings[0]["from"], "open_menu");
+        assert_eq!(warnings[0]["to"], "click_skip");
+
+        let raw_good = json!({
+            "size": [1920, 1080],
+            "entry": "open_menu",
+            "budget": 2,
+            "nodes": [
+                {
+                    "id": "open_menu",
+                    "region": [1636, 112, 44, 44],
+                    "sha256": h,
+                    "anchors": [{"region": [1722, 112, 96, 40], "white_text": true, "sha256": h}],
+                    "skill": "click",
+                    "click": [1691, 132],
+                    "next": ["click_skip"]
+                },
+                {
+                    "id": "click_skip",
+                    "region": [1722, 112, 96, 40],
+                    "white_text": true,
+                    "sha256": h,
+                    "anchors": [{"region": [1636, 112, 44, 44], "sha256": h}],
+                    "next": []
+                }
+            ]
+        });
+        let (g_good, _) = validate(&raw_good)?;
+        assert!(audit(&g_good).is_empty());
+        Ok(())
+    }
 }

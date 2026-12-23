@@ -346,33 +346,51 @@ fn full_access_tools_are_registered() {
         .into_iter()
         .filter_map(|t| t["name"].as_str().map(str::to_owned))
         .collect();
-    for expected in [
-        "access_mode",
+    let expected = [
         "admin_state",
         "yomori_launch",
-        "yomori_tools",
         "yomori_call",
         "script_tasks",
         "script_run",
         "game_targets",
+        "game_target",
+        "game_connect",
+        "game_input",
+        "game_align",
+        "game_navigate",
+        "plugin_manage",
+        "game_observe",
+        "game_wait",
+        "game_view",
+        "event_record",
+        "event_handoff",
+        "event_watch",
+        "event_execute",
+        "game_guide",
+        "game_guide_save",
+        "guide_search",
+        "event_catalog",
+        "event_organize",
+        "event_context",
+        "event_run",
+        "event_repair",
+    ];
+    assert_eq!(names.len(), expected.len());
+    for name in expected {
+        assert!(names.iter().any(|n| n == name), "missing tool {name}");
+    }
+    for removed in [
+        "access_mode",
+        "yomori_tools",
         "game_windows",
         "game_target_list",
         "game_target_save",
         "game_target_remove",
-        "game_connect",
-        "game_input",
-        "event_watch",
-        "event_execute",
         "plugin_save",
         "plugin_promote",
-        "plugin_manage",
-    ] {
-        assert!(
-            names.iter().any(|n| n == expected),
-            "missing tool {expected}"
-        );
-    }
-    for removed in [
+        "game_analyze",
+        "game_inspect",
+        "event_replay",
         "daily_plan",
         "daily_once",
         "daily_autopilot",
@@ -385,7 +403,7 @@ fn full_access_tools_are_registered() {
     ] {
         assert!(
             !names.iter().any(|n| n == removed),
-            "removed daily/script tool should not be exposed: {removed}"
+            "consolidated or removed tool should not be exposed: {removed}"
         );
     }
 }
@@ -427,14 +445,30 @@ fn protocol_detects_v1_and_v2_yomori_surfaces() {
     assert!(v2.screenshot_v2);
     assert!(v2.frames_open_v2);
     assert!(v2.input_v2);
+    assert!(!v2.move_relative_v2);
     assert!(v2.window_v2);
     assert!(v2.stop_v2);
     assert!(!v2.window_input_v1);
     assert!(!v2.conditional_queue);
 
+    let v2_rel = yomori::Protocol::from_definitions(&[json!({
+        "name": "yomori_input",
+        "inputSchema": {
+            "properties": {
+                "action": {
+                    "enum": ["click", "move", "move_relative", "key"]
+                }
+            }
+        }
+    })]);
+    assert!(v2_rel.input_v2);
+    assert!(v2_rel.move_relative_v2);
+
     assert_eq!(window::normalize_key_v2("esc"), "Esc");
     assert_eq!(window::normalize_key_v2("f4"), "F4");
     assert_eq!(window::normalize_key_v2("alt+f4"), "Alt+F4");
+    assert_eq!(window::normalize_key_v2("r"), "R");
+    assert_eq!(window::normalize_key_v2("ctrl+c"), "Ctrl+C");
 }
 
 #[test]
@@ -487,7 +521,92 @@ fn game_observe_schema_accepts_batch_regions() {
         .expect("game_observe tool");
     assert!(tool["inputSchema"]["properties"]["regions"].is_object());
     assert!(tool["inputSchema"]["properties"]["region"].is_object());
+    assert!(tool["inputSchema"]["properties"]["frames"].is_object());
+    assert!(tool["inputSchema"]["properties"]["color_blob"].is_object());
+    assert!(tool["inputSchema"]["properties"]["minimap"].is_object());
+    assert!(tool["inputSchema"]["properties"]["ocr_query"].is_object());
+    assert!(tool["inputSchema"]["properties"]["ocr_queries"].is_object());
     assert_eq!(tool["inputSchema"]["required"], json!([]));
+
+    let wait = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "game_wait")
+        .expect("game_wait tool");
+    assert_eq!(wait["annotations"]["readOnlyHint"], json!(true));
+    assert_eq!(wait["inputSchema"]["required"], json!(["until"]));
+    assert!(wait["inputSchema"]["properties"]["include_image"].is_object());
+    assert!(wait["inputSchema"]["properties"]["format"].is_object());
+    assert!(wait["inputSchema"]["properties"]["ocr_texts"].is_object());
+
+    let align = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "game_align")
+        .expect("game_align tool");
+    assert!(align["inputSchema"]["properties"]["color_blob"].is_object());
+    assert!(align["inputSchema"]["properties"]["template"].is_object());
+    assert!(align["inputSchema"]["properties"]["calibrate"].is_object());
+    assert_eq!(align["inputSchema"]["required"], json!([]));
+
+    let nav = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "game_navigate")
+        .expect("game_navigate tool");
+    assert!(nav["inputSchema"]["properties"]["minimap"].is_object());
+    assert!(nav["inputSchema"]["properties"]["beacon"].is_object());
+    assert!(nav["inputSchema"]["properties"]["stop_on"].is_object());
+    assert_eq!(nav["inputSchema"]["required"], json!(["mode"]));
+
+    let search = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "guide_search")
+        .expect("guide_search tool");
+    assert!(search["inputSchema"]["properties"]["query"].is_object());
+    assert!(search["inputSchema"]["properties"]["url"].is_object());
+    assert_eq!(search["annotations"]["readOnlyHint"], json!(true));
+
+    let init = service::handle(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}))
+        .expect("initialize response");
+    let instr = init["result"]["instructions"].as_str().unwrap_or_default();
+    assert!(instr.contains("guide_search"));
+    assert!(instr.contains("script_run"));
+    assert!(instr.contains("community_install"));
+
+    let pm = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "plugin_manage")
+        .expect("plugin_manage tool");
+    let actions = pm["inputSchema"]["properties"]["action"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(actions.iter().any(|v| v == "community_list"));
+    assert!(actions.iter().any(|v| v == "community_install"));
+
+    let view = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "game_view")
+        .expect("game_view tool");
+    assert!(view["inputSchema"]["properties"]["region"].is_object());
+    assert!(view["inputSchema"]["properties"]["regions"].is_object());
+    assert!(view["inputSchema"]["properties"]["format"].is_object());
+    assert!(view["inputSchema"]["properties"]["quality"].is_object());
+    assert!(view["inputSchema"]["properties"]["max_width"].is_object());
+
+    let nav = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "game_navigate")
+        .expect("game_navigate tool");
+    assert!(nav["inputSchema"]["properties"]["unstuck_keys"].is_object());
+    assert!(nav["inputSchema"]["properties"]["max_unstuck_attempts"].is_object());
+
+    let sr = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "script_run")
+        .expect("script_run tool");
+    assert!(sr["inputSchema"]["properties"]["pre_check"].is_object());
+
+    // event_run handles inline graph replay cleanly without separate event_replay tool
+    let replay = service::dispatch("event_run", fixture()).unwrap();
+    assert_eq!(replay["reason"], "confirmed");
 }
 
 #[test]
@@ -526,5 +645,57 @@ fn cursor_step_area_shrinks_roi_to_active_and_previous_nodes() -> Result<()> {
     assert_eq!(cursor.step_area(Some(n2))?, [200, 120, 1600, 840]);
     // Once previous cleared (e.g. direct step at done): only done's 100x60 box
     assert_eq!(cursor.step_area(None)?, [1700, 900, 100, 60]);
+    Ok(())
+}
+
+#[test]
+fn any_anchors_matches_any_alternative_and_skip_packs_audit_clean() -> Result<()> {
+    let mut img = image::RgbImage::new(64, 64);
+    for y in 0..16 {
+        for x in 0..16 {
+            img.put_pixel(x, y, image::Rgb([10, 20, 30]));
+        }
+    }
+    for y in 20..36 {
+        for x in 20..36 {
+            img.put_pixel(x, y, image::Rgb([40, 50, 60]));
+        }
+    }
+    let primary = window::fingerprint(&img, [0, 0, 16, 16])?;
+    let alt_match = window::fingerprint(&img, [20, 20, 16, 16])?;
+    let alt_miss = "f".repeat(64);
+    let raw = json!({
+        "size": [64, 64],
+        "entry": "done",
+        "budget": 1,
+        "nodes": [{
+            "id": "done",
+            "region": [0, 0, 16, 16],
+            "sha256": primary,
+            "any_anchors": [
+                {"region": [20, 20, 16, 16], "sha256": alt_miss},
+                {"region": [20, 20, 16, 16], "sha256": alt_match}
+            ],
+            "next": []
+        }]
+    });
+    let (graph, _) = event::validate(&raw)?;
+    let node = &graph.nodes[0];
+    let area = modules::nodes_area([node])?;
+    assert_eq!(area, [0, 0, 36, 36]);
+    assert!(window::matches_node(node, &img, [0, 0, 64, 64])?);
+
+    // Mutating the alternative region breaks both any_anchors -> no match
+    img.put_pixel(25, 25, image::Rgb([255, 0, 0]));
+    assert!(!window::matches_node(node, &img, [0, 0, 64, 64])?);
+
+    // Both fixed ZZZ skip packs validate cleanly with zero cursor self-occlusion warnings
+    for id in ["zzz-skip-menu", "zzz-skip-direct"] {
+        let (_, g, _) = packs::read_graph(std::path::Path::new("event_packs"), id)?;
+        assert!(
+            event::audit(&g).is_empty(),
+            "expected zero audit warnings for {id}"
+        );
+    }
     Ok(())
 }
