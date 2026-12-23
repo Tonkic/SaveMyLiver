@@ -873,12 +873,7 @@ fn parse_activate_settle_ms(args: &Value) -> Result<u64> {
 
 fn should_settle_after_activate(reply: &Result<Value>) -> bool {
     match reply {
-        Ok(v) => {
-            if v["status"] == "already_foreground" || v["dispatched"] == false {
-                return false;
-            }
-            true
-        }
+        Ok(v) => !(v["status"] == "already_foreground" || v["dispatched"] == false),
         Err(_) => false,
     }
 }

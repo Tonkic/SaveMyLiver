@@ -827,14 +827,10 @@ fn is_public_ipv6(ip: Ipv6Addr) -> bool {
     }
     let segs = ip.segments();
     // Unique local fc00::/7, link-local fe80::/10, site-local fec0::/10, doc 2001:db8::/32
-    if (segs[0] & 0xfe00) == 0xfc00
+    !((segs[0] & 0xfe00) == 0xfc00
         || (segs[0] & 0xffc0) == 0xfe80
         || (segs[0] & 0xffc0) == 0xfec0
-        || (segs[0] == 0x2001 && segs[1] == 0x0db8)
-    {
-        return false;
-    }
-    true
+        || (segs[0] == 0x2001 && segs[1] == 0x0db8))
 }
 
 fn verify_public_dns(parsed: &ParsedUrl) -> Result<()> {

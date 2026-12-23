@@ -346,11 +346,11 @@ pub(crate) fn compute_scene_signature(img: &RgbImage, local_rect: [u32; 4]) -> [
                     n += 1;
                 }
             }
-            if n > 0 {
-                let base = (row * SCENE_GRID_COLS + col) * 3;
-                sig[base] = (sum[0] / n) as u8;
-                sig[base + 1] = (sum[1] / n) as u8;
-                sig[base + 2] = (sum[2] / n) as u8;
+            let base = (row * SCENE_GRID_COLS + col) * 3;
+            for (ch, s) in sum.iter().enumerate() {
+                if let Some(avg) = s.checked_div(n) {
+                    sig[base + ch] = avg as u8;
+                }
             }
         }
     }

@@ -401,7 +401,7 @@ mod tests {
                 if cx0 >= cx1 || cy0 >= cy1 {
                     continue;
                 }
-                for tri in mesh.indices.chunks_exact(3) {
+                for tri in mesh.indices.as_chunks::<3>().0 {
                     let v0 = mesh.vertices[tri[0] as usize];
                     let v1 = mesh.vertices[tri[1] as usize];
                     let v2 = mesh.vertices[tri[2] as usize];
