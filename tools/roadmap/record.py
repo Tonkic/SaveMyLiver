@@ -32,12 +32,13 @@ def development_file(name):
 
 def snapshot():
     # Working tree bytes, not HEAD: already-dirty files and untracked additions matter.
+    root = ROOT.resolve()
     result = {}
     for name in git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0'):
         if not name or not development_file(name):
             continue
-        path = ROOT / name
-        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(ROOT):
+        path = root / name
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
             continue
         result[name] = hashlib.sha256(path.read_bytes()).hexdigest()
     return result
