@@ -1,6 +1,6 @@
 ﻿; Standard Windows Inno Setup 6 installer for SaveMyLiver (护肝酱)
 #ifndef AppVersion
-  #define AppVersion "0.1.2"
+  #define AppVersion "0.1.3"
 #endif
 #ifndef StageDir
   #error StageDir must be defined via /DStageDir=...

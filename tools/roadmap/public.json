@@ -70,6 +70,28 @@
   ],
   "prompts": [
     {
+      "id": "f8138473089f4dd1a7c9768f8bbc482e",
+      "goal": "c0332b4f86084bb79af6a2a83dd958c3",
+      "text": "请把当前主线准备成下一个正式版，统一程序、安装器和版本清单里的版本号，说明旧版如何升级。先检查正式安装包和便携包，再对外发布。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-25",
+      "capturedAt": "2026-12-25T05:14:21+08:00",
+      "codeFiles": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "tools/installer/SaveMyLiver.iss"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "6e986e3b6de24954afd819f2f18cb7f8"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "c725ae876f2c48a3a1baf79db5e778d2",
       "goal": "run",
       "text": "希望把窗口身份、输入权判断和派发锁分开。登记过目标或拿到锁，不代表现在就能输入。窗口变了、同一路有任务、状态不明或操作回执没确认时，先停下来核对，不要接管新任务。不同通道仍要相互隔离。让路线图能按活动步骤找到判断、停止条件、实现和测试，也能逐跳查看跨模块的循环引用，发现业务规则绕回底层执行的问题。",
