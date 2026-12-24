@@ -68,7 +68,7 @@ impl Lane {
         self.control
             && self.idle_confirmed
             && self.input_known
-            && (self.queue == QueueState::Idle
+            && ((self.queue == QueueState::Idle && !self.other_owner)
                 || (self.queue == QueueState::Running && self.other_owner))
     }
 
@@ -119,6 +119,10 @@ mod tests {
         lane.queue = QueueState::Idle;
         assert!(!lane.can_recover(false));
         assert!(lane.can_recover(true));
+        lane.other_owner = true;
+        assert!(!lane.can_dispatch());
+        assert!(!lane.can_recover(true));
+        lane.other_owner = false;
         lane.control = false;
         assert!(!lane.can_dispatch());
     }

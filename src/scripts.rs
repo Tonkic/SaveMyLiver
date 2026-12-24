@@ -318,7 +318,15 @@ fn attach_optional_image(
 }
 
 fn queue_state(q: &Value) -> QueueState {
-    QueueState::classify(q["isRunning"].as_bool(), q["hasAbnormal"].as_bool())
+    let state = QueueState::classify(q["isRunning"].as_bool(), q["hasAbnormal"].as_bool());
+    if state != QueueState::Abnormal
+        && ["channelId", "currentTaskId"]
+            .iter()
+            .any(|&key| !q[key].is_null() && !q[key].is_string())
+    {
+        return QueueState::Unknown;
+    }
+    state
 }
 
 fn channel_queue(status: &Value, ch: &str) -> Option<QueueState> {
@@ -334,7 +342,22 @@ fn channel_queue(status: &Value, ch: &str) -> Option<QueueState> {
     if matches.next().is_some() || (!owner.is_null() && owner != "" && owner != ch) {
         return Some(QueueState::Unknown);
     }
-    (!q.is_null()).then(|| queue_state(q))
+    if q.is_null() {
+        return None;
+    }
+    let state = queue_state(q);
+    let global = &status["queue"];
+    let global_owner = &global["channelId"];
+    let task_id = |id: &Value| !id.is_null() && id != "";
+    if state != QueueState::Abnormal
+        && (global_owner.is_null() || global_owner == "" || global_owner == ch)
+        && task_id(&q["currentTaskId"])
+        && task_id(&global["currentTaskId"])
+        && q["currentTaskId"] != global["currentTaskId"]
+    {
+        return Some(QueueState::Unknown);
+    }
+    Some(state)
 }
 
 fn monitored_state(status: &Value, channel: Option<&str>) -> QueueState {
@@ -349,15 +372,18 @@ fn monitored_state(status: &Value, channel: Option<&str>) -> QueueState {
         return QueueState::Unknown;
     }
     let owner = &q["channelId"];
-    let ambiguous = if owner.is_null() || owner == "" {
-        local.is_none()
-            && status["channels"]
-                .as_array()
-                .is_none_or(|rows| rows.len() != 1)
-    } else {
-        owner != ch
-    };
-    if state == QueueState::Running && ambiguous {
+    // A named owner scopes idle reports too. Only an unscoped idle can
+    // serve as global evidence for a controller without per-channel queues.
+    if !owner.is_null() && owner != "" && owner != ch {
+        return QueueState::Unknown;
+    }
+    if state == QueueState::Running
+        && (owner.is_null() || owner == "")
+        && local.is_none()
+        && status["channels"]
+            .as_array()
+            .is_none_or(|rows| rows.len() != 1)
+    {
         return QueueState::Unknown;
     }
     state
@@ -1486,13 +1512,25 @@ pub fn run(args: &Value) -> Result<Value> {
             let channel_id = wait_channel(&status, args)?;
             let ch = channel_id.as_str();
             let _lock = window::dispatch_lock_for(&root, Some(ch))?;
+            let finish = |mut out: Value| {
+                out["action"] = json!("wait");
+                out["channel_id"] = json!(ch);
+                if let Some(windows) = summarize_channel_windows(&api, proto.window_v2, Some(ch)) {
+                    out["remaining_windows"] = json!(windows);
+                }
+                attach_optional_image(&root, &api, Some(ch), args, full, &mut out);
+                out
+            };
             let initial = monitored_state(&status, Some(ch));
-            if initial != QueueState::Running && !root.join("STOP").try_exists()? {
-                return Ok(
-                    json!({"action":"wait", "channel_id":ch, "queue_idle":initial == QueueState::Idle,
-                    "reason":Phase::Waiting.observe_queue(initial, true), "queue":queue_summary(&status, Some(ch)),
-                    "checks":0, "elapsed_ms":0}),
-                );
+            let mut phase = Phase::Waiting;
+            if let Some(reason) = phase.observe_queue(initial, true)
+                && !root.join("STOP").try_exists()?
+            {
+                return Ok(finish(json!({
+                    "queue_idle":initial == QueueState::Idle, "reason":reason,
+                    "queue":queue_summary(&status, Some(ch)), "checks":0, "elapsed_ms":0,
+                    "has_abnormal":status["queue"]["hasAbnormal"].as_bool()
+                })));
             }
             let watch = if let Some(raw_watch) = args.get("stop_watch") {
                 Some(prepare_watch(&root, &api, ch, raw_watch, full)?)
@@ -1539,11 +1577,7 @@ pub fn run(args: &Value) -> Result<Value> {
                     stop_on_stall,
                     stall_threshold,
                     stall_sample_interval: Duration::from_secs(2),
-                    phase: if initial == QueueState::Running {
-                        Phase::SeenRunning
-                    } else {
-                        Phase::Waiting
-                    },
+                    phase,
                 },
                 || match &watch {
                     Some(w) => check_watch_once(&api, w),
@@ -1555,13 +1589,7 @@ pub fn run(args: &Value) -> Result<Value> {
                 },
             )?;
             evaluate_post_check(post_check.as_ref(), |w| check_watch_once(&api, w), &mut out)?;
-            out["action"] = json!("wait");
-            out["channel_id"] = json!(channel_id);
-            if let Some(windows) = summarize_channel_windows(&api, proto.window_v2, Some(ch)) {
-                out["remaining_windows"] = json!(windows);
-            }
-            attach_optional_image(&root, &api, Some(ch), args, full, &mut out);
-            Ok(out)
+            Ok(finish(out))
         }
         "start" => {
             let wait = args.get("wait").and_then(Value::as_bool).unwrap_or(true);
@@ -2313,6 +2341,45 @@ mod tests {
         status["channels"][1]["queue"] =
             json!({"channelId":"ch1","isRunning":true,"hasAbnormal":false});
         assert_eq!(monitored_state(&status, Some(&bound)), QueueState::Unknown);
+        Ok(())
+    }
+
+    #[test]
+    fn foreign_idle_and_conflicting_task_ids_never_confirm_handoff() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut foreign = status_json(false);
+        foreign["queue"]["channelId"] = json!("ch1");
+        let mut conflict = status_json(true);
+        conflict["queue"]["currentTaskId"] = json!("first");
+        conflict["channels"][1]["queue"] = conflict["queue"].clone();
+        assert_eq!(monitored_state(&conflict, Some("ch2")), QueueState::Running);
+        conflict["channels"][1]["queue"]["currentTaskId"] = json!("second");
+        for status in [foreign, conflict] {
+            assert!(require_idle(&status, Some("ch2")).is_err());
+            let mock = MockYomori::new(vec![status]);
+            let out = monitor_queue(
+                &mock,
+                tmp.path(),
+                "ch2",
+                monitor_config(Duration::ZERO, true),
+                || panic!("unexpected watch"),
+                || panic!("unexpected capture"),
+            )?;
+            assert_eq!(out["reason"], "queue_unknown");
+            assert_eq!(out["queue_idle"], false);
+            assert_eq!(mock.calls.borrow().len(), 1);
+            assert!(
+                !request_stop(
+                    &mock,
+                    Some("ch2"),
+                    Duration::ZERO,
+                    Duration::ZERO,
+                    true,
+                    true
+                )?
+                .0
+            );
+        }
         Ok(())
     }
 

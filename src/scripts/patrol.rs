@@ -304,6 +304,7 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
         .as_str()
         .is_some_and(|id| queue::token(id) && id != run.channel_id);
     let state = match channel_queue(status, &run.channel_id) {
+        None if other && global_state == QueueState::Idle => QueueState::Unknown,
         None => global_state,
         Some(_) if !other && global_state == QueueState::Abnormal => QueueState::Abnormal,
         Some(QueueState::Abnormal) => QueueState::Abnormal,
@@ -963,6 +964,14 @@ mod tests {
         check_lane(&status, "local")?;
         let args = json!({"confirm_released":true});
         assert!(release(&status, "local", &args).is_err());
+        let mut other_idle = status.clone();
+        other_idle["queue"]["isRunning"] = json!(false);
+        assert!(check_lane(&other_idle, "local").is_err());
+        assert!(release(&other_idle, "local", &args).is_err());
+        let mut observed = Run::new("local", "t", 0);
+        observed.progress.seen_running = true;
+        sample(dir.path(), &mut observed, &other_idle, 10)?;
+        assert_eq!(observed.reason.as_deref(), Some("observation_gap"));
         status["queue"]["currentTaskId"] = Value::Null;
         status["queue"]["channelId"] = Value::Null;
         assert!(check_lane(&status, "local").is_err());
