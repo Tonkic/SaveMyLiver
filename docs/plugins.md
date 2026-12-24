@@ -64,8 +64,8 @@
 
 仓库支持两条纯数据声明式活动包投稿链路（仅接受合法 `graph.json` / `.smlpack`，不执行任何投稿代码）：
 
-1. **GitHub PR 投稿**：新增 `event_packs/<id>/graph.json`（可选在 `tools/community_versions.json` 指定语义化版本）并提交 PR。`offline-tests.yml` 会执行 Rust `event_catalog` 与 `tools/build_community_catalog.py --check` 确定性校验，`pr-review-tonkic.yml` 调用 TonKic AI 审阅活动包内容与隐私边界；合并至 `main` 后（含自动合并时由 `community-catalog.yml` 监听 `workflow_run` 在 `main` 分支触发）自动构建 `.smlpack` 并发布到官方 GitHub Pages 目录。
-2. **邮箱投稿（AI 自动审核入库）**：将包含中文 `activity_name` 的 `.smlpack`（不超过 9 MiB）或 `graph.json`（不超过 256 KiB）作为单一附件发送至 `savemyliver@163.com`。`.github/workflows/mail-pack-intake.yml`（由仓库变量 `SML_MAIL_ENABLED=true` 启用定时轮询，也支持维护者手动触发 `check` / `dry_run` / `pr` / `auto_publish`）通过只读 IMAP `EXAMINE` 与 `BODY.PEEK[]` 提取附件，**剥离发件人、主题、正文与邮件头（不写入日志、不传给模型、不进入 PR）**，经编译后的 Rust `savemyliver plugin inspect` 校验并通过 TonKic AI 语义审核后自动创建脱敏 PR（配置 `SML_MAIL_AUTO_PUBLISH=true` 或以 `auto_publish` 模式触发时自动合并并刷新社区目录）。
+1. **GitHub PR 投稿**：新增 `event_packs/<id>/graph.json`，可在 `tools/community_versions.json` 指定语义化版本。提交到 `main` 的 PR 会运行活动包校验和其他合并前检查。同仓 PR 可按配置启用 AI 审阅，外部 Fork 由维护者审阅。合并后从主线构建 `.smlpack` 并发布到社区目录。
+2. **邮箱投稿**：将含中文 `activity_name` 的 `.smlpack`（不超过 9 MiB）或 `graph.json`（不超过 256 KiB）作为单一附件发送至 `savemyliver@163.com`。设置 `SML_MAIL_ENABLED=true` 可启用定时检查。邮件工作流只读提取附件，剥离发件人、主题、正文与邮件头，通过 Rust 校验和 AI 审阅后创建脱敏 PR。`check` 只检查连接，`dry_run` 不开 PR，`pr` 等待人工合并。`auto_publish` 或定时任务的 `SML_MAIL_AUTO_PUBLISH=true` 只申请自动合并，不能跳过 PR 验证。未通过检查或等待批准时不会自动发布。
 
 仓库内置的社区活动包包括：
 - [hsr-yuhui-canjuan](../event_packs/hsr-yuhui-canjuan/graph.json)（《崩坏：星穹铁道》·「余晖残卷」，公告开始日期 `2026-01-07`）：覆盖 1920 × 1080 分辨率下在「余晖残卷」活动「额外挑战」页签首行处于金色可领状态时点击“领取”按钮后交接的阶段（不覆盖关卡战斗、其余行奖励或后续弹窗关闭，未验证奖励到账）。

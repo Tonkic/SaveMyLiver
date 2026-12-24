@@ -285,17 +285,18 @@ class MailPackIntakeTests(unittest.TestCase):
             "+++ b/tools/community_versions.json\n"
         )
         self.assertTrue(tonkic_pr_review.is_pure_event_pack_pr(good_diff))
-        self.assertTrue(
-            tonkic_pr_review.should_auto_merge(
-                author="external-contributor",
-                same_repo=False,
-                allowlist_raw="tonkic",
-                verdict="approve",
-                blocking_issues=[],
-                pure_event_pack=True,
-                allow_event_pack_auto_merge=True,
-            )
-        )
+        for same_repo in (False, True):
+            with self.subTest(same_repo=same_repo):
+                eligible = tonkic_pr_review.should_auto_merge(
+                    author="contributor",
+                    same_repo=same_repo,
+                    allowlist_raw="tonkic",
+                    verdict="approve",
+                    blocking_issues=[],
+                    pure_event_pack=True,
+                    allow_event_pack_auto_merge=True,
+                )
+                self.assertEqual(eligible, same_repo)
         bad_diff = good_diff + "diff --git a/src/main.rs b/src/main.rs\n+++ b/src/main.rs\n"
         self.assertFalse(tonkic_pr_review.is_pure_event_pack_pr(bad_diff))
 
