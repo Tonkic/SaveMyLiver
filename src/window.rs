@@ -812,7 +812,6 @@ fn identity(row: &Value) -> Value {
     json!({"pid":row["pid"],"process_id":row["process_id"],"hwnd":row["hwnd"],"class_name":row["class_name"]})
 }
 
-#[cfg(any(windows, test))]
 fn rebound_ref(t: &Target, list: &Value) -> Result<String> {
     let exe = t.process_exe.as_deref().context("missing process")?;
     let mut rows = list["windows"]
@@ -854,7 +853,6 @@ fn rebound_ref(t: &Target, list: &Value) -> Result<String> {
     Ok(key.to_owned())
 }
 
-#[cfg(windows)]
 fn after_input(api: &Local, t: &Target) -> Result<Target> {
     let mut next = t.clone();
     if t.window_ref.is_some() && t.process_exe.is_some() {

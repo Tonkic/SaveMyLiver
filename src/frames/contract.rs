@@ -16,8 +16,6 @@ pub struct Target {
     pub transport: Transport,
     pub approved: std::collections::HashMap<String, String>,
     pub window_ref: Option<String>,
-    // Only the Windows D3D11 stream needs a post-input identity check.
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     pub(crate) window_identity: Option<Value>,
 }
 
