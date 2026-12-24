@@ -4,7 +4,7 @@ MODULES = [
     ('agent', 'Agent 接入', 'main.rs service.rs connect.rs update_gate.rs'),
     ('session', '副会话连接', 'yomori.rs channel.rs'),
     ('packs', '活动包管理', 'packs.rs plugins.rs bundle.rs community.rs'),
-    ('scripts', '脚本交接', 'scripts.rs'),
+    ('scripts', '脚本交接', 'scripts.rs scripts/queue_policy.rs'),
     ('frames', '显存取帧', 'frames.rs frames/contract.rs gpu.rs'),
     ('events', '活动编排', 'event.rs modules.rs'),
     ('nav', '视觉导航', 'window/navigate.rs window/align.rs'),

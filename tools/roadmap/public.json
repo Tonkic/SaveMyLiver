@@ -70,6 +70,31 @@
   ],
   "prompts": [
     {
+      "id": "e07e2eeb991b4282aaf4f8a95b3df06a",
+      "goal": "scripts",
+      "text": "普通脚本和巡检应按同一套规则判断队列状态。未知、异常、启动未确认或通道归属冲突时不要误报完成或误停其他任务。希望能独立理解和测试启动、等待、双通道派发与恢复条件，并在路线图查到对应业务规则。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-25",
+      "capturedAt": "2026-12-25T01:33:36+08:00",
+      "codeFiles": [
+        "src/scripts.rs",
+        "src/scripts/patrol.rs",
+        "src/scripts/queue_policy.rs",
+        "tools/roadmap/architecture.py",
+        "tools/roadmap/seed.py",
+        "tools/test_architecture.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "6e986e3b6de24954afd819f2f18cb7f8"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "31cdd6bf57a941789ee2e9f009357c52",
       "goal": "6e986e3b6de24954afd819f2f18cb7f8",
       "text": "我在维护者白名单里，普通源码、测试和配套文档一起改时，审阅和检查都通过了还得手动合并。希望这类同仓 PR 能自动合并，工作流、权限和审阅规则本身仍由维护者确认，不放宽其他人的权限。",

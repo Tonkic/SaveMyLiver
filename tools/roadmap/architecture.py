@@ -17,6 +17,16 @@ CONTRACTS = (
      '观察进程保存交接原因。只有脚本派发器能恢复任务，最多两次。',
      '状态未知、脚本异常或 600 秒无新进展时交接。结束不代表奖励到账。',
      'scripts/patrol/policy.rs', 'observe', 'scripts/patrol.rs', 'ambiguous_progress_and_inconsistent_idle_do_not_confirm_activity'),
+    ('scripts', '队列空闲就算完成吗？', '队列运行和异常标志、本次观察记录、启动等待期限。',
+     '先观察到运行，再确认无异常的空闲，才算队列正常结束。',
+     '只看到空闲时，等待操作返回 idle；只有正常结束才执行配置的结束后检查。',
+     '状态未知、异常或启动未确认时停止监控，不推断任务成功，不自动重试。',
+     'scripts/queue_policy.rs', 'observe_queue', 'scripts.rs', 'incomplete_or_abnormal_queue_never_confirms_idle_or_completion'),
+    ('scripts', '另一路在运行时能派发或恢复吗？', '控制权、队列归属、本通道空闲证据、输入状态及释放确认。',
+     '巡检只在本通道已确认空闲且运行队列明确属于另一路时允许并行派发。',
+     '恢复还必须确认全局队列空闲和输入释放，再复核原任务、重试次数及画面。',
+     '归属不明、队列异常或证据不足时不派发。查看器的锁定标志不能证明释放。',
+     'scripts/queue_policy.rs', 'can_recover', 'scripts/queue_policy.rs', 'parallel_dispatch_never_proves_release'),
     ('run', '输入后还能继续吗？', '原窗口身份、客户区、输入回执和新窗口列表。',
      '窗口执行器先停用旧显存流，再核实唯一的前台目标。',
      '帧源按已核实的目标重开流，检查会话、尺寸和显卡。',
@@ -72,7 +82,7 @@ def describe(root, tracked):
         if path not in paths:
             return None
         text = paths[path].read_text(encoding='utf-8')
-        match = re.search(r'(?m)^\s*(?:pub(?:\(crate\))?\s+)?fn\s+(' + re.escape(symbol) + r')\s*\(', text)
+        match = re.search(r'(?m)^\s*(?:pub(?:\((?:crate|super)\))?\s+)?fn\s+(' + re.escape(symbol) + r')\s*\(', text)
         if match:
             return dict(path=path, symbol=symbol, line=text.count('\n', 0, match.start(1)) + 1)
         return None

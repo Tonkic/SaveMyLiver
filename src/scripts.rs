@@ -16,6 +16,8 @@ use std::{
 };
 
 pub(crate) mod patrol;
+mod queue_policy;
+use queue_policy::{Phase, QueueState};
 const MAX_TASKS_PER_RUN: usize = 16;
 const STOP_CONFIRM_WAIT: Duration = Duration::from_secs(10);
 const START_GRACE_DEFAULT: Duration = Duration::from_millis(1500);
@@ -315,11 +317,96 @@ fn attach_optional_image(
     }
 }
 
-fn queue_summary(status: &Value) -> Value {
+fn queue_state(q: &Value) -> QueueState {
+    QueueState::classify(q["isRunning"].as_bool(), q["hasAbnormal"].as_bool())
+}
+
+fn channel_queue(status: &Value, ch: &str) -> Option<QueueState> {
+    let Some(rows) = status["channels"].as_array() else {
+        return Some(QueueState::Unknown);
+    };
+    let mut matches = rows.iter().filter(|row| row["id"] == ch);
+    let Some(row) = matches.next() else {
+        return Some(QueueState::Unknown);
+    };
+    let q = &row["queue"];
+    let owner = &q["channelId"];
+    if matches.next().is_some() || (!owner.is_null() && owner != "" && owner != ch) {
+        return Some(QueueState::Unknown);
+    }
+    (!q.is_null()).then(|| queue_state(q))
+}
+
+fn monitored_state(status: &Value, channel: Option<&str>) -> QueueState {
+    let q = &status["queue"];
+    let state = queue_state(q);
+    let Some(ch) = channel else { return state };
+    let local = channel_queue(status, ch);
+    if state == QueueState::Abnormal || local == Some(QueueState::Abnormal) {
+        return QueueState::Abnormal;
+    }
+    if local.is_some_and(|lane| lane != state) {
+        return QueueState::Unknown;
+    }
+    let owner = &q["channelId"];
+    let ambiguous = if owner.is_null() || owner == "" {
+        local.is_none()
+            && status["channels"]
+                .as_array()
+                .is_none_or(|rows| rows.len() != 1)
+    } else {
+        owner != ch
+    };
+    if state == QueueState::Running && ambiguous {
+        return QueueState::Unknown;
+    }
+    state
+}
+
+// Freeze the lane once, before taking its lock. Never follow a later queue owner.
+fn wait_channel(status: &Value, args: &Value) -> Result<String> {
+    let id = if let Some(requested) = resolve_optional_channel(status, args)? {
+        requested
+    } else if let Some(owner) = status["queue"]["channelId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+    {
+        owner.to_owned()
+    } else {
+        ensure!(
+            status["channels"]
+                .as_array()
+                .is_some_and(|rows| rows.len() == 1),
+            "cannot identify queue channel; specify channel_id"
+        );
+        window::resolve_channel_from_status(status, None)?.0
+    };
+    ensure!(
+        queue::token(&id)
+            && status["channels"].as_array().is_some_and(|rows| rows
+                .iter()
+                .filter(|row| row["id"] == id)
+                .count()
+                == 1),
+        "cannot identify queue channel; specify channel_id"
+    );
+    Ok(id)
+}
+
+fn require_idle(status: &Value, channel: Option<&str>) -> Result<()> {
+    ensure!(
+        monitored_state(status, channel).can_start(status["controlAllowed"] == true),
+        "control unavailable or queue busy, abnormal or unknown"
+    );
+    Ok(())
+}
+
+fn queue_summary(status: &Value, channel: Option<&str>) -> Value {
     let q = &status["queue"];
     json!({
-        "is_running": q["isRunning"] == true,
-        "has_abnormal": q["hasAbnormal"] == true,
+        "state": monitored_state(status, channel),
+        "is_running": q["isRunning"].as_bool(),
+        "has_abnormal": q["hasAbnormal"].as_bool(),
         "current_task": q["currentTask"],
         "progress": q["progress"],
         "elapsed": q["elapsed"],
@@ -405,7 +492,7 @@ fn list_tasks_with_backend<B: Backend>(api: &B, has_scripts: bool, args: &Value)
 
     Ok(json!({
         "control_allowed": status["controlAllowed"] == true,
-        "queue": queue_summary(&status),
+        "queue": queue_summary(&status, channel_filter.as_deref()),
         "channel_filter": channel_filter,
         "channels": channels,
         "count": tasks.len(),
@@ -1014,7 +1101,7 @@ fn request_stop<B: Backend>(
     let start = Instant::now();
     loop {
         let status = api.call("yomori_status", json!({"log_lines":0}))?;
-        let idle = status["queue"]["isRunning"] == false;
+        let idle = monitored_state(&status, channel_id) == QueueState::Idle;
         if idle || start.elapsed() >= wait_limit {
             return Ok((idle, status, applied));
         }
@@ -1036,13 +1123,13 @@ struct MonitorConfig {
     stop_on_stall: bool,
     stall_threshold: f64,
     stall_sample_interval: Duration,
-    initially_running: bool,
+    phase: Phase,
 }
 
 fn monitor_queue<B, W, S>(
     api: &B,
     root: &Path,
-    channel_id: Option<&str>,
+    channel: &str,
     cfg: MonitorConfig,
     mut check_watch: W,
     mut sample_stall: S,
@@ -1052,9 +1139,10 @@ where
     W: FnMut() -> Result<Option<WatchHit>>,
     S: FnMut() -> Result<Option<image::RgbImage>>,
 {
+    let channel_id = Some(channel);
     let stop_file = root.join("STOP");
     let start = Instant::now();
-    let mut seen_running = cfg.initially_running;
+    let mut phase = cfg.phase;
     let mut checks = 0u32;
     let mut last_watch_error: Option<String> = None;
     let mut stall_baseline: Option<image::RgbImage> = None;
@@ -1077,26 +1165,34 @@ where
                 "queue_idle": idle,
                 "elapsed_ms": start.elapsed().as_millis(),
                 "checks": checks,
-                "queue": queue_summary(&status)
+                "queue": queue_summary(&status, channel_id)
             }));
         }
 
         let status = api.call("yomori_status", json!({"log_lines":0}))?;
-        let running = status["queue"]["isRunning"] == true;
-        if running {
-            seen_running = true;
-        } else if seen_running || start.elapsed() >= cfg.start_grace {
+        let state = monitored_state(&status, channel_id);
+        let grace_left = cfg
+            .start_grace
+            .min(cfg.timeout)
+            .saturating_sub(start.elapsed());
+        if let Some(reason) = phase.observe_queue(state, grace_left.is_zero()) {
             return Ok(json!({
-                "reason": "completed",
-                "queue_idle": true,
-                "has_abnormal": status["queue"]["hasAbnormal"] == true,
+                "reason": reason,
+                "queue_idle": state == QueueState::Idle && phase != Phase::Starting,
+                "has_abnormal": status["queue"]["hasAbnormal"].as_bool(),
                 "elapsed_ms": start.elapsed().as_millis(),
                 "checks": checks,
-                "queue": queue_summary(&status),
+                "queue": queue_summary(&status, channel_id),
                 "last_watch_error": last_watch_error
             }));
         }
 
+        // An accepted start is not evidence that the task ran. Do not trigger
+        // a watch or issue a timeout stop against an unconfirmed task.
+        if phase == Phase::Starting {
+            thread::sleep(cfg.poll.min(grace_left));
+            continue;
+        }
         checks = checks.saturating_add(1);
         match check_watch() {
             Ok(Some(hit)) => {
@@ -1113,12 +1209,12 @@ where
                         "reason": "stop_watch_matched",
                         "matched": hit.matched,
                         "transport": hit.transport,
-                        "stopped": true,
+                        "stopped": idle,
                         "stop_script_only_applied": applied,
                         "queue_idle": idle,
                         "elapsed_ms": start.elapsed().as_millis(),
                         "checks": checks,
-                        "queue": queue_summary(&final_status)
+                        "queue": queue_summary(&final_status, channel_id)
                     }));
                 }
                 return Ok(json!({
@@ -1126,10 +1222,10 @@ where
                     "matched": hit.matched,
                     "transport": hit.transport,
                     "stopped": false,
-                    "queue_idle": !running,
+                    "queue_idle": false,
                     "elapsed_ms": start.elapsed().as_millis(),
                     "checks": checks,
-                    "queue": queue_summary(&status)
+                    "queue": queue_summary(&status, channel_id)
                 }));
             }
             Ok(None) => {}
@@ -1165,14 +1261,14 @@ where
                                 )?;
                                 return Ok(json!({
                                     "reason": "screen_stalled",
-                                    "stopped": true,
+                                    "stopped": idle,
                                     "stop_script_only_applied": applied,
                                     "stalled_secs": (stalled_secs * 10.0).round() / 10.0,
                                     "frame_diff": (diff * 10000.0).round() / 10000.0,
                                     "queue_idle": idle,
                                     "elapsed_ms": start.elapsed().as_millis(),
                                     "checks": checks,
-                                    "queue": queue_summary(&final_status),
+                                    "queue": queue_summary(&final_status, channel_id),
                                     "last_watch_error": last_watch_error
                                 }));
                             }
@@ -1181,10 +1277,10 @@ where
                                 "stopped": false,
                                 "stalled_secs": (stalled_secs * 10.0).round() / 10.0,
                                 "frame_diff": (diff * 10000.0).round() / 10000.0,
-                                "queue_idle": !running,
+                                "queue_idle": false,
                                 "elapsed_ms": start.elapsed().as_millis(),
                                 "checks": checks,
-                                "queue": queue_summary(&status),
+                                "queue": queue_summary(&status, channel_id),
                                 "last_watch_error": last_watch_error
                             }));
                         }
@@ -1212,22 +1308,22 @@ where
                 )?;
                 return Ok(json!({
                     "reason": "timeout",
-                    "stopped": true,
+                    "stopped": idle,
                     "stop_script_only_applied": applied,
                     "queue_idle": idle,
                     "elapsed_ms": start.elapsed().as_millis(),
                     "checks": checks,
-                    "queue": queue_summary(&final_status),
+                    "queue": queue_summary(&final_status, channel_id),
                     "last_watch_error": last_watch_error
                 }));
             }
             return Ok(json!({
                 "reason": "timeout",
                 "stopped": false,
-                "queue_idle": !running,
+                "queue_idle": false,
                 "elapsed_ms": start.elapsed().as_millis(),
                 "checks": checks,
-                "queue": queue_summary(&status),
+                "queue": queue_summary(&status, channel_id),
                 "last_watch_error": last_watch_error
             }));
         }
@@ -1368,7 +1464,7 @@ pub fn run(args: &Value) -> Result<Value> {
                 "reason": if idle { "stopped" } else { "stop_requested" },
                 "stop_script_only_applied": applied,
                 "queue_idle": idle,
-                "queue": queue_summary(&final_status)
+                "queue": queue_summary(&final_status, channel_id.as_deref())
             });
             if let Some(windows) =
                 summarize_channel_windows(&api, proto.window_v2, channel_id.as_deref())
@@ -1387,48 +1483,38 @@ pub fn run(args: &Value) -> Result<Value> {
                 );
             }
             let status = api.call("yomori_status", json!({"log_lines":0}))?;
-            let channel_id = resolve_optional_channel(&status, args)?;
-            let lock_channel = channel_id.as_deref().or_else(|| {
-                status["queue"]["channelId"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-            });
-            let _lock = window::dispatch_lock_for(&root, lock_channel)?;
-            let resolved_ch = match &channel_id {
-                Some(c) => Some(c.clone()),
-                None => window::resolve_channel_from_status(&status, None)
-                    .ok()
-                    .map(|(id, _)| id),
-            };
+            let channel_id = wait_channel(&status, args)?;
+            let ch = channel_id.as_str();
+            let _lock = window::dispatch_lock_for(&root, Some(ch))?;
+            let initial = monitored_state(&status, Some(ch));
+            if initial != QueueState::Running && !root.join("STOP").try_exists()? {
+                return Ok(
+                    json!({"action":"wait", "channel_id":ch, "queue_idle":initial == QueueState::Idle,
+                    "reason":Phase::Waiting.observe_queue(initial, true), "queue":queue_summary(&status, Some(ch)),
+                    "checks":0, "elapsed_ms":0}),
+                );
+            }
             let watch = if let Some(raw_watch) = args.get("stop_watch") {
-                let ch = resolved_ch
-                    .clone()
-                    .context("channel required for stop_watch")?;
-                Some(prepare_watch(&root, &api, &ch, raw_watch, full)?)
+                Some(prepare_watch(&root, &api, ch, raw_watch, full)?)
             } else {
                 None
             };
             let post_check = if let Some(raw_post) = args.get("post_check")
                 && !raw_post.is_null()
             {
-                let ch = resolved_ch
-                    .clone()
-                    .context("channel required for post_check")?;
-                Some(prepare_pre_check(&root, &api, &ch, raw_post, full)?)
+                Some(prepare_pre_check(&root, &api, ch, raw_post, full)?)
             } else {
                 None
             };
             let stall_target = if stall_timeout.is_some() {
                 if let Some(w) = &watch {
                     Some(w.target.clone())
-                } else if let Some(ch) = &resolved_ch {
+                } else {
                     let mut ta = json!({"channel_id": ch, "auto_connect": false});
                     if let Some(exe) = args.get("process_exe") {
                         ta["process_exe"] = exe.clone();
                     }
                     window::resolve_target(&root, &api, &ta, full).ok()
-                } else {
-                    None
                 }
             } else {
                 None
@@ -1438,7 +1524,7 @@ pub fn run(args: &Value) -> Result<Value> {
             let mut out = monitor_queue(
                 &api,
                 &root,
-                channel_id.as_deref(),
+                ch,
                 MonitorConfig {
                     timeout: Duration::from_secs(timeout_secs),
                     poll: Duration::from_millis(poll_ms),
@@ -1453,7 +1539,11 @@ pub fn run(args: &Value) -> Result<Value> {
                     stop_on_stall,
                     stall_threshold,
                     stall_sample_interval: Duration::from_secs(2),
-                    initially_running: status["queue"]["isRunning"] == true,
+                    phase: if initial == QueueState::Running {
+                        Phase::SeenRunning
+                    } else {
+                        Phase::Waiting
+                    },
                 },
                 || match &watch {
                     Some(w) => check_watch_once(&api, w),
@@ -1467,12 +1557,10 @@ pub fn run(args: &Value) -> Result<Value> {
             evaluate_post_check(post_check.as_ref(), |w| check_watch_once(&api, w), &mut out)?;
             out["action"] = json!("wait");
             out["channel_id"] = json!(channel_id);
-            if let Some(windows) =
-                summarize_channel_windows(&api, proto.window_v2, resolved_ch.as_deref())
-            {
+            if let Some(windows) = summarize_channel_windows(&api, proto.window_v2, Some(ch)) {
                 out["remaining_windows"] = json!(windows);
             }
-            attach_optional_image(&root, &api, resolved_ch.as_deref(), args, full, &mut out);
+            attach_optional_image(&root, &api, Some(ch), args, full, &mut out);
             Ok(out)
         }
         "start" => {
@@ -1548,7 +1636,8 @@ pub fn run(args: &Value) -> Result<Value> {
                     info["action"] = json!("start");
                     info["channel_id"] = json!(channel_id);
                     info["started"] = json!(false);
-                    info["queue_idle"] = json!(true);
+                    // No dispatch; the pre-check itself cannot certify queue state.
+                    info["queue_idle"] = json!(false);
                     info["input_handed_off"] = json!(false);
                     return Ok(info);
                 }
@@ -1598,7 +1687,7 @@ pub fn run(args: &Value) -> Result<Value> {
             let mut out = monitor_queue(
                 &api,
                 &root,
-                Some(&channel_id),
+                &channel_id,
                 MonitorConfig {
                     timeout: Duration::from_secs(timeout_secs),
                     poll: Duration::from_millis(poll_ms),
@@ -1613,7 +1702,7 @@ pub fn run(args: &Value) -> Result<Value> {
                     stop_on_stall,
                     stall_threshold,
                     stall_sample_interval: Duration::from_secs(2),
-                    initially_running: false,
+                    phase: Phase::Starting,
                 },
                 || match &prepared_watch {
                     Some(w) => check_watch_once(&api, w),
@@ -1670,8 +1759,8 @@ fn status_with_backend<B: Backend>(
         "action": "status",
         "channel_id": channel_id,
         "control_allowed": status["controlAllowed"] == true,
-        "queue_idle": status["queue"]["isRunning"] != true,
-        "queue": queue_summary(&status),
+        "queue_idle": monitored_state(&status, channel_id.as_deref()) == QueueState::Idle,
+        "queue": queue_summary(&status, channel_id.as_deref()),
         "markers": {
             "stop": stop_exists,
             "input_pending": input_pending
@@ -1723,15 +1812,14 @@ where
 
     let refs = collect_requested_refs(args)?;
     let status = api.call("yomori_status", json!({"log_lines":0}))?;
-    ensure!(
-        status["controlAllowed"] == true,
-        "Yomori control is currently unavailable"
-    );
-    ensure!(
-        args["patrol"] == true
-            || (status["queue"]["isRunning"] == false && status["queue"]["hasAbnormal"] == false),
-        "Yomori queue is already running or abnormal"
-    );
+    if args["patrol"] == true {
+        ensure!(
+            status["controlAllowed"] == true,
+            "Yomori control is currently unavailable"
+        );
+    } else {
+        require_idle(&status, None)?;
+    }
     let channel_filter = resolve_optional_channel(&status, args)?;
 
     let mut list_req = json!({"action": "list"});
@@ -1898,6 +1986,7 @@ mod tests {
             "controlAllowed": true,
             "queue": {
                 "isRunning": running,
+                "channelId": if running { "ch2" } else { "" },
                 "hasAbnormal": false,
                 "currentTask": if running { "Auto Battle Helper" } else { "-" },
                 "progress": if running { "1 / 1" } else { "0 / 0" }
@@ -2009,6 +2098,29 @@ mod tests {
             )
             .is_err()
         );
+        // The pre-check can race with another queue start. Re-read before dispatch.
+        let changed = MockYomori::new(vec![status_json(false)]);
+        assert!(
+            start_checked(
+                &changed,
+                root,
+                &json!({"task":"t_daily"}),
+                true,
+                |_| Ok(()),
+                |_| {
+                    *changed.status_seq.borrow_mut() = vec![status_json(true)];
+                    Ok(PreStartResult::Proceed(()))
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            !changed
+                .calls
+                .borrow()
+                .iter()
+                .any(|(_, a)| a["action"] == "start")
+        );
         // Ambiguous task name without channel fails; with channel succeeds
         assert!(
             start_checked(
@@ -2104,9 +2216,158 @@ mod tests {
     }
 
     #[test]
-    fn monitor_completes_stops_on_watch_and_stops_on_timeout() -> Result<()> {
+    fn incomplete_or_abnormal_queue_never_confirms_idle_or_completion() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        let base_cfg = |timeout: Duration, initially_running: bool| MonitorConfig {
+        for (queue, state, reason) in [
+            (json!({}), "unknown", "queue_unknown"),
+            (json!({"isRunning":false}), "unknown", "queue_unknown"),
+            (
+                json!({"isRunning":null,"hasAbnormal":false}),
+                "unknown",
+                "queue_unknown",
+            ),
+            (
+                json!({"isRunning":"false","hasAbnormal":false}),
+                "unknown",
+                "queue_unknown",
+            ),
+            (
+                json!({"isRunning":true,"hasAbnormal":0}),
+                "unknown",
+                "queue_unknown",
+            ),
+            (
+                json!({"isRunning":false,"hasAbnormal":true}),
+                "abnormal",
+                "queue_abnormal",
+            ),
+            (
+                json!({"isRunning":true,"hasAbnormal":true}),
+                "abnormal",
+                "queue_abnormal",
+            ),
+        ] {
+            let mut status = status_json(false);
+            status["queue"] = queue;
+            let m = MockYomori::new(vec![status]);
+            let out = status_with_backend(&m, tmp.path(), &json!({}), false)?;
+            assert_eq!(out["queue_idle"], false);
+            assert_eq!(out["queue"]["state"], state);
+            assert!(
+                start_checked(
+                    &m,
+                    tmp.path(),
+                    &json!({"task":"t_daily"}),
+                    true,
+                    |_| Ok(()),
+                    |_| Ok(PreStartResult::Proceed(()))
+                )
+                .is_err()
+            );
+            let mut cfg = monitor_config(Duration::ZERO, true);
+            cfg.stop_wait = Duration::ZERO;
+            let out = monitor_queue(
+                &m,
+                tmp.path(),
+                "ch2",
+                cfg,
+                || panic!("no watch on uncertain state"),
+                || panic!("no capture"),
+            )?;
+            assert_eq!(out["reason"], reason);
+            assert_eq!(out["queue_idle"], false);
+            assert!(
+                !m.calls
+                    .borrow()
+                    .iter()
+                    .any(|(name, _)| name == "yomori_tasks")
+            );
+            assert!(!request_stop(&m, Some("ch2"), Duration::ZERO, Duration::ZERO, true, true)?.0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wait_binds_initial_owner_and_rejects_conflicting_local_identity() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut status = status_json(true);
+        let bound = wait_channel(&status, &json!({}))?;
+        assert_eq!(bound, "ch2");
+        status["queue"]["channelId"] = json!("ch1");
+        let mock = MockYomori::new(vec![status, status_json(false)]);
+        let out = monitor_queue(
+            &mock,
+            tmp.path(),
+            &bound,
+            monitor_config(Duration::ZERO, true),
+            || panic!("wrong channel"),
+            || panic!("wrong channel"),
+        )?;
+        assert_eq!(out["reason"], "queue_unknown");
+        assert_eq!(mock.calls.borrow().len(), 1);
+        let mut status = status_json(true);
+        status["queue"]["channelId"] = Value::Null;
+        status["channels"][0]["agentOnline"] = json!(false);
+        assert!(wait_channel(&status, &json!({})).is_err());
+        assert_eq!(wait_channel(&status, &json!({"channel_id":"ch2"}))?, "ch2");
+        status["channels"][1]["queue"] =
+            json!({"channelId":"ch1","isRunning":true,"hasAbnormal":false});
+        assert_eq!(monitored_state(&status, Some(&bound)), QueueState::Unknown);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_and_other_channels_do_not_prove_completion() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut other = status_json(true);
+        other["queue"]["channelId"] = json!("ch1");
+        let mut ambiguous = status_json(true);
+        ambiguous["queue"]["channelId"] = Value::Null;
+        assert_eq!(
+            monitored_state(&ambiguous, Some("ch2")),
+            QueueState::Unknown
+        );
+        ambiguous["channels"].as_array_mut().unwrap().remove(0);
+        assert_eq!(
+            monitored_state(&ambiguous, Some("ch2")),
+            QueueState::Running
+        );
+        let mut conflict = status_json(false);
+        conflict["channels"][1]["queue"] = status_json(true)["queue"].clone();
+        for (status, phase, reason, idle) in [
+            (status_json(false), Phase::Waiting, "idle", true),
+            (
+                status_json(false),
+                Phase::Starting,
+                "start_unconfirmed",
+                false,
+            ),
+            (other, Phase::SeenRunning, "queue_unknown", false),
+            (conflict, Phase::SeenRunning, "queue_unknown", false),
+        ] {
+            let mock = MockYomori::new(vec![status]);
+            let mut cfg = monitor_config(Duration::ZERO, false);
+            cfg.phase = phase;
+            let out = monitor_queue(
+                &mock,
+                tmp.path(),
+                "ch2",
+                cfg,
+                || panic!("unexpected watch"),
+                || panic!("unexpected capture"),
+            )?;
+            assert_eq!(out["reason"], reason);
+            assert_eq!(out["queue_idle"], idle);
+            if reason == "queue_unknown" {
+                assert_eq!(out["queue"]["state"], "unknown");
+            }
+            assert_eq!(mock.calls.borrow().len(), 1);
+        }
+        Ok(())
+    }
+
+    fn monitor_config(timeout: Duration, initially_running: bool) -> MonitorConfig {
+        MonitorConfig {
             timeout,
             poll: Duration::from_millis(5),
             start_grace: Duration::from_millis(50),
@@ -2120,15 +2381,25 @@ mod tests {
             stop_on_stall: false,
             stall_threshold: 0.003,
             stall_sample_interval: Duration::ZERO,
-            initially_running,
-        };
+            phase: if initially_running {
+                Phase::SeenRunning
+            } else {
+                Phase::Starting
+            },
+        }
+    }
+
+    #[test]
+    fn monitor_completes_stops_on_watch_and_stops_on_timeout() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let base_cfg = monitor_config;
 
         // 1. Completes cleanly when queue transitions true -> false
         let m1 = MockYomori::new(vec![status_json(true), status_json(false)]);
         let r1 = monitor_queue(
             &m1,
             tmp.path(),
-            Some("ch2"),
+            "ch2",
             base_cfg(Duration::from_secs(5), false),
             || Ok(None),
             || Ok(None),
@@ -2143,7 +2414,7 @@ mod tests {
         let r2 = monitor_queue(
             &m2,
             tmp.path(),
-            Some("ch2"),
+            "ch2",
             cfg2,
             || {
                 Ok(Some(WatchHit {
@@ -2169,7 +2440,7 @@ mod tests {
         let r2b = monitor_queue(
             &m2b,
             tmp.path(),
-            Some("ch2"),
+            "ch2",
             cfg2b,
             || {
                 Ok(Some(WatchHit {
@@ -2197,7 +2468,7 @@ mod tests {
         let r_stall = monitor_queue(
             &m_stall,
             tmp.path(),
-            Some("ch2"),
+            "ch2",
             cfg_stall,
             || Ok(None),
             || {
@@ -2233,7 +2504,7 @@ mod tests {
         let r3 = monitor_queue(
             &m3,
             tmp.path(),
-            Some("ch2"),
+            "ch2",
             base_cfg(Duration::from_millis(10), true),
             || {
                 thread::sleep(Duration::from_millis(15));
@@ -2257,7 +2528,7 @@ mod tests {
         let r4 = monitor_queue(
             &m4,
             tmp.path(),
-            Some("ch2"),
+            "ch2",
             base_cfg(Duration::from_secs(5), true),
             || Ok(None),
             || Ok(None),

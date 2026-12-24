@@ -1,7 +1,11 @@
 //! A read-only observer, not a second scheduler. Only the existing script dispatcher
 //! can return control to a task. Keep one unresolved run per isolated channel.
 mod policy;
-use super::{ResolvedTask, channel_input_locked};
+use super::{
+    ResolvedTask, channel_input_locked, channel_queue,
+    queue_policy::{Lane, QueueState},
+    queue_state, require_idle,
+};
 use crate::{
     packs, plugins, queue, repair, window,
     yomori::{Backend, Local},
@@ -196,18 +200,18 @@ fn with_tasks(mut status: Value, list: &Value, ch: &str, task: &str) -> Result<V
     ensure!(selected.next().is_none(), "ambiguous task ID");
     let idle = lane
         .iter()
-        .all(|r| r["badge"] == "空闲" && r["isRunning"] != true);
+        .all(|r| r["badge"] == "空闲" && r.get("isRunning").is_none_or(|v| v == false));
     let consistent =
         list["isRunning"].is_boolean() && list["isRunning"] == status["queue"]["isRunning"];
     status["patrolIdle"] = json!(idle && consistent);
     if status["queue"]["isRunning"] == true && list["isRunning"] == true {
         let q = &mut status["queue"];
-        if q["channelId"].as_str().is_none_or(str::is_empty)
+        if (q["channelId"].is_null() || q["channelId"] == "")
             && let Some(name) = list["currentTask"]
                 .as_str()
                 .filter(|s| !matches!(*s, "" | "-" | "－"))
             && q["currentTask"] == name
-            && q["currentTaskId"].as_str().is_none_or(str::is_empty)
+            && (q["currentTaskId"].is_null() || q["currentTaskId"] == "")
         {
             let mut matches = rows.iter().filter(|r| r["name"] == name);
             if let Some(owner) = matches.next()
@@ -216,6 +220,21 @@ fn with_tasks(mut status: Value, list: &Value, ch: &str, task: &str) -> Result<V
                 q["channelId"] = owner["channelId"].clone();
                 q["currentTaskId"] = owner["taskId"].clone();
             }
+        }
+        // A running badge cannot override a different task on this same lane.
+        let conflicts = |queue: &Value| {
+            let id = &queue["currentTaskId"];
+            !id.is_null() && id != "" && id != task
+        };
+        let conflict = (q["channelId"] == ch && conflicts(q))
+            || (!q["channelId"].is_null() && !q["channelId"].is_string())
+            || status["channels"].as_array().is_some_and(|channels| {
+                channels.iter().any(|c| {
+                    c["id"] == ch && c["queue"]["isRunning"] == true && conflicts(&c["queue"])
+                })
+            });
+        if conflict {
+            status["patrolUncertain"] = json!(true);
         }
         status["patrolActive"] = json!(row["isRunning"] == true || row["badge"] == "运行中");
         // A legacy task ID without a channel is evidence only if globally unique.
@@ -233,6 +252,28 @@ pub(super) fn snapshot(api: &impl Backend, ch: &str, task: &str) -> Result<Value
     with_tasks(status, &list, ch, task)
 }
 
+#[cfg(test)]
+#[test]
+fn conflicting_task_id_blocks_progress_even_with_running_badge() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let list =
+        json!({"isRunning":true,"tasks":[{"taskId":"t","channelId":"one","badge":"运行中"}]});
+    let mut status = json!({"queue":{"channelId":"one","isRunning":true,"hasAbnormal":false,"currentTaskId":"other"},
+        "channels":[{"id":"one","state":"Connected","agentOnline":true,"mcpReady":true}]});
+    for local in [false, true] {
+        if local {
+            status["channels"][0]["queue"] = status["queue"].clone();
+            status["queue"]["currentTaskId"] = json!("t");
+        }
+        let snapshot = with_tasks(status.clone(), &list, "one", "t")?;
+        let mut run = Run::new("one", "t", 0);
+        sample(root.path(), &mut run, &snapshot, 10)?;
+        assert_eq!(run.reason.as_deref(), Some("observation_gap"));
+        assert!(!run.progress.seen_running);
+    }
+    Ok(())
+}
+
 fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
     let global = &status["queue"];
     let channel = status["channels"]
@@ -248,7 +289,8 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
             (false, vec![])
         }
     };
-    let local = channel["queue"]["isRunning"].is_boolean();
+    // A present but malformed lane must not be replaced by a global idle sample.
+    let local = !channel["queue"].is_null();
     let q = if local { &channel["queue"] } else { global };
     let owner = q["channelId"].as_str().filter(|s| !s.is_empty());
     let scoped = (local
@@ -257,19 +299,29 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
         && q["currentTaskId"]
             .as_str()
             .is_none_or(|id| id.is_empty() || id == run.task);
-    let running = q["isRunning"].as_bool();
-    let activity = match running {
+    let global_state = queue_state(global);
+    let other = global["channelId"]
+        .as_str()
+        .is_some_and(|id| queue::token(id) && id != run.channel_id);
+    let state = match channel_queue(status, &run.channel_id) {
+        None => global_state,
+        Some(_) if !other && global_state == QueueState::Abnormal => QueueState::Abnormal,
+        Some(QueueState::Abnormal) => QueueState::Abnormal,
+        Some(lane) if !other && lane != global_state => QueueState::Unknown,
+        Some(lane) => lane,
+    };
+    let activity = match state {
         _ if status["patrolUncertain"] == true => Activity::Unknown,
-        Some(false) if status["patrolActive"] == true => Activity::Unknown,
-        None => Activity::Unknown,
-        Some(false) => Activity::Idle,
-        Some(true) if scoped || status["patrolActive"] == true => Activity::Running,
-        Some(true) => Activity::Other {
+        QueueState::Idle if status["patrolActive"] == true => Activity::Unknown,
+        QueueState::Unknown | QueueState::Abnormal => Activity::Unknown,
+        QueueState::Idle => Activity::Idle,
+        QueueState::Running if scoped || status["patrolActive"] == true => Activity::Running,
+        QueueState::Running => Activity::Other {
             idle_confirmed: status["patrolIdle"] == true,
         },
     };
     if scoped
-        && running == Some(true)
+        && state == QueueState::Running
         && let Some(n) = q["progress"]
             .as_str()
             .and_then(|s| s.split('/').next())
@@ -284,9 +336,7 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
         || channel["mcpReady"] != true
     {
         Some("channel_offline")
-    } else if q["hasAbnormal"] != false
-        && (scoped || q["channelId"].as_str().is_none_or(str::is_empty))
-    {
+    } else if state == QueueState::Abnormal && (local || !other) {
         Some("queue_abnormal")
     } else {
         None
@@ -422,14 +472,24 @@ fn baseline(root: &Path, run: &mut Run) -> Result<()> {
     Ok(())
 }
 
+fn lane_evidence(status: &Value, ch: &str) -> Lane {
+    let q = &status["queue"];
+    Lane {
+        queue: queue_state(q),
+        control: status["controlAllowed"] == true,
+        idle_confirmed: status["patrolIdle"] == true
+            && status["patrolUncertain"] != true
+            && channel_queue(status, ch).is_none_or(|state| state == QueueState::Idle),
+        input_known: channel_input_locked(status, Some(ch)).is_some(),
+        other_owner: q["channelId"]
+            .as_str()
+            .is_some_and(|s| queue::token(s) && s != ch),
+    }
+}
+
 fn release(status: &Value, ch: &str, args: &Value) -> Result<()> {
     ensure!(
-        args["confirm_released"] == true
-            && status["controlAllowed"] == true
-            && status["patrolIdle"] == true
-            && channel_input_locked(status, Some(ch)).is_some()
-            && status["queue"]["hasAbnormal"] == false
-            && status["queue"]["isRunning"] == false,
+        lane_evidence(status, ch).can_recover(args["confirm_released"] == true),
         "verify script exit, idle queue and released input before recovery"
     );
     Ok(())
@@ -479,6 +539,12 @@ pub(super) fn dispatch(
             load(root, ch)?.is_none(),
             "unresolved patrol; inspect script_patrol status"
         );
+        // Preparing a channel and checking the screen can outlive the initial snapshot.
+        require_idle(
+            &api.call("yomori_status", json!({"log_lines":0}))?,
+            Some(ch),
+        )?;
+        ensure!(!root.join("STOP").try_exists()?, "stopped");
         return api.call("yomori_tasks", req);
     }
     ensure!(
@@ -513,21 +579,9 @@ pub(super) fn dispatch(
 }
 
 pub(super) fn check_lane(status: &Value, ch: &str) -> Result<()> {
-    let q = &status["queue"];
     ensure!(
-        status["controlAllowed"] == true
-            && q["hasAbnormal"] == false
-            && status["patrolIdle"] == true
-            && channel_input_locked(status, Some(ch)).is_some(),
-        "control unavailable or channel tasks not idle"
-    );
-    ensure!(
-        q["isRunning"] == false
-            || (q["isRunning"] == true
-                && q["channelId"]
-                    .as_str()
-                    .is_some_and(|s| queue::token(s) && s != ch)),
-        "queue ownership unclear or busy"
+        lane_evidence(status, ch).can_dispatch(),
+        "control unavailable, channel not idle or queue ownership unclear"
     );
     Ok(())
 }
@@ -621,7 +675,10 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
         let api = Local::new()?;
         let status = snapshot(&api, ch, task)?;
         ensure!(
-            status["queue"]["isRunning"] == true && !root.join("STOP").try_exists()?,
+            queue_state(&status["queue"]) == QueueState::Running
+                && status["patrolUncertain"] != true
+                && channel_queue(&status, ch).is_none_or(|state| state == QueueState::Running)
+                && !root.join("STOP").try_exists()?,
             "no running queue or STOP set"
         );
         ensure!(
@@ -630,7 +687,14 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
             "cannot verify running task on this channel"
         );
         let mut run = candidate(&root, ch, task, args)?;
-        run.progress.seen_running = true;
+        run.observe(
+            run.progress.started,
+            Observation {
+                activity: Activity::Running,
+                failure: None,
+                markers: vec![],
+            },
+        );
         save(&root, &run)?;
         drop(_guard);
         launch(ch)?;
@@ -832,6 +896,58 @@ mod tests {
         old.attempts = 2;
         save(root, &old)?;
         assert!(candidate(root, "one", "t", &args).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_flags_block_patrol_dispatch_recovery_and_completion() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let status = json!({"controlAllowed":true,"patrolIdle":true,"channels":[{"id":"one",
+            "inputLocked":false,"state":"Connected","agentOnline":true,"mcpReady":true}]});
+        for q in [
+            json!({"isRunning":false}),
+            json!({"hasAbnormal":false}),
+            json!({"isRunning":false,"hasAbnormal":"false"}),
+        ] {
+            let mut s = status.clone();
+            s["queue"] = q;
+            assert!(check_lane(&s, "one").is_err());
+            assert!(release(&s, "one", &json!({"confirm_released":true})).is_err());
+            let mut run = Run::new("one", "t", 0);
+            run.progress.seen_running = true;
+            sample(root.path(), &mut run, &s, 10)?;
+            assert_eq!(run.reason.as_deref(), Some("observation_gap"));
+        }
+        let mut s = status;
+        s["queue"] = json!({"isRunning":false,"hasAbnormal":false});
+        for local in [
+            json!({}),
+            json!({"isRunning":true,"hasAbnormal":false}),
+            json!({"isRunning":false,"hasAbnormal":true}),
+        ] {
+            s["channels"][0]["queue"] = local;
+            assert!(check_lane(&s, "one").is_err());
+            assert!(release(&s, "one", &json!({"confirm_released":true})).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn global_fault_cannot_be_hidden_by_an_idle_lane() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut status = json!({"queue":{"channelId":"one","isRunning":false,"hasAbnormal":true},
+            "channels":[{"id":"one","state":"Connected","agentOnline":true,"mcpReady":true,
+            "queue":{"isRunning":false,"hasAbnormal":false}}]});
+        for (abnormal, expected) in [
+            (json!(true), "queue_abnormal"),
+            (Value::Null, "observation_gap"),
+        ] {
+            status["queue"]["hasAbnormal"] = abnormal;
+            let mut run = Run::new("one", "t", 0);
+            run.progress.seen_running = true;
+            sample(root.path(), &mut run, &status, 10)?;
+            assert_eq!(run.reason.as_deref(), Some(expected));
+        }
         Ok(())
     }
 
