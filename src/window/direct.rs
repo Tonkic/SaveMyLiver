@@ -926,6 +926,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             if activate_settle_ms > 0 && should_settle_after_activate(&reply) {
                 std::thread::sleep(Duration::from_millis(activate_settle_ms));
             }
+            reply?;
         }
         let executed = run_actions_v2(
             api,
@@ -956,7 +957,15 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     });
     if args["include_image"] == true {
         let shot_args = crate::vision::forward_image_args(args);
-        let shot = crate::vision::capture(api, t, &shot_args)?;
+        let shot =
+            after_input(api, t).and_then(|fresh| crate::vision::capture(api, &fresh, &shot_args));
+        let shot = match shot {
+            Ok(shot) => shot,
+            Err(error) => {
+                capture_handoff(&mut out, error);
+                return Ok(out);
+            }
+        };
         if let Some(image) = shot.get("image") {
             out["image"] = image.clone();
         }

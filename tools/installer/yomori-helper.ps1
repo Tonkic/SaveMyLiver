@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('Probe', 'Extract', 'StopRunning')][string]$Action,
+    [ValidateSet('Probe', 'Extract', 'StopRunning', 'CheckIdle')][string]$Action,
     [string]$OutFile,
     [string]$ZipPath,
     [string]$DestDir,
@@ -22,6 +22,19 @@ function Test-ExeLocked([string]$Path) {
     } catch {
         return $true
     }
+}
+
+if ($Action -eq 'CheckIdle') {
+    if (!$TargetExe -or ![IO.File]::Exists($TargetExe) -or (Test-ExeLocked $TargetExe)) { exit 1 }
+    $root = Split-Path -Parent $TargetExe
+    foreach ($marker in 'STOP','runs\rust-daily\pending.json','runs\daily\pending-scope.json') {
+        if (Test-Path -LiteralPath (Join-Path $root $marker)) { exit 1 }
+    }
+    foreach ($pattern in 'runs\rust-daily\input*.pending','runs\patrol\*.json') {
+        if (Test-Path -Path (Join-Path ([WildcardPattern]::Escape($root)) $pattern)) { exit 1 }
+    }
+    if ([Diagnostics.Process]::GetProcessesByName('Yomori').Length -gt 0 -and $env:SML_QUEUE_IDLE -ne '1') { exit 1 }
+    exit 0
 }
 
 if ($Action -eq 'StopRunning') {

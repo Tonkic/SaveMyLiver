@@ -54,6 +54,21 @@ class RecordTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(data)
 
+    def test_request_not_progress_report(self):
+        self.source.write_text('changed')
+        for text in ('我已经完成了识别改造。', '本次已修复重复点击。', '改动清单：检查按钮。'):
+            with self.assertRaisesRegex(ValueError, '工作汇报'):
+                self.save(text, goal='ocr', ai_summary=True)
+        request = '按钮一闪就看不清了。能不能看清楚再点，别连点两次？'
+        self.save(request, goal='ocr', ai_summary=True)
+        self.assertEqual(self.store.read()[1]['prompts'][0]['text'], request)
+
+    def test_verbatim_requests_are_not_rewritten(self):
+        self.source.write_text('changed')
+        text = '已经完成的任务怎么还在重跑？请跳过它。'
+        self.save(text, goal='ocr')
+        self.assertEqual(self.store.read()[1]['prompts'][0]['text'], text)
+
     def test_plan_cleanup(self):
         record.plan(self.store, self.key, '优化', goal='nav')
         with patch('time.time', return_value=record.time.time() + record.TTL + 1):

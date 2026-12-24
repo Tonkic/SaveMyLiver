@@ -92,6 +92,9 @@ jobs:
           set -euo pipefail
           if gh pr merge "$PR_NUMBER" --squash --auto --match-head-commit "$HEAD_SHA" || gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA"; then
             echo "merged=true" >> "$GITHUB_OUTPUT"
+            if [ "$(gh pr view "$PR_NUMBER" --json state,baseRefName --jq '.state + ":" + .baseRefName')" = 'MERGED:main' ]; then
+              gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" -f event_type=sml-main-updated
+            fi
           fi
   # Note: community-catalog.yml subscribes to this workflow via `workflow_run`
   # so GitHub Pages deploys from `refs/heads/main` rather than `refs/pull/*/merge`.

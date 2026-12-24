@@ -12,6 +12,8 @@
 
 ## 活动停止
 
+如果 `event_execute` 重开显存流失败，或 `game_input` 已派发但附带取图失败，检查 `reason: post_input_capture_failed` 和 `input_dispatched: true`。这表示输入已发出，不表示游戏已完成操作。保留 `trace` 或 `results`，重新观察现场；不要因为没收到图片就再点一次。旧版即使 `actions` 为空也可能已经点击，请同时核对 `event_handoff` 的输入时间线。
+
 在监控中选择目标窗口，活动运行或演练时选择“停止本次”。看到“正在停止”后，等待执行器到达检查点并处理释放回执。请求只针对当前运行，不撤回已经发送的操作，也不会阻止下一次运行。如有释放错误，先核对主控，不要重试。
 在 `event_handoff` 的 `run` 中查看 `diagnosis.code`、`timeline` 和 `timings_us`。输入耗时含回执，切换耗时与采集、识别重叠，不能直接相加。`source_still_visible` 与 `changed_unconfirmed` 都不确认进度。`frame_ring` 只记录元数据；显式启用 `cache_frames:true` 后，原 MCP 进程可按运行号和帧号返回最近 8 帧的识别区缩略图（最大 960 × 540），不会从日志路径读取图片。历史帧不能授权输入。
 
@@ -29,7 +31,7 @@
 
 ## 队列状态与未决标记恢复
 
-每日任务队列的持久化状态、恢复与取消统一由 Yomori 主控自身管理；AI Agent 可直连 Yomori MCP，或在 `full` 模式下通过 `yomori_call` 查询与操控主控队列。
+每日任务队列的持久化状态、恢复与取消由 Yomori 主控管理。Agent 只通过宿主提供的 SML MCP 工具核对和交接任务，不直接连接 Yomori。
 
 在 `standard` 模式下，活动执行出现未决回执、输入释放存疑或存在旧版残留 `pending.json` 标记时均停止并要求人工核对。在 `full`（完全访问）模式下，Agent 可使用 `admin_state` 检查并清理本地 `STOP` / `input.pending` / 历史残留 `daily_pending` 标记；无论哪种模式，`rewards_verified` 均不自动置为 `true`，须由画面或回执核对。详见[访问模式](agent-quickstart.md#sml-访问模式)。
 
@@ -46,6 +48,18 @@ Windows 启动代码会取消宿主标准输入、输出和错误句柄的继承
 ## 可共享的内容
 
 [活动包](design.md)可以按阶段上传，不要求全通或领完奖励。分享不授予本机执行权限。本版不上传截图、账号、个人配置、运行历史或自动提炼的记忆。历史版本的证据库不自动迁移。实机遇到新情况时，先独立核验，再修改图并回放；新摘要必须重新授权。
+
+## 保留活动关键帧
+
+先确认当前宿主能直接显示 `game_view` 的 D3D11 图片，且 SML 提供 `game_keyframe`。普通观察和性能计量不自动保存截图。用户授权留图后，在活动入口（`entry`）、关键识别（`recognition`）、操作前后（`before`、`after`）、结算成功（`success`）和领奖（`reward`）分别按需调用。节点名只是标签，不证明识别或领奖成功。
+
+**保存前核对隐私。** `region` 使用游戏客户区像素 `[左,上,宽,高]`。根据现场避开 UID、聊天、登录和支付信息，工具不会自动打码。以下参数仅为示例，请替换活动、通道、进程和裁剪区域：
+
+```json
+{"activity_id":"demo-01","channel":"demo-channel","process_exe":"demo.exe","region":[80,60,1280,720],"kind":"success","confirm_save":true}
+```
+
+工具要求能唯一核对目标进程的可见前台窗口。只保存小于客户区的单张 D3D11 新图，不重放输入，不导出历史识别帧。核对原生 PNG 和 `saved_keyframe` 返回的相对路径：用户目录 `runs/keyframes/<活动 ID 的 SHA-256>/`。按文件名中的采集毫秒时间排列操作前后图片；它们不是连续录像。保存失败时记录缺口，不重发游戏操作或接入外部录屏。图片不加入活动包或计量日志，公开前须另行核对隐私。
 
 ## 比较活动开销
 

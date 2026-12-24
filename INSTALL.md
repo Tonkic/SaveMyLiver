@@ -9,6 +9,15 @@
 3. 向导在“选择附加任务”中默认勾选可选安装 Yomori 2.6.5 绿色版：点击“安装”后自动并发测速 [Gitee 镜像](https://gitee.com/AITNR/Yomori/releases/tag/v2.6.5) 与 GitHub 官方发布，通过 Windows 原生下载进度页优先从更快线路下载，失败时自动切换另一线路，强制核验固定 SHA-256 后解压到 `%LOCALAPPDATA%\Yomori`；已有目录自动跳过并保留原配置，不会启动、连接或修改 Yomori。静默安装默认跳过 Yomori；附加 `/INSTALLYOMORI` 才安装，可用 `/YOMORISOURCE=auto|gitee|github` 指定线路或 `/YOMORIPACKAGE="路径.zip"` 指定同一版本的官方 ZIP。上游程序与 GPLv3 许可保留在独立目录中，不随护肝酱再分发。
 4. 安装完成页可直接勾选启动护肝酱主管理器。任意支持 stdio MCP 的 AI 客户端直接运行 `savemyliver.exe mcp` 即可调用，运行 `.\savemyliver.exe mcp-config all` 可查看通用 `mcpServers` JSON、Claude Code CLI 与 Codex TOML 片段，运行 `.\savemyliver.exe install [auto|pi|cursor|claude|antigravity|路径.json]` 可按需写入宿主配置。通过 Windows“已安装的应用”、开始菜单「卸载 护肝酱 SaveMyLiver」或安装目录的 `unins000.exe` 卸载，清理程序文件、快捷方式与应用注册项，保留活动包、用户资料、宿主配置及 Yomori。移动程序目录后需更新宿主配置路径。
 
+## 选择更新通道
+
+在管理器中打开 **设置 → 软件更新**，查看当前版本和提交号，再选择通道。选择保存在本机的 `local/update-channel.json`。如果没有这一栏，请先手动安装包含更新功能的版本。
+
+- **正式版**（默认）：跟随 GitHub 最新的非草稿、非预发布版本。切回正式版时，即使版本号相同也会检查。旧安装器（v0.1.2 及更早）会关闭运行中的程序，因此只能手动安装。先退出护肝酱和正在使用它的 AI 客户端。
+- **测试版**：跟随 GitHub `main` 的最新提交。版本号没变也能更新。当前提交还没构建成功、下载尚未同步或校验失败时，继续用原版，稍后点 **检查更新**。无需 GitHub 令牌。
+
+管理器启动、切换通道以及运行期间每 6 小时会检查更新。默认目录的安装版在后台下载并校验安装包。等设置页显示“已就绪”后，正常退出管理器即可。任务、巡检、未决输入、STOP 标记或 MCP 占用会推迟安装，不会强退进程或重写 AI 客户端配置。下次打开管理器，核对版本和提交号；如果未更新，先确认占用已解除，再检查更新。便携版和自定义目录请手动更新。
+
 ## 使用 Windows x64 便携包
 
 1. 从可信来源获取 Rust 便携包，核对随包提供的 SHA-256，解压整个目录。不要直接运行 ZIP 内的程序。历史 Preview 安装器不包含此版本。
@@ -24,7 +33,9 @@
 
 ## 在 PI-Desktop 中加载项目工具
 
-在 Windows 上，用 PI-Desktop 打开可信的项目根目录。源码版先运行 `cargo build --release --locked`，确认 `target\release\savemyliver.exe` 存在。便携版或安装版请打开包含 `savemyliver.exe` 和 `.agents` 的程序目录。项目服务从打开的目录启动，无需修改系统 PATH。更新配置后，重新连接 `savemyliver` 服务并检查 `game_view`。PI CLI 的连接状态不能代替桌面端检查。
+在 Windows 上，用 PI-Desktop 打开可信的项目根目录。源码目录的项目服务启动 `%LOCALAPPDATA%\SaveMyLiver\savemyliver.exe mcp`，请先安装校验过的 Windows 安装包。便携版或自定义安装目录请打开包含 `savemyliver.exe` 和 `.agents` 的完整程序目录。无需编译源码或修改系统 PATH。
+
+更新配置后，重新连接 `savemyliver` 项目服务，必要时新建会话。确认当前会话列出 `game_view`，在已核实的副会话窗口上确认返回 `d3d11` 和原生图片。PI CLI 的连接状态、加载 Skill 或看到 JSON 元数据都不代表桌面端收到了图片。未通过时停止实机操作，检查项目授权、安装位置和客户端图片支持，不使用转接脚本。
 
 ## 修复 PI 中缺失的工具
 

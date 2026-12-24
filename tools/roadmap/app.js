@@ -325,7 +325,8 @@ function editPrompt(id,goalId=selected,attachment=null,incoming=null) {
     checks('关联目标（不改变依赖）','related',goals.filter(([key])=>key),p.related||[])+
     `<div class="pair">${select('来源','source',[['原文','原文'],['摘要','摘要'],['ai','AI 整理摘要']],p.aiSummary?'ai':p.source)}${field('日期','date',p.date,'type="date" required')}</div>`+
     select('同步范围','visibility',[['local','仅本机'],['public','允许公开同步'],...(id&&p.private===undefined?[['keep','沿用原同步范围']]:[])],id&&p.private===undefined?'keep':p.private===false?'public':'local')+
-    area('提示词','text',p.text,'required placeholder="粘贴已脱敏的原文，或选择摘要后填写概述"')+
+    area('提示词','text',p.text,'required placeholder="原文请照录。整理摘要时，说说哪里不方便，希望怎么改。"')+
+    '<p class="notice">例如：脚本已经跑起来了，页面还显示“正在启动”。能不能早点告诉我它启动成功了？测试结果放在下方的复核栏。</p>'+
     field('模型（可选）','model',p.model)+area('决策与复核（可选）','note',p.note)+
     select('关联提交 · 勾选实际改动的文件，可跨提交选择','sha',options,first)+
     '<div id="picked"></div><div id="files"></div>', 'prompts',id,f=>{
@@ -334,6 +335,8 @@ function editPrompt(id,goalId=selected,attachment=null,incoming=null) {
       const related=f.getAll('related').filter(key=>key!==f.get('goal'));
       const aiSummary=f.get('source')==='ai', visibility=f.get('visibility');
       f.delete('visibility');
+      if(aiSummary && (!p.aiSummary || f.get('text')!==p.text) && /^(?:我(?:们)?|本轮|此次|本次)?(?:已(?:经)?(?:完成|实现|新增|修复|添加|更新)|做了以下|完成了以下)|^(?:工作总结|改动清单|本轮变更)[：:]/.test(f.get('text').trim()))
+        throw Error('请用日常的话写成请求，说说哪里不方便、希望怎么改。');
       if(aiSummary)f.set('source','摘要');
       const item={...p,...Object.fromEntries(f),changes,related,aiSummary};
       if(visibility!=='keep')item.private=visibility==='local';

@@ -351,6 +351,13 @@ begin
 
   HelperPath := ExpandConstant('{tmp}\yomori-helper.ps1');
   ExtractTemporaryFile('yomori-helper.ps1');
+  if ExpandConstant('{param:SMLUPDATE|0}') = '1' then
+  begin
+    Args := '-Action CheckIdle -TargetExe "' + TargetExe + '"';
+    if (not RunHiddenPowerShell(HelperPath, Args, ExitCode)) or (ExitCode <> 0) then
+      Result := '护肝酱仍在使用中，已推迟更新。';
+    Exit;
+  end;
   Args := '-Action StopRunning -TargetExe "' + TargetExe + '"';
 
   if RunHiddenPowerShell(HelperPath, Args, ExitCode) and (ExitCode = 0) then
@@ -470,6 +477,8 @@ begin
     end;
 
     McpInstallFailed := False;
+    if ExpandConstant('{param:SMLUPDATE|0}') = '1' then
+      Exit;
     if (not Exec(ExpandConstant('{app}\savemyliver.exe'), 'install', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ExitCode)) or (ExitCode <> 0) then
     begin
       McpInstallFailed := True;

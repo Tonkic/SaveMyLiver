@@ -7,6 +7,12 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 使用 `savemyliver` MCP 操作游戏窗口时，遵循以下分工与安全边界：
 
+## 实机前先验证直连，不允许回退
+
+1. 只使用当前宿主直接暴露的 SML MCP 工具。核对 `game_targets` 的通道、窗口和尺寸；用 `game_view` 核实 `transport: "d3d11"` 和原生 `image` 内容块。`structuredContent` 只有元数据，工具列表、Skill 可见或进程存活都不能证明图片已送达。
+2. 工具缺失、只收到文字、无显存帧或目标不明时停止操作，说明缺口。修复注册并重新连接后重新核验。禁止改走 CLI、脚本、临时 MCP 客户端或管道，禁止通过 HTML、浏览器、文件回读、桌面截图、外部录屏、直连 Yomori 或原始透传绕过。OCR 是正常直连后的识别工具，不是缺图时的替代授权。
+3. 每轮沿用唯一 `activity_id`，保留耗时、调用及输入速率、资源采样和 Token 覆盖。用户授权保存素材时，用 `game_keyframe` 在入口、关键识别、操作前后、胜利和领奖时分别留图；先确认 `region` 排除了 UID、聊天和登录信息。只保留本机素材，核对返回的 `saved_keyframe`，不回读图片用于控制。连续动作可留有时间顺序的帧，不能称为实录视频。缺少工具就注明未保存，不外接录屏、不补点。
+
 ## 1. 遇到不会的配队、装备搭配、机制或解谜 -> 先查再做
 1. 先调用 `game_guide(game_name)` 检查本机已沉淀的界面、按键与攻略笔记。
 2. 资料不足或版本较新时，**主动联网检索**：优先使用宿主内置搜索，若宿主无搜索工具则调用 `guide_search(query: "...")`；摘要不够时再对可信攻略链接调用 `guide_search(url: "https://...")` 读取正文。

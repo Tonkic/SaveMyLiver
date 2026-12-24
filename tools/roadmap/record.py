@@ -114,6 +114,8 @@ def finish(store, key, paths, agent, text, *, goal=None, feature='', title='', s
         text = ' '.join(text.split())
         check(len(text) <= 300 and not any(contains_public_forbidden(v) for v in (text, agent, feature, title)),
               '请将 AI 摘要整理为不含敏感信息的 300 字以内开发请求')
+        check(not re.match(r'^(?:我(?:们)?|本轮|此次|本次)?(?:已(?:经)?(?:完成|实现|新增|修复|添加|更新)|做了以下|完成了以下)|^(?:工作总结|改动清单|本轮变更)[：:]', text),
+              '请别写工作汇报。用日常的话说清哪里不方便、希望怎么改。')
         summary = True
     now = datetime.now().astimezone().isoformat(timespec='seconds')
     for _ in range(3):
@@ -161,7 +163,7 @@ def main():
     dest.add_argument('--feature')
     end.add_argument('--title', default='')
     end.add_argument('--summary', action='store_true')
-    end.add_argument('--ai-summary', action='store_true', help='Agent-written development summary, not a quote')
+    end.add_argument('--ai-summary', action='store_true', help='用日常的话写成请求：哪里不方便？希望怎么改？别写完成总结。')
     end.add_argument('--related', nargs='*', help='Affected goal IDs, not DAG prerequisites')
     end.add_argument('--private', action='store_true',
                      help='Keep this record local-only and skip syncing to tools/roadmap/public.json')

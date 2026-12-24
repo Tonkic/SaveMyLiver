@@ -60,6 +60,7 @@ try {
 
     # 4. Verify upgrade stops a running savemyliver.exe in the target directory, replaces program files, and preserves sample packs & .pi/mcp.json.
     [IO.File]::WriteAllText($config,$pi)
+    [IO.File]::WriteAllText($readme,'old')
     $psi = [Diagnostics.ProcessStartInfo]::new($exe, 'mcp')
     $psi.WorkingDirectory = $install
     $psi.UseShellExecute = $false
@@ -70,6 +71,9 @@ try {
     try {
         Start-Sleep -Milliseconds 300
         Assert (!$runningMcp.HasExited) 'test MCP process exited prematurely'
+        $updateArgs = $baseArgs + @('/SMLUPDATE=1','/NOCLOSEAPPLICATIONS')
+        $blocked = Invoke-Setup $setup $updateArgs
+        Assert ($blocked -ne 0 -and !$runningMcp.HasExited -and [IO.File]::ReadAllText($readme) -eq 'old') 'automatic update interrupted MCP'
         $upgradeCode = Invoke-Setup $launcher $baseArgs
         Assert ($upgradeCode -eq 0 -and $runningMcp.HasExited -and [IO.File]::ReadAllText($readme) -ne 'old' -and [IO.File]::ReadAllText($sample) -eq 'preserve' -and [IO.File]::ReadAllText($piLocal) -eq '{"preserve":true}' -and [IO.File]::ReadAllText($config) -ceq $pi) "locked-exe upgrade failed (exit $upgradeCode)"
     } finally {
@@ -78,6 +82,15 @@ try {
         }
         if ($runningMcp) { $runningMcp.Dispose() }
     }
+
+    $stopFile = Join-Path $install 'STOP'
+    [IO.File]::WriteAllText($stopFile,'STOP')
+    Assert ((Invoke-Setup $setup $updateArgs) -ne 0) 'automatic update ignored STOP'
+    Remove-Item -LiteralPath $stopFile
+    [IO.File]::WriteAllText($config,'{}')
+    $updated = Invoke-Setup $setup $updateArgs
+    Assert ($updated -eq 0 -and [IO.File]::ReadAllText($config) -ceq '{}') 'idle update failed or rewrote MCP config'
+    [IO.File]::WriteAllText($config,$pi)
 
     # 5. Verify unpinned Yomori source and bad SHA-256 ZIP are rejected.
     $badPinCode = Invoke-Setup $setup ($baseArgs + @('/INSTALLYOMORI','/YOMORISOURCE=https://example.invalid/yomori.zip'))

@@ -44,9 +44,219 @@
       "reviews": [],
       "evidence": "",
       "note": ""
+    },
+    {
+      "id": "1632e2f0a3b74b95882ab1697ad7785a",
+      "title": "宣传片与演示素材",
+      "feature": "项目展示",
+      "status": "开发中",
+      "modules": [],
+      "deps": [],
+      "reviews": [],
+      "evidence": "",
+      "note": ""
+    },
+    {
+      "id": "c0332b4f86084bb79af6a2a83dd958c3",
+      "title": "版本选择与自动更新",
+      "feature": "安装与更新",
+      "status": "开发中",
+      "modules": [],
+      "deps": [],
+      "reviews": [],
+      "evidence": "",
+      "note": ""
     }
   ],
   "prompts": [
+    {
+      "id": "06a1c40f800b439088af051f61e427a9",
+      "goal": "c0332b4f86084bb79af6a2a83dd958c3",
+      "text": "想试试刚修好的版本，每次都要自己找安装包。能不能让我在正式版和测试版之间选？选了测试版，就自动下载 GitHub 主线最新通过检查的版本，等任务都停了再装。还有，游戏里明明点过了，没拿到新画面却显示没点过。请查查新版还有没有这个问题，别漏记，也别再点一次。路线图里的提示词也请用大白话说清哪里不方便、希望怎么改，别写成工作总结。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T18:53:08+08:00",
+      "codeFiles": [
+        ".github/workflows/community-catalog.yml",
+        ".github/workflows/mail-pack-intake.yml",
+        ".github/workflows/pr-review-tonkic.yml",
+        ".github/workflows/windows-product.yml",
+        "src/desktop.rs",
+        "src/desktop/update.rs",
+        "src/frames.rs",
+        "src/service/keyframe.rs",
+        "src/service/usage.rs",
+        "src/window.rs",
+        "src/window/direct.rs",
+        "tools/installer/SaveMyLiver.iss",
+        "tools/installer/yomori-helper.ps1",
+        "tools/release/mirror_beta.py",
+        "tools/release/test_mirror_beta.py",
+        "tools/roadmap/app.js",
+        "tools/roadmap/record.py",
+        "tools/roadmap/seed.py",
+        "tools/roadmap/test_capture.py",
+        "tools/test-installer.ps1"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "aa297db62a414aab850a8eb0707c963e",
+        "frames",
+        "run",
+        "monitor"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "7cebdb8151bc4f558929dd3927114941",
+      "goal": "1632e2f0a3b74b95882ab1697ad7785a",
+      "text": "沿用已确认的配乐和鼓点，让动效提前起势，把主体最突出、光波最亮或点击命中的瞬间对准节拍，再自然回落，保留卡点核对版。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T18:46:56+08:00",
+      "codeFiles": [
+        "tools/promo/beat_review.py",
+        "tools/promo/crest_cut.py",
+        "tools/promo/pulse_cut.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "35b89f3ca60e4f019e46baf36a1d1b28",
+      "goal": "1632e2f0a3b74b95882ab1697ad7785a",
+      "text": "在现有宣传片上添加 BPM 和滚动卡点条，用波纹标出底鼓起音，对照分镜位置和画面运动，先检查同步情况，不改原片时长、配乐和剪辑。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T18:27:14+08:00",
+      "codeFiles": [
+        "tools/promo/beat_review.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "468ca4e0e00b48c399834ad8ad52e59d",
+      "goal": "1632e2f0a3b74b95882ab1697ad7785a",
+      "text": "保留宣传片原有的 65 秒时长和音乐速度，通过增加镜头内动作、按拍切换分镜来加快节奏，保留旧片对照版和实机留白版。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T18:07:21+08:00",
+      "codeFiles": [
+        "tools/promo/pulse_cut.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "43006a1b04f54721931e01a829f4cb5a",
+      "goal": "1632e2f0a3b74b95882ab1697ad7785a",
+      "text": "参考旧片快节奏重剪宣传片，优化开场文案、缩短眼罩苏醒和演示等待，使用提供的音乐按重拍剪辑，保留旧片对照版和实机留白版。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T16:53:42+08:00",
+      "codeFiles": [
+        "tools/promo/impact_cut.py",
+        "tools/promo/rough_cut.py",
+        "tools/promo/story_cut.py",
+        "tools/promo/timeline.html"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "a88f7a0ac06048e4b24b28368ca90dfa",
+      "goal": "1632e2f0a3b74b95882ab1697ad7785a",
+      "text": "参考旧版宣传片的提问方式、日常领奖和活动结算内容，优化新版宣传片的叙事与画面。保留原有音乐剪辑和实机留白，并提供能对照历史素材的审片版本。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T16:30:54+08:00",
+      "codeFiles": [
+        "tools/promo/story_cut.py",
+        "tools/promo/timeline.html"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "fa8cccf6affc4a9e8d76949de19de083",
+      "goal": "1632e2f0a3b74b95882ab1697ad7785a",
+      "text": "放缓宣传片开场，延长粗剪，取原曲前奏和尾段在合适的鼓点拼接，配合音乐调整运镜、镜头表和时间线，保留实机留白。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T15:59:15+08:00",
+      "codeFiles": [
+        "tools/promo/extended_cut.py",
+        "tools/promo/rough_cut.py",
+        "tools/promo/timeline.html"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "a236c354c9f644769dec1d5fd7e208d8",
+      "goal": "1632e2f0a3b74b95882ab1697ad7785a",
+      "text": "以提供的音乐为背景，按实测节拍和段落制作宣传片粗剪时间线，注明各段需要的素材。实机镜头留空，不用模拟画面填充，重新设计活动包分享段。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T15:19:50+08:00",
+      "codeFiles": [
+        "tools/promo/rough_cut.py",
+        "tools/promo/timeline.html"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "b8d041985fc04af394049a49127ccf9b",
+      "goal": "1632e2f0a3b74b95882ab1697ad7785a",
+      "text": "为护肝酱制作少字的产品宣传片，用项目图标、桌宠和 3D 动效表现游戏日常、桌面隔离与活动包分享，搭配二次元 Phonk 风格配乐按节拍剪辑，并预留可替换的实机演示镜头。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T06:03:32+08:00",
+      "codeFiles": [
+        "tools/promo/render.py",
+        "tools/promo/score.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
     {
       "id": "873540b8ea0b42c0b4d6f6586a87da67",
       "goal": "packs",
@@ -81,7 +291,7 @@
     {
       "id": "3ae08c64f5fe47caa162708c3e7b8b41",
       "goal": "monitor",
-      "text": "修复 Windows 后台巡检继承宿主标准流、导致脚本启动调用迟迟不返回的问题，验证宿主管道仍可读写。",
+      "text": "脚本已经跑起来了，可在 Windows 上还要等很久才收到启动回复。能不能让它早点回个信？后台继续检查就好，别耽误我和助手收发消息。",
       "agent": "PI-Desktop",
       "model": "",
       "source": "摘要",
@@ -101,7 +311,7 @@
     {
       "id": "64d38f7ae1a64d91a97ccbf4cc0fa100",
       "goal": "monitor",
-      "text": "修正双通道巡检在队列空闲时误判占用的问题，结合任务身份、队列归属和本机阻塞交叉核对，增加不派发输入的只读预检。",
+      "text": "明明有一路空着，为什么还说它正忙？请先看看任务到底在哪一路跑、有没有没处理完的问题。让我能先查一下能不能开跑，检查时别启动脚本，也别点游戏。",
       "agent": "PI-Desktop",
       "model": "",
       "source": "摘要",
@@ -124,7 +334,7 @@
     {
       "id": "e298cb2b92eb4871a02045304d1601d0",
       "goal": "monitor",
-      "text": "为独立副会话的每日脚本增加轻量巡检。按通道监听任务异常和有效进展，保留未解决阻塞并通知宿主；确认输入释放和双帧入口后再交还原任务，限制重试并保存已复核的恢复经验。正常运行无需模型持续看图。",
+      "text": "跑日常时，脚本卡住了我却不知道。能不能让电脑自己看着每一路，出错或很久没进展再叫助手，不用一直让它看图？没解决的问题先记着。等脚本放开键鼠，连续两次看清入口，再让原任务接着跑。别一直重试，确认管用的办法再记下来。",
       "agent": "PI-Desktop",
       "model": "",
       "source": "摘要",
@@ -151,7 +361,7 @@
     {
       "id": "c63f407f61cd4538bd775886e6418e73",
       "goal": "aa297db62a414aab850a8eb0707c963e",
-      "text": "按稳定功能和长期目标组织路线图，展示本机开发计划和最近三条演进，支持跨功能反查与 DAG 按需显示关联。放权式开发由 Agent 提炼简洁提示词，归档前检查准确性和隐私，标明 AI 整理来源，持续排除私有记录。",
+      "text": "路线图里的记录多了，很难找。我想按功能和长期目标看，先看最近三条，需要时再展开历史或看关联图。从相关功能也能找到同一条请求。本机能看到正在做什么就好。让我放手交给助手时，请把需求写成下次能直接用的短句，标明是 AI 整理的。先核对意思，别公开私人记录。",
       "agent": "PI-Desktop",
       "model": "",
       "source": "摘要",

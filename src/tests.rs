@@ -364,6 +364,7 @@ fn full_access_tools_are_registered() {
         "game_observe",
         "game_wait",
         "game_view",
+        "game_keyframe",
         "event_record",
         "event_handoff",
         "event_watch",

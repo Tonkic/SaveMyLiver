@@ -2,7 +2,9 @@
 
 ## 先离线验证
 
-使用支持本地 stdio MCP 的客户端时，把启动命令设为 `savemyliver.exe` 的完整路径，参数设为 `mcp`。只需注册 SML；SML 会在本机调用 Yomori。仅支持远程 HTTP 的客户端不能直接启动这个服务。查看截图还要求客户端把 MCP `image` 内容传给支持图片的模型。不能看图时，可用 `game_targets` 获取状态，用 `game_observe` 获取识别结果。
+使用支持本地 stdio MCP 的客户端，把启动命令设为 `savemyliver.exe` 的完整路径，参数设为 `mcp`。只注册 SML，由 SML 在本机调用 Yomori。仅支持远程 HTTP 的客户端不能直接启动这个服务。
+
+实机操作前，在当前会话确认 `game_targets`、`game_view` 等 SML 工具可用，再确认目标窗口的 `game_view` 返回 `transport: "d3d11"` 和可见的原生 `image` 内容块。`structuredContent` 不含图片。缺工具、无图或显存不可用时停止操作，按[安装指南](../INSTALL.md#在-pi-desktop-中加载项目工具)修复直连。不要用 CLI、临时客户端、文件、网页、其他截图工具或直连 Yomori 代替。以下命令行示例仅用于离线检查和配置。
 
 ### 选择注册方式
 
@@ -34,7 +36,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 1. 在 Yomori 主控中人工创建副会话通道并开启本机 MCP（设置 → 开发者）。如果主控尚未启动，可调用 `yomori_launch`（或运行 `.\savemyliver.exe yomori-launch`）从标准安装路径拉起主控并等待回环端口 `23100`（可用 `SML_YOMORI_PORT` 覆盖）就绪。运行 `savemyliver doctor` 或 `game_targets` 核对主控协议与通道状态。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
 2. **窗口目标无需强制预先登记**：`game_view`、`game_wait`、`game_observe`、`game_input`、`game_align`、`game_navigate`、`event_record`、`event_watch`、`event_execute` 和 `event_handoff` 均支持不查 `local/targets.json`，直接传 `channel`（通道名或 ID）和可选 `process_exe`（单通道在线时甚至可省略），自动识别通道分辨率、窗口客户区偏移与尺寸；可先用 `game_targets`（传 `channel`）列出副会话中的可见窗口。如果希望复用固定别名或在 `standard` 模式下保存 `approved` 摘要，可用 `game_target`（`action: "save"`）登记，其中 `process_exe`、`adapter_luid`、`size`、`port` 和 `transport`（默认 `auto`）均为可选字段。
 3. `game_targets` 始终只读，返回新旧两代 Yomori 能力探测（包括 `screenshot`、`window_input`、`move_relative`、`input_protocol`、`window_manage`、`scripts` 等）、通道状态及本地 `registered_targets`；传 `channel`/`process_exe` 可枚举可见窗口，传 `scope: "registered"` 可离线查看本地登记目标，传 `include_yomori_tools: true` 可附带 Yomori 工具清单。`game_connect` 支持传 `target`（兼容已登记别名或直接传实时通道名/ID）、`channel`（名称或 ID）或 `channel_id` 连接或（`full` 模式下）断开副会话。`game_target`（`action: "save"`）在 Yomori 在线时会自动把传入的通道名解析为真实通道 ID 后保存。
-4. **每日任务统一归口 Yomori**：日常脚本安装、通道绑定与队列调度全部保存在 Yomori 中。需要从活动流程受控调用本机脚本时使用 `script_tasks` + `script_run`；如需编辑配置，AI Agent 可直接连接 Yomori MCP，或在 SML `full` 模式下通过 `game_targets(include_yomori_tools:true)` 发现能力并用 `yomori_call` 极薄透传调用 `yomori_tasks`、`yomori_scripts`、`yomori_config` 等主控工具；SML 不再维护第二套每日状态或白名单。
+4. **每日任务统一归口 Yomori**：日常脚本安装、通道绑定与队列调度由 Yomori 管理。Agent 仅通过 SML 的 `script_tasks` 和 `script_run` 交接，不能用原始透传替代截图、控制或队列安全检查。
 5. `game_observe` 采双帧，默认只返回识别信息；OCR 查询可选 `include_image: true` 附带第二帧截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`；`standard` 模式需将包 ID 与摘要写入目标的 `approved`，`full` 模式可直接运行。
 6. 用 `event_watch` 只读演练（`full` 模式可省略 `digest`），用 `event_execute` 发送真实输入（同时兼容旧版租约协议 `yomori_window_input` 与新版无状态协议 `yomori_input`）。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。遇到意外请遵循[恢复步骤](evidence-memory.md)。
 
@@ -53,6 +55,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `game_observe` | 指定 `target`（或 `channel`/`process_exe`）与 `region`、批量 `regions`（1–32 项，一次双帧返回全部摘要与稳定性）、`color_blob`（RGB/HSV 颜色连通域质心双帧定位）、`minimap`（小地图朝向角与可选路标方位/距离双帧估算，默认开启 `exclude_target_mask: true`）或 `auto: true`（可选 `frames: 2–32` 多帧动态分析与方法推荐）。Windows 优先走 Yomori D3D11 零拷贝显存帧流。支持 `mask`、`white_text: true`、`template: true`、多尺度模板搜索（`template_reference`/`template_size`/`search_region`/`template_scales`），以及小框/大区域/全屏本地 OCR（`ocr_engine: "auto" \| "onnx" \| "winrt"`，其中 `onnx` 走纯 Rust `ort` + DirectML GPU 的 PP-OCRv6 小模型、可省略 `ocr_language` 且模型经 SHA-256 校验缓存于用户目录；支持 `ocr_query` / `ocr_queries` 与 `ocr_scale: 1 \| 2`，返回像素坐标 `window_rect`/`center` 及 `[0..1]` 归一化比例坐标 `norm_rect`/`norm_center`）。 | OCR 查询可用 `include_image: true` 附带第二帧截图，默认无图 |
 | `game_wait` | 只读显存帧等待原语（零 Token 消耗，不发输入）：支持 `until: not_black \| stable \| changed \| anchor \| color_blob \| ocr_contains`（支持 `ocr_engine: "auto" \| "onnx" \| "winrt"` 与 `ocr_scale: 1 \| 2`，返回像素与 `[0..1]` 比例坐标），轮询间隔 `poll_ms` 支持 50–15000 毫秒、超时 `timeout_secs` 支持 1–600 秒（长等待期间按 ≤ 250 毫秒切片检查 `STOP`），按 `confirm_frames`（默认 2）双帧确认；传 `include_image: true` 可附带最终画面（支持 `format`/`quality`/`max_width`/`regions`/`exclude_cursor`） | 按需 |
 | `game_view` | 获取窗口或桌面画面（Windows 优先显存读回后本机缩放压缩）：默认最大 960 × 540 PNG，支持 `format: "jpeg"`（`quality` 30–95）与 `max_width`（160–3840）节省图像 Token；传 `full_resolution: true` 返回原图；传 `region: [x,y,w,h]`（每边 1–4096）返回原始分辨率裁剪，或传 `regions`（1–8 个 ROI）拼成单张拼图并附 `collage_layout`；支持 `exclude_cursor: true`（需 Yomori 支持）、`mean_luma`、`annotate`/`auto_annotate` 与 `filter` 变化过滤。队列运行中也可只读查看 | PNG / JPEG |
+| `game_keyframe` | 用户授权后，指定 `activity_id`、`channel`、`process_exe`、`region`、`kind` 和 `confirm_save:true`，按[留档规则](evidence-memory.md#保留活动关键帧)在本机保存一张游戏窗口裁剪图。不发送输入 | PNG 和 `saved_keyframe` |
 | `event_record` | 逐站采集 4 张观察帧，按调用方给出的 `action` 生成待审活动草稿（附光标遮挡静态审计 `warnings`）；不监听输入、不执行输入 | 无 |
 | `event_handoff` | `target` 返回最近一次运行和最多五步；`include_image: true` 可加 `region` 或 `full_resolution: true`；带 `run_id` 和 `frame` 读取同进程 `cache_frames` 历史帧（最多 8 帧） | 按需 |
 | `yomori_launch` | 检查主控是否在线；未启动时从标准路径拉起 `Yomori.exe`（遇 `ERROR_ELEVATION_REQUIRED` 时通过系统 `ShellExecuteW("runas")` 弹出标准 UAC 授权）并等待回环 MCP 就绪 | 无 |
@@ -93,7 +96,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 - 使用 `script_tasks` 只读查看 Yomori 中已配置的任务与通道就绪状态（自动隐藏本机路径）。
 - 使用 `script_run`（`standard` 模式需显式传 `confirm_input: true`，`full` 模式可直接调用）按任务 ID、名称或序号启动并监控 Yomori 任务；启动前按目标通道检查 `STOP`、未决输入标记与通道级独占派发锁 `dispatch.<channel_id>.lock`，确保同通道不与 SML 活动执行争抢窗口输入，同时允许独立副会话并发运行。
 - 对持续循环运行的辅助脚本（例如自动战斗或日常），可向 `script_run` 传入 `pre_check`（启动前显存双帧校验 `reject_if` / `require`）、`post_check`（脚本自然结束后核验是否出现假完成/仍停在登录页）、`stall_timeout_secs`（画面静默卡死早停/告警，可选 `stop_on_stall`）、可组合多规则 `stop_watch`（支持同时合并 `pack`、`packs`、`conditions`、`region`+`sha256`、`color_blob` 与 `ocr`（建议传小框 `region` 或 `ocr_scale: 2`）；设 `stop_on_match: false` 可仅返回 `stop_watch_alert` 而不杀游戏，便于登录/更新弹窗人工接管）、`stop_script_only: true`（在支持的 Yomori 上仅停脚本进程尽量保留游戏窗口）及 `timeout_secs`；结束/停止时自动附带 `remaining_windows`，`status` 同步返回 `active_windows`、`input_locked`、脱敏 `recent_logs` 且支持 `include_image: true` 一次查看状态与画面。
-- 如需编辑 Yomori 脚本或任务本身，可直接接入 Yomori MCP，或在 `full` 模式下通过 `game_targets(include_yomori_tools:true)` 与 `yomori_call` 透传操控。
+- 如需编辑 Yomori 脚本或任务本身，请在主控中管理。Agent 不直连 Yomori 或用原始透传绕过 SML 的任务交接。
 - 护肝酱桌面端“监控”页以只读方式实时呈现各通道状态、前台窗口及 Yomori 当前运行任务（运行中提供紧急停止入口），并承载 SML 声明式活动包的运行与 AI 慢系统修复。
 
 ### SML 访问模式

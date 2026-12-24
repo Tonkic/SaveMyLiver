@@ -40,7 +40,8 @@ pub(super) fn measure(
     let mut result = run(args);
     let elapsed = start.elapsed().as_micros();
     let value = result.as_ref().ok().unwrap_or(&Value::Null);
-    let row = json!({"tool":name,"start_ms":start_ms,"elapsed_us":elapsed,"error":result.is_err(),"host_tokens":tokens,
+    let failed = result.is_err() || value["reason"] == "post_input_capture_failed";
+    let row = json!({"tool":name,"start_ms":start_ms,"elapsed_us":elapsed,"error":failed,"host_tokens":tokens,
         "frames":value["frames"].as_u64(),"event_actions":value["trace"].as_array().map(Vec::len),
         "ocr_search":value.get("ocr_engine_used").is_some(),"handoff":value["handoff"] == true});
     if folder(id).and_then(|dir| save(&dir, &row)).is_err() {

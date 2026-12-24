@@ -1,8 +1,9 @@
 {
   "mcpServers": {
     "savemyliver": {
-      "command": "./target/release/savemyliver.exe",
-      "args": ["mcp"],
+      "command": "cmd.exe",
+      "args": ["/d", "/c", "%LOCALAPPDATA%\\SaveMyLiver\\savemyliver.exe", "mcp"],
+      "env": {"SML_REQUIRE_D3D11": "1"},
       "exposure": "direct",
       "description": "SaveMyLiver Rust: portable event packs, local targets and scoped queues."
     }

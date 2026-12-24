@@ -4,6 +4,6 @@
   "description": "通用活动包、窗口观察与经授权的本地队列。",
   "transport": "stdio",
   "command": "cmd.exe",
-  "args": ["/d", "/c", ".\\target\\release\\savemyliver.exe", "mcp"],
-  "env": {}
+  "args": ["/d", "/c", "%LOCALAPPDATA%\\SaveMyLiver\\savemyliver.exe", "mcp"],
+  "env": {"SML_REQUIRE_D3D11": "1"}
 }

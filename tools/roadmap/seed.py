@@ -15,7 +15,7 @@ MODULES = [
     ('vision', '图像分析', 'vision.rs analysis.rs analysis/benchmark.rs'),
     ('guides', '攻略与本机资料', 'guides.rs web.rs'),
     ('admin', '访问与队列校验', 'admin.rs queue.rs'),
-    ('desktop', '桌面管理器', 'desktop.rs desktop/activity.rs desktop/assistance.rs desktop/assistance/pi.rs desktop/controls.rs desktop/download.rs desktop/overview.rs desktop/pet.rs desktop/tray.rs'),
+    ('desktop', '桌面管理器', 'desktop.rs desktop/activity.rs desktop/assistance.rs desktop/assistance/pi.rs desktop/controls.rs desktop/download.rs desktop/overview.rs desktop/pet.rs desktop/tray.rs desktop/update.rs'),
     ('tests', '回归测试', 'tests.rs analysis_tests.rs window/recognition_tests.rs'),
     ('roadmap', '开发路线图', 'tools/roadmap/server.py tools/roadmap/record.py tools/roadmap/export_static.py tools/roadmap/seed.py tools/roadmap/app.js tools/roadmap/map.js'),
 ]

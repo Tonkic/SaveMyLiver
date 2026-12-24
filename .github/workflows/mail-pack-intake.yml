@@ -177,12 +177,16 @@ jobs:
               echo "published=true" >> "$GITHUB_OUTPUT"
             fi
           done
+          if grep -qx 'published=true' "$GITHUB_OUTPUT"; then
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" -f event_type=sml-main-updated
+          fi
 
   publish-catalog:
     needs: intake
     if: needs.intake.outputs.published == 'true'
     permissions:
       contents: read
+      actions: read
       pull-requests: read
       pages: write
       id-token: write

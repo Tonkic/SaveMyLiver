@@ -24,6 +24,7 @@ mod overview;
 use controls::{Palette, activities, empty, game, section};
 mod pet;
 mod tray;
+mod update;
 const ICONS: [&str; 3] = [icon::PULSE, icon::COMPASS, icon::FADERS_HORIZONTAL];
 const SHORT: [&str; 3] = ["监控", "社区", "设置"];
 const TITLES: [&str; 3] = ["运行监控", "社区", "设置"];
@@ -414,6 +415,7 @@ enum JobKind {
 }
 
 struct Desktop {
+    updates: update::Updates,
     page: usize,
     mine: bool,
     connection: String,
@@ -458,6 +460,7 @@ impl Desktop {
             .with_file_name("community")
             .join("index.json");
         Self {
+            updates: update::Updates::new(),
             page: 0,
             mine: false,
             connection: String::new(),
@@ -1781,6 +1784,8 @@ impl Desktop {
             }
         });
         ui.add_space(6.);
+        self.updates.show(ui);
+        ui.add_space(6.);
         controls::group_heading(ui, "工具与接入");
         controls::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.;
@@ -2193,6 +2198,13 @@ fn card_row_header(ui: &mut Ui, glyph: &str, title: &str, sub: &str, expanded: b
         .clicked()
 }
 impl eframe::App for Desktop {
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if !self.standalone_pet && !self.blocks_close() && !std::thread::panicking() {
+            self.pet_overlay = None;
+            self.updates.on_exit();
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let tray_hwnd = self.tray.as_ref().map_or(0, tray::TrayIcon::tray_hwnd);
         sync_native_window_icons(tray_hwnd);
@@ -2240,6 +2252,7 @@ impl eframe::App for Desktop {
             }
         }
         if !self.standalone_pet {
+            self.updates.tick(ctx);
             if self.pet_enabled {
                 let needs_spawn = self
                     .pet_overlay

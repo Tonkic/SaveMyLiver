@@ -45,6 +45,7 @@ pub struct Target {
     pub transport: Transport,
     pub approved: std::collections::HashMap<String, String>,
     pub window_ref: Option<String>,
+    pub(crate) window_identity: Option<Value>,
 }
 pub struct Frame {
     pub meta: Value,
@@ -481,7 +482,7 @@ impl<B: Backend> Input<'_, B> {
             if let Some(wref) = v2.window_ref.as_deref() {
                 req["window_ref"] = json!(wref);
             }
-            let _ = self.api.call("yomori_window", req);
+            self.api.call("yomori_window", req)?;
             v2.activated = true;
         }
         Ok(())
@@ -817,18 +818,86 @@ fn parse_bounds(v: &Value) -> Option<([u32; 2], [u32; 2])> {
     }
 }
 
+// Only retain identifiers, never window titles or other user content.
+fn identity(row: &Value) -> Value {
+    json!({"pid":row["pid"],"process_id":row["process_id"],"hwnd":row["hwnd"],"class_name":row["class_name"]})
+}
+
+fn rebound_ref(t: &Target, list: &Value) -> Result<String> {
+    let exe = t.process_exe.as_deref().context("missing process")?;
+    let mut rows = list["windows"]
+        .as_array()
+        .context("missing window list")?
+        .iter()
+        .filter(|r| {
+            r["visible"] == true
+                && r["process_exe"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(exe))
+        });
+    let row = rows.next().context("window disappeared after input")?;
+    let key = row["window_ref"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .context("missing window reference")?;
+    let id = identity(row);
+    let [x, y] = t.client_origin;
+    let [w, h] = t.size;
+    let stable = ["pid", "process_id", "hwnd"].iter().any(|k| {
+        id[*k].as_u64().is_some_and(|v| v > 0)
+            || id[*k].as_str().is_some_and(|v| !v.is_empty() && v != "0")
+    });
+    ensure!(
+        rows.next().is_none()
+            && row["foreground"] == true
+            && row["client_bounds"]
+                == json!([
+                    x,
+                    y,
+                    u64::from(x) + u64::from(w),
+                    u64::from(y) + u64::from(h)
+                ])
+            && t.window_identity.as_ref() == Some(&id)
+            && (t.window_ref.as_deref() == Some(key) || stable),
+        "ambiguous or changed window after input"
+    );
+    Ok(key.to_owned())
+}
+
+pub(crate) fn after_input(api: &Local, t: &Target) -> Result<Target> {
+    let mut next = t.clone();
+    if t.window_ref.is_some() && t.process_exe.is_some() {
+        next.window_ref = Some(rebound_ref(
+            t,
+            &api.windows(&t.channel_id, t.process_exe.as_deref())?,
+        )?);
+    }
+    Ok(next)
+}
+
+fn capture_handoff(out: &mut Value, error: anyhow::Error) {
+    out["input_dispatched"] = json!(true);
+    out["handoff"] = json!(true);
+    out["reason"] = json!("post_input_capture_failed");
+    out["capture_error"] = json!(error.to_string().chars().take(240).collect::<String>());
+    out["instruction"] = json!("输入已派发，后续画面未确认。请重新观察，不要重放输入。");
+}
+
+type WindowProbe = ([u32; 2], [u32; 2], Option<String>, Value);
+
 fn probe_window_bounds(
     api: &Local,
     proto: &crate::yomori::Protocol,
     channel_id: &str,
     process_exe: &str,
-) -> Option<([u32; 2], [u32; 2], Option<String>)> {
+) -> Option<WindowProbe> {
     struct Candidate {
         foreground: bool,
         area: u64,
         origin: [u32; 2],
         size: [u32; 2],
         window_ref: Option<String>,
+        identity: Value,
     }
     if !proto.window_v2 {
         return None;
@@ -862,10 +931,11 @@ fn probe_window_bounds(
                 origin,
                 size,
                 window_ref,
+                identity: identity(w),
             });
         }
     }
-    best.map(|c| (c.origin, c.size, c.window_ref))
+    best.map(|c| (c.origin, c.size, c.window_ref, c.identity))
 }
 
 fn read_targets_file(root: &Path) -> Result<Option<Value>> {
@@ -936,9 +1006,10 @@ fn stored_to_target(
     let mut size = stored.size;
     let mut client_origin = [0, 0];
     let mut window_ref = None;
+    let mut window_identity = None;
     if probe_live {
         if let (Some(exe), Ok(proto)) = (process_exe.as_deref(), api.protocol())
-            && let Some((origin, wsize, wref)) =
+            && let Some((origin, wsize, wref, id)) =
                 probe_window_bounds(api, &proto, &stored.channel_id, exe)
         {
             client_origin = origin;
@@ -946,6 +1017,7 @@ fn stored_to_target(
                 size = Some(wsize);
             }
             window_ref = wref;
+            window_identity = Some(id);
         }
         if size.is_none()
             && let Ok(status) = api.call("yomori_status", json!({"log_lines":0}))
@@ -965,6 +1037,7 @@ fn stored_to_target(
         transport: stored.transport,
         approved: stored.approved,
         window_ref,
+        window_identity,
     })
 }
 
@@ -1011,15 +1084,11 @@ pub(crate) fn resolve_target(root: &Path, api: &Local, args: &Value, full: bool)
     }
 
     let proto = api.protocol()?;
-    let (client_origin, size, window_ref) = if let Some(exe) = process_exe.as_deref() {
-        if let Some((origin, wsize, wref)) = probe_window_bounds(api, &proto, &channel_id, exe) {
-            (origin, wsize, wref)
-        } else {
-            ([0, 0], desktop_size, None)
-        }
-    } else {
-        ([0, 0], desktop_size, None)
-    };
+    let (client_origin, size, window_ref, window_identity) = process_exe
+        .as_deref()
+        .and_then(|exe| probe_window_bounds(api, &proto, &channel_id, exe))
+        .map(|(origin, size, wref, id)| (origin, size, wref, Some(id)))
+        .unwrap_or(([0, 0], desktop_size, None, None));
 
     let alias_seed = raw_target
         .map(str::to_owned)
@@ -1040,6 +1109,7 @@ pub(crate) fn resolve_target(root: &Path, api: &Local, args: &Value, full: bool)
         transport: Transport::Auto,
         approved: Default::default(),
         window_ref,
+        window_identity,
     })
 }
 
@@ -2050,9 +2120,6 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             input.press(&control, point)
                         })?;
                     }
-                    if input.v2.is_some() {
-                        source.reopen_after_input()?;
-                    }
                     2000
                 } else if let Some(key) = node.key.as_deref() {
                     if !live {
@@ -2068,9 +2135,6 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         check()?;
                         input.tap(&b.meta, key)
                     })?;
-                    if input.v2.is_some() {
-                        source.reopen_after_input()?;
-                    }
                     2000
                 } else {
                     ensure!(node.skill.as_deref() == Some("wait"), "unsupported action");
@@ -2082,6 +2146,19 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 {
                     input.uncertain = true;
                     return Err(error.context("action journal failed; do not retry"));
+                }
+                // Dispatch already succeeded. Publish the receipt before any fallible observation.
+                if input.v2.is_some()
+                    && (node.click.is_some() || node.key.is_some())
+                    && let Err(error) =
+                        monitor.timed("post_capture", || source.reopen_after_input())
+                {
+                    let mut out = monitor.handoff("post_input_capture_failed".into());
+                    out["trace"] = json!(trace);
+                    out["frames"] = json!(frames);
+                    out["transport"] = json!(transport);
+                    capture_handoff(&mut out, error);
+                    return Ok(out);
                 }
                 if matches!(node.skill.as_deref(), Some("click_handoff" | "key_handoff")) {
                     // Only an explicitly pinned two-step root can resume a handoff.
@@ -2511,3 +2588,51 @@ mod navigate;
 mod recognition_tests;
 mod recording;
 mod wait;
+
+#[test]
+fn post_input_rebind_requires_unchanged_identity_and_unique_foreground() {
+    let mut row = json!({"window_ref":"fresh","process_exe":"demo.exe","pid":42,"visible":true,"foreground":true,"client_bounds":[10,20,810,620]});
+    let mut target = Target {
+        alias: "test".into(),
+        channel_id: "test".into(),
+        process_exe: Some("demo.exe".into()),
+        adapter_luid: None,
+        size: [800, 600],
+        client_origin: [10, 20],
+        transport: Transport::D3d11,
+        approved: Default::default(),
+        window_ref: Some("old".into()),
+        window_identity: Some(identity(&row)),
+    };
+    assert_eq!(
+        rebound_ref(&target, &json!({"windows":[row]})).unwrap(),
+        "fresh"
+    );
+    assert!(rebound_ref(&target, &json!({"windows":[row,row]})).is_err());
+    for (key, value) in [
+        ("pid", json!(43)),
+        ("foreground", json!(false)),
+        ("client_bounds", json!([10, 20, 811, 620])),
+    ] {
+        let mut changed = row.clone();
+        changed[key] = value;
+        assert!(rebound_ref(&target, &json!({"windows":[changed]})).is_err());
+    }
+    row["pid"] = Value::Null;
+    target.window_identity = Some(identity(&row));
+    assert!(rebound_ref(&target, &json!({"windows":[row]})).is_err());
+}
+
+#[test]
+fn failed_post_capture_preserves_dispatch_and_trace() {
+    let mut out = json!({"trace":["click"],"results":[{"ok":true}],"rewards_verified":false});
+    capture_handoff(&mut out, anyhow::anyhow!("WINDOW_REF_INVALID"));
+    assert_eq!(out["trace"], json!(["click"]));
+    assert!(
+        out["handoff"] == true
+            && out["input_dispatched"] == true
+            && out["results"][0]["ok"] == true
+    );
+    assert_eq!(out["reason"], "post_input_capture_failed");
+    assert_eq!(out["rewards_verified"], false);
+}

@@ -20,6 +20,14 @@ pub enum Transport {
     Png,
 }
 
+fn effective_transport(requested: Transport, strict: bool) -> Result<Transport> {
+    if !strict {
+        return Ok(requested);
+    }
+    ensure!(requested != Transport::Png, "D3D11 required by host");
+    Ok(Transport::D3d11)
+}
+
 enum SourceMode<'a> {
     PngV1,
     ScreenshotV2 {
@@ -355,7 +363,9 @@ pub fn with_source_opts(
     let exclude_cursor_screenshot = exclude_cursor && proto.screenshot_exclude_cursor;
     #[cfg(windows)]
     let exclude_cursor_frames = exclude_cursor && proto.frames_exclude_cursor;
-    let mode = match t.transport {
+    let strict = std::env::var("SML_REQUIRE_D3D11").as_deref() == Ok("1");
+    let transport = effective_transport(t.transport, strict)?;
+    let mode = match transport {
         Transport::Auto => {
             #[cfg(windows)]
             {
@@ -417,7 +427,7 @@ pub fn with_source_opts(
         Transport::D3d11 => {
             #[cfg(windows)]
             {
-                if proto.window_frames_open_v1 && proto.frames {
+                if proto.window_frames_open_v1 && proto.frames && t.adapter_luid.is_some() {
                     SourceMode::D3d11(Stream::open(api, t, live, area, false, false)?)
                 } else if proto.frames_open_v2 && proto.frames {
                     SourceMode::D3d11(Stream::open(
@@ -428,25 +438,13 @@ pub fn with_source_opts(
                         true,
                         exclude_cursor_frames,
                     )?)
-                } else if proto.screenshot_v2 {
-                    SourceMode::ScreenshotV2 {
-                        prefer_window: t.process_exe.is_some(),
-                        exclude_cursor: exclude_cursor_screenshot,
-                    }
                 } else {
                     bail!("Yomori D3D11 frame stream unavailable");
                 }
             }
             #[cfg(not(windows))]
             {
-                if proto.screenshot_v2 {
-                    SourceMode::ScreenshotV2 {
-                        prefer_window: t.process_exe.is_some(),
-                        exclude_cursor: exclude_cursor_screenshot,
-                    }
-                } else {
-                    bail!("D3D11 requires Windows");
-                }
+                bail!("D3D11 requires Windows");
             }
         }
     };
@@ -456,7 +454,7 @@ pub fn with_source_opts(
         live,
         #[cfg(windows)]
         fallback_screenshot_v2: !live
-            && matches!(t.transport, Transport::Auto)
+            && matches!(transport, Transport::Auto)
             && proto.screenshot_v2,
         #[cfg(windows)]
         exclude_cursor_screenshot,
@@ -683,7 +681,8 @@ impl<'a> Stream<'a> {
         if let Some(luid) = t.adapter_luid.as_deref() {
             req["adapter_luid"] = json!(luid);
         }
-        if let Some(wref) = t.window_ref.as_deref() {
+        let fresh = crate::window::after_input(self.api, t)?;
+        if let Some(wref) = fresh.window_ref.as_deref() {
             req["window_ref"] = json!(wref);
         }
         if self.exclude_cursor {
@@ -702,6 +701,7 @@ impl<'a> Stream<'a> {
             && open["sessionGeneration"]
                 .as_str()
                 .is_some_and(|g| !g.is_empty())
+            && open["sessionGeneration"] == self.open["sessionGeneration"]
             && open["format"] == "d3d11"
             && open["forInput"] == live
             && width == t.size[0]
@@ -775,7 +775,17 @@ impl Drop for Stream<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::should_fallback_to_screenshot_v2;
+    use super::{Transport, effective_transport, should_fallback_to_screenshot_v2};
+
+    #[test]
+    fn strict_host_never_selects_auto_or_png() {
+        use Transport::{Auto, D3d11, Png};
+        assert_eq!(effective_transport(Auto, true).unwrap(), D3d11);
+        assert_eq!(effective_transport(D3d11, true).unwrap(), D3d11);
+        assert!(effective_transport(Png, true).is_err());
+        assert_eq!(effective_transport(Auto, false).unwrap(), Auto);
+        assert_eq!(effective_transport(Png, false).unwrap(), Png);
+    }
 
     #[test]
     fn observe_auto_d3d11_fallback_policy() {
