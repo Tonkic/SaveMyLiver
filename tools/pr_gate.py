@@ -9,6 +9,18 @@ from pathlib import Path
 
 PACK = re.compile(r"event_packs/[a-z0-9][a-z0-9_-]{0,63}/graph\.json")
 DOC = re.compile(r"(?:README|docs/[a-z0-9_-]+)\.md")
+RUST = re.compile(r"(?:src|tests)/(?:[a-z0-9_]+/)*[a-z0-9_]+\.rs")
+# Keep access control, dispatch and installation changes under manual review.
+MANUAL_RUST = re.compile(r"src/(?:admin|channel|repair|service|update_gate|desktop/update)(?:\.rs|/)")
+ROADMAP = re.compile(r"tools/roadmap/(?:[a-z0-9_-]+\.(?:py|js|css|html)|public\.json)")
+ARCHITECTURE = {'tools/check_architecture.py', 'tools/test_architecture.py'}
+
+
+def development_file(path: str) -> bool:
+    """Positive scope only: no catch-all for tools, repository settings or workflow code."""
+    if RUST.fullmatch(path):
+        return not MANUAL_RUST.match(path)
+    return bool(DOC.fullmatch(path) or ROADMAP.fullmatch(path) or path in ARCHITECTURE)
 
 
 def eligible(event, pr, branch, files, maintainer):
@@ -35,7 +47,7 @@ def eligible(event, pr, branch, files, maintainer):
         marker = f'<!-- mail-mode:auto_publish:{head} -->'
         return (packs and len(graphs) == 1 and pr['head']['ref'].startswith('mail-intake/')
                 and all((p.get('body') or '').splitlines()[1:2] == [marker] for p in (original, pr)))
-    return packs or (maintainer and all(DOC.fullmatch(p) for p in paths))
+    return packs or (maintainer and all(development_file(p) for p in paths))
 
 
 def api(path, *args):
@@ -51,7 +63,8 @@ def run(event, maintainer):
     pr = api(pull)
     branch = api(repo + '/branches/main')
     if not eligible(event, pr, branch, files, maintainer):
-        print('Not eligible for this run. Review manually or refresh the PR.')
+        print('Not merged: check PR state, reviewed revisions and allowed file scope. '
+              'A successful job does not imply a merge.')
         return
     # One conditional merge, not a queued request that could apply to a later SHA.
     result = api(pull + '/merge', '--method', 'PUT', '-f', 'merge_method=squash',
