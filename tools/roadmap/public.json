@@ -70,6 +70,27 @@
   ],
   "prompts": [
     {
+      "id": "4523bfc571624c3db219d8e45bf78e2e",
+      "goal": "c0332b4f86084bb79af6a2a83dd958c3",
+      "text": "自动更新一直提示无法获取更新，能帮我查清楚并修好吗？希望每次推送主线都能自动给测试版编号，让用户下载到对应的更新包。正式版本号等正式发版时再加。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-25",
+      "capturedAt": "2026-12-25T02:49:45+08:00",
+      "codeFiles": [
+        ".github/workflows/community-catalog.yml",
+        ".github/workflows/windows-product.yml",
+        "src/desktop/update.rs",
+        "tools/release/mirror_beta.py",
+        "tools/release/test_mirror_beta.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "e07e2eeb991b4282aaf4f8a95b3df06a",
       "goal": "scripts",
       "text": "普通脚本和巡检应按同一套规则判断队列状态。未知、异常、启动未确认或通道归属冲突时不要误报完成或误停其他任务。希望能独立理解和测试启动、等待、双通道派发与恢复条件，并在路线图查到对应业务规则。",

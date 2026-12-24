@@ -113,6 +113,21 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  publish-beta:
+    needs: package
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'repository_dispatch') &&
+      github.repository == 'Tonkic/SaveMyLiver' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/community-catalog.yml
+    with:
+      publish_beta: true
+
   draft-release:
     needs: package
     if: >-

@@ -82,12 +82,26 @@ fn client() -> Result<Client> {
         .build()?)
 }
 
+fn http_error(label: Option<&str>, beta: bool, status: u16) -> String {
+    match (label, status) {
+        (Some(version), 404) if beta => {
+            format!("{version} 更新包尚未同步（HTTP 404），请稍后检查更新")
+        }
+        (None, 429) => "GitHub API 请求过多（HTTP 429），请稍后重试".into(),
+        (None, _) => format!("GitHub API 返回 HTTP {status}，请稍后重试"),
+        (Some(version), _) => format!("{version} 下载失败（HTTP {status}），请稍后重试"),
+    }
+}
+
 fn metadata(client: &Client, endpoint: &str) -> Result<Value> {
     let res = client
         .get(format!("https://api.github.com/repos/{REPO}/{endpoint}"))
         .timeout(Duration::from_secs(20))
-        .send()?
-        .error_for_status()?;
+        .send()?;
+    ensure!(
+        res.status().is_success(),
+        http_error(None, false, res.status().as_u16())
+    );
     let mut data = Vec::new();
     res.take(1_048_577).read_to_end(&mut data)?;
     ensure!(data.len() <= 1_048_576, "更新信息过大");
@@ -258,7 +272,11 @@ fn stage(client: &Client, item: Asset, root: &Path) -> Result<Ready> {
     fs::create_dir_all(&dir)?;
     ensure!(packs::plain(&dir)?.is_dir(), "更新目录无效");
     let mut bytes = Vec::with_capacity(item.size as usize);
-    let response = client.get(&item.url).send()?.error_for_status()?;
+    let response = client.get(&item.url).send()?;
+    ensure!(
+        response.status().is_success(),
+        http_error(Some(&item.label), item.zipped, response.status().as_u16())
+    );
     response.take(item.size + 1).read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() as u64 == item.size && plugins::hash(&bytes) == item.hash,
@@ -335,9 +353,7 @@ fn check(channel: Channel) -> Result<Option<Ready>> {
         return Ok(None);
     };
     let root = install_dir().context("便携版或自定义目录请手动更新")?;
-    stage(&client, item, &root)
-        .context("下载或校验未通过，请稍后重试")
-        .map(Some)
+    stage(&client, item, &root).map(Some)
 }
 
 pub(super) struct Updates {
@@ -415,10 +431,20 @@ impl Updates {
                 Ok(None) => "已是所选通道的最新版本".into(),
                 Err(e) => e
                     .chain()
-                    .find(|cause| cause.is::<reqwest::Error>())
+                    .find_map(|cause| cause.downcast_ref::<reqwest::Error>())
                     .map_or_else(
                         || format!("{e:#}"),
-                        |_| "无法获取更新，请检查网络或稍后重试".into(),
+                        |err| {
+                            let host = err
+                                .url()
+                                .and_then(|url| url.host_str())
+                                .unwrap_or("更新服务");
+                            if err.is_timeout() {
+                                format!("访问 {host} 超时，请稍后重试")
+                            } else {
+                                format!("无法访问 {host}，请检查网络或稍后重试")
+                            }
+                        },
                     ),
             };
         }
@@ -521,6 +547,17 @@ impl Updates {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_beta_download_not_found_means_missing_mirror() {
+        let label = "测试版 0.1.2.dev8 · 9b68d3fd";
+        let missing = http_error(Some(label), true, 404);
+        assert!(missing.contains(label) && missing.contains("尚未同步"));
+        assert!(http_error(None, false, 404).contains("GitHub API"));
+        assert!(!http_error(Some("v0.1.3"), false, 404).contains("尚未同步"));
+        assert!(http_error(Some(label), true, 503).contains("503"));
+        assert!(http_error(None, false, 429).contains("请求过多"));
+    }
 
     #[test]
     fn only_a_single_valid_beta_label_is_displayed() {

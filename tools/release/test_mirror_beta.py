@@ -39,6 +39,38 @@ class MirrorTests(unittest.TestCase):
         beta.mirror(self.folder, self.fetch)
         self.assertEqual((self.folder / '2.zip').read_bytes(), self.data)
 
+    def test_package_job_mirrors_its_own_run_before_workflow_success(self):
+        def current(path):
+            if path == 'actions/runs/1':
+                return json.dumps(self.run)
+            self.assertFalse(path.startswith('actions/workflows/'))
+            return self.fetch(path)
+
+        for event in ('push', 'repository_dispatch'):
+            self.run.update(event=event, status='in_progress', conclusion=None)
+            beta.mirror(self.folder, current, current_run=1, sha='a' * 40)
+            self.assertEqual((self.folder / '2.zip').read_bytes(), self.data)
+            (self.folder / '2.zip').unlink()
+
+    def test_current_run_requires_exact_source_and_live_archive(self):
+        self.run.update(event='repository_dispatch', status='in_progress', conclusion=None)
+
+        def current(path):
+            return json.dumps(self.run) if path == 'actions/runs/1' else self.fetch(path)
+
+        for obj, key, bad in [(self.run, 'id', 3), (self.run, 'head_sha', 'b' * 40),
+                              (self.run, 'event', 'workflow_dispatch'), (self.run, 'head_branch', 'other'),
+                              (self.run, 'path', 'other.yml'), (self.run, 'status', 'completed'),
+                              (self.run, 'conclusion', 'failure'), (self.item, 'expired', True),
+                              (self.item, 'name', 'other'), (self.item, 'digest', 'sha256:' + '0' * 64)]:
+            with self.subTest(key=key):
+                original = obj[key]
+                obj[key] = bad
+                with self.assertRaises(ValueError):
+                    beta.mirror(self.folder, current, current_run=1, sha='a' * 40)
+                obj[key] = original
+                self.assertFalse(list(self.folder.iterdir()))
+
     def test_bad_digest_and_wrong_source_never_publish(self):
         for obj, key, value in [(self.item, 'digest', 'sha256:' + '0'*64),
                                 (self.run, 'head_branch', 'other'), (self.run, 'event', 'pull_request'),

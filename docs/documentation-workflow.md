@@ -8,6 +8,10 @@
 
 GitHub 只允许项目负责人 `Tonkic` 直接快进更新远端 `main`。直推不经过 PR 审阅和 `SML PR checks`，推送前先检查差异和本地验证结果，推送后核对主线构建。主线已分叉时停止并核对双方提交。独立规则对所有人禁止强推和删除 `main`，负责人也不例外。
 
+主线测试版由 **Windows product package** 自动编号，不需要为每次推送改正式版本号。核对当前主线的 `package` 和 `publish-beta` 作业，确认 `sml-beta-version-<版本>` 与 `sml-beta-windows-x64` 来自同一次运行。按后者的产物编号检查 Pages 上的 `updates/<产物编号>.zip`，核对大小与 GitHub 提供的 SHA-256。手动打包不会发布测试版。
+
+如果当前主线的产品工作流已经成功且产物仍有效，但测试包持续返回 HTTP 404，维护者可在获得授权后从 **Actions → Publish community catalog → Run workflow** 选择 `main`，重新部署目录和镜像。部署后再次核对下载文件，不用新建正式版。
+
 ## 通过 PR 交付
 
 其他贡献者必须通过 PR，负责人也可选择此流程。获准通过 PR 交付时，优先复用同一任务的分支，提交非草稿 PR，文档随代码一起改。
