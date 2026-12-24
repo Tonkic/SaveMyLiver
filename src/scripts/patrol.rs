@@ -190,6 +190,13 @@ fn scan(run: &mut Run, mut file: File) -> Result<(bool, Vec<String>)> {
     Ok((failure, progress))
 }
 
+// Missing ownership is not evidence that a conflicting task belongs elsewhere.
+fn other_owner(q: &Value, ch: &str) -> bool {
+    q["channelId"]
+        .as_str()
+        .is_some_and(|id| queue::token(id) && id != ch)
+}
+
 // An explicit task ID on this lane wins over a running badge or missing local ID.
 fn task_conflict(status: &Value, ch: &str, task: &str) -> bool {
     let conflicts = |q: &Value| {
@@ -197,7 +204,7 @@ fn task_conflict(status: &Value, ch: &str, task: &str) -> bool {
         !id.is_null() && id != "" && id != task
     };
     let global = &status["queue"];
-    (global["channelId"] == ch && conflicts(global))
+    (!other_owner(global, ch) && conflicts(global))
         || status["channels"].as_array().is_some_and(|rows| {
             rows.iter()
                 .any(|row| row["id"] == ch && conflicts(&row["queue"]))
@@ -265,6 +272,23 @@ fn conflicting_task_id_blocks_progress_even_with_running_badge() -> Result<()> {
         json!({"isRunning":true,"hasAbnormal":false,"progress":"1 / 2"});
     let idle_list =
         json!({"isRunning":false,"tasks":[{"taskId":"t","channelId":"one","badge":"空闲"}]});
+    let mut legacy = missing_id.clone();
+    legacy["queue"].as_object_mut().unwrap().remove("channelId");
+    for owner in [None, Some(""), Some("two")] {
+        if let Some(id) = owner {
+            legacy["queue"]["channelId"] = json!(id);
+        }
+        let snapshot = with_tasks(legacy.clone(), &list, "one", "t")?;
+        let mut run = Run::new("one", "t", 0);
+        sample(root.path(), &mut run, &snapshot, 10)?;
+        if owner == Some("two") {
+            assert!(run.progress.seen_running);
+            assert!(run.reason.is_none());
+        } else {
+            assert!(!run.progress.seen_running);
+            assert_eq!(run.reason.as_deref(), Some("observation_gap"));
+        }
+    }
     let combined = with_tasks(missing_id.clone(), &idle_list, "one", "t")?;
     assert_eq!(combined["patrolUncertain"], true);
     for snapshot in [missing_id, combined] {
@@ -314,9 +338,7 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
             .as_str()
             .is_none_or(|id| id.is_empty() || id == run.task);
     let global_state = queue_state(global);
-    let other = global["channelId"]
-        .as_str()
-        .is_some_and(|id| queue::token(id) && id != run.channel_id);
+    let other = other_owner(global, &run.channel_id);
     let state = match channel_queue(status, &run.channel_id) {
         None if other && global_state == QueueState::Idle => QueueState::Unknown,
         None => global_state,
@@ -500,9 +522,7 @@ fn lane_evidence(status: &Value, ch: &str) -> Lane {
             && status["patrolUncertain"] != true
             && channel_queue(status, ch).is_none_or(|state| state == QueueState::Idle),
         input_known: channel_input_locked(status, Some(ch)).is_some(),
-        other_owner: q["channelId"]
-            .as_str()
-            .is_some_and(|s| queue::token(s) && s != ch),
+        other_owner: other_owner(q, ch),
     }
 }
 
