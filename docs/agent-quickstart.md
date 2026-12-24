@@ -95,6 +95,10 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 - 使用 `script_tasks` 只读查看 Yomori 中已配置的任务与通道就绪状态（自动隐藏本机路径）。
 - 使用 `script_run`（`standard` 模式需显式传 `confirm_input: true`，`full` 模式可直接调用）按任务 ID、名称或序号启动并监控 Yomori 任务；启动前按目标通道检查 `STOP`、未决输入标记与通道级独占派发锁 `dispatch.<channel_id>.lock`，确保同通道不与 SML 活动执行争抢窗口输入，同时允许独立副会话并发运行。
+- **先核对队列，再判断结果。** `queue.state` 为 `running`、`idle`、`abnormal` 或 `unknown`。`is_running` 和 `has_abnormal` 是原始全局标志，缺失或类型错误时为 `null`。指定通道时，状态还会核对归属和通道证据。`queue_idle: false` 表示未确认可用，不一定正在运行。
+- `wait` 固定起始通道和首次确认的运行任务 ID。多通道环境下，如果主控未报告队列归属，请传入 `channel_id`。`start` 按本次派发的任务清单和顺序核对运行任务。运行中已知的 ID 消失、变为无关任务或与通道信息冲突时，停止监控，不自动停止新任务。旧版主控始终不提供任务 ID 时，只能核对通道和队列状态。
+- 其他通道的空闲不能确认本通道已停止。非空但格式非法的通道或任务 ID 不能作为派发、完成或恢复的依据。自动停止前会再次核对任务；状态复核与发送停止请求是两次操作，无法排除两者之间发生切换。
+- **不要把空闲当作成功。** `wait` 只看到空闲时返回 `idle`。只有先观察到运行、再确认正常空闲才返回 `completed` 并执行已配置的 `post_check`。遇到 `queue_unknown`、`queue_abnormal` 或 `start_unconfirmed`，先用 `status` 复核任务、通道和输入释放，不重复启动。停止请求未确认时也不能接管输入。
 - 对持续循环运行的辅助脚本（例如自动战斗或日常），可向 `script_run` 传入 `pre_check`（启动前显存双帧校验 `reject_if` / `require`）、`post_check`（脚本自然结束后核验是否出现假完成/仍停在登录页）、`stall_timeout_secs`（画面静默卡死早停/告警，可选 `stop_on_stall`）、可组合多规则 `stop_watch`（支持同时合并 `pack`、`packs`、`conditions`、`region`+`sha256`、`color_blob` 与 `ocr`（建议传小框 `region` 或 `ocr_scale: 2`）；设 `stop_on_match: false` 可仅返回 `stop_watch_alert` 而不杀游戏，便于登录/更新弹窗人工接管）、`stop_script_only: true`（在支持的 Yomori 上仅停脚本进程尽量保留游戏窗口）及 `timeout_secs`；结束/停止时自动附带 `remaining_windows`，`status` 同步返回 `active_windows`、`input_locked`、脱敏 `recent_logs` 且支持 `include_image: true` 一次查看状态与画面。
 - 如需编辑 Yomori 脚本或任务本身，请在主控中管理。Agent 不直连 Yomori 或用原始透传绕过 SML 的任务交接。
 - 护肝酱桌面端“监控”页以只读方式实时呈现各通道状态、前台窗口及 Yomori 当前运行任务（运行中提供紧急停止入口），并承载 SML 声明式活动包的运行与 AI 慢系统修复。

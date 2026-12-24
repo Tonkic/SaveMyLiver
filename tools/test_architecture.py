@@ -41,8 +41,11 @@ crate::window::run();'''
                      ('recognition', 'ocr_onnx'), ('recognition', 'ocr_text'), ('ocr_onnx', 'ocr_text')]:
             self.assertFalse(list(violations({edge: 'location'}, set())))
 
-    def test_patrol_policy_only_consumes_business_data(self):
-        path = Path(__file__).resolve().parents[1] / 'src/scripts/patrol/policy.rs'
-        policy = path.read_text(encoding='utf8')
-        for detail in ('yomori', 'serde_json', 'std::fs', 'std::net', 'std::process', 'isRunning', 'crate::'):
-            self.assertNotIn(detail, policy)
+    def test_script_policies_only_consume_business_data(self):
+        root = Path(__file__).resolve().parents[1] / 'src/scripts'
+        for module in ('patrol/policy.rs', 'queue_policy.rs'):
+            policy = (root / module).read_text(encoding='utf8')
+            for detail in ('yomori', 'serde_json', 'std::fs', 'std::net', 'std::process', 'std::time',
+                           'isRunning', 'hasAbnormal', 'controlAllowed', 'patrolIdle', 'crate::'):
+                with self.subTest(module=module, detail=detail):
+                    self.assertNotIn(detail, policy)
