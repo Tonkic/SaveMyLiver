@@ -57,11 +57,11 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `game_view` | 获取窗口或桌面画面（Windows 优先显存读回后本机缩放压缩）：默认最大 960 × 540 PNG，支持 `format: "jpeg"`（`quality` 30–95）与 `max_width`（160–3840）节省图像 Token；传 `full_resolution: true` 返回原图；传 `region: [x,y,w,h]`（每边 1–4096）返回原始分辨率裁剪，或传 `regions`（1–8 个 ROI）拼成单张拼图并附 `collage_layout`；支持 `exclude_cursor: true`（需 Yomori 支持）、`mean_luma`、`annotate`/`auto_annotate` 与 `filter` 变化过滤。队列运行中也可只读查看 | PNG / JPEG |
 | `game_keyframe` | 用户授权后，指定 `activity_id`、`channel`、`process_exe`、`region`、`kind` 和 `confirm_save:true`，按[留档规则](evidence-memory.md#保留活动关键帧)在本机保存一张游戏窗口裁剪图。不发送输入 | PNG 和 `saved_keyframe` |
 | `event_record` | 逐站采集 4 张观察帧，按调用方给出的 `action` 生成待审活动草稿（附光标遮挡静态审计 `warnings`）；不监听输入、不执行输入 | 无 |
-| `event_handoff` | `target` 返回最近一次运行和最多五步；`include_image: true` 可加 `region` 或 `full_resolution: true`；带 `run_id` 和 `frame` 读取同进程 `cache_frames` 历史帧（最多 8 帧） | 按需 |
+| `event_handoff` | `target` 返回最近一次运行和最多五步。传 `include_image: true` 获取当前画面，可加 `region` 或 `full_resolution: true`。读取同进程的 `cache_frames` 历史帧（最多 8 帧）时，传 `include_image: true`、`run_id`（最近的 `run.id`）和 `run.frame_ring` 中标为 `cached: true` 的 `frame`，不要传 `region` 或 `if_changed_since` | 按需 |
 | `yomori_launch` | 检查主控是否在线；未启动时从标准路径拉起 `Yomori.exe`（遇 `ERROR_ELEVATION_REQUIRED` 时通过系统 `ShellExecuteW("runas")` 弹出标准 UAC 授权）并等待回环 MCP 就绪 | 无 |
 | `game_targets` | 只读能力探测、通道状态、本地已登记目标（`scope: "registered"` 可离线查看）；传 `channel`/`process_exe` 枚举副会话窗口；传 `include_yomori_tools: true` 附带 Yomori 工具列表 | 无 |
 | `game_target` | `full` 模式：管理 `local/targets.json` 目标别名（`action: "save" \| "remove"`） | 无 |
-| `game_connect` | 按需连接已有通道（支持 `target`、`channel` 名称/ID、`channel_id`）；`full` 模式支持重连及 `disconnect: true` | 无 |
+| `game_connect` | 按需连接已有通道（支持 `target`、`channel` 名称/ID、`channel_id`）；`full` 模式支持重连及 `disconnect: true`。连接超时后，先用 `game_targets` 只读核对通道状态，不要反复提交连接请求 | 无 |
 | `yomori_call` | `full` 模式：极薄透传调用本机 Yomori 任意 MCP 工具（如 `yomori_tasks`、`yomori_scripts`）并返回完整响应 | 按需 |
 | `script_tasks` | 只读列出 Yomori 中已配置的本机脚本任务、已安装脚本包与通道/队列状态（隐藏本机绝对路径） | 无 |
 | `script_patrol` | [按通道巡检与恢复](#脚本巡检与恢复)。等待异常或结束，跨会话查看阻塞和已复核的恢复经验 | 修改需 `full` 和 `confirm_input: true` |
