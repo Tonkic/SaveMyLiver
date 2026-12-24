@@ -4,7 +4,7 @@
 //! verified by SHA-256 on download and first load, with zero Python runtime dependency.
 #![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
-use crate::recognition::{OcrLine, normalize_ocr_text};
+use crate::ocr_text::OcrLine;
 use anyhow::{Context, Result, ensure};
 use image::{
     RgbImage,
@@ -37,32 +37,6 @@ const REC_HEIGHT: u32 = 48;
 const REC_MAX_WIDTH: u32 = 1280;
 const REC_BATCH: usize = 8;
 const REC_MIN_SCORE: f32 = 0.50;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OcrEngineMode {
-    Auto,
-    Onnx,
-    Winrt,
-}
-
-impl OcrEngineMode {
-    pub fn parse(raw: Option<&Value>) -> Result<Self> {
-        match raw {
-            None | Some(Value::Null) => Ok(Self::Auto),
-            Some(v) => match v
-                .as_str()
-                .context("ocr_engine must be 'auto', 'onnx', or 'winrt'")?
-            {
-                "auto" => Ok(Self::Auto),
-                "onnx" => Ok(Self::Onnx),
-                "winrt" => Ok(Self::Winrt),
-                other => {
-                    anyhow::bail!("ocr_engine must be 'auto', 'onnx', or 'winrt' (got {other})")
-                }
-            },
-        }
-    }
-}
 
 pub fn model_dir() -> Result<PathBuf> {
     if let Some(custom) = std::env::var_os("SML_OCR_MODEL_DIR") {
@@ -630,17 +604,7 @@ mod win_impl {
                     let y = f64::from(b.y0);
                     let w = f64::from(b.x1 - b.x0);
                     let h = f64::from(b.y1 - b.y0);
-                    let compact = normalize_ocr_text(&text);
-                    results.push((
-                        *idx,
-                        OcrLine {
-                            text,
-                            compact,
-                            rect: [x, y, w, h],
-                            center: [x + w / 2.0, y + h / 2.0],
-                        },
-                        score,
-                    ));
+                    results.push((*idx, OcrLine::new(text, [x, y, w, h]), score));
                 }
             }
         }
@@ -739,23 +703,5 @@ mod tests {
             low[t * classes + idx] = p;
         }
         assert!(ctc_decode(&low, low_seq.len(), classes, &dict).is_none());
-    }
-
-    #[test]
-    fn ocr_engine_mode_parses_valid_and_rejects_invalid() {
-        assert_eq!(OcrEngineMode::parse(None).unwrap(), OcrEngineMode::Auto);
-        assert_eq!(
-            OcrEngineMode::parse(Some(&json!("auto"))).unwrap(),
-            OcrEngineMode::Auto
-        );
-        assert_eq!(
-            OcrEngineMode::parse(Some(&json!("onnx"))).unwrap(),
-            OcrEngineMode::Onnx
-        );
-        assert_eq!(
-            OcrEngineMode::parse(Some(&json!("winrt"))).unwrap(),
-            OcrEngineMode::Winrt
-        );
-        assert!(OcrEngineMode::parse(Some(&json!("tesseract"))).is_err());
     }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{recognition, window};
+use crate::{anchors::anchor, recognition};
 
 pub(super) fn evaluate(
     frames: &[RgbImage],
@@ -79,9 +79,9 @@ pub(super) fn evaluate(
                     _ => {
                         let white = method == "white_text";
                         let mask = if white { None } else { mask };
-                        let hash = window::anchor(first, region, white, mask)?;
+                        let hash = anchor(first, region, white, mask)?;
                         ensure!(
-                            hash.is_some() && hash == window::anchor(other, region, white, mask)?,
+                            hash.is_some() && hash == anchor(other, region, white, mask)?,
                             "unstable or low contrast"
                         );
                         let mut v = json!({"sha256":hash,"white_text":white});

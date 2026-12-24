@@ -571,7 +571,7 @@ fn parse_anchor_watch(
             && (!white_text || (w >= 32 && h >= 12)),
         "invalid stop_watch region size"
     );
-    crate::event::validate_mask(region, white_text, mask, None)?;
+    crate::anchors::validate_mask(region, white_text, mask, None)?;
     Ok(AnchorWatch {
         id,
         region,
@@ -916,7 +916,7 @@ fn match_watch_frame(
                         item.region[2],
                         item.region[3],
                     ];
-                    if window::anchor(img, local, item.white_text, item.mask)?.as_deref()
+                    if crate::anchors::anchor(img, local, item.white_text, item.mask)?.as_deref()
                         == Some(item.sha256.as_str())
                     {
                         return Ok(Some(item.id.clone()));

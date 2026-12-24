@@ -104,10 +104,10 @@ fn rpc_notifications_never_dispatch() {
 #[test]
 fn fingerprint_is_bounded() {
     let mut image = image::RgbImage::new(9, 9);
-    let hash = window::fingerprint(&image, [0, 0, 8, 8]).unwrap();
+    let hash = anchors::fingerprint(&image, [0, 0, 8, 8]).unwrap();
     image.put_pixel(0, 0, image::Rgb([1, 2, 3]));
-    assert_ne!(window::fingerprint(&image, [0, 0, 8, 8]).unwrap(), hash);
-    assert!(window::fingerprint(&image, [u32::MAX, 0, 8, 8]).is_err());
+    assert_ne!(anchors::fingerprint(&image, [0, 0, 8, 8]).unwrap(), hash);
+    assert!(anchors::fingerprint(&image, [u32::MAX, 0, 8, 8]).is_err());
 }
 struct Fake {
     calls: RefCell<Vec<Value>>,
@@ -664,8 +664,8 @@ fn any_anchors_matches_any_alternative_and_skip_packs_audit_clean() -> Result<()
             img.put_pixel(x, y, image::Rgb([40, 50, 60]));
         }
     }
-    let primary = window::fingerprint(&img, [0, 0, 16, 16])?;
-    let alt_match = window::fingerprint(&img, [20, 20, 16, 16])?;
+    let primary = anchors::fingerprint(&img, [0, 0, 16, 16])?;
+    let alt_match = anchors::fingerprint(&img, [20, 20, 16, 16])?;
     let alt_miss = "f".repeat(64);
     let raw = json!({
         "size": [64, 64],

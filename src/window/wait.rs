@@ -396,7 +396,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                         && (!white_text || (r[2] >= 32 && r[3] >= 12)),
                     "invalid anchor region size"
                 );
-                crate::event::validate_mask(r, white_text, mask, None)?;
+                validate_mask(r, white_text, mask, None)?;
                 anchor_check = Some(AnchorCheck::Single {
                     region: r,
                     sha256: sha_val.as_str().unwrap().to_owned(),

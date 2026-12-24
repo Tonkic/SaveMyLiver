@@ -33,9 +33,13 @@ crate::window::run();'''
 
     def test_protected_directions_even_without_cycle(self):
         for edge in [('service', 'desktop'), ('update_gate', 'desktop'), ('update_gate', 'service'),
-                     ('frames', 'window'), ('vision', 'window')]:
+                     ('frames', 'window'), ('vision', 'window'), ('analysis', 'window'),
+                     ('ocr_onnx', 'recognition'), ('ocr_text', 'ocr_onnx'), ('anchors', 'event')]:
             self.assertTrue(list(violations({edge: 'location'}, set())))
         self.assertFalse(list(violations({('update_gate', 'packs'): 'location'}, set())))
+        for edge in [('window', 'anchors'), ('analysis', 'anchors'), ('event', 'anchors'),
+                     ('recognition', 'ocr_onnx'), ('recognition', 'ocr_text'), ('ocr_onnx', 'ocr_text')]:
+            self.assertFalse(list(violations({edge: 'location'}, set())))
 
     def test_patrol_policy_only_consumes_business_data(self):
         path = Path(__file__).resolve().parents[1] / 'src/scripts/patrol/policy.rs'

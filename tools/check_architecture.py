@@ -7,10 +7,10 @@ import re
 
 # Existing reciprocal references only. Delete an entry when either direction disappears.
 EXISTING = {
-    ('admin', 'window'), ('analysis', 'window'), ('channel', 'window'),
+    ('admin', 'window'), ('channel', 'window'),
     ('community', 'plugins'), ('event', 'modules'),
     ('guides', 'packs'), ('modules', 'packs'), ('monitor', 'repair'),
-    ('monitor', 'vision'), ('ocr_onnx', 'recognition'), ('packs', 'plugins'),
+    ('monitor', 'vision'), ('packs', 'plugins'),
     ('packs', 'repair'), ('plugins', 'repair'), ('repair', 'window'),
 }
 # Keep offsets for diagnostics. Ignore examples embedded in comments and literals.
@@ -67,7 +67,9 @@ def violations(edges, existing=EXISTING):
         yield f'remove obsolete exception: {a} <-> {b}'
     for (a, b), where in edges.items():
         if ((b == 'desktop' and a != 'main') or (a == 'update_gate' and b != 'packs')
-                or (b == 'window' and a in {'frames', 'vision'})):
+                or (b == 'window' and a in {'analysis', 'frames', 'vision'})
+                or (a == 'ocr_onnx' and b == 'recognition')
+                or a in {'anchors', 'ocr_text'}):
             yield f'{where}: forbidden dependency {a} -> {b}'
 
 

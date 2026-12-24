@@ -1,4 +1,5 @@
 //! Fixed-location edge templates for the fast path. OCR is observation only.
+use crate::ocr_text::{OcrLine, normalize_ocr_text};
 use anyhow::{Result, ensure};
 use image::RgbImage;
 use image::imageops::{self, FilterType};
@@ -1282,7 +1283,50 @@ pub fn resolve_ocr_scale(w: u32, h: u32, explicit: Option<u32>) -> Result<u32> {
     Ok(scale)
 }
 
-pub use crate::ocr_onnx::OcrEngineMode;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcrEngineMode {
+    Auto,
+    Onnx,
+    Winrt,
+}
+
+impl OcrEngineMode {
+    pub fn parse(raw: Option<&Value>) -> Result<Self> {
+        use anyhow::Context;
+        match raw {
+            None | Some(Value::Null) => Ok(Self::Auto),
+            Some(v) => match v
+                .as_str()
+                .context("ocr_engine must be 'auto', 'onnx', or 'winrt'")?
+            {
+                "auto" => Ok(Self::Auto),
+                "onnx" => Ok(Self::Onnx),
+                "winrt" => Ok(Self::Winrt),
+                other => {
+                    anyhow::bail!("ocr_engine must be 'auto', 'onnx', or 'winrt' (got {other})")
+                }
+            },
+        }
+    }
+}
+
+#[test]
+fn ocr_engine_mode_parses_valid_and_rejects_invalid() {
+    assert_eq!(OcrEngineMode::parse(None).unwrap(), OcrEngineMode::Auto);
+    assert_eq!(
+        OcrEngineMode::parse(Some(&Value::Null)).unwrap(),
+        OcrEngineMode::Auto
+    );
+    for (name, mode) in [
+        ("auto", OcrEngineMode::Auto),
+        ("onnx", OcrEngineMode::Onnx),
+        ("winrt", OcrEngineMode::Winrt),
+    ] {
+        assert_eq!(OcrEngineMode::parse(Some(&json!(name))).unwrap(), mode);
+    }
+    assert!(OcrEngineMode::parse(Some(&json!("tesseract"))).is_err());
+    assert!(OcrEngineMode::parse(Some(&json!(true))).is_err());
+}
 
 pub fn observe(a: &RgbImage, b: &RgbImage, ocr: Option<(&str, bool)>) -> Result<Value> {
     observe_with_engine(a, b, ocr, None, OcrEngineMode::Auto)
@@ -1307,21 +1351,6 @@ pub fn observe_with_engine(
     Ok(
         json!({"template":template,"sha256":template.digest(w,h),"score":score,"min_score":MIN_SCORE}),
     )
-}
-
-#[derive(Debug, Clone)]
-pub struct OcrLine {
-    pub text: String,
-    pub compact: String,
-    pub rect: [f64; 4],
-    pub center: [f64; 2],
-}
-
-pub fn normalize_ocr_text(s: &str) -> String {
-    s.chars()
-        .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 fn round4(v: f64) -> f64 {
@@ -1521,13 +1550,7 @@ pub fn recognize_ocr_single_scaled(
             let lw = (max_x - min_x).max(0.0);
             let lh = (max_y - min_y).max(0.0);
             let trimmed = line_text.trim().to_owned();
-            let compact = normalize_ocr_text(&trimmed);
-            lines.push(OcrLine {
-                text: trimmed,
-                compact,
-                rect: [min_x, min_y, lw, lh],
-                center: [min_x + lw / 2.0, min_y + lh / 2.0],
-            });
+            lines.push(OcrLine::new(trimmed, [min_x, min_y, lw, lh]));
         }
     }
     Ok((text.trim().to_owned(), lines, boxes))

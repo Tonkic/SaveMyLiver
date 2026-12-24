@@ -1,4 +1,5 @@
 //! Window identity and lease ownership belong to Yomori, never to a pack.
+use crate::anchors::{anchor, validate_mask};
 use crate::frames::{self, Transport};
 pub(crate) use crate::frames::{Frame, Target, fresh};
 use crate::{
@@ -49,77 +50,6 @@ impl frames::Source<'_> {
     }
 }
 
-pub fn fingerprint(img: &RgbImage, [x, y, w, h]: [u32; 4]) -> Result<String> {
-    rgb_digest(img, [x, y, w, h], None)
-}
-fn rgb_digest(img: &RgbImage, [x, y, w, h]: [u32; 4], mask: Option<[u32; 4]>) -> Result<String> {
-    ensure!(
-        (8..=512).contains(&w)
-            && (8..=512).contains(&h)
-            && x.saturating_add(w) <= img.width()
-            && y.saturating_add(h) <= img.height(),
-        "region outside window"
-    );
-    let mut hash = Sha256::new();
-    if let Some([u, v, a, b]) = mask {
-        crate::event::validate_mask([x, y, w, h], false, mask, None)?;
-        hash.update(b"rgb_mask_v1");
-        for field in [w, h, u, v, a, b] {
-            hash.update(field.to_le_bytes());
-        }
-    }
-    for row in y..y + h {
-        let start = ((row * img.width() + x) * 3) as usize;
-        let bytes = &img.as_raw()[start..start + 3 * w as usize];
-        if let Some([u, _, a, _]) = mask.filter(|[_, v, _, b]| (*v..*v + *b).contains(&(row - y))) {
-            hash.update(&bytes[..(3 * u) as usize]);
-            hash.update(&bytes[(3 * (u + a)) as usize..]);
-        } else {
-            hash.update(bytes);
-        }
-    }
-    Ok(format!("{:x}", hash.finalize()))
-}
-pub(crate) fn anchor(
-    img: &RgbImage,
-    region: [u32; 4],
-    white_text: bool,
-    excluded: Option<[u32; 4]>,
-) -> Result<Option<String>> {
-    if excluded.is_some() {
-        ensure!(!white_text, "invalid RGB mask");
-        return rgb_digest(img, region, excluded).map(Some);
-    }
-    if !white_text {
-        return fingerprint(img, region).map(Some);
-    }
-    let [x, y, w, h] = region;
-    ensure!(
-        (32..=512).contains(&w)
-            && (12..=512).contains(&h)
-            && x.saturating_add(w) <= img.width()
-            && y.saturating_add(h) <= img.height(),
-        "invalid white text region"
-    );
-    let mut mask = Vec::with_capacity((w * h) as usize);
-    let mut bright = 0;
-    for row in y..y + h {
-        for col in x..x + w {
-            let bit = u8::from(img.get_pixel(col, row).0.iter().all(|&v| v >= 200));
-            bright += u32::from(bit);
-            mask.push(bit);
-        }
-    }
-    if bright.min(w * h - bright) < (w * h / 20).max(64) {
-        return Ok(None);
-    }
-    let mut hash = Sha256::new();
-    hash.update(b"white_text_v1");
-    hash.update(w.to_le_bytes());
-    hash.update(h.to_le_bytes());
-    hash.update(mask);
-    Ok(Some(format!("{:x}", hash.finalize())))
-}
 fn rect_within([x, y, w, h]: [u32; 4], [ax, ay, aw, ah]: [u32; 4]) -> bool {
     x >= ax
         && y >= ay
@@ -1436,7 +1366,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                         && (!white_text || (w >= 32 && h >= 12)),
                     "invalid region size"
                 );
-                crate::event::validate_mask(region, white_text, mask, None)?;
+                validate_mask(region, white_text, mask, None)?;
                 crate::recognition::validate_mode(
                     region,
                     white_text,
@@ -1680,7 +1610,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 && (!white_text || (w >= 32 && h >= 12)),
             "invalid region size"
         );
-        crate::event::validate_mask(region, white_text, mask, None)?;
+        validate_mask(region, white_text, mask, None)?;
         let template = args["template"] == true;
         let language = effective_ocr_lang;
         let template_reference: Option<crate::recognition::Template> = args
