@@ -320,9 +320,12 @@ fn attach_optional_image(
 fn queue_state(q: &Value) -> QueueState {
     let state = QueueState::classify(q["isRunning"].as_bool(), q["hasAbnormal"].as_bool());
     if state != QueueState::Abnormal
-        && ["channelId", "currentTaskId"]
-            .iter()
-            .any(|&key| !q[key].is_null() && !q[key].is_string())
+        && ["channelId", "currentTaskId"].iter().any(|&key| {
+            !q[key].is_null()
+                && q[key]
+                    .as_str()
+                    .is_none_or(|id| !id.is_empty() && !queue::token(id))
+        })
     {
         return QueueState::Unknown;
     }

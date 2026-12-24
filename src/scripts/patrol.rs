@@ -909,9 +909,14 @@ mod tests {
             json!({"isRunning":false}),
             json!({"hasAbnormal":false}),
             json!({"isRunning":false,"hasAbnormal":"false"}),
+            json!({"isRunning":false,"hasAbnormal":false,"channelId":"bad/id"}),
+            json!({"isRunning":true,"hasAbnormal":false,"channelId":" "}),
+            json!({"isRunning":false,"hasAbnormal":false,"currentTaskId":"bad/id"}),
+            json!({"isRunning":false,"hasAbnormal":false,"channelId":123}),
         ] {
             let mut s = status.clone();
             s["queue"] = q;
+            assert_eq!(queue_state(&s["queue"]), QueueState::Unknown);
             assert!(check_lane(&s, "one").is_err());
             assert!(release(&s, "one", &json!({"confirm_released":true})).is_err());
             let mut run = Run::new("one", "t", 0);
