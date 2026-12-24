@@ -30,11 +30,54 @@ class MergeTests(unittest.TestCase):
             with self.subTest(change=change), patch.dict(obj, change):
                 self.assertFalse(self.allowed())
 
+    def test_maintainer_development_changes_can_include_docs_and_roadmap(self):
+        paths = ['src/main.rs', 'src/scripts.rs', 'src/window.rs', 'src/anchors.rs',
+                 'src/analysis/benchmark.rs', 'src/window/recognition_tests.rs', 'tests/plugins.rs',
+                 'tools/check_architecture.py', 'tools/test_architecture.py', 'tools/roadmap/seed.py',
+                 'tools/roadmap/public.json', 'tools/roadmap/index.html', 'tools/roadmap/app.js',
+                 'tools/roadmap/style.css', 'docs/design.md', 'README.md']
+        self.files = [dict(status='modified', filename=p) for p in paths]
+        self.files[3]['status'] = 'added'
+        self.pr['changed_files'] = len(self.files)
+        self.assertTrue(self.allowed())
+        self.assertFalse(self.allowed(False))
+        for status in ['removed', 'renamed', 'copied']:
+            with self.subTest(status=status), patch.dict(self.files[3], status=status):
+                self.assertFalse(self.allowed())
+        with patch.dict(self.pr['user'], login='different'):
+            self.assertFalse(self.allowed())
+        with patch.dict(self.main['commit'], sha='c'*40):
+            self.assertFalse(self.allowed())
+
+    def test_development_does_not_expand_pack_or_robot_permissions(self):
+        self.files[0]['filename'] = 'event_packs/demo/graph.json'
+        self.assertTrue(self.allowed(False))  # prior review eligibility required by workflow
+        self.files.append(dict(status='modified', filename='src/anchors.rs'))
+        self.pr['changed_files'] = 2
+        self.assertFalse(self.allowed())
+        self.assertFalse(self.allowed(False))
+        self.files.pop(0)
+        self.pr['changed_files'] = 1
+        self.assertTrue(self.allowed())
+        self.assertFalse(self.allowed(False))
+        self.pr['user']['login'] = 'github-actions[bot]'
+        self.event['pull_request'] = deepcopy(self.pr)
+        self.assertFalse(self.allowed())
+
     def test_sensitive_unknown_and_renamed_files(self):
-        for path in ['.github/workflows/build.yml', 'src/update_gate.rs', 'src/window.rs',
-                     'tools/community_versions.json', 'AGENTS.md', 'docs/../src/unsafe.md']:
+        for path in ['.github/workflows/build.yml', '.github/CODEOWNERS', 'src/update_gate.rs',
+                     'src/desktop/update.rs', 'src/desktop/update/switch.rs', 'src/admin.rs',
+                     'src/admin/mod.rs', 'src/repair.rs', 'src/channel.rs', 'src/service.rs',
+                     'tools/pr_gate.py', 'tools/tonkic_pr_review.py', 'tools/test_pr_gate.py',
+                     'tests/test_pr_review.py', 'tools/mail_pack_intake.py', 'tools/docs_sync.py',
+                     'tools/release/dev_version.py', 'tools/roadmap/private.json', 'build.rs',
+                     'tools/community_versions.json', 'AGENTS.md', 'docs/../src/unsafe.md',
+                     'src/../admin.rs', 'src/tmp.rs.bak', 'tools/roadmap/../pr_gate.py']:
             with self.subTest(path=path), patch.dict(self.files[0], filename=path):
                 self.assertFalse(self.allowed())
+                with patch.dict(self.pr, changed_files=2):
+                    self.assertFalse(pr_gate.eligible(self.event, self.pr, self.main,
+                                     self.files + [dict(status='added', filename='src/anchors.rs')], True))
         with patch.dict(self.files[0], status='removed'):
             self.assertFalse(self.allowed())
         with patch.dict(self.files[0], previous_filename='src/service.rs'):

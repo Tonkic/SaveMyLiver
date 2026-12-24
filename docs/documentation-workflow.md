@@ -4,12 +4,21 @@
 
 ## 通过 PR 交付
 
-代码、活动包和独立文档使用短期分支和非草稿 PR，受影响的文档随代码一起改。开发者从[编码 Agent 开发指南](development.md)开始。`main` 已启用规则集：必须通过 PR，合并前分支须跟上主线并通过 GitHub Actions 的 `SML PR checks`。禁止强推和删除，未设置绕过名单。规则集不强制额外批准人数，源码等改动仍需维护者确认。
+代码、活动包和独立文档使用短期分支和非草稿 PR，受影响的文档随代码一起改。开发者从[编码 Agent 开发指南](development.md)开始。`main` 已启用规则集：必须通过 PR，合并前分支须跟上主线并通过 GitHub Actions 的 `SML PR checks`。禁止强推和删除，未设置绕过名单。规则集不强制额外批准人数。维护者白名单只决定哪些 PR 可以申请自动合并，不绕过主线保护。
 
 1. **先检查。** 目标为 `main` 的 PR 由 [PR 工作流](../.github/workflows/pr-review-tonkic.yml)调用[离线测试](../.github/workflows/offline-tests.yml)，在 Windows 和 Ubuntu 检查架构、Rust、活动包和文档。另一个 Windows 作业隔离打包并测试安装器，不上传产物，不发布 Beta。汇总项 `SML PR checks` 要求两项均成功，跳过或失败不能通过。
 2. **再审阅。** 启用审阅时，同仓非草稿 PR 的审阅作业使用基线提交的脚本，读取差异和历史评论，不执行 PR 源码。外部 Fork 和 Dependabot 发起的运行只做验证，交维护者审阅。AI 评论不等于人工批准，也不能替代测试。
-3. **核对是否可自动合并。** [合并检查](../tools/pr_gate.py)只在验证成功、审阅同意且符合自动处理条件后运行。只处理受保护的 `main`，重新核对当前基线、头提交和完整文件清单。白名单维护者可提交纯文档（`README.md` 或 `docs` 下单层 Markdown）或纯活动包；其他同仓贡献者的纯活动包还须启用 `SAVEMYLIVER_EVENT_PACK_AUTO_MERGE`。代码、权限、工作流、删除、改名、混合或截断的改动留给维护者。
+3. **核对是否可自动合并。** 检查通过、AI 审阅同意且没有阻塞项后，[合并检查](../tools/pr_gate.py)还要核对受保护的 `main`、同仓作者、基线、被审提交和完整文件清单。按下表判断范围。`merge` 作业成功也可能只是完成了检查，实际结果以 PR 的 **Merged** 状态和合并提交为准。
 4. **确认分发。** 自动合并只尝试一次绑定头提交的 squash 合并，不排队或降级重试。只有返回已合并、合并提交仍是主线头时，才发送 `sml-main-updated` 触发[产品构建](../.github/workflows/windows-product.yml)。人工合并按主线推送构建。检查实际主线 SHA 和产物，不根据 PR 评论推断成功。正式版仍由负责人决定。
+
+| 提交人 | 可自动合并的改动 |
+| --- | --- |
+| 白名单维护者 | 同一个 PR 可新增或修改普通 Rust 源码和测试（`src`、`tests`）、架构检查及其测试、`tools/roadmap` 目录下的 Python、JS、CSS、HTML 和 `public.json`，以及 `README.md` 和 `docs` 下的单层 Markdown。也可以单独提交纯活动包。 |
+| 其他同仓贡献者 | 仅纯活动包，且须启用 `SAVEMYLIVER_EVENT_PACK_AUTO_MERGE`。 |
+
+**需要人工确认**：工作流、审阅和合并脚本、安装与发布脚本、未列出的路径、删除、改名、差异截断或活动包与开发文件混合提交。Rust 中的 `admin`、`channel`、`repair`、`service`、`update_gate` 和 `desktop/update` 模块及其子目录也留给维护者。只要有一个文件超出范围，整个 PR 就不会自动合并。范围按路径判断，不替代对代码行为的审阅。
+
+纯活动包仅包含 `event_packs/<id>/graph.json`，可附带 `tools/community_versions.json`，不能只改版本表。
 
 [邮件投稿](../.github/workflows/mail-pack-intake.yml)只创建脱敏 PR。`pr` 模式等待人工合并；`auto_publish` 仅为该机器人分支的原始提交申请自动处理，仍须经过上述检查。若机器人 PR 的工作流等待批准，请维护者先核对差异并批准运行；缺少结果时不要绕过检查合并。
 
@@ -17,7 +26,7 @@
 
 **核对审阅意见**：先看机器人评论中的 **规则基线** 和 **被审提交**。前者是审阅脚本所在的主线提交，后者是本轮检查的 PR 提交。如果 PR 修改了审阅规则，新规则合并后才会用于以该版本为基线的审阅。历史意见只供复核，不覆盖当前规则。`review` 作业成功表示完成审阅，不表示阻塞项为零；评论中的 `REQUEST_CHANGES` 也不是 GitHub 的正式驳回。
 
-**待核验**：普通 PR 已产生汇总检查。机器人投稿的实际触发、失败阻断和自动合并后只分发一次，仍需按具体运行记录核实。修改仓库保护需要单独授权。
+**待核验**：普通开发改动的自动合并、机器人投稿的实际触发、失败阻断和自动合并后只分发一次，仍需按具体运行记录核实。修改仓库保护需要单独授权。
 
 PR 说明至少回答三个问题：这次改变了什么业务行为或依赖方向？哪些安全条件保持不变？有哪些对应当前提交的检查结果，哪些还没验收？
 
@@ -44,7 +53,7 @@ PR 说明至少回答三个问题：这次改变了什么业务行为或依赖�
 | 类型 | 名称 | 要求 |
 | --- | --- | --- |
 | Secret | `TONKIC_API_KEY` | 必填。只保存 TonKic API Token，不写入代码、变量或日志 |
-| Secret | `AUTO_MERGE_ALLOWLIST` | 可选。逗号分隔的维护者 GitHub 用户名（如 `Tonkic`）；仅在 `.github/workflows/pr-review-tonkic.yml` 审阅通过且为同仓 PR 时允许自动合并，不对外部可见 |
+| Secret | `AUTO_MERGE_ALLOWLIST` | 可选。逗号分隔的维护者 GitHub 用户名（如 `Tonkic`），不对外公开。同仓 PR 仍须通过审阅、验证和[改动范围检查](#通过-pr-交付)。 |
 | Variable | `SAVEMYLIVER_PR_MAX_REVIEWS` | 可选。单个 PR 的最大自动审阅次数；留空或设为 `auto` 时按 diff 改动行数动态分配（同仓白名单维护者：`<= 200` 行 5 次、`201–600` 行 7 次、`> 600` 行 10 次；非白名单或外部 Fork 固定为 5 次，防止灌水刷额度）；填写正整数时作为所有 PR 的固定上限 |
 | 工作流固定值 | `TONKIC_API_MODEL` | `gpt-6.2-sol`。无需设置同名仓库变量；更换模型时审阅工作流差异。 |
 | Variable | `TONKIC_API_BASE` | 可选。默认 `https://tonkicapi.xyz/v1`；只填写 API 根路径 |
