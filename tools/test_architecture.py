@@ -32,6 +32,13 @@ crate::window::run();'''
             self.assertTrue(list(violations({}, {('a', 'b')})))
 
     def test_protected_directions_even_without_cycle(self):
-        for edge in [('service', 'desktop'), ('update_gate', 'desktop'), ('update_gate', 'service')]:
+        for edge in [('service', 'desktop'), ('update_gate', 'desktop'), ('update_gate', 'service'),
+                     ('frames', 'window'), ('vision', 'window')]:
             self.assertTrue(list(violations({edge: 'location'}, set())))
         self.assertFalse(list(violations({('update_gate', 'packs'): 'location'}, set())))
+
+    def test_patrol_policy_only_consumes_business_data(self):
+        path = Path(__file__).resolve().parents[1] / 'src/scripts/patrol/policy.rs'
+        policy = path.read_text(encoding='utf8')
+        for detail in ('yomori', 'serde_json', 'std::fs', 'std::net', 'std::process', 'isRunning', 'crate::'):
+            self.assertNotIn(detail, policy)

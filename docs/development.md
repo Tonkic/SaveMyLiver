@@ -5,15 +5,15 @@
 ## 接手项目时先读什么
 
 1. 读[一页看懂护肝酱](design.md#一页看懂护肝酱)。先说清请求由谁接收、谁能执行、什么情况下要停，不必先读所有驱动实现。
-2. 查[开发路线图](roadmap.md#先选对视图)，找到用户要改善的长期目标。DAG 说明前置能力，不代表源码依赖。已有记录提供背景，不证明当前版本通过验收。
+2. 查[开发路线图](roadmap.md#先选对视图)，找到长期目标。用 **业务规则** 查判断和停止条件，用 **源码依赖** 追到引用位置。DAG 只表示前置能力，测试入口不代表验收通过。
 3. 选下面最相关的一行，读实际入口、调用方、失败分支和对应测试。实现与文档不一致时，标出差异和证据，不把计划当成现有接口。
 
 | 要改什么 | 从哪里读起 | 至少保留的行为 |
 | --- | --- | --- |
 | CLI、MCP、工具参数 | [入口](../src/main.rs) → [分派](../src/service.rs) `dispatch`、`invoke` | 校验失败不派发；回执未写完不能切换版本。 |
 | 活动包与执行 | [活动图](../src/event.rs) → [模块校验](../src/modules.rs) → [窗口执行](../src/window.rs) | 包是纯数据，按摘要审阅。已派发但结果未知时保留证据，不补点。 |
-| 观察、识别与导航 | [帧源](../src/frames.rs)、[识别](../src/recognition.rs)、[导航](../src/window/navigate.rs) | 观察不授权输入；身份、尺寸、帧或释放状态不明时停止。 |
-| 脚本交接与巡检 | [脚本](../src/scripts.rs) → [巡检](../src/scripts/patrol.rs) `sample`、`Run::observe` | 各通道分别确认进展，任务结束不等于奖励到账。参见[运行证据](evidence-memory.md)。 |
+| 观察、识别与导航 | [帧契约](../src/frames/contract.rs)、[帧源](../src/frames.rs)、[窗口执行](../src/window.rs) `reopen_after_input`、[识别](../src/recognition.rs)、[导航](../src/window/navigate.rs) | 观察不授权输入。帧源不选窗口；身份、尺寸、帧或释放状态不明时停止。 |
+| 脚本交接与巡检 | [脚本](../src/scripts.rs) → [协议和日志](../src/scripts/patrol.rs) `sample` → [规则](../src/scripts/patrol/policy.rs) `Progress::observe` | 分通道确认进展。规则只决定下一步，不自行恢复；结束不代表奖励到账。参见[运行证据](evidence-memory.md)。 |
 | 管理器、桌宠、更新 | [界面准则](ui-design.md)、[管理器](../src/desktop.rs)、[更新协调](../src/update_gate.rs)、[版本切换](../src/desktop/update/switch.rs) | 不打断输入和任务，不改用户开关；立即更新也要检查安全条件。 |
 | PR 与构建 | [交付流程](documentation-workflow.md)、[合并条件](../tools/pr_gate.py)、[产品工作流](../.github/workflows/windows-product.yml) | PR 只验证，不发布。自动审阅不是合并回执，合并也不是安装验收。 |
 

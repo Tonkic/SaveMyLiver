@@ -26,7 +26,8 @@ function btn(act, label, id='', cls='', title='') {
   return `<button type="button" class="${cls}" data-act="${act}" data-id="${esc(id)}" ${title ? `title="${esc(title)}" aria-label="${esc(title)}"` : ''}>${label}</button>`;
 }
 const closeBtn = btn('close',icon('close'),'','square','关闭');
-const tabs=[['features','branch','按功能分类'],['dag','graph','DAG 图']];
+const tabs=[['features','branch','按功能分类'],['dag','graph','DAG 图'],['contracts','box','业务规则'],['dependencies','code','源码依赖']];
+let architecture;
 let data, rev, commits, statuses, branch, pending, readonly=false, repoUrl='', tab='features', selected='nav', toastTimer, resize;
 const goal = id => data.goals.find(g=>g.id===id);
 const mod = id => data.modules.find(m=>m.id===id);
@@ -180,6 +181,9 @@ function render(next=tab) {
   if(tab==='features'){
     main.className='library';renderFeatures();
     if(!same)$('.opened')?.scrollIntoView({block:'nearest'});
+  } else if(tab==='contracts'||tab==='dependencies'){
+    main.className='architectureView';renderArchitecture();
+    if(!same)main.scrollTop=0;
   } else {
     if(!same)main.className='workspace';
     main.innerHTML=board();details();canvas();
@@ -198,9 +202,10 @@ function moduleView(m) {
     section('关联目标',gs.map(jump).join('')||none('尚无目标'))+section('相关提示词',ps.map(promptRow).join('')||none('未留存'))+
     section('文件相关提交',related(m.files).map(c=>commitRow(c,m.files)).join('')||none('无提交')));
 }
-function fileView(path) {
+function fileView(path,line=0) {
+  const anchor=Number.isInteger(line)&&line>0?'#L'+line:'';
   const ps=data.prompts.filter(p=>p.codeFiles?.includes(path)||Object.values(p.changes).flat().includes(path));
-  const ghLink=repoUrl?`<a class="moduleLink extLink" href="${esc(repoUrl)}/blob/${encodeURIComponent(branch)}/${path.split('/').map(encodeURIComponent).join('/')}" target="_blank" rel="noopener">${icon('code',16)} 在 GitHub 查看源码 ↗</a>`:'';
+  const ghLink=repoUrl?`<a class="moduleLink extLink" href="${esc(repoUrl)}/blob/${encodeURIComponent(branch)}/${path.split('/').map(encodeURIComponent).join('/')}${anchor}" target="_blank" rel="noopener">${icon('code',16)} 在 GitHub 查看源码 ↗</a>`:'';
   show(path,ghLink+section('改动过此文件的提示词',ps.map(promptRow).join('')||none('未留存'))+
     section('提交记录',related([path]).map(c=>commitRow(c,[path])).join('')||none('无提交')));
 }
@@ -379,6 +384,8 @@ document.addEventListener('click',async e=>{
     case 'goal': focusGoal(id,b.classList.contains('node'));break;
     case 'module': moduleView(mod(id));break;
     case 'file': fileView(id);break;
+    case 'reference': fileView(...JSON.parse(id));break;
+    case 'dependency': selectDependency(id);break;
     case 'prompt': promptView(promptById(id));break;
     case 'all': {const list=files(goal(id));show('文件相关提交',related(list).map(c=>commitRow(c,list)).join('')||none('当前历史中没有相关提交。'));break;}
     case 'commit': {const [sha,list]=JSON.parse(id);commitView(commit(sha),list);break;}
@@ -423,10 +430,10 @@ async function refreshArchive(){
     }else{
       const next=await api('state');
       if(modal.open||rev!==current||next.rev<=current)return;
-      ({data,rev,commits,statuses,branch,pending,plans}=next);
+      ({data,rev,commits,statuses,branch,pending,plans,architecture}=next);
     }
     if(tab==='features')renderFeatures();
-    else {
+    else if(tab==='dag') {
       const scroll=$('aside .scroll').scrollTop;
       graph=layout();$('#scene').innerHTML=graph.html;details();
       $('aside .scroll').scrollTop=scroll;
@@ -440,7 +447,7 @@ async function refreshArchive(){
 const staticMeta=document.querySelector('meta[name="roadmap-static"]');
 const boot=staticMeta?fetch(staticMeta.content).then(r=>{if(!r.ok)throw Error('无法加载路线图数据');return r.json();}):api('state');
 boot.then(s=>{
-  ({data,rev,commits,statuses,branch,pending}=s);
+  ({data,rev,commits,statuses,branch,pending,architecture}=s);
   plans=s.plans||[];
   readonly=Boolean(s.readonly);
   repoUrl=s.repoUrl||'';

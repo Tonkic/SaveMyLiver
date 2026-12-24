@@ -567,3 +567,11 @@ def test_truncated_review_is_never_merge_eligible(tmp_path, monkeypatch):
     })
     assert pr_review.main() == 0
     assert "allow_auto_merge=false" in out.read_text(encoding="utf-8").splitlines()
+
+
+def test_public_contact_is_a_narrow_review_exception():
+    for number in (1, 3):
+        policy, _ = pr_review.build_review_prompts(title="docs", body="", diff_text="", review_round=number)
+        assert "exact public project contact savemyliver@163.com" in policy
+        assert "All other email addresses" in policy
+        assert "mailbox authorization codes remain blocked" in policy

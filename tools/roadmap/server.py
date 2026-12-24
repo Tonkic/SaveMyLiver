@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 from seed import initial, migrate_features
+from architecture import describe
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -23,6 +24,8 @@ TTL = 7 * 86400
 STATUSES = ['计划中', '开发中', '已实现', '已验收', '阻塞', '已废弃']
 ASSETS = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
           '/style.css': ('style.css', 'text/css'), '/map.css': ('map.css', 'text/css'),
+          '/architecture.js': ('architecture.js', 'text/javascript'),
+          '/architecture.css': ('architecture.css', 'text/css'),
           '/map.js': ('map.js', 'text/javascript')}
 
 
@@ -38,6 +41,10 @@ def archive_path():
 def git(*args):
     return subprocess.check_output(['git', '--no-pager', '--literal-pathspecs', *args],
                                    cwd=ROOT, timeout=30, stderr=subprocess.PIPE).decode('utf-8', 'replace')
+
+
+def architecture():
+    return describe(ROOT, git('ls-files', '-z', '--', 'src').split('\0'))
 
 
 def history():
@@ -264,6 +271,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.index = {c['sha']: c['files'] for c in commits}
                 return self.reply(200, dict(rev=rev, data=data, commits=commits, branch=branch,
                                             statuses=STATUSES, pending=len(self.server.archive.inbox()),
+                                            architecture=architecture(),
                                             plans=self.server.archive.plans()))
             if not post and url.path == '/api/diff':
                 args = parse_qs(url.query)

@@ -1,11 +1,13 @@
 //! A read-only observer, not a second scheduler. Only the existing script dispatcher
 //! can return control to a task. Keep one unresolved run per isolated channel.
+mod policy;
 use super::{ResolvedTask, channel_input_locked};
 use crate::{
     packs, plugins, queue, repair, window,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, bail, ensure};
+use policy::{Activity, Decision, Observation, Progress};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -18,7 +20,6 @@ use std::{
 };
 
 const INTERVAL: u64 = 10;
-const STALL: u64 = 600;
 const LIMIT: u64 = 65536;
 
 fn now() -> Result<u64> {
@@ -30,14 +31,11 @@ struct Run {
     channel_id: String,
     task: String,
     run_id: String,
-    started: u64,
-    last_progress: u64,
-    checked: u64,
+    #[serde(flatten)]
+    progress: Progress,
     attempts: u8,
-    seen_running: bool,
     reason: Option<String>,
     offset: Option<u64>,
-    milestones: Vec<String>,
     recovery: Option<Value>,
 }
 
@@ -47,52 +45,29 @@ impl Run {
             channel_id: ch.into(),
             task: task.into(),
             run_id: uuid::Uuid::new_v4().to_string(),
-            started: time,
-            last_progress: time,
-            checked: time,
+            progress: Progress::new(time),
             attempts: 0,
-            seen_running: false,
             reason: None,
             offset: None,
-            milestones: vec![],
             recovery: None,
         }
     }
 
-    fn observe(&mut self, time: u64, running: bool, failure: Option<&str>, progress: Vec<String>) {
-        if self.reason.is_some() {
-            return;
+    fn observe(&mut self, time: u64, observation: Observation) {
+        if self.reason.is_none() {
+            self.reason = match self.progress.observe(time, observation) {
+                Decision::Observe => None,
+                Decision::VerifyEnd => Some("ended_unverified".into()),
+                Decision::Block(reason) => Some(reason.into()),
+            };
         }
-        for marker in progress {
-            if self.milestones.len() < 256 && !self.milestones.contains(&marker) {
-                self.milestones.push(marker);
-                self.last_progress = time;
-            }
-        }
-        self.reason = failure
-            .or_else(|| {
-                if time < self.checked {
-                    Some("clock_changed")
-                } else if !running && self.seen_running {
-                    Some("ended_unverified")
-                } else if !running && time.saturating_sub(self.started) >= 30 {
-                    Some("start_unconfirmed")
-                } else if time.saturating_sub(self.last_progress) >= STALL {
-                    Some("no_progress")
-                } else {
-                    None
-                }
-            })
-            .map(str::to_owned);
-        self.seen_running |= running;
-        self.checked = time;
     }
 
     fn summary(&self, time: u64) -> Value {
-        let stale = self.reason.is_none() && time.saturating_sub(self.checked) > 45;
+        let stale = self.reason.is_none() && self.progress.stale(time);
         json!({"channel_id":self.channel_id,"task":self.task,"run_id":self.run_id,
-            "started":self.started,"last_progress":self.last_progress,"checked":self.checked,
-            "attempts":self.attempts,"log_enabled":self.offset.is_some(),"seen_running":self.seen_running,
+            "started":self.progress.started,"last_progress":self.progress.last_progress,"checked":self.progress.checked,
+            "attempts":self.attempts,"log_enabled":self.offset.is_some(),"seen_running":self.progress.seen_running,
             "reason":if stale { Some("observer_stale") } else { self.reason.as_deref() },
             "handoff":self.reason.is_some() || stale,"input_released":null})
     }
@@ -232,6 +207,7 @@ fn with_tasks(mut status: Value, list: &Value, ch: &str, task: &str) -> Result<V
                 .as_str()
                 .filter(|s| !matches!(*s, "" | "-" | "－"))
             && q["currentTask"] == name
+            && q["currentTaskId"].as_str().is_none_or(str::is_empty)
         {
             let mut matches = rows.iter().filter(|r| r["name"] == name);
             if let Some(owner) = matches.next()
@@ -242,6 +218,11 @@ fn with_tasks(mut status: Value, list: &Value, ch: &str, task: &str) -> Result<V
             }
         }
         status["patrolActive"] = json!(row["isRunning"] == true || row["badge"] == "运行中");
+        // A legacy task ID without a channel is evidence only if globally unique.
+        // This hint is for observation only, never for dispatch or release.
+        status["patrolUniqueId"] = json!(rows.iter().filter(|r| r["taskId"] == task).count() == 1);
+    } else if !consistent || !idle {
+        status["patrolUncertain"] = json!(true);
     }
     Ok(status)
 }
@@ -269,11 +250,26 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
     };
     let local = channel["queue"]["isRunning"].is_boolean();
     let q = if local { &channel["queue"] } else { global };
-    let running = q["isRunning"].as_bool().context("unknown queue")?;
-    let scoped = local || q["channelId"] == run.channel_id || q["currentTaskId"] == run.task;
-    let active = status["patrolActive"] == true;
+    let owner = q["channelId"].as_str().filter(|s| !s.is_empty());
+    let scoped = (local
+        || owner == Some(run.channel_id.as_str())
+        || (owner.is_none() && status["patrolUniqueId"] == true && q["currentTaskId"] == run.task))
+        && q["currentTaskId"]
+            .as_str()
+            .is_none_or(|id| id.is_empty() || id == run.task);
+    let running = q["isRunning"].as_bool();
+    let activity = match running {
+        _ if status["patrolUncertain"] == true => Activity::Unknown,
+        Some(false) if status["patrolActive"] == true => Activity::Unknown,
+        None => Activity::Unknown,
+        Some(false) => Activity::Idle,
+        Some(true) if scoped || status["patrolActive"] == true => Activity::Running,
+        Some(true) => Activity::Other {
+            idle_confirmed: status["patrolIdle"] == true,
+        },
+    };
     if scoped
-        && running
+        && running == Some(true)
         && let Some(n) = q["progress"]
             .as_str()
             .and_then(|s| s.split('/').next())
@@ -295,20 +291,14 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
     } else {
         None
     };
-    // Global activity is not evidence of progress or a successful task result.
-    if running && !scoped && !active && status["patrolIdle"] == true && run.seen_running {
-        run.observe(time, false, failure, progress);
-    } else if running && !scoped && !active && progress.is_empty() && failure.is_none() {
-        // A single global queue can describe another lane. Neither claim a start
-        // nor infer an exit; time since the last positive evidence still counts.
-        if time.saturating_sub(run.last_progress) >= STALL {
-            run.reason = Some("no_progress".into());
-        }
-        run.checked = time;
-    } else {
-        // Scoped evidence only.
-        run.observe(time, running, failure, progress);
-    }
+    run.observe(
+        time,
+        Observation {
+            activity,
+            failure,
+            markers: progress,
+        },
+    );
     Ok(())
 }
 
@@ -413,7 +403,7 @@ pub(crate) fn summaries(root: &Path) -> Result<Vec<Value>> {
                 let time = now()?;
                 let mut summary = run.summary(time);
                 if run.reason.as_deref() == Some("dispatch_unconfirmed")
-                    && time.saturating_sub(run.started) < 20
+                    && time.saturating_sub(run.progress.started) < 20
                 {
                     summary["handoff"] = json!(false);
                     summary["reason"] = json!("dispatch_pending");
@@ -449,10 +439,7 @@ fn candidate(root: &Path, ch: &str, task: &str, args: &Value) -> Result<Run> {
     let mut run = Run::new(ch, task, now()?);
     if let Some(old) = load(root, ch)? {
         ensure!(
-            args["resume_run"] == old.run_id
-                && old.task == task
-                && old.reason.is_some()
-                && old.attempts < 2,
+            args["resume_run"] == old.run_id && old.task == task,
             "unresolved patrol or retry limit; inspect script_patrol status"
         );
         let rule = &args["pre_check"]["require"];
@@ -465,7 +452,8 @@ fn candidate(root: &Path, ch: &str, task: &str, args: &Value) -> Result<Run> {
                     .all(|k| matches!(k.as_str(), "region" | "sha256" | "process_exe"))),
             "recovery requires one exact process_exe/region/sha256 check"
         );
-        run.attempts = old.attempts + 1;
+        run.attempts = policy::next_attempt(old.attempts, old.reason.is_some())
+            .context("unresolved patrol or retry limit; inspect script_patrol status")?;
         run.recovery = Some(
             json!({"from":old.reason,"region":rule["region"],"sha256":rule["sha256"],"process_hash":plugins::hash(rule["process_exe"].as_str().unwrap().as_bytes())}),
         );
@@ -521,7 +509,7 @@ pub(super) fn dispatch(
     save(root, &run).context("dispatched; patrol write failed, do not retry")?;
     drop(_guard);
     launch(ch).context("dispatched; restart observer only, do not resend start")?;
-    Ok(run.summary(run.started))
+    Ok(run.summary(run.progress.started))
 }
 
 pub(super) fn check_lane(status: &Value, ch: &str) -> Result<()> {
@@ -642,11 +630,11 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
             "cannot verify running task on this channel"
         );
         let mut run = candidate(&root, ch, task, args)?;
-        run.seen_running = true;
+        run.progress.seen_running = true;
         save(&root, &run)?;
         drop(_guard);
         launch(ch)?;
-        return Ok(run.summary(run.started));
+        return Ok(run.summary(run.progress.started));
     }
     let mut run = load(&root, ch)?.context("unknown patrol")?;
     ensure!(
@@ -791,11 +779,25 @@ mod tests {
         write!(f, "10:01 task comp")?;
         let (failed, p) = scan(&mut run, File::open(&path)?)?;
         assert!(!failed);
-        run.observe(10, true, None, p);
+        run.observe(
+            10,
+            Observation {
+                activity: Activity::Running,
+                failure: None,
+                markers: p,
+            },
+        );
         writeln!(f, "leted: step1")?;
         let (_, p) = scan(&mut run, File::open(&path)?)?;
         assert_eq!(p.len(), 1);
-        run.observe(610, true, None, p);
+        run.observe(
+            610,
+            Observation {
+                activity: Activity::Running,
+                failure: None,
+                markers: p,
+            },
+        );
         assert_eq!(run.reason.as_deref(), Some("no_progress"));
         writeln!(f, "private stuff exception stopped")?;
         assert!(scan(&mut run, File::open(&path)?)?.0);
@@ -811,7 +813,14 @@ mod tests {
         let root = temp.path();
         let _guard = lock(root, "one", "update")?;
         let mut old = Run::new("one", "t", 1);
-        old.observe(2, true, Some("script_error"), vec![]);
+        old.observe(
+            2,
+            Observation {
+                activity: Activity::Running,
+                failure: Some("script_error"),
+                markers: vec![],
+            },
+        );
         save(root, &old)?;
         assert!(candidate(root, "one", "t", &json!({})).is_err());
         assert!(candidate(root, "two", "t", &json!({})).is_ok());
@@ -831,12 +840,14 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let mut status = json!({"controlAllowed":true,"queue":{"channelId":"other","isRunning":true,"progress":"4 / 5","hasAbnormal":false},"channels":[{"id":"local","inputLocked":false,"state":"Connected","agentOnline":true,"mcpReady":true}]});
         status["patrolIdle"] = json!(true);
+        status["queue"]["currentTaskId"] = json!("t");
         let mut run = Run::new("local", "t", 0);
         sample(dir.path(), &mut run, &status, 600)?;
         assert_eq!(run.reason.as_deref(), Some("no_progress"));
         check_lane(&status, "local")?;
         let args = json!({"confirm_released":true});
         assert!(release(&status, "local", &args).is_err());
+        status["queue"]["currentTaskId"] = Value::Null;
         status["queue"]["channelId"] = Value::Null;
         assert!(check_lane(&status, "local").is_err());
         status["queue"]["isRunning"] = json!(false);
@@ -848,6 +859,62 @@ mod tests {
         status["patrolIdle"] = json!(true);
         status["channels"][0]["inputLocked"] = Value::Null;
         assert!(release(&status, "local", &args).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ambiguous_progress_and_inconsistent_idle_do_not_confirm_activity() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut status = json!({"queue":{"isRunning":true,"currentTaskId":"t","progress":"2 / 4","hasAbnormal":false},
+            "channels":[{"id":"one","state":"Connected","agentOnline":true,"mcpReady":true}]});
+        let mut list = json!({"isRunning":true,"tasks":[{"taskId":"t","channelId":"one","badge":"空闲"},
+            {"taskId":"t","channelId":"two","badge":"运行中"}]});
+        let mut run = Run::new("one", "t", 0);
+        sample(
+            root.path(),
+            &mut run,
+            &with_tasks(status.clone(), &list, "one", "t")?,
+            10,
+        )?;
+        assert!(!run.progress.seen_running);
+        assert_eq!(run.progress.last_progress, 0);
+        list["tasks"][1]["taskId"] = json!("another");
+        list["tasks"][0]["badge"] = json!("运行中");
+        sample(
+            root.path(),
+            &mut run,
+            &with_tasks(status.clone(), &list, "one", "t")?,
+            20,
+        )?;
+        assert!(run.progress.seen_running);
+        assert_eq!(run.progress.last_progress, 20);
+        status["queue"]["isRunning"] = json!(false);
+        sample(
+            root.path(),
+            &mut run,
+            &with_tasks(status, &list, "one", "t")?,
+            30,
+        )?;
+        assert_eq!(run.reason.as_deref(), Some("observation_gap"));
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_patrol_state_stays_flat_and_blocked() -> Result<()> {
+        let old = json!({"channel_id":"one","task":"t","run_id":"r","started":1,
+            "last_progress":2,"checked":3,"attempts":1,"seen_running":true,
+            "reason":"script_error","offset":null,"milestones":["queue:1"],"recovery":null});
+        let mut run: Run = serde_json::from_value(old.clone())?;
+        run.observe(
+            4,
+            Observation {
+                activity: Activity::Idle,
+                failure: None,
+                markers: vec![],
+            },
+        );
+        assert_eq!(serde_json::to_value(&run)?, old);
+        assert!(run.summary(4)["input_released"].is_null());
         Ok(())
     }
 }

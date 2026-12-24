@@ -1,0 +1,74 @@
+"""Read-only business contracts and explicit Rust references, separate from saved goals."""
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+try:
+    from check_architecture import scan
+finally:
+    sys.path.pop(0)
+
+
+# Goal, question, inputs, rule, executor and outcome, stop condition, source and regression test.
+CONTRACTS = (
+    ('scripts', '脚本还在推进吗？', '本通道任务状态、时间、已确认的进展和异常。',
+     '巡检规则去掉重复进展，区分继续观察、结束待复核和阻塞。',
+     '观察进程保存交接原因。只有脚本派发器能恢复任务，最多两次。',
+     '状态未知、脚本异常或 600 秒无新进展时交接。结束不代表奖励到账。',
+     'scripts/patrol/policy.rs', 'observe', 'scripts/patrol.rs', 'ambiguous_progress_and_inconsistent_idle_do_not_confirm_activity'),
+    ('run', '输入后还能继续吗？', '原窗口身份、客户区、输入回执和新窗口列表。',
+     '窗口执行器先停用旧显存流，再核实唯一的前台目标。',
+     '帧源按已核实的目标重开流，检查会话、尺寸和显卡。',
+     '目标变化或取帧失败时保留派发证据，交接后重新观察，不重放输入。',
+     'window.rs', 'reopen_after_input', 'window.rs', 'failed_post_capture_preserves_dispatch_and_trace'),
+    ('frames', '可以用哪种帧源？', '目标的传输设置和宿主的显存要求。',
+     '帧源在严格模式下只接受 D3D11，自动选择也受此限制。',
+     '取帧器读取带元数据的画面。观察结果不授予输入权。',
+     '严格模式下无法打开或读取显存流时返回错误，不改用截图。',
+     'frames.rs', 'effective_transport', 'frames.rs', 'strict_host_never_selects_auto_or_png'),
+    ('events', '活动能调用这个模块吗？', '根图、模块名称、固定摘要和读取函数。',
+     '活动编排检查依赖、递归深度和尺寸，不执行包内代码。',
+     '执行器按校验后的图推进，子模块共享父级目标和预算。',
+     '摘要不符、循环引用或超限时拒绝加载。',
+     'modules.rs', 'from_reader', 'tests.rs', 'module_limits_and_pins'),
+    ('ocr', '文字位置足够稳定吗？', '两帧的文字匹配结果和位置。',
+     '识别模块分别检查两帧是否唯一命中，并比较位置漂移。',
+     '观察工具返回复核后的位置，是否输入仍由执行侧判断。',
+     '单帧命中、重复候选或漂移超限时不返回唯一按钮。',
+     'recognition.rs', 'unique_button', 'recognition.rs', 'dynamic_button_rejects_one_frame_duplicates_and_drift'),
+    ('agent', '更新能接管程序吗？', '默认安装目录、请求占用和更新交接状态。',
+     '更新协调模块让请求持锁到回执写完，切换前要求独占。',
+     '管理器检查空闲状态，更新进程复核后安装并试启动。',
+     '任务未结束、输入未决或无法独占时不切换。',
+     'update_gate.rs', 'request', 'update_gate.rs', 'request_prevents_exclusive_handoff_until_flushed'),
+)
+
+
+def describe(root, tracked):
+    src = root / 'src'
+    paths = {name: root / name for name in tracked
+             if re.fullmatch(r'src/(?:[a-zA-Z0-9_]+/)*[a-zA-Z0-9_]+\.rs', name)
+             and (root / name).is_file() and (root / name).resolve() == root / name}
+    edges = scan(src, paths=paths.values())
+    modules = sorted({p.relative_to(src).with_suffix('').parts[0] for p in paths.values()})
+    links = []
+    for (a, b), location in sorted(edges.items()):
+        path, line = location.rsplit(':', 1)
+        links.append(dict(source=a, target=b, path=path, line=int(line), reciprocal=(b, a) in edges))
+
+    def entry(file, symbol):
+        path = 'src/' + file
+        if path not in paths:
+            return None
+        text = paths[path].read_text(encoding='utf-8')
+        match = re.search(r'(?m)^\s*(?:pub(?:\(crate\))?\s+)?fn\s+(' + re.escape(symbol) + r')\s*\(', text)
+        if match:
+            return dict(path=path, symbol=symbol, line=text.count('\n', 0, match.start(1)) + 1)
+        return None
+
+    contracts = [dict(goal=goal, title=title, inputs=inputs, rule=rule, result=result, stop=stop,
+                      module=source.split('/')[0].removesuffix('.rs'), implementation=entry(source, fn),
+                      test=entry(test, case))
+                 for goal, title, inputs, rule, result, stop, source, fn, test, case in CONTRACTS]
+    return dict(modules=modules, edges=links, contracts=contracts)

@@ -8,10 +8,10 @@ import re
 # Existing reciprocal references only. Delete an entry when either direction disappears.
 EXISTING = {
     ('admin', 'window'), ('analysis', 'window'), ('channel', 'window'),
-    ('community', 'plugins'), ('event', 'modules'), ('frames', 'window'),
+    ('community', 'plugins'), ('event', 'modules'),
     ('guides', 'packs'), ('modules', 'packs'), ('monitor', 'repair'),
     ('monitor', 'vision'), ('ocr_onnx', 'recognition'), ('packs', 'plugins'),
-    ('packs', 'repair'), ('plugins', 'repair'), ('repair', 'window'), ('vision', 'window'),
+    ('packs', 'repair'), ('plugins', 'repair'), ('repair', 'window'),
 }
 # Keep offsets for diagnostics. Ignore examples embedded in comments and literals.
 NON_CODE = re.compile(r'//[^\n]*|/\*.*?\*/|(?:br|r)(\#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'', re.S)
@@ -45,9 +45,9 @@ def references(text, depth=1):
                 first = token == ','
 
 
-def scan(src):
+def scan(src, *, paths=None):
     edges = {}
-    paths = sorted(src.rglob('*.rs'))
+    paths = sorted(src.rglob('*.rs') if paths is None else paths)
     modules = {p.relative_to(src).with_suffix('').parts[0] for p in paths}
     for path in paths:
         rel = path.relative_to(src)
@@ -66,7 +66,8 @@ def violations(edges, existing=EXISTING):
     for a, b in sorted(existing - pairs):
         yield f'remove obsolete exception: {a} <-> {b}'
     for (a, b), where in edges.items():
-        if (b == 'desktop' and a != 'main') or (a == 'update_gate' and b != 'packs'):
+        if ((b == 'desktop' and a != 'main') or (a == 'update_gate' and b != 'packs')
+                or (b == 'window' and a in {'frames', 'vision'})):
             yield f'{where}: forbidden dependency {a} -> {b}'
 
 

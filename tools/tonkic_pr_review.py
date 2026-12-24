@@ -385,6 +385,9 @@ def build_review_prompts(
         "Review the pull request diff pragmatically and concisely.",
         "Use blocking_issues ONLY for real, deterministic hard blockers:",
         "1. Explicit plaintext credentials/secrets/tokens, emails, local paths, or unmasked game UIDs in text/logs/graphs.",
+        "The exact public project contact savemyliver@163.com is permitted in project documentation "
+        "and in the review policy and its tests. Do not flag this address alone. All other email "
+        "addresses, private sender metadata, passwords and mailbox authorization codes remain blocked.",
         "2. Malicious or out-of-bounds code: anti-cheat bypass, unauthorized network calls, "
         "or executable scripts / non-JSON files placed under event_packs/<id>/ (SaveMyLiver event packs are pure declarative graph.json data only).",
         "3. Clear deterministic crashes, syntax errors, missing basic locking/validation on "
