@@ -115,10 +115,16 @@ try {
 
     $versionLine=Get-Content Cargo.toml | Where-Object {$_ -match '^version\s*=\s*"'} | Select-Object -First 1
     $version=[regex]::Match($versionLine,'"([^"]+)"').Groups[1].Value
+    $displayVersion=$version
+    if ($env:SML_BUILD_CHANNEL -eq 'beta') {
+        if ($ReleaseTag -or $env:SML_DEV_VERSION -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+\.dev[1-9][0-9]*$') { throw 'Invalid beta package version' }
+        $displayVersion=$env:SML_DEV_VERSION
+    }
+    if ((& $exe --version) -cne "SaveMyLiver $displayVersion (Rust)") { throw 'Binary version mismatch' }
     $issPath=Join-Path $PSScriptRoot 'installer\SaveMyLiver.iss'
     $innoOut=Join-Path $tmp 'inno-out'
     [IO.Directory]::CreateDirectory($innoOut) | Out-Null
-    & $iscc /Q "/DAppVersion=$version" "/DStageDir=$stage" "/DOutputDir=$innoOut" "/DRepoRoot=$PWD" $issPath
+    & $iscc /Q "/DAppVersion=$displayVersion" "/DStageDir=$stage" "/DOutputDir=$innoOut" "/DRepoRoot=$PWD" $issPath
     if($LASTEXITCODE){throw "Inno Setup compilation failed (exit $LASTEXITCODE)"}
 
     $builtSetup=Join-Path $innoOut 'SaveMyLiver-Setup.exe'

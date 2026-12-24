@@ -46,6 +46,14 @@ try {
     # 2. Verify installed binary serves MCP tools cleanly.
     $reply='{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & $exe mcp | ConvertFrom-Json
     Assert ('event_record' -in $reply.result.tools.name -and 'game_observe' -in $reply.result.tools.name -and 'game_wait' -in $reply.result.tools.name) 'MCP discovery failed'
+    if ($env:SML_DEV_VERSION) {
+        $version = $env:SML_DEV_VERSION
+        Assert ((& $exe --version) -ceq "SaveMyLiver $version (Rust)") 'CLI version mismatch'
+        Assert ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ceq $version) 'Windows product version mismatch'
+        $hello = '{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}' | & $exe mcp | ConvertFrom-Json
+        Assert ($hello.result.serverInfo.version -ceq $version) 'MCP version mismatch'
+        Write-Output "Installed beta version verified: $version"
+    }
 
     # 3. Verify corrupted MCP JSON surfaces non-zero exit code without losing user data.
     $sample=Join-Path $install 'event_packs\reuse\graph.json'

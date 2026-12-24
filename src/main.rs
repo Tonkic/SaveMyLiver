@@ -107,7 +107,7 @@ fn main() -> Result<()> {
             "{}",
             serde_json::to_string_pretty(&plugins::command(&args.collect::<Vec<_>>())?)?
         ),
-        "--version" => println!("SaveMyLiver {} (Rust)", env!("CARGO_PKG_VERSION")),
+        "--version" => println!("SaveMyLiver {} (Rust)", env!("SML_DISPLAY_VERSION")),
         #[cfg(windows)]
         "" | "gui" | "pet" => {
             let retry = args.next().as_deref() == Some("--uac-relaunch");

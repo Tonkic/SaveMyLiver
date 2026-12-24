@@ -194,6 +194,30 @@ fn main_run(run: &Value, head: &str) -> Result<u64> {
     run["id"].as_u64().context("无效的构建编号")
 }
 
+// The optional companion artifact is display-only. The original ZIP name and
+// SHA checks remain compatible with clients built before dev numbering.
+fn beta_label(rows: &Value, short_sha: &str) -> String {
+    let mut labels = rows.as_array().into_iter().flatten().filter_map(|row| {
+        if row["expired"] != false {
+            return None;
+        }
+        let label = row["name"].as_str()?.strip_prefix("sml-beta-version-")?;
+        let (base, serial) = label.split_once(".dev")?;
+        let v = Version::parse(base).ok()?;
+        (label.len() <= 40
+            && v.pre.is_empty()
+            && v.build.is_empty()
+            && !serial.starts_with('0')
+            && serial.bytes().all(|b| b.is_ascii_digit())
+            && serial.parse::<u64>().is_ok())
+        .then_some(label)
+    });
+    match (labels.next(), labels.next()) {
+        (Some(label), None) => format!("测试版 {label} · {short_sha}"),
+        _ => format!("测试版 {short_sha}"),
+    }
+}
+
 fn latest(client: &Client, channel: Channel) -> Result<Option<Asset>> {
     if channel == Channel::Stable {
         return stable(
@@ -223,7 +247,7 @@ fn latest(client: &Client, channel: Channel) -> Result<Option<Asset>> {
         asset(&data["artifacts"], "sml-beta-windows-x64", "size_in_bytes")?;
     Ok(Some(Asset {
         target: head.to_owned(),
-        label: format!("测试版 {}", &head[..8]),
+        label: beta_label(&data["artifacts"], &head[..8]),
         hash,
         size,
         zipped: true,
@@ -434,7 +458,8 @@ impl Updates {
                 Some("stable") => "正式版",
                 _ => "源码版",
             };
-            caption(ui, format!("当前 {kind} {VERSION} · {sha}"));
+            let display = env!("SML_DISPLAY_VERSION");
+            caption(ui, format!("当前 {kind} {display} · {sha}"));
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().interact_size.y = 32.;
                 for (channel, name) in [(Channel::Stable, "正式版"), (Channel::Beta, "测试版")]
@@ -512,6 +537,32 @@ impl Updates {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_single_valid_beta_label_is_displayed() {
+        let row = json!({"name":"sml-beta-version-0.1.2.dev12","expired":false});
+        assert_eq!(
+            beta_label(&json!([row]), "abcdef12"),
+            "测试版 0.1.2.dev12 · abcdef12"
+        );
+        for rows in [
+            json!([]),
+            json!([row, row]),
+            json!([{"name":row["name"],"expired":true}]),
+        ] {
+            assert_eq!(beta_label(&rows, "abcdef12"), "测试版 abcdef12");
+        }
+        for bad in [
+            "0.1.2.dev0",
+            "0.1.2.dev01",
+            "0.1.2.dev",
+            "0.1.2-rc.dev3",
+            "0.1.2.dev2\n",
+        ] {
+            let rows = json!([{"name":format!("sml-beta-version-{bad}"),"expired":false}]);
+            assert_eq!(beta_label(&rows, "abcdef12"), "测试版 abcdef12");
+        }
+    }
 
     #[test]
     fn busy_or_unknown_queues_block_updates() {

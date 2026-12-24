@@ -35,5 +35,5 @@ jobs:
       - run: python tools/build_community_catalog.py --root . --check
       - run: python tools/docs_sync.py links --root .
       - run: python tools/release/domestic_publish.py check-links
-      - run: python -m unittest tools/release/test_release_pipeline.py tools/test_mail_pack_intake.py
+      - run: python -m unittest tools/release/test_release_pipeline.py tools/release/test_dev_version.py tools/test_mail_pack_intake.py
       - run: python -B -m unittest discover -s tools/roadmap

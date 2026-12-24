@@ -541,7 +541,7 @@ pub fn handle(req: &Value) -> Option<Value> {
                 .as_str()
                 .filter(|v| supported.contains(v))
                 .unwrap_or("2025-06-18");
-            json!({"protocolVersion":version,"capabilities":{"tools":{},"logging":{}},"serverInfo":{"name":"savemyliver","version":env!("CARGO_PKG_VERSION")},"instructions":MCP_INSTRUCTIONS})
+            json!({"protocolVersion":version,"capabilities":{"tools":{},"logging":{}},"serverInfo":{"name":"savemyliver","version":env!("SML_DISPLAY_VERSION")},"instructions":MCP_INSTRUCTIONS})
         }
         "logging/setLevel"
             if matches!(

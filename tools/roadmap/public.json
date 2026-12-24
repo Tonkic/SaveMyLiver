@@ -59,6 +59,32 @@
   ],
   "prompts": [
     {
+      "id": "ce1a7550493743079fe7f209c8f09192",
+      "goal": "c0332b4f86084bb79af6a2a83dd958c3",
+      "text": "测试版每次更新看起来都是同一个版本，不容易看出有没有升级。请给它加个序号，比如 0.1.2.dev1、0.1.2.dev2，正式版发布后再从 dev1 开始。让我能看清当前版本和可更新的版本，再试一次升级。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T21:23:55+08:00",
+      "codeFiles": [
+        ".github/workflows/offline-tests.yml",
+        ".github/workflows/windows-product.yml",
+        "build.rs",
+        "src/desktop/update.rs",
+        "src/main.rs",
+        "src/service.rs",
+        "tools/package-windows.ps1",
+        "tools/release/dev_version.py",
+        "tools/release/test_dev_version.py",
+        "tools/test-installer.ps1"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "f52ade0284dd45aa814dfb1b6bbfe5f6",
       "goal": "c0332b4f86084bb79af6a2a83dd958c3",
       "text": "每次有新版都要关掉护肝酱和 AI 客户端再手动安装，很麻烦。能不能让正式版和测试版都在空闲时自动装好并重新打开？我也想随时点一下立即更新。别打断正在跑的任务，保留我的设置，新版打不开就恢复旧版。",
