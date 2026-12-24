@@ -68,4 +68,4 @@ cargo run --locked -- call event_catalog
 
 离线回放不需要游戏、Python、模型账号或 Yomori。运行目录默认包含 `event_packs`；安装到其他位置时，在宿主进程中将 `SML_PACKS` 指向可信活动包目录。不要把仓库外的配置拷回项目。
 
-实机操作需在 Windows 上安装并在 Yomori 中人工创建副会话通道（并开启本机 MCP）；未启动 Yomori 时可用 `yomori_launch` 自动拉起主控。每日任务与脚本配置全部保存在 Yomori 内，AI Agent 可通过 `script_tasks`/`script_run` 进行单输入源安全交接，或在 `full` 模式下经 `game_targets(include_yomori_tools:true)` 与 `yomori_call` 操控队列；护肝酱专注声明式活动自动化与活动包社区，兼容新旧 Yomori 协议并支持免预登记直接传 `channel` 和 `process_exe`。参见[接入和授权](docs/agent-quickstart.md)。
+实机操作前，先在 Windows 上安装 Yomori，开启本机 MCP 并由本人创建副会话通道。主控未运行时可用 `yomori_launch` 拉起。用 `daily_update` 检查和[搭建或更新每日任务](docs/agent-quickstart.md#搭建或更新每日任务)，先预览再确认。实际配置保存在 Yomori。执行时用 `script_tasks` 核对已审阅的完整队列，通过 `script_patrol` 或 `script_run` 交接，不用 `yomori_call` 代替。Windows 分发目录提供项目 Skill；宿主只注册 MCP 不代表已加载 Skill。

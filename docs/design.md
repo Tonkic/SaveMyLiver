@@ -69,6 +69,7 @@
 | Windows 桌宠与管理器 | egui 绘制原生界面，egui-phosphor 提供操作图标，winresource 在构建时嵌入原版 ICO | 不从插件加载界面代码或应用图标 |
 | [活动目录](../src/packs.rs) 和 [状态图](../src/event.rs) | 校验纯数据（含 `any_anchors`）、静态光标遮挡审计（`audit`）、生成摘要、离线回放 | 不加载包内程序 |
 | [窗口执行](../src/window.rs) | 动态/别名目标解析、D3D11 零拷贝抓帧、动态 ROI、显存等待（`game_wait`）、双帧识别、预算、输入协议适配、释放和复查 | 不使用主桌面输入 |
+| [每日更新](../src/scripts/daily_update.rs) 和 [差异判断](../src/scripts/daily_update/plan.rs) | 按通道和项目核对旧版脚本任务；从空库存下载、升级托管入口或调整绑定。每次只让 Yomori 应用一项已确认的差异 | 不运行脚本、不自动启用新任务、不编辑日历或保存第二套队列。配置摘要不是输入许可。 |
 | [脚本交接](../src/scripts.rs) | `script_tasks` 只读枚举与 `script_run` 受控调用 Yomori 本机任务、独占锁交接、启动前 `pre_check`、结束后 `post_check`、画面静默卡死检测、`stop_script_only`、多规则只读显存 `stop_watch`（支持非破坏告警 `stop_on_match: false`）、窗口摘要、`include_image` 与脱敏 `recent_logs` | 不保存本机路径、脚本预设或第二套每日队列 |
 | [运行巡检](../src/scripts/patrol.rs) | 每通道独立只读进程；按运行 ID 原子保存进展、异常和恢复次数；MCP 通知或本地等待交接 | 不拥有输入、不调度下一项。恢复仍走脚本派发锁、未决标记和双帧检查。外部直接启动的任务须显式关联 |
 | [基础校验](../src/queue.rs) 与 [本机管理](../src/admin.rs) | 标识符与摘要校验、可选目标别名、插件安装回滚与本地标记管理 | 不维护第二套每日配置或账号凭据 |
@@ -160,8 +161,11 @@ SML 通过实时探测运行中 Yomori 主控的 `tools/list`，同时兼容**�
 
 SML 默认使用 `standard` 模式，活动执行前核对目标批准的摘要与确认参数，并拒绝通过 MCP 修改目标登记、插件安装、阻塞标记或直调 Yomori。
 
+`daily_update` 分层提供调用说明。初始化只指明入口和安全边界；工具清单声明参数类型；[动作表](../src/scripts/daily_update/contract.rs)统一提供动作列表、离线 `help` 和连接前的参数检查。结果按 `next` 附一条 `hint`，不参与摘要计算，不传给主控，也不代替确认。查看帮助无需 `full`。
+
 用户开启 `full`（完全访问模式）后，SML 放权给用户和已接入的 Agent：
 - 跳过活动摘要批准与 `confirm_input` 确认开关，并允许 `event_execute` 省略 `digest`、直接运行修复候选、放宽至 512 步/最长 600 秒及按需关闭循环中止（`ignore_loop`）。
+- `daily_update` 把可复用的项目与预设 ID 和本机通道分开。写入前获取全局与各通道派发锁，重新计算库存摘要，核对队列空闲和未决标记。目标通道沿用脚本派发的空闲判断。共享脚本可能影响其他通道，其他通道也须有自己的空闲证据或未指定归属的全局空闲报告。写入后回读；无回执时保留本机交接记录，禁止重复提交。锁只约束参与协议的 SML 客户端。Yomori 的脚本写入接口没有原子比较并交换保证，外部编辑、定时启动和检查后到写入前的竞态仍需避免。参见[首次搭建与增量更新](agent-quickstart.md#搭建或更新每日任务)。
 - `yomori_call` 是主控透传接口。Agent 不用它取图、发送输入或调度每日队列。通过 `script_tasks` 核对任务，用 `script_run` 或 `script_patrol` 受控交接。
 - 开放 `game_input` 通过 Yomori 独立副会话直接发送单步或批量键鼠动作（`click`（支持可选 `pre_hover_ms: 0..=500` 先悬停再点击以适配悬停触发按钮）、`move`、`move_relative`、`drag`、`wheel`、`key`、`chord`（2–4 键同时按下保持并逆序安全释放；v1 走租约 `key_down`/`key_up`，v2 在支持 `keys` 数组的 Yomori 上优先透传原生 `keys` 数组、旧版走 `+` 组合键）、`type`、`wait`、`raw`），执行前核对通道与 `STOP`/`input.pending` 标记，旧版协议下使用独占租约与控制帧，新版 v2 协议下走无状态输入（实际置前切换非前台窗口后默认等待 `activate_settle_ms` 60ms 焦点稳定；其中 `move_relative` 需 Yomori 3.2.20+，由 `game_targets` 能力项 `move_relative` 探测；不传 `button` 时默认省略，不隐式按下左键），结束或出错时释放并保留告警标记，可选附带动作后画面（支持透传 `format`/`quality`/`max_width`/`regions`/`exclude_cursor`）。
 - 开放 `game_align` 通用视觉伺服视角对准与相机灵敏度标定（需 Yomori 3.2.20+ `move_relative`）：在实时显存/截图帧中用 `color_blob` 或 `template` 定位目标质心，按比例阻尼闭环（含越过死区后反向超调自动减半阻尼、轴向 `xy`/`x_only`/`y_only`、可选按住鼠标键旋转）向 `reference_point`（默认客户区中心）收敛；每次 `move_relative` 后自动重开帧流并采集新帧，进入死区后不发送输入直接做双帧确认；遇到 `target_lost`、`target_ambiguous`、连续 3 步无位移响应（`no_camera_response`）、`max_iterations`、超时或 `STOP` 立即停止。传 `calibrate: true` 可通过已知相对位移脉冲与无固定延时的逐帧收敛采样自动测算推荐 `gain` 与 `invert` 方向并还原视角（适配带惯性缓动的 3D 相机）。`include_image: true` 支持透传 JPEG 与 `max_width`，具体游戏灵敏度与收敛效果需在实机画面核验。

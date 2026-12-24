@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod daily_update;
 pub(crate) mod patrol;
 mod queue_policy;
 use queue_policy::{Phase, QueueState, TaskScope};

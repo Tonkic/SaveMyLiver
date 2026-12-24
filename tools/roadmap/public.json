@@ -91,6 +91,81 @@
       "private": false
     },
     {
+      "id": "adb7bdeb1f8e4cf5a5e98b2d4dba2e24",
+      "goal": "scripts",
+      "text": "更新每日任务前，请和启动脚本时一样核对队列。一个通道空闲不代表其他通道也空闲，归属冲突或状态不明时先别改配置。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-25",
+      "capturedAt": "2026-12-25T02:41:52+08:00",
+      "codeFiles": [
+        "src/scripts/daily_update.rs",
+        "src/scripts/daily_update/tests.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "dd6a7b33e60b4af1a926fefdf93096cd",
+      "goal": "scripts",
+      "text": "每日任务的 MCP 说明有点长。请把入口做得简洁些，让 Agent 需要时再查具体参数，平时看结果就知道下一步。配置和执行要分开，不能因为提示就自动改任务。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-25",
+      "capturedAt": "2026-12-25T02:18:36+08:00",
+      "codeFiles": [
+        "src/scripts/daily_update.rs",
+        "src/scripts/daily_update/contract.rs",
+        "src/scripts/daily_update/plan.rs",
+        "src/scripts/daily_update/tests.rs",
+        "src/service.rs",
+        "src/tests.rs",
+        "tools/roadmap/seed.py",
+        "tools/test-installer.ps1"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "agent"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
+      "id": "728180115e1045658ea470cb4119b187",
+      "goal": "scripts",
+      "text": "把每日配置做成一个可以反复用的 daily_update。第一次能从空的 Yomori 开始搭，之后能沿用旧任务，只补缺少的脚本或调整有变化的配置。让新 Agent 也能看懂下一步，换机器能复用，途中断了不要重复下载或建任务。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-25",
+      "capturedAt": "2026-12-25T02:09:58+08:00",
+      "codeFiles": [
+        "src/scripts.rs",
+        "src/scripts/daily_update.rs",
+        "src/scripts/daily_update/plan.rs",
+        "src/scripts/daily_update/tests.rs",
+        "src/scripts/patrol.rs",
+        "src/service.rs",
+        "src/tests.rs",
+        "tools/package-windows.ps1",
+        "tools/roadmap/seed.py",
+        "tools/test-installer.ps1"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "agent",
+        "packs"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "e07e2eeb991b4282aaf4f8a95b3df06a",
       "goal": "scripts",
       "text": "普通脚本和巡检应按同一套规则判断队列状态。未知、异常、启动未确认或通道归属冲突时不要误报完成或误停其他任务。希望能独立理解和测试启动、等待、双通道派发与恢复条件，并在路线图查到对应业务规则。",

@@ -74,7 +74,7 @@ try {
             Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $stage $dll.Name)
         }
     }
-    foreach($file in @('README.md','INSTALL.md','LICENSE','THIRD-PARTY-ICONS.txt','docs/plugins.md','docs/agent-quickstart.md','docs/design.md','docs/evidence-memory.md','docs/roadmap.md','docs/assets/architecture.svg','examples/replay.json','examples/reuse.json','.agents/servers/savemyliver.json')){
+    foreach($file in @('README.md','INSTALL.md','LICENSE','THIRD-PARTY-ICONS.txt','docs/plugins.md','docs/agent-quickstart.md','docs/design.md','docs/evidence-memory.md','docs/roadmap.md','docs/assets/architecture.svg','examples/replay.json','examples/reuse.json','.agents/servers/savemyliver.json','.agents/skills/savemyliver/SKILL.md')){
         $to=Join-Path $stage $file
         [IO.Directory]::CreateDirectory((Split-Path $to)) | Out-Null
         Copy-Item -LiteralPath $file -Destination $to
