@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from export_static import PUBLIC_PATH, export_static, load_public_snapshot, sanitize_for_public, validate_public
@@ -102,6 +103,38 @@ class RoadmapTests(unittest.TestCase):
             self.assertEqual(len(state['data']['prompts']), 1)
             self.assertLessEqual(len(state['commits']), 5)
             validate_public(state['data'])
+
+    def test_public_history_omits_local_files_without_changing_local_history(self):
+        local = 'tools/promo/local.py'
+        commits = [dict(title='private only', files={local: ['1', '0']}),
+                   dict(title='mixed', files={local: ['0', '1'], 'src/main.rs': ['2', '0']})]
+        with tempfile.TemporaryDirectory() as folder, patch('export_static.history', return_value=commits):
+            export_static(Path(folder), max_commits=1, public_path=None)
+            state = json.loads((Path(folder) / 'static-state.json').read_text(encoding='utf-8'))
+            self.assertEqual(state['commits'], [dict(title='mixed', files={'src/main.rs': ['2', '0']})])
+            self.assertIn(local, commits[1]['files'])
+        data = initial()
+        data['modules'][0]['files'].append(local)
+        with self.assertRaises(ValueError):
+            validate_public(data)
+
+    def test_private_goal_and_module_stay_local_after_resync(self):
+        from export_static import sync_public_from_data
+        data = initial()
+        data['modules'].append(dict(data['modules'][0], id='localmod', files=['hidden.py']))
+        data['goals'].append(dict(data['goals'][0], id='localgoal', modules=['localmod'], deps=[]))
+        data['prompts'].append(dict(id='localprompt', goal='localgoal', source='原文', text='example',
+                                    model='', date='2026-12-23', changes={}, note='', private=False))
+        with tempfile.TemporaryDirectory() as folder:
+            pub = Path(folder) / 'public.json'
+            sync_public_from_data(data, pub)
+            self.assertIn('localprompt', pub.read_text(encoding='utf-8'))
+            data['prompts'][-1]['private'] = True
+            for _ in range(2):
+                payload, skipped = sync_public_from_data(data, pub)
+                self.assertFalse(skipped)
+                for name in ('localprompt', 'localgoal', 'localmod', 'hidden.py'):
+                    self.assertNotIn(name, str(payload))
 
     def test_public_guard_rejects_secrets_user_paths_and_personal_emails(self):
         bad_texts = [

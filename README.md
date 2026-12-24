@@ -6,7 +6,7 @@
 
 <p align="center">
   让你的 AI 帮你清游戏日常、打限时活动，并把跑通的流程沉淀成可分享的「活动包」。<br />
-  兼容任意支持本地 stdio MCP 的 AI Agent，通过 Yomori 独立副会话在后台操作游戏，不抢主桌面键鼠。
+  使用支持本地 stdio MCP 的 AI 客户端接入。实机操作还要求客户端能把原生 MCP 图片交给模型。游戏在 Yomori 独立副会话中运行，不占用主桌面键鼠。
 </p>
 
 <p align="center">
@@ -27,16 +27,24 @@
 把下面这段话**点击右上角一键复制**，发给能操作本机的 AI（Antigravity、Claude Code、Codex、Cursor、Pi 等）：
 
 ```text
-帮我从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载安装最新 Windows x64 版护肝酱（SaveMyLiver-Setup.exe，核验 SHA-256），自动接入你当前的 MCP 配置；如果本机还没有 Yomori，一并从 https://gitee.com/AITNR/Yomori/releases 下载安装。遇到 UAC 授权或需要我登录时提醒我，装完后运行 savemyliver.exe demo 验证安装结果。
+帮我从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载安装最新 Windows x64 版护肝酱（SaveMyLiver-Setup.exe，核验 SHA-256），自动接入你当前的 MCP 配置；如果本机还没有 Yomori，一并从 https://gitee.com/AITNR/Yomori/releases 下载安装。遇到 UAC 授权或需要我登录时提醒我，装完后运行 savemyliver.exe demo 做离线检查，不进游戏。
 ```
 
 ### 方式二：手动下载安装包
 
 1. 前往 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)（国内直连）下载 `SaveMyLiver-Setup.exe` 并核对 SHA-256，双击按向导安装即可（内置自动测速可选安装 Yomori）。
 2. 安装结束会自动探测并注册本机已安装的 **Pi / Cursor / Claude Code / Antigravity** MCP 配置；其他客户端（Claude Desktop、Codex CLI、Windsurf、VS Code 等）运行 `.\savemyliver.exe mcp-config all` 复制对应片段，或参考 [安装指南](INSTALL.md)。
-3. 重启你的 AI 客户端即可使用。日常交互需要 AI 自由看图与操作时，可在护肝酱「设置」中开启 **完全访问模式**（或运行 `.\savemyliver.exe access-mode full`）。
+3. 重启 AI 客户端，让它重新加载 SML MCP 服务。需要授权 Agent 直接发送键鼠输入时，在护肝酱的设置中开启 **完全访问模式**；此设置不替代下方验收。
 
-在支持自动更新的管理器中，打开 **设置 → 软件更新**。默认跟随正式版；想试用主线刚修好的功能，可以选 **测试版**。管理器会在后台下载，正常退出且没有任务占用时才安装。[查看更新条件和旧版本处理方式](INSTALL.md#选择更新通道)。
+### 确认真正收到游戏画面
+
+1. 在当前 AI 会话中，用宿主直接提供的 `game_targets` 核对副会话通道、游戏窗口和客户区尺寸。
+2. 对同一窗口调用 `game_view`。确认返回 `transport: "d3d11"`，且模型实际收到原生 MCP `image`。工具列表、JSON 元数据和离线演示都不能证明图片已经送达。
+3. 如果缺少工具、目标不明确或收不到图片，停止实机操作。按[安装指南](INSTALL.md#在-pi-desktop-中加载项目工具)检查接入，修复后在当前宿主重新验收。不要通过 CLI、脚本、浏览器、文件或直连 Yomori 代替。
+
+### 选择软件更新通道
+
+在支持更新的管理器中，打开 **设置 → 软件更新**。默认跟随正式版；想试用主线的新改动，可以选 **测试版**。默认目录的安装版会在后台下载并校验更新；看到“已就绪”后，正常退出管理器。任务、巡检、未决输入、`STOP` 或 MCP 占用会推迟安装。下次启动时核对版本和提交号。便携版和自定义目录请手动更新。[查看更新条件和旧版本处理方式](INSTALL.md#选择更新通道)。
 
 ## 一句话怎么用
 
@@ -48,9 +56,9 @@
 - **跳过剧情**：「跳过当前这段崩铁剧情，遇到选择时停下。」Agent 按游戏选择[剧情跳过脚本](docs/plugins.md#按游戏跳过剧情)，先演练再执行。绝区零的直接跳过和菜单跳过共用一个脚本。
 - **浏览社区**：按游戏查找活动。一个活动只列一个主包，例如「启幕编演：骑士初临」可从第一关或第二关的空编队页开始。
 - **减少活动往返**：常驻 MCP 可用一次 `game_observe` 获取通道状态、截图和双帧文字定位。用 `game_navigate` 在本地接近路标，用 `activity_metrics` [查看耗时、调用量和 Token 覆盖情况](docs/evidence-memory.md#比较活动开销)。这些源码变更尚待新版实机验证。
-- **保留活动截图**：授权后，用 `game_keyframe` 保存关键识别、操作前后和成功结算的[本机图片](docs/evidence-memory.md#保留活动关键帧)。此功能需包含该工具的版本，尚待实机验证。游戏操作只用宿主直连的 SML MCP；收不到原生图片时停止，不通过浏览器或脚本转接。
+- **保留活动截图**：授权后，用 `game_keyframe` 保存关键识别、操作前后和成功结算的[本机图片](docs/evidence-memory.md#保留活动关键帧)。此功能需包含该工具的版本，尚待实机验证。
 - **异常时再交接**：用 `script_patrol` 在本机分通道巡检脚本，发现异常、长时间无进展或任务结束时再复核。查看[巡检与恢复步骤](docs/agent-quickstart.md#脚本巡检与恢复)。
-- **离线试跑（不进游戏）**：「用当前目录的 `savemyliver.exe` 跑一遍 `demo`，确认安装和 MCP 正常」
+- **离线试跑（不进游戏）**：「用当前目录的 `savemyliver.exe` 跑一遍 `demo`，确认离线示例能运行」
 
 > 首次游戏登录、系统管理员授权（UAC）和未知敏感弹窗仍由你本人确认；护肝酱不读取账号密码，也不会接管你的主桌面键鼠。
 

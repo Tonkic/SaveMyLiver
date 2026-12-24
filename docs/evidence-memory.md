@@ -5,6 +5,7 @@
 | `mode: simulation` | 给定输入的离线状态转移 | 检查轨迹和 `handoff`，不当作实机证据 |
 | `mode: watch`、`reason: before_click` 或 `before_key` | 在真实窗口识别到第一个候选输入，未派发输入 | 核对按钮坐标或功能键，不据此自动授权 |
 | `mode: live`、`reason: after_key_handoff` 或 `after_click_handoff` | 输入已派发并交接；`source_matches` 只表示两张后续帧是否仍命中原区域，`screen_changed` 只表示是否至少有一张不再命中 | `progress_confirmed` 始终为 `false`；重新观察下一页，不把输入回执当作活动进度 |
+| `reason: post_input_capture_failed`、`input_dispatched: true` | 输入已派发，但后续画面未确认 | 保留 `trace` 或 `results`，重新观察，不重放输入 |
 | `graph_terminal` | 观察或执行中，图的终点连续两帧命中 | 核对 `mode`，另行核对游戏结算 |
 | `terminal: true` | 对应操作进入终态，可能是失败、取消或拒绝 | 检查 `status`、`never_dispatched` 和实际画面 |
 
@@ -12,7 +13,11 @@
 
 ## 活动停止
 
-如果 `event_execute` 重开显存流失败，或 `game_input` 已派发但附带取图失败，检查 `reason: post_input_capture_failed` 和 `input_dispatched: true`。这表示输入已发出，不表示游戏已完成操作。保留 `trace` 或 `results`，重新观察现场；不要因为没收到图片就再点一次。旧版即使 `actions` 为空也可能已经点击，请同时核对 `event_handoff` 的输入时间线。
+`event_execute` 在新版输入成功后重开显存流失败，或 `game_input` 在派发后无法提供请求的附图时，会返回 `handoff: true` 和 `reason: post_input_capture_failed`。
+
+1. 核对 `input_dispatched: true`，保留 `event_execute` 的 `trace` 或 `game_input` 的 `results`。输入已派发不等于游戏已响应。
+2. 通过当前宿主直连的 SML MCP 用 `game_view` 重新观察同一副会话窗口；始终核对 `d3d11` 和原生图片。无图或窗口身份不明时停止，不换工具取图，也不重发输入。
+3. 对旧版本，别把空的 `actions` 当作未派发的证据。用 `event_handoff` 核对可用的输入时间线，再与现场画面对照。
 
 在监控中选择目标窗口，活动运行或演练时选择“停止本次”。看到“正在停止”后，等待执行器到达检查点并处理释放回执。请求只针对当前运行，不撤回已经发送的操作，也不会阻止下一次运行。如有释放错误，先核对主控，不要重试。
 在 `event_handoff` 的 `run` 中查看 `diagnosis.code`、`timeline` 和 `timings_us`。输入耗时含回执，切换耗时与采集、识别重叠，不能直接相加。`source_still_visible` 与 `changed_unconfirmed` 都不确认进度。`frame_ring` 只记录元数据；显式启用 `cache_frames:true` 后，原 MCP 进程可按运行号和帧号返回最近 8 帧的识别区缩略图（最大 960 × 540），不会从日志路径读取图片。历史帧不能授权输入。
@@ -51,21 +56,24 @@ Windows 启动代码会取消宿主标准输入、输出和错误句柄的继承
 
 ## 保留活动关键帧
 
-先确认当前宿主能直接显示 `game_view` 的 D3D11 图片，且 SML 提供 `game_keyframe`。普通观察和性能计量不自动保存截图。用户授权留图后，在活动入口（`entry`）、关键识别（`recognition`）、操作前后（`before`、`after`）、结算成功（`success`）和领奖（`reward`）分别按需调用。节点名只是标签，不证明识别或领奖成功。
+先确认当前宿主能直接显示 `game_view` 的 D3D11 图片，且 SML 提供 `game_keyframe`。普通观察和性能计量不自动保存截图。用户授权后，在活动入口（`entry`）、关键识别（`recognition`）、操作前后（`before`、`after`）、结算成功（`success`）和领奖（`reward`）按需留图。节点名只是标签，不证明识别或领奖成功。
 
-**保存前核对隐私。** `region` 使用游戏客户区像素 `[左,上,宽,高]`。根据现场避开 UID、聊天、登录和支付信息，工具不会自动打码。以下参数仅为示例，请替换活动、通道、进程和裁剪区域：
+1. 用现场画面选择裁剪区。`region` 使用游戏客户区像素 `[左,上,宽,高]`，宽和高各为 1–4096 像素，不能保存完整客户区。避开 UID、聊天、登录和支付信息；工具不会自动打码。
+2. 调用 `game_keyframe`，传 `confirm_save: true`。将下面的示例值替换为本轮统一的活动 ID、实际通道、游戏进程和安全裁剪区。工具会在取帧前后核对目标进程唯一可见的窗口、前台状态、客户区边界和窗口引用，不发送输入，也不接受自定义保存路径。
 
-```json
-{"activity_id":"demo-01","channel":"demo-channel","process_exe":"demo.exe","region":[80,60,1280,720],"kind":"success","confirm_save":true}
-```
+   ```json
+   {"activity_id":"demo-01","channel":"demo-channel","process_exe":"demo.exe","region":[80,60,1280,720],"kind":"success","confirm_save":true}
+   ```
 
-工具要求能唯一核对目标进程的可见前台窗口。只保存小于客户区的单张 D3D11 新图，不重放输入，不导出历史识别帧。核对原生 PNG 和 `saved_keyframe` 返回的相对路径：用户目录 `runs/keyframes/<活动 ID 的 SHA-256>/`。按文件名中的采集毫秒时间排列操作前后图片；它们不是连续录像。保存失败时记录缺口，不重发游戏操作或接入外部录屏。图片不加入活动包或计量日志，公开前须另行核对隐私。
+3. 核对返回的原生 PNG 和 `saved_keyframe`。后者是相对于用户目录的路径，格式为 `runs/keyframes/<活动 ID 的 SHA-256>/<采集毫秒时间>-<节点类型>-<唯一标识>.png`。可用 `captured_at_ms` 给图片排序；这些图片不是连续录像。
+
+只在本机用户目录留档，不上传，不加入活动包或计量日志，不回读留档图来决定游戏输入。保存失败或工具缺失时记录留档缺口，不重发游戏操作，不接入外部录屏。
 
 ## 比较活动开销
 
 调用 `activity_metrics`，传 `{"activity_id":"demo-01"}`。分组 ID 为 1–128 个 ASCII 字母、数字、下划线或连字符。每轮使用不同 ID；未指定时仅 `event_watch` 和 `event_execute` 默认按请求的主包名统计。查询本身不计入。
 
 - `calls` 和 `by_tool` 统计进入应用层执行的调用，包括执行错误。`wall_span_ms` 为首次开始至最后结束的跨度，包含间隔；`tool_us` 累加各次执行时间，重叠时不能作为墙钟时间。
-- `reported` 汇总结果中可见的帧数、活动动作数、OCR 查询、交接和错误。缺失的内部帧和动作不推算。游戏完成情况仍以独立进度证据为准。
+- `reported` 汇总结果中可见的帧数、活动动作数、OCR 查询、交接和错误。`post_input_capture_failed` 计为错误，即使工具返回了结构化交接结果；这不表示输入未派发。缺失的内部帧和动作不推算。游戏完成情况仍以独立进度证据为准。
 - 宿主仅在有可靠、未重复归属的单次增量时传 `host_tokens`，不要传累计值。无上报时结果为 `null`；`token_calls` 表示覆盖调用数，`tokens_complete` 仅说明每次调用都有上报，不证明整段聊天的计费量。
 - 只有归入活动分组且已进入计量流程的调用，才会尝试在用户目录 `runs/usage` 下写一份独立记录。不保存参数、画面、识别文本或错误正文。`metrics_saved: false` 表示计量写入失败，不要因此重发输入。

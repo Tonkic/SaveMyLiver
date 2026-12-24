@@ -55,7 +55,7 @@ def event(before, head, **extra):
 
 def report(before, head, changed=None):
     changed = changed or []
-    return {"before": before, "head": head, "status": "已更新" if changed else "无需修改",
+    return {"before": before, "head": head, "status": "建议修改" if changed else "无需修改",
             "changed_files": changed, "reason": "已检查当前实现；内部重构不改变操作。",
             "verification": ["源码与文档静态对照"], "test_evidence": "unavailable",
             "limitations": ["项目测试及真实运行未验证。"]}
@@ -74,6 +74,24 @@ def test_new_branch_reviews_full_tree(repo):
     context = sync.review_range(root, event("0" * 40, head), head)
     assert context["mode"] == "new_branch_full_tree"
     assert context["changed_files"] == ["README.md", "src/example.py"]
+
+
+def test_review_excludes_withdrawn_content_from_context_and_patch(repo, tmp_path):
+    root, _, _ = repo
+    commit(root, "tools/promo/local.py", "PRIVATE_FILE\n")
+    before = commit(root, "tools/roadmap/public.json", '"WITHDRAWN_RECORD"\n')
+    git(root, "rm", "tools/promo/local.py")
+    commit(root, "tools/roadmap/public.json", "[]\n")
+    head = commit(root, "README.md", "# Public update\n")
+    payload = tmp_path / "event.json"
+    payload.write_text(json.dumps(event(before, head)), encoding="utf-8")
+    assert sync.main(["prepare", "--root", str(root), "--event", str(payload),
+                      "--head", head, "--output", str(tmp_path)]) == 0
+    context = json.loads((tmp_path / "context.json").read_text(encoding="utf-8"))
+    assert context["changed_files"] == ["README.md"]
+    patch = (tmp_path / "changes.diff").read_text(encoding="utf-8")
+    assert "Public update" in patch
+    assert "PRIVATE_FILE" not in patch and "WITHDRAWN_RECORD" not in patch
 
 
 def test_human_documentation_push_is_not_ignored(repo):
@@ -165,7 +183,7 @@ def test_unicode_heading_links_pass(repo):
 @pytest.mark.parametrize("patch", [
     {"head": "b" * 40}, {"reason": ""}, {"test_evidence": "passed"},
     {"limitations": []}, {"limitations": ["Everything passed"]},
-    {"status": "已更新"}, {"verification": []}, {"changed_files": ["README.md"]},
+    {"status": "建议修改"}, {"status": "已更新"}, {"verification": []}, {"changed_files": ["README.md"]},
     {"status": "受阻"},
 ])
 def test_false_or_incomplete_reports_fail(repo, patch):
@@ -199,17 +217,19 @@ def test_prepare_and_guard_cli_write_commit_bound_summary(repo, tmp_path, monkey
     assert sync.main(["guard", *common, "--report", str(proposal)]) == 0
     assert head in summary.read_text(encoding="utf-8")
     assert "未验证" in summary.read_text(encoding="utf-8")
+    assert "建议修改（仅报告，未写入仓库）" in summary.read_text(encoding="utf-8")
     proposal.unlink()
     assert sync.main(["guard", *common, "--report", str(proposal)]) == 1
 
 
-def test_tonkic_workflow_preserves_publication_boundary():
+def test_tonkic_workflow_only_uploads_read_only_reports():
     workflow = yaml.safe_load((ROOT / ".github/workflows/docs-sync-tonkic.yml").read_text(
         encoding="utf-8"))
     jobs = workflow["jobs"]
     assert jobs["review"]["permissions"] == {"contents": "read"}
-    assert jobs["publish"]["permissions"] == {
-        "contents": "write", "pull-requests": "write"}
+    assert set(jobs) == {"review"}
+    steps = jobs["review"]["steps"]
+    assert steps[0]["with"]["persist-credentials"] is False
     review_text = (ROOT / ".github/workflows/docs-sync-tonkic.yml").read_text(encoding="utf-8")
     assert "TONKIC_API_KEY: ${{ secrets.TONKIC_API_KEY }}" in review_text
     api_step = next(s for s in jobs["review"]["steps"] if "TONKIC_API_MODEL" in s.get("env", {}))
@@ -217,10 +237,15 @@ def test_tonkic_workflow_preserves_publication_boundary():
     assert api_step["env"]["DOCS_BEFORE"] == "${{ github.event.before }}"
     failure_upload, = (s for s in jobs["review"]["steps"] if s.get("if") == "failure()")
     assert failure_upload["with"]["path"] == api_step["env"]["DOCS_REPORT"]
-    assert jobs["publish"]["if"] == "needs.review.result == 'success'"
+    uploads = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")]
+    assert len(uploads) == 2 and all(s["with"]["path"] == api_step["env"]["DOCS_REPORT"] for s in uploads)
+    assert "if" not in uploads[0] and steps.index(uploads[0]) > steps.index(api_step)
     assert "python3 -I tools/tonkic_docs_sync.py" in review_text
     assert "python3 -I tools/docs_sync.py guard" in review_text
-    assert "gh pr create --draft" in review_text
+    assert review_text.index("tools/docs_sync.py guard") < review_text.index("actions/upload-artifact@")
+    assert "--check-remote" in review_text
+    for forbidden in (": write", "gh pr ", "git push", "git commit", "git switch", "github.token", "GH_TOKEN"):
+        assert forbidden not in review_text
     assert "COPILOT_GITHUB_TOKEN" not in review_text
 
 

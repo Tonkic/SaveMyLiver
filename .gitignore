@@ -14,4 +14,5 @@ third_party/*/
 adapters/hud-companion/target/
 /target/
 .locks/
+/tools/promo/
 

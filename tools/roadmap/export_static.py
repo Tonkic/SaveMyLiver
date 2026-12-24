@@ -19,6 +19,7 @@ REPO_URL = 'https://github.com/Tonkic/SaveMyLiver'
 STATIC_ASSETS = ('app.js', 'map.js', 'style.css', 'map.css')
 PUBLIC_PATH = HERE / 'public.json'
 MAX_COMMITS = 200
+LOCAL_PATH = re.compile(r'tools[/\\]+promo(?:[/\\]+|$)', re.I)
 
 EXTRA_SECRET = re.compile(
     r'\b(?:AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[0-9A-Za-z_-]{12,})\b'
@@ -34,6 +35,8 @@ ALLOWED_EMAIL_DOMAINS = {'example.com', 'example.org', 'example.invalid', 'users
 def contains_public_forbidden(text: str) -> str | None:
     if not text:
         return None
+    if LOCAL_PATH.search(text):
+        return '包含仅限本机的工程路径'
     if SENSITIVE.search(text):
         return '疑似包含密钥、凭据、系统指令或敏感赋值'
     if EXTRA_SECRET.search(text):
@@ -140,16 +143,13 @@ def sanitize_for_public(data: dict) -> tuple[dict, list[str]]:
     base_goal_ids = {g['id'] for g in base['goals']}
     base_mod_ids = {m['id'] for m in base['modules']}
 
-    safe_modules = []
-    for m in data.get('modules', []):
-        if m['id'] not in base_mod_ids:
-            safe_modules.append(copy.deepcopy(m))
-
+    hidden_modules = set()
     safe_goals = []
     kept_goal_ids = set(base_goal_ids)
     for g in data.get('goals', []):
         owners = [p for p in data['prompts'] if p['goal'] == g['id']]
         if owners and all(p.get('private') for p in owners) and g['id'] not in base_goal_ids:
+            hidden_modules.update(g['modules'])
             continue
         bad = next(
             (r for f in ('title', 'feature', 'note', 'evidence') if (r := contains_public_forbidden(g.get(f, '')))),
@@ -173,6 +173,10 @@ def sanitize_for_public(data: dict) -> tuple[dict, list[str]]:
         if g['id'] not in base_goal_ids or g.get('evidence', '').strip() or clean_reviews:
             safe_goals.append(item)
             kept_goal_ids.add(g['id'])
+
+    shared_modules = {mid for g in safe_goals for mid in g['modules']}
+    excluded_modules = base_mod_ids | (hidden_modules - shared_modules)
+    safe_modules = [copy.deepcopy(m) for m in data['modules'] if m['id'] not in excluded_modules]
 
     safe_prompts = []
     for p in data.get('prompts', []):
@@ -247,7 +251,15 @@ def export_static(
     (out / 'index.html').write_text(html, encoding='utf-8')
 
     data = load_public_snapshot(public_path)
-    commits = history()[:max_commits]
+    commits = []
+    for entry in history():
+        if len(commits) >= max_commits:
+            break
+        files = {path: stats for path, stats in entry['files'].items() if not LOCAL_PATH.match(path)}
+        if entry['files'] and not files:
+            continue
+        title = entry['title'] if not LOCAL_PATH.search(entry['title']) else entry['sha'][:12]
+        commits.append(dict(entry, title=title, files=files))
     branch = git('branch', '--show-current').strip() or 'main'
     payload = {
         'readonly': True,

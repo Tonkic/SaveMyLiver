@@ -93,13 +93,14 @@ def main() -> int:
     for name in (*ALLOWED, "docs/documentation-standard.md"):
         documents[name] = (root / name).read_text(encoding="utf-8")
     prompt = (
-        "检查本次 push 的完整文档影响。只能编辑以下白名单：" + ", ".join(ALLOWED) + "。\n"
+        "审阅本次 push 的文档影响。本机工程和路线图记录不在审阅范围内。只出报告，不提交修改。"
+        "在 reason 中写明具体问题和建议，edits 仅用于临时验证。建议的文件限于：" + ", ".join(ALLOWED) + "。\n"
         "禁止修改代码、测试、依赖、workflow、规则、数据或其他文件；不运行项目代码。\n"
         "只返回一个 JSON 对象，以下是字段类型示例，不是预设结论：\n"
         '{"status":"无需修改","changed_files":[],"reason":"具体理由","verification":["实际静态核对的内容"],'
         '"limitations":["项目测试与实机未验证"],"edits":{}}\n'
         "三种状态都必须提供 verification 和 limitations 两个非空字符串数组，不能用单个字符串或空数组。"
-        "status 为 已更新、无需修改 或 受阻。changed_files 是按路径排序的数组。受阻时说明缺少的证据，edits 和 changed_files 均为空。"
+        "status 为 建议修改、无需修改 或 受阻。changed_files 是按路径排序的数组。受阻时说明缺少的证据，edits 和 changed_files 均为空。"
         "edits 是文件名到完整 UTF-8 文本的对象，无需修改时为空。限制中必须写项目测试与实机未验证，"
         "test_evidence 不要返回，脚本会固定写 unavailable。\n"
         f"push context:\n{json.dumps(context, ensure_ascii=False, indent=2)}\n"
@@ -111,14 +112,14 @@ def main() -> int:
         status = result.get("status")
         edits = result.get("edits", {})
         changed = sorted(edits) if isinstance(edits, dict) else []
-        if status not in {"已更新", "无需修改", "受阻"} or not isinstance(edits, dict):
+        if status not in {"建议修改", "无需修改", "受阻"} or not isinstance(edits, dict):
             return fail("模型返回的文档结果结构无效")
-        if status != "已更新" and changed:
+        if status != "建议修改" and changed:
             return fail("文档状态与返回的编辑不符")
         if result.get("changed_files") != changed:
             return fail("changed_files 与返回的编辑不符")
-        if status == "已更新" and not changed:
-            return fail("模型声称已更新但没有返回文档编辑")
+        if status == "建议修改" and not changed:
+            return fail("模型建议修改但没有返回文档编辑")
         if set(changed) - set(ALLOWED):
             return fail("模型返回了白名单之外的文件")
         if not isinstance(result.get("reason"), str) or not result["reason"].strip():

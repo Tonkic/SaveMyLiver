@@ -18,14 +18,15 @@ ALLOWED_FILES = (
     "docs/evidence-memory.md",
     "docs/agent-quickstart.md",
 )
-BOT_PREFIX = "gh-aw/docs-sync/"
+# Do not send removed local files or withdrawn roadmap entries to the review API.
+REVIEW_PATHS = (":(exclude,top,icase)tools/promo/", ":(exclude,top,icase)tools/roadmap/public.json")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 MAX_PATCH_BYTES = 100_000
 MAX_DOCUMENT_BYTES = 120_000
 
 
 class ReviewError(ValueError):
-    """A missing fact or unsafe change prevents publication."""
+    """A missing fact or unsafe change prevents validation."""
 
 
 def git(root: Path, *args: str, input_data: bytes | None = None) -> bytes:
@@ -94,7 +95,7 @@ def review_range(root: Path, event: dict, expected_head: str) -> dict:
         base = commit(root, before)
         mode = "push_range"
     changed = paths(git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-                        "--name-only", "-z", base, head, "--"))
+                        "--name-only", "-z", base, head, "--", *REVIEW_PATHS))
     return {"before": before, "base": base, "head": head, "branch": branch,
             "mode": mode, "changed_files": changed, "test_evidence": "unavailable"}
 
@@ -186,8 +187,8 @@ def validate_proposal(root: Path, head: str) -> list[str]:
 def validate_report(report: dict, context: dict, changed: list[str]) -> None:
     if report.get("before") != context["before"] or report.get("head") != context["head"]:
         raise ReviewError("Report does not describe this exact push range")
-    if report.get("status") not in {"已更新", "无需修改", "受阻"}:
-        raise ReviewError("Report must state 已更新, 无需修改, or 受阻")
+    if report.get("status") not in {"建议修改", "无需修改", "受阻"}:
+        raise ReviewError("Report must state 建议修改, 无需修改, or 受阻")
     if report.get("changed_files") != changed:
         raise ReviewError("Report changed_files must exactly match the sorted proposed changes")
     if not isinstance(report.get("reason"), str) or not report["reason"].strip():
@@ -205,7 +206,7 @@ def validate_report(report: dict, context: dict, changed: list[str]) -> None:
         raise ReviewError("Missing test evidence must be explicitly labelled 未验证")
     if report["status"] == "受阻":
         raise ReviewError("Agent reported a blocker: " + report["reason"])
-    if bool(changed) != (report["status"] == "已更新"):
+    if bool(changed) != (report["status"] == "建议修改"):
         raise ReviewError("Report status disagrees with actual documentation changes")
 
 
@@ -215,8 +216,8 @@ def write_summary(context: dict, report: dict, changed: list[str]) -> None:
         return
     lines = ["## SaveMyLiver 文档检查", "",
              f"检查范围：`{context['before']}` → `{context['head']}`",
-             f"文档结果：{report['status']}", f"修改说明：{report['reason']}",
-             "修改文件：" + (", ".join(changed) or "无"),
+             f"文档结果：{report['status']}（仅报告，未写入仓库）", f"审阅说明：{report['reason']}",
+             "建议修改的文件：" + (", ".join(changed) or "无"),
              "验证与限制：仅执行范围、白名单、报告和本地链接静态检查；项目测试与实机未验证。"]
     lines.extend("- " + item for item in report["limitations"])
     with Path(summary).open("a", encoding="utf-8") as stream:
@@ -250,9 +251,9 @@ def main(argv: list[str] | None = None) -> int:
             (args.output / "context.json").write_text(
                 json.dumps(context, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
             )
-            # Filenames cover the complete range. Large raw patches are not silently truncated.
+            # Keep the same privacy exclusions for paths and patch, including deleted lines.
             patch = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-                        context["base"], context["head"], "--")
+                        context["base"], context["head"], "--", *REVIEW_PATHS)
             if len(patch) > 1_000_000:
                 raise ReviewError("Push diff exceeds 1 MB; split the review instead of truncating it")
             (args.output / "changes.diff").write_bytes(patch)

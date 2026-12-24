@@ -106,7 +106,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 - **`standard`（默认）**：要求活动包摘要批准与显式 `confirm_input: true` 确认参数；禁止通过 MCP 修改目标登记、安装/启用插件、清理标记或直调 Yomori。
 - **`full`（完全访问模式）**：向用户的 Agent 开放完整控制权限以实现一句话自动化：
   - 跳过活动摘要批准及 `confirm_input` 确认参数；`event_execute` 和 `event_watch` 可省略 `digest`。`event_execute` 支持最高 512 步、最长 600 秒及 `ignore_loop`，也可直接运行修复候选。
-  - 解锁 `yomori_call`（透传直调 Yomori 全部 MCP 工具以操控每日队列与脚本）、`game_input`（通过副会话直接点击/移动/相对鼠标位移/拖拽/滚轮/按键/输入/等待，并可附带动作后截图）、`game_align`（通用视觉伺服视角对准与灵敏度标定，需 Yomori 3.2.20+）、`game_navigate`（通用 3D 闭环导航与小地图灵敏度标定，需 Yomori 3.2.20+）、`game_target`（窗口别名 `save`/`remove`）、`plugin_manage`（社区活动包 `community_install` 与本机插件 `save`/`promote`/`rollback`/`uninstall`）和 `admin_state`（查询/切换模式及清理 `STOP`/`input.pending` 标记）。
+  - 解锁 `yomori_call`（透传接口，不能替代 SML 的实机观察、输入或脚本交接）、`game_input`（通过副会话直接点击/移动/相对鼠标位移/拖拽/滚轮/按键/输入/等待，并可附带动作后截图）、`game_align`（通用视觉伺服视角对准与灵敏度标定，需 Yomori 3.2.20+）、`game_navigate`（通用 3D 闭环导航与小地图灵敏度标定，需 Yomori 3.2.20+）、`game_target`（窗口别名 `save`/`remove`）、`plugin_manage`（社区活动包 `community_install` 与本机插件 `save`/`promote`/`rollback`/`uninstall`）和 `admin_state`（查询/切换模式及清理 `STOP`/`input.pending` 标记）。
   - 桌面端在完全访问模式下点击“运行”或“启用修复版”直接执行，不再弹出二次确认窗口。
   - 所有窗口输入仍只经由 Yomori 独立副会话执行并确保租约与按键释放，不回退主桌面全局键鼠，不读取凭据。
 
