@@ -573,6 +573,7 @@ pub(super) fn dispatch(
     req: Value,
 ) -> Result<Value> {
     ensure!(!root.join("STOP").try_exists()?, "stopped");
+    super::daily_update::require_settled(root)?;
     if args["patrol"] != true {
         ensure!(
             load(root, ch)?.is_none(),
@@ -626,6 +627,7 @@ pub(super) fn check_lane(status: &Value, ch: &str) -> Result<()> {
 }
 
 pub(crate) fn guard_raw(root: &Path, api: &impl Backend, args: &Value) -> Result<()> {
+    super::daily_update::require_settled(root)?;
     if !summaries(root)?.is_empty() {
         let status = api.call("yomori_status", json!({"log_lines":0}))?;
         let ch = super::resolve_optional_channel(&status, args)?
@@ -675,6 +677,7 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
         let api = Local::new()?;
         let _guard = window::dispatch_guard_for(&root, Some(ch))?;
         ensure!(!root.join("STOP").try_exists()?, "stopped");
+        super::daily_update::require_settled(&root)?;
         let status = snapshot(&api, ch, task)?;
         check_lane(&status, ch)?;
         window::channel_ready(&api, ch, true, true)?;

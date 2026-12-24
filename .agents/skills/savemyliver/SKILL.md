@@ -35,9 +35,15 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 4. 同一图的多个入口不传 `alternatives`；比较同一游戏的多个已审阅包时，才用 `event_watch.alternatives`。用户明确要求连续跳过且为独立单入口两步直跳图时，才传 `max_segments: 2`、摘要和 `confirm_input: true`；不可为此切换权限。多入口图保持单段。
 5. 连续探索复用常驻 MCP，每次调用带同一轮独有的 `activity_id`，结束用 `activity_metrics` 核对。宿主未计量不填 `host_tokens`。动态按钮用 `game_observe` 单个 `ocr_query` 配合 `include_status`、`include_image`，只参考 `unique_button`；路标和方向已核实后优先 `game_navigate` 的 `minimap_approach`。
 
+### 搭建或更新每日任务
+
+1. 用 `daily_update` 从 `status` 开始，按 `next` 和 `hint` 核对下一步；提示不是授权。参数不明时才用 `{"action":"help","topic":"preview"}` 离线查对应动作。缺工具不改用透传。
+2. 无未决时用 `discover` 查本机通道和任务，只分享 `recipe`。`preview` 核对差异和受影响任务，不按名称猜测；仅明确升级时传 `update_from`。已有 `full` 权限且用户确认后才按预览摘要 `apply` 一项。
+3. 回执不明只查 `status`，不重发。核实操作结束、处理完毕后才用本次状态摘要 `resolve`，去掉升级和确认参数再预览。`change:none` 只表示绑定一致。新任务停用，启用、登录和资源设置由本人决定。配置不启动游戏，不改日历。
+
 ### 每日脚本异常交接
 
-1. 工具列表有 `script_patrol` 时，先读 `status` 和 `script_tasks`。按通道核对任务、阻塞和窗口，不把旧日志、其他通道或进程存活当成任务进展。只提交用户批准且已审阅的完整任务；已有队列只 `attach`，不重复启动。双路分别观察，单路异常不停止另一通道。
+1. 工具列表有 `script_patrol` 时，先读 `status` 和 `script_tasks`。按通道核对任务、阻塞和窗口，不把旧日志、其他通道或进程存活当成任务进展。只提交用户批准且已审阅的完整任务，先用 `check` 预检；仅当确认同一任务在运行、无巡检记录和阻塞时才 `attach`，不重复启动。双路分别观察，单路异常不停止另一通道。
 2. 需要巡检时，使用 `script_patrol start` 并检查 `start_reply`；正常期间由本机观察。订阅 MCP 警告或用 `wait` 等待交接。`observer_stale` 先核实后 `reconnect`，不得重新派发。无进展、脚本报错或退出都不证明已经释放输入或完成奖励。
 3. handoff 后仅查看异常通道的 `script_run status`、窗口和必要的压缩截图。需要停止时先核对目标和权限，仅停该通道脚本，复查队列、进程、输入锁和未决标记。明确释放后才允许已授权的安全恢复，遇未知界面、登录、付费或资源选择交用户。
 4. 复核恢复后的游戏窗口和入口，用原 `run_id`、`confirm_released`、`pre_check.require` 的进程名和双帧区域摘要 `resume`；不得靠 `resolve` 重置重试预算。验证结果后再 `resolve`，只有实测成功才传 `verified_success`。`experience` 仅作线索。详见 `docs/agent-quickstart.md`。

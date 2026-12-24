@@ -36,7 +36,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 1. 在 Yomori 主控中人工创建副会话通道并开启本机 MCP（设置 → 开发者）。如果主控尚未启动，可调用 `yomori_launch`（或运行 `.\savemyliver.exe yomori-launch`）从标准安装路径拉起主控并等待回环端口 `23100`（可用 `SML_YOMORI_PORT` 覆盖）就绪。运行 `savemyliver doctor` 或 `game_targets` 核对主控协议与通道状态。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
 2. **窗口目标无需强制预先登记**：`game_view`、`game_wait`、`game_observe`、`game_input`、`game_align`、`game_navigate`、`event_record`、`event_watch`、`event_execute` 和 `event_handoff` 均支持不查 `local/targets.json`，直接传 `channel`（通道名或 ID）和可选 `process_exe`（单通道在线时甚至可省略），自动识别通道分辨率、窗口客户区偏移与尺寸；可先用 `game_targets`（传 `channel`）列出副会话中的可见窗口。如果希望复用固定别名或在 `standard` 模式下保存 `approved` 摘要，可用 `game_target`（`action: "save"`）登记，其中 `process_exe`、`adapter_luid`、`size`、`port` 和 `transport`（默认 `auto`）均为可选字段。
 3. `game_targets` 始终只读，返回新旧两代 Yomori 能力探测（包括 `screenshot`、`window_input`、`move_relative`、`input_protocol`、`window_manage`、`scripts` 等）、通道状态及本地 `registered_targets`；传 `channel`/`process_exe` 可枚举可见窗口，传 `scope: "registered"` 可离线查看本地登记目标，传 `include_yomori_tools: true` 可附带 Yomori 工具清单。`game_connect` 支持传 `target`（兼容已登记别名或直接传实时通道名/ID）、`channel`（名称或 ID）或 `channel_id` 连接或（`full` 模式下）断开副会话。`game_target`（`action: "save"`）在 Yomori 在线时会自动把传入的通道名解析为真实通道 ID 后保存。
-4. **每日任务统一归口 Yomori**：日常脚本安装、通道绑定与队列调度由 Yomori 管理。Agent 仅通过 SML 的 `script_tasks` 和 `script_run` 交接，不能用原始透传替代截图、控制或队列安全检查。
+4. **每日任务统一归口 Yomori**：用 `daily_update` 预览配置差异。用 `script_tasks` 核对已审阅任务，通过 `script_patrol` 或 `script_run` 交接。不能用原始透传替代配置检查、截图、控制或队列安全检查。
 5. `game_observe` 采双帧，默认只返回识别信息；OCR 查询可选 `include_image: true` 附带第二帧截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`；`standard` 模式需将包 ID 与摘要写入目标的 `approved`，`full` 模式可直接运行。
 6. 用 `event_watch` 只读演练（`full` 模式可省略 `digest`），用 `event_execute` 发送真实输入（同时兼容旧版租约协议 `yomori_window_input` 与新版无状态协议 `yomori_input`）。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。遇到意外请遵循[恢复步骤](evidence-memory.md)。
 
@@ -63,6 +63,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `game_target` | `full` 模式：管理 `local/targets.json` 目标别名（`action: "save" \| "remove"`） | 无 |
 | `game_connect` | 按需连接已有通道（支持 `target`、`channel` 名称/ID、`channel_id`）；`full` 模式支持重连及 `disconnect: true`。连接超时后，先用 `game_targets` 只读核对通道状态，不要反复提交连接请求 | 无 |
 | `yomori_call` | `full` 模式：极薄透传调用本机 Yomori 任意 MCP 工具（如 `yomori_tasks`、`yomori_scripts`）并返回完整响应 | 按需 |
+| `daily_update` | [搭建或更新每日任务](#搭建或更新每日任务)。从 `status` 开始；用 `help` 离线查动作和参数 | 写入需 `full`、摘要和明确确认 |
 | `script_tasks` | 只读列出 Yomori 中已配置的本机脚本任务、已安装脚本包与通道/队列状态（隐藏本机绝对路径） | 无 |
 | `script_patrol` | [按通道巡检与恢复](#脚本巡检与恢复)。等待异常或结束，跨会话查看阻塞和已复核的恢复经验 | 修改需 `full` 和 `confirm_input: true` |
 | `script_run` | 受控调用或监控 Yomori 已配置脚本（`action: start/status/wait/stop`）；与 SML 共享独占派发锁及 `STOP`/`input.pending` 检查，支持启动前 `pre_check`、结束后 `post_check`、`timeout_secs`、`stop_on_timeout`、`stop_script_only`（仅停脚本尽量保留游戏窗口）、画面静默卡死检测（`stall_timeout_secs`/`stop_on_stall`）、多规则只读显存双帧 `stop_watch`（支持 `stop_on_match: false` 仅告警不杀脚本，OCR 支持 `ocr_scale`）、脱敏尾行 `recent_logs`、`remaining_windows`/`active_windows` 及 `include_image: true` 一次取图 | 按需 |
@@ -89,6 +90,28 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 2. 调用所需工具并传 `include_image: true` 查看结果画面。如果要靠近屏幕尺寸不随距离变化的 HUD 标记，设置可从画面确认的 `stop_on`，不要仅依赖标记的尺寸判断是否到达。
 3. 在目标游戏场景中核对相机灵敏度、对准收敛和导航停止位置。若启用了侧移脱困，也要核对脱困后的画面。未达到预期时，先检查画面和停止原因，不要直接重试。只读识别不能验证这些实机效果。
 
+## 搭建或更新每日任务
+
+首次配置、换机、修改预设和中断后继续都使用 `daily_update`。它只处理 Yomori 的旧版脚本任务，不读取或改写新版日历任务库。旧队列为空不代表没有日历任务。若已启用日历调度，请先核实不会重复配置或在更新期间启动。此功能需要包含该工具的 SML 和提供脚本管理接口的 Yomori，尚待安装版联调。
+
+不熟悉动作时，用 `{"action":"help"}` 查看列表，或用 `{"action":"help","topic":"apply"}` 只查应用更新的必填参数 `required`、可选参数 `optional` 和提示 `hint`。帮助不连接主控，也不会提交变更。已知动作可直接调用，无需先查帮助。缺少必填参数或混用不同动作的参数会在连接前被拒绝。
+
+业务结果中的 `next` 和 `hint` 只说明下一步，不代表已获授权。`create_channel_in_yomori`、`connect_channel_in_yomori` 和 `review_in_yomori` 表示需要在主控处理，不是可调用的动作。
+
+1. 调用 `{"action":"status"}`。如果有未决操作，先按下文核对，不要重新提交。没有未决操作时调用 `{"action":"discover"}`，查看 `channels`、`projects`、`installed` 和 `tasks`。没有通道时由本人在主控创建，连接后再查。`catalog_available:false` 表示未取得目录，不等于脚本不存在。
+2. 从已匹配的任务中取 `recipe`，或根据目录选择项目与预设。只复用这个对象，不复制通道、任务 ID、路径、账号、参数或授权。`recipe:null` 表示无法从现有绑定提取声明，不按名称猜测。`validate` 只离线检查格式，不验证来源、安装或游戏状态。声明是普通 JSON，不是可上传到活动社区的 `.smlpack`。
+3. 用本机的 `channel_id` 和声明调用 `preview`。同通道有多个同项目任务时，加上已核实的 `task_id`。以下均为占位值，需先替换：
+
+   ```json
+   {"action":"preview","channel_id":"CHANNEL_ID","recipe":{"format":1,"project_id":"PROJECT_ID","preset_id":"PRESET_ID"}}
+   ```
+
+4. 核对 `change`、原预设 `before_preset`、开关和目标范围。`download` 从主控目录下载缺失脚本；`task_create` 新建停用任务；`task_update` 调整入口或预设并保留原开关。仅在本人明确要求升级托管脚本时，在预览中加 `update_from`，值为当前完整版本。`update` 影响共享该项目的其他通道，先核对 `project_tasks`。不自动升级自行导入的脚本。
+5. 仅在确认这一步后，保留原参数，将 `action` 改为 `apply`，再加返回的 `digest` 和 `confirm_update:true`。写入需要已有 `full` 权限。队列忙、状态不明、存在未决输入或巡检、摘要改变时停止。不要同时在主控编辑。一次只写一项，不会启动脚本。
+6. 每步完成后，去掉 `update_from`、摘要和确认参数，重新 `preview`。空库存通常依次返回 `download`、`task_create`、`none`。旧任务可能直接返回 `task_update` 或 `none`。`none` 表示绑定一致，不表示已启用或执行成功。由本人核对登录、脚本内部设置、资源预算和完整队列后再决定是否启用。运行参见[脚本巡检与恢复](#脚本巡检与恢复)。
+
+**下载或写入中断时**，使用 `status`，不要重复 `apply`。本机 `runs/rust-daily/update-pending.json` 保存待核对的操作，不保存脚本路径和启动参数。存在记录时，SML 拒绝新的脚本派发和更新，不停止已运行的任务。`running` 表示仍在下载，`completed` 需要回读入口，`failed` 不等于已安装。若没有操作号且显示 `unconfirmed`，必须由本人先在主控核实是否写入、操作是否结束。确认已经处理后，用 `resolve` 传回本次 `status` 给出的 `digest`（不是预览摘要）、`confirm_update:true` 和 `confirm_resolved:true`，再预览。关闭记录不重放操作，也不证明任务完成。若操作号存在但无法确认终态，保留记录并排查主控。
+
 ## 每日任务与 Yomori 脚本交接
 
 每日脚本配置、通道任务绑定与队列状态统一保存在 Yomori 中，SML 不维护第二套每日白名单或脚本安装器；在需要于活动流程中安全调用本机已有脚本（如日常或自动战斗脚本）时，提供单输入源交接能力：
@@ -99,8 +122,9 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 - `wait` 固定起始通道和首次确认的运行任务 ID。多通道环境下，如果主控未报告队列归属，请传入 `channel_id`。`start` 按本次派发的任务清单和顺序核对运行任务。运行中已知的 ID 消失、变为无关任务或与通道信息冲突时，停止监控，不自动停止新任务。旧版主控始终不提供任务 ID 时，只能核对通道和队列状态。
 - 其他通道的空闲不能确认本通道已停止。非空但格式非法的通道或任务 ID 不能作为派发、完成或恢复的依据。自动停止前会再次核对任务；状态复核与发送停止请求是两次操作，无法排除两者之间发生切换。
 - **不要把空闲当作成功。** `wait` 只看到空闲时返回 `idle`。只有先观察到运行、再确认正常空闲才返回 `completed` 并执行已配置的 `post_check`。遇到 `queue_unknown`、`queue_abnormal` 或 `start_unconfirmed`，先用 `status` 复核任务、通道和输入释放，不重复启动。停止请求未确认时也不能接管输入。
+- **只看进度时显式传 `action:"status"`。** `script_run` 省略动作时按 `start` 处理，默认等待。同步启动和 `wait` 默认等 300 秒，超时会尝试停止脚本（`stop_on_timeout:true`）。长任务优先用[脚本巡检](#脚本巡检与恢复)；`script_patrol` 的 `wait` 超时只返回状态。
 - 对持续循环运行的辅助脚本（例如自动战斗或日常），可向 `script_run` 传入 `pre_check`（启动前显存双帧校验 `reject_if` / `require`）、`post_check`（脚本自然结束后核验是否出现假完成/仍停在登录页）、`stall_timeout_secs`（画面静默卡死早停/告警，可选 `stop_on_stall`）、可组合多规则 `stop_watch`（支持同时合并 `pack`、`packs`、`conditions`、`region`+`sha256`、`color_blob` 与 `ocr`（建议传小框 `region` 或 `ocr_scale: 2`）；设 `stop_on_match: false` 可仅返回 `stop_watch_alert` 而不杀游戏，便于登录/更新弹窗人工接管）、`stop_script_only: true`（在支持的 Yomori 上仅停脚本进程尽量保留游戏窗口）及 `timeout_secs`；结束/停止时自动附带 `remaining_windows`，`status` 同步返回 `active_windows`、`input_locked`、脱敏 `recent_logs` 且支持 `include_image: true` 一次查看状态与画面。
-- 如需编辑 Yomori 脚本或任务本身，请在主控中管理。Agent 不直连 Yomori 或用原始透传绕过 SML 的任务交接。
+- 脚本内部选项、手工包装脚本和日历规则仍在主控或第三方脚本中管理。Agent 不直连 Yomori 或用原始透传绕过 SML 的任务交接。
 - 护肝酱桌面端“监控”页以只读方式实时呈现各通道状态、前台窗口及 Yomori 当前运行任务（运行中提供紧急停止入口），并承载 SML 声明式活动包的运行与 AI 慢系统修复。
 
 ### SML 访问模式

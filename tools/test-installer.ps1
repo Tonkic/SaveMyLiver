@@ -46,6 +46,12 @@ try {
     # 2. Verify installed binary serves MCP tools cleanly.
     $reply='{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & $exe mcp | ConvertFrom-Json
     Assert ('event_record' -in $reply.result.tools.name -and 'game_observe' -in $reply.result.tools.name -and 'game_wait' -in $reply.result.tools.name) 'MCP discovery failed'
+    Assert ('daily_update' -in $reply.result.tools.name) 'daily_update MCP tool missing'
+    $helpReply='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"daily_update","arguments":{"action":"help","topic":"apply"}}}' | & $exe mcp | ConvertFrom-Json
+    $detail=$helpReply.result.structuredContent
+    Assert ($detail.topic -eq 'apply' -and 'digest' -in $detail.required -and 'confirm_update' -in $detail.required) 'Offline daily_update help failed'
+    $skill=Join-Path $install '.agents\skills\savemyliver\SKILL.md'
+    Assert ([IO.File]::Exists($skill) -and [IO.File]::ReadAllText($skill).Contains('daily_update')) 'Daily update Skill missing'
     if ($env:SML_DEV_VERSION) {
         $version = $env:SML_DEV_VERSION
         Assert ((& $exe --version) -ceq "SaveMyLiver $version (Rust)") 'CLI version mismatch'

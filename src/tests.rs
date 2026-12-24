@@ -341,6 +341,97 @@ fn admin_targets_and_markers_require_full_access() -> Result<()> {
 }
 
 #[test]
+fn daily_update_validates_portable_recipes_offline() -> Result<()> {
+    let recipe = json!({"format":1,"project_id":"demo","preset_id":"demo:daily"});
+    let request = json!({"action":"validate","recipe":recipe});
+    assert_eq!(
+        service::dispatch("daily_update", request.clone())?["valid"],
+        true
+    );
+    for field in ["args", "path", "channel_id", "confirm_update"] {
+        let mut invalid = request.clone();
+        invalid["recipe"][field] = json!("rejected");
+        assert!(service::dispatch("daily_update", invalid).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn daily_update_help_is_offline_and_matches_the_advertised_actions() -> Result<()> {
+    let tool = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "daily_update")
+        .unwrap();
+    assert_eq!(tool["annotations"]["readOnlyHint"], false);
+    let fields = &tool["inputSchema"]["properties"];
+    let index = service::dispatch("daily_update", json!({"action":"help"}))?;
+    assert_eq!(index["next"], "status");
+    assert_eq!(index["actions"], fields["action"]["enum"]);
+    for action in index["actions"].as_array().unwrap() {
+        let result = service::handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"daily_update","arguments":{"action":"help","topic":action}}}))
+        .unwrap();
+        let detail = &result["result"]["structuredContent"];
+        assert_eq!(detail["topic"], *action);
+        assert!(detail["hint"].is_string());
+        for key in ["required", "optional"] {
+            for field in detail[key].as_array().unwrap() {
+                assert!(fields[field.as_str().unwrap()].is_object());
+            }
+        }
+        if action == "apply" || action == "resolve" {
+            assert!(
+                detail["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("digest"))
+            );
+            assert!(detail["hint"].as_str().unwrap().contains("full"));
+            assert!(detail.get("confirm_update").is_none());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn daily_update_rejects_misplaced_arguments_before_contacting_yomori() {
+    let recipe = json!({"format":1,"project_id":"demo","preset_id":"demo:daily"});
+    for (request, field) in [
+        (json!({"action":"help","topic":"start"}), "topic"),
+        (
+            json!({"action":"help","confirm_update":true}),
+            "confirm_update",
+        ),
+        (json!({"action":"apply","topic":"help"}), "topic"),
+        (json!({"action":"preview","recipe":recipe}), "channel_id"),
+        (
+            json!({"action":"status","confirm_update":true}),
+            "confirm_update",
+        ),
+        (json!({"action":"discover","task_id":"T1"}), "task_id"),
+        (
+            json!({"action":"validate","recipe":recipe,"channel_id":"one"}),
+            "channel_id",
+        ),
+        (
+            json!({"action":"preview","channel_id":"one","recipe":recipe,"update_from":" "}),
+            "update_from",
+        ),
+        (
+            json!({"action":"apply","recipe":recipe,"channel_id":"one","digest":"bad","confirm_update":true}),
+            "digest",
+        ),
+        (
+            json!({"action":"resolve","digest":"a".repeat(64),"confirm_update":true}),
+            "confirm_resolved",
+        ),
+    ] {
+        let error = service::dispatch("daily_update", request).unwrap_err();
+        assert!(error.to_string().contains(field), "{field}: {error}");
+    }
+}
+
+#[test]
 fn full_access_tools_are_registered() {
     let names: Vec<_> = service::tools()
         .into_iter()
@@ -351,6 +442,7 @@ fn full_access_tools_are_registered() {
         "admin_state",
         "yomori_launch",
         "yomori_call",
+        "daily_update",
         "script_tasks",
         "script_run",
         "script_patrol",
@@ -573,6 +665,9 @@ fn game_observe_schema_accepts_batch_regions() {
     assert!(instr.contains("guide_search"));
     assert!(instr.contains("script_run"));
     assert!(instr.contains("community_install"));
+    assert!(instr.contains("daily_update"));
+    assert!(instr.contains("d3d11") && instr.contains("STOP"));
+    assert!(!instr.contains("update_from") && !instr.contains("confirm_update"));
 
     let pm = service::tools()
         .into_iter()
