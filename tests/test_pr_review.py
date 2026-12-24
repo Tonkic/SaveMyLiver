@@ -391,7 +391,7 @@ def test_main_allows_round_six_for_large_allowlisted_pr_and_blocks_external_pr(
     monkeypatch.setenv("PR_HEAD_SHA", "cafebabe1234")
     monkeypatch.setenv("AUTO_MERGE_ALLOWLIST", "Tonkic")
 
-    # 1) Allowlisted maintainer with 700 changed lines gets cap=10 and runs round 6/10 -> approves & auto-merges
+    # 1) Round 6/10 earns review eligibility, not a merge receipt.
     called = {"n": 0}
 
     def fake_review(**_kw: object) -> dict[str, object]:
@@ -409,6 +409,8 @@ def test_main_allows_round_six_for_large_allowlisted_pr_and_blocks_external_pr(
     maint_outputs = dict(line.split("=", 1) for line in out_maint.read_text(encoding="utf-8").splitlines() if "=" in line)
     assert maint_outputs["verdict"] == "approve"
     assert maint_outputs["allow_auto_merge"] == "true"
+    assert maint_outputs["maintainer"] == "true"
+    assert "不代表已合并" in comment_maint.read_text(encoding="utf-8")
     assert maint_outputs["review_round"] == "6"
     assert maint_outputs["max_reviews"] == "10"
     assert maint_outputs["changed_lines"] == "700"
@@ -548,3 +550,20 @@ def test_build_review_prompts_and_main_convergence_mode(
     assert seen["review_round"] == 3
     assert seen["max_reviews"] == 5
     assert seen["prior_blocking_issues"] == ["round 2 blocker"]
+
+
+def test_truncated_review_is_never_merge_eligible(tmp_path, monkeypatch):
+    diff = tmp_path / "large.diff"
+    diff.write_text("+" * (pr_review.MAX_DIFF_CHARS + 1), encoding="utf-8")
+    out = tmp_path / "outputs"
+    for key, value in {
+        "PR_DIFF_FILE": diff, "PR_COMMENT_FILE": tmp_path / "comment", "GITHUB_OUTPUT": out,
+        "PR_SAME_REPO": "true", "PR_AUTHOR": "trusted", "AUTO_MERGE_ALLOWLIST": "trusted",
+        "PR_COMMENTS_FILE": "", "TONKIC_API_KEY": "test-key",
+    }.items():
+        monkeypatch.setenv(key, str(value))
+    monkeypatch.setattr(pr_review, "call_tonkic_review", lambda **kw: {
+        "verdict": "approve", "summary": "ok", "blocking_issues": [], "suggestions": [],
+    })
+    assert pr_review.main() == 0
+    assert "allow_auto_merge=false" in out.read_text(encoding="utf-8").splitlines()

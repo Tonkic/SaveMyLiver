@@ -80,7 +80,7 @@ try {
         Copy-Item -LiteralPath $file -Destination $to
         if ($file.EndsWith('.md')) {
             $doc=[IO.File]::ReadAllText($to)
-            $doc=$doc -replace '\[([^\]]+)\]\((\.\./src/[^)]+|docs/documentation-workflow\.md)\)', '$1 (`$2`)'
+            $doc=$doc -replace '\[([^\]]+)\]\((\.\./src/[^)]+|docs/(?:documentation-workflow|development)\.md)\)', '$1 (`$2`)'
             [IO.File]::WriteAllText($to,$doc)
         }
     }

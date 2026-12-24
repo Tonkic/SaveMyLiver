@@ -1,5 +1,6 @@
 //! Only GitHub selects the build and its digest. Pages is an untrusted byte mirror.
 use super::{Local, Ui, caption, controls, egui, packs, plugins};
+use crate::update_gate::{self as gate, install_dir};
 use anyhow::{Context, Result, ensure};
 use reqwest::blocking::Client;
 use semver::Version;
@@ -16,9 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod gate;
 mod switch;
-pub(crate) use gate::{Session, activity, manager};
 use std::sync::Arc;
 use switch::Restart;
 pub(crate) use switch::{is_trial, worker};
@@ -59,21 +58,6 @@ fn save(channel: Channel) -> Result<()> {
     fs::create_dir_all(dir)?;
     ensure!(packs::plain(dir)?.is_dir(), "更新设置目录无效");
     plugins::atomic(&path, &serde_json::to_vec(&channel)?)
-}
-
-fn install_dir() -> Result<PathBuf> {
-    let root =
-        PathBuf::from(env::var_os("LOCALAPPDATA").context("缺少本地目录")?).join("SaveMyLiver");
-    let exe = root.join("savemyliver.exe");
-    ensure!(
-        root == packs::home()?
-            && packs::plain(&root)?.is_dir()
-            && packs::plain(&exe)?.is_file()
-            && env::current_exe()?.canonicalize()? == exe.canonicalize()?
-            && packs::plain(&root.join("unins000.exe"))?.is_file(),
-        "仅默认目录的安装版支持自动安装"
-    );
-    Ok(root)
 }
 
 fn client() -> Result<Client> {

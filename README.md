@@ -74,7 +74,7 @@
   <img src="docs/assets/architecture.svg" width="100%" alt="护肝酱 (SaveMyLiver) 快慢双系统与副会话隔离架构图" />
 </p>
 
-👉 [在线查看开发路线图（功能演进 · 跨功能关联 · DAG 依赖）](https://tonkic.github.io/SaveMyLiver/roadmap/) · 本机计划、提示词归档与 AI 整理摘要：[开发路线图指南](docs/roadmap.md)
+想快速了解谁做决定、谁执行、什么时候停，先读[一页看懂护肝酱](docs/design.md#一页看懂护肝酱)。要查功能进度和开发项的前置条件，查看[在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/)或[路线图指南](docs/roadmap.md#先选对视图)。
 
 ## 文档索引
 
@@ -83,6 +83,7 @@
 | 安装、升级、卸载、多宿主 MCP 配置与便携包用法 | [安装指南 (INSTALL.md)](INSTALL.md) |
 | 全部 MCP 工具参数、显存/OCR 观察、脚本交接与访问模式 | [Agent 接入与工具手册](docs/agent-quickstart.md) |
 | 识别规则、双帧确认、快慢双系统与安全边界 | [架构与执行边界](docs/design.md) |
+| 修改源码、检查依赖、准备 PR 与交接 | [编码 Agent 开发指南（源码仓库）](docs/development.md) |
 | 活动包插件、社区目录订阅、AI 修复与投稿（PR / `savemyliver@163.com`） | [插件、社区与修复](docs/plugins.md) |
 | 运行记录、排障与未决状态恢复 | [证据与恢复](docs/evidence-memory.md) |
 | 按功能分类或 DAG 查看项目进度、在线只读预览或本机自动归档提示词 | [在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/) · [本机使用指南](docs/roadmap.md) |

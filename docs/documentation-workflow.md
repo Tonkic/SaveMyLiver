@@ -2,13 +2,28 @@
 
 开发时同步更新受影响的文档，和代码一起提交。推送到 `main` 后，在 GitHub 的 **Actions → SaveMyLiver documentation sync (TonKic API) → Summary** 查看二次审阅结果。文档工作流只出报告，不创建分支或 PR，也不推送或合并。普通贡献 PR 仍由独立的 `pr-review-tonkic.yml` 审阅。
 
+## 通过 PR 交付
+
+代码、活动包和独立文档使用短期分支和非草稿 PR，受影响的文档随代码一起改。开发者从[编码 Agent 开发指南](development.md)开始。以下说明仓库中的工作流配置，不代表线上已经设置分支保护。
+
+1. **先检查。** 目标为 `main` 的 PR 由 [PR 工作流](../.github/workflows/pr-review-tonkic.yml)调用[离线测试](../.github/workflows/offline-tests.yml)，在 Windows 和 Ubuntu 检查架构、Rust、活动包和文档。另一个 Windows 作业隔离打包并测试安装器，不上传产物，不发布 Beta。汇总项 `SML PR checks` 要求两项均成功，跳过或失败不能通过。
+2. **再审阅。** 启用审阅时，同仓非草稿 PR 的审阅作业使用基线提交的脚本，读取差异和历史评论，不执行 PR 源码。外部 Fork 和 Dependabot 发起的运行只做验证，交维护者审阅。AI 评论不等于人工批准，也不能替代测试。
+3. **核对是否可自动合并。** [合并检查](../tools/pr_gate.py)只在验证成功、审阅同意且符合自动处理条件后运行。只处理受保护的 `main`，重新核对当前基线、头提交和完整文件清单。白名单维护者可提交纯文档（`README.md` 或 `docs` 下单层 Markdown）或纯活动包；其他同仓贡献者的纯活动包还须启用 `SAVEMYLIVER_EVENT_PACK_AUTO_MERGE`。代码、权限、工作流、删除、改名、混合或截断的改动留给维护者。
+4. **确认分发。** 自动合并只尝试一次绑定头提交的 squash 合并，不排队或降级重试。只有返回已合并、合并提交仍是主线头时，才发送 `sml-main-updated` 触发[产品构建](../.github/workflows/windows-product.yml)。人工合并按主线推送构建。检查实际主线 SHA 和产物，不根据 PR 评论推断成功。正式版仍由负责人决定。
+
+[邮件投稿](../.github/workflows/mail-pack-intake.yml)只创建脱敏 PR。`pr` 模式等待人工合并；`auto_publish` 仅为该机器人分支的原始提交申请自动处理，仍须经过上述检查。若机器人 PR 的工作流等待批准，请维护者先核对差异并批准运行；缺少结果时不要绕过检查合并。
+
+**首次启用**：由维护者核实普通 PR 和机器人 PR 都能产生 `SML PR checks`，验证失败样例确实阻止自动合并，再为 `main` 要求通过 PR、分支保持最新、必需检查 `SML PR checks` 并限制绕过。首次引入合并脚本的 PR 由维护者处理。此后以一次低风险改动核对合并后只构建对应的主线版本。设置仓库保护需要单独授权。
+
+PR 说明至少回答三个问题：这次改变了什么业务行为或依赖方向？哪些安全条件保持不变？有哪些对应当前提交的检查结果，哪些还没验收？
+
 ## 运行入口
 
 | 文件 | 用途 |
 | --- | --- |
 | [文档规范](documentation-standard.md) | 面向人类任务的写作和证据要求 |
 | [文档同步工作流](../.github/workflows/docs-sync-tonkic.yml) | 检查 `main` 的文档影响并上传审阅报告 |
-| [PR 审阅工作流](../.github/workflows/pr-review-tonkic.yml) | 非草稿 PR 自动审阅与维护者白名单自动合并 |
+| [PR 工作流](../.github/workflows/pr-review-tonkic.yml) | 复用离线检查、安装冒烟、按条件审阅与合并 |
 | [检查程序](../tools/docs_sync.py) | push 范围、白名单、报告和本地链接检查 |
 | [文档同步调用脚本](../tools/tonkic_docs_sync.py) | OpenAI 兼容 API 请求和文档返回校验 |
 | [PR 审阅调用脚本](../tools/tonkic_pr_review.py) | PR diff 自动审阅与 `AUTO_MERGE_ALLOWLIST` 门禁 |
@@ -29,7 +44,8 @@
 | Variable | `SAVEMYLIVER_PR_MAX_REVIEWS` | 可选。单个 PR 的最大自动审阅次数；留空或设为 `auto` 时按 diff 改动行数动态分配（同仓白名单维护者：`<= 200` 行 5 次、`201–600` 行 7 次、`> 600` 行 10 次；非白名单或外部 Fork 固定为 5 次，防止灌水刷额度）；填写正整数时作为所有 PR 的固定上限 |
 | 工作流固定值 | `TONKIC_API_MODEL` | `gpt-6.2-sol`。无需设置同名仓库变量；更换模型时审阅工作流差异。 |
 | Variable | `TONKIC_API_BASE` | 可选。默认 `https://tonkicapi.xyz/v1`；只填写 API 根路径 |
-| Variable | `SAVEMYLIVER_DOCS_SYNC_ENABLED` | 设为 `true` 才同时启用 `docs-sync-tonkic.yml` 与 `pr-review-tonkic.yml` 工作流 |
+| Variable | `SAVEMYLIVER_DOCS_SYNC_ENABLED` | 设为 `true` 时启用主线文档审阅和同仓 PR 的 AI 审阅。PR 离线检查和安装冒烟不依赖此开关。 |
+| Variable | `SAVEMYLIVER_EVENT_PACK_AUTO_MERGE` | 设为 `true` 时允许普通同仓纯活动包 PR 申请自动合并，不替代验证。邮件投稿另由投稿模式决定。 |
 
 默认请求地址为 `https://tonkicapi.xyz/v1/chat/completions`。脚本发送 Bearer Token、`model`、`temperature: 0` 和 Chat Completions `messages`，并读取 `choices[0].message.content`。这依赖服务端提供 OpenAI 兼容接口；模型名、Token 权限和服务端响应格式必须通过一次 GitHub Actions 运行确认。
 
@@ -42,7 +58,7 @@
 3. 审阅程序只在运行器的临时工作区尝试白名单内的建议。`tools/docs_sync.py guard` 复核范围、报告、文件和链接，并确认远端分支仍指向本次提交。建议不会写回仓库。
 4. 在运行摘要中查看建议和理由。需要修订时，核实后随代码或单独提交文档，不需要处理机器人 PR。
 5. 工作流不运行项目测试、不读取测试 CI 结果、不启动游戏。报告中的 `test_evidence` 固定为 `unavailable`，限制中必须明确项目测试和实机未验证。
-6. PR 自动审阅工作流（[`.github/workflows/pr-review-tonkic.yml`](../.github/workflows/pr-review-tonkic.yml)）按已成功发布的 `github-actions[bot]` 历史审阅评论计数（非 API 调用次数；若评论发布失败，重跑仍会再次审阅）。当 `SAVEMYLIVER_PR_MAX_REVIEWS` 留空或为 `auto` 时，同仓 `AUTO_MERGE_ALLOWLIST` 维护者 PR 按非空 diff 变更行数动态决定上限（`<= 200` 行 5 次、`201–600` 行 7 次、`> 600` 行 10 次），非白名单或外部 Fork PR 固定为 `5` 次以防通过灌水 diff 消耗额度；若设置 `SAVEMYLIVER_PR_MAX_REVIEWS` 为正整数则统一按固定上限生效。第 1–2 轮执行全量务实审阅；第 3 轮起进入收敛模式，脚本仅从真实 `github-actions[bot]` 的上一轮审阅评论提取阻塞项作为核验上下文（忽略普通用户评论防注入），优先确认上轮阻塞项是否修复及是否存在确定性崩溃/安全越界/未加锁写路径，而将已有基础互斥保护下的低概率多进程、超时或重入边界竞态归入建议项以避免无限发散。达到上限后直接跳过 TonKic API 调用：非白名单或外部 Fork PR 未通过（或在最后一轮通过后继续推送新提交）时自动回复并关闭；若恰好在最后一轮通过且 `head` 提交未变，则保留开放供维护者人工确认；在 `AUTO_MERGE_ALLOWLIST` 内的同仓维护者 PR 仅提示一次并保留给人工决定。
+6. 同仓 PR 的审阅次数按 `github-actions[bot]` 已发布的评论计算，评论发布失败重跑会再次调用 API。前两轮审阅完整差异（超过 120,000 字符会截断并转人工合并）；第 3 轮起优先核对上一轮阻塞项。达到上限时，同仓白名单维护者的 PR 保留给人工决定；其他参加自动审阅的 PR 若仍未通过则关闭。最后一轮已通过且头提交未变时，重跑保留 PR，不再次自动合并。
 
 云端可提出修改建议的文档为：
 

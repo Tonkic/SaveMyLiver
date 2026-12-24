@@ -609,7 +609,7 @@ fn read_request(src: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
 
 pub fn serve() -> Result<()> {
     #[cfg(windows)]
-    let session = crate::desktop::update::Session::installed()?;
+    let session = crate::update_gate::Session::installed()?;
     // Keep the blocking stdin read separate so an idle server can retire between calls.
     // Only this thread dispatches requests and writes replies. Never replay a line.
     let (tx, rx) = std::sync::mpsc::sync_channel(0);

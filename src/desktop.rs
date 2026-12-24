@@ -338,7 +338,7 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
     let _manager = if companion {
         None
     } else {
-        update::manager(trial)?
+        crate::update_gate::manager(trial)?
     };
     // Detach only the GUI process's own console, not a calling shell.
     unsafe {

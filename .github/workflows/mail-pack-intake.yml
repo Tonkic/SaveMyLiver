@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "check = IMAP connectivity only, dry_run = validate+AI without PR, pr = open sanitized PR, auto_publish = open PR and auto-merge"
+        description: "check = IMAP only, dry_run = validate+AI, pr = open for manual merge, auto_publish = request checked PR merge"
         required: true
         default: check
         type: choice
@@ -31,8 +31,6 @@ concurrency:
 
 jobs:
   intake:
-    outputs:
-      published: ${{ steps.publish.outputs.published }}
     if: >-
       github.repository == 'Tonkic/SaveMyLiver' &&
       (
@@ -102,7 +100,7 @@ jobs:
             --known-digests-file /tmp/known_digests.txt \
             --report-json /tmp/mail_intake_report.json
 
-      - name: Open sanitized PRs (and optionally auto-publish)
+      - name: Open sanitized PRs for the shared checks
         id: publish
         if: steps.cfg.outputs.mode == 'pr' || steps.cfg.outputs.mode == 'auto_publish'
         env:
@@ -110,7 +108,6 @@ jobs:
           INTAKE_MODE: ${{ steps.cfg.outputs.mode }}
         run: |
           set -euo pipefail
-          echo "published=false" >> "$GITHUB_OUTPUT"
           COUNT="$(python3 -c 'import json; d=json.load(open("/tmp/mail_intake_report.json", encoding="utf-8")); print(len(d.get("approved", [])))')"
           if [ "$COUNT" -eq 0 ]; then
             echo "No new approved event packs."
@@ -148,10 +145,12 @@ jobs:
             fi
 
             git commit -m "feat(event-pack): add ${PACK_ID} via mail intake"
-            git push -f origin "$BRANCH"
+            git push origin "$BRANCH"
+            HEAD_SHA="$(git rev-parse HEAD)"
 
             cat > /tmp/pr_body.md <<EOF
           <!-- pack-digest:${DIGEST} -->
+          <!-- mail-mode:${INTAKE_MODE}:${HEAD_SHA} -->
           ### 邮箱投稿自动审核入库（已剥离发件人及邮件原文）
 
           - **活动 ID**：\`${PACK_ID}\`
@@ -170,24 +169,5 @@ jobs:
               --title "feat(event-pack): ${GAME} · ${ACTIVITY} (${PACK_ID})" \
               --body-file /tmp/pr_body.md)"
             echo "Created sanitized PR: ${PR_URL}"
-
-            if [ "$INTAKE_MODE" = "auto_publish" ]; then
-              gh pr merge "$PR_URL" --squash --delete-branch
-              git fetch origin main
-              echo "published=true" >> "$GITHUB_OUTPUT"
-            fi
+            echo "PR checks must run before merge; approve pending workflow runs if requested." >> "$GITHUB_STEP_SUMMARY"
           done
-          if grep -qx 'published=true' "$GITHUB_OUTPUT"; then
-            gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" -f event_type=sml-main-updated
-          fi
-
-  publish-catalog:
-    needs: intake
-    if: needs.intake.outputs.published == 'true'
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/community-catalog.yml

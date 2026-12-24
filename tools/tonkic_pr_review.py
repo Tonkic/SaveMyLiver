@@ -342,8 +342,8 @@ def should_auto_merge(
     pure_event_pack: bool = False,
     allow_event_pack_auto_merge: bool = False,
 ) -> bool:
-    """Allow auto-merge for allowlisted same-repo maintainers, or cleanly approved pure declarative event-pack PRs when enabled."""
-    if verdict != "approve" or blocking_issues:
+    """Return review eligibility only. CI and the base branch gate decide whether to merge."""
+    if not same_repo or verdict != "approve" or blocking_issues:
         return False
     if pure_event_pack and allow_event_pack_auto_merge:
         return True
@@ -549,7 +549,7 @@ def format_comment(
             f"\n> 该 PR 已达单 PR 最多 {max_reviews} 次自动审阅上限，后续不再自动调用 TonKic API，请维护者人工确认后决定是否合并。"
         )
     elif auto_merge:
-        lines.append("\n> 已通过自动审阅并满足维护者白名单条件，将自动合并。")
+        lines.append("\n> 自动审阅通过。仍需核对检查结果、改动范围和分支保护；本评论不代表已合并。")
     else:
         lines.append("\n> 请仓库维护者人工确认后再合并。")
     return "\n".join(lines) + "\n"
@@ -653,7 +653,7 @@ def main() -> int:
     allow_event_pack_auto_merge = (
         os.environ.get("EVENT_PACK_AUTO_MERGE", "").strip().lower() == "true"
     )
-    auto_merge = should_auto_merge(
+    auto_merge = len(diff_text) <= MAX_DIFF_CHARS and should_auto_merge(
         author=author,
         same_repo=same_repo,
         allowlist_raw=allowlist_raw,
@@ -690,6 +690,7 @@ def main() -> int:
         {
             "verdict": output_verdict,
             "allow_auto_merge": "true" if auto_merge else "false",
+            "maintainer": "true" if allowlisted else "false",
             "pure_event_pack": "true" if pure_event_pack else "false",
             "close_pr": "true" if close_pr else "false",
             "post_comment": "true",

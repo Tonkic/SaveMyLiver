@@ -55,9 +55,58 @@
       "reviews": [],
       "evidence": "",
       "note": ""
+    },
+    {
+      "id": "6e986e3b6de24954afd819f2f18cb7f8",
+      "title": "架构边界与合并质量",
+      "feature": "开发与交付",
+      "status": "开发中",
+      "modules": [],
+      "deps": [],
+      "reviews": [],
+      "evidence": "",
+      "note": ""
     }
   ],
   "prompts": [
+    {
+      "id": "a23fee061cbf49f6ae3b8be177c62554",
+      "goal": "6e986e3b6de24954afd819f2f18cb7f8",
+      "text": "以后改护肝酱都走普通 PR，测试不通过就别合并，邮件投稿也一样。希望接手的 Agent 看一份指南就知道该读哪里、怎么检查和交接。先把更新协调从桌面界面里分开，别让模块又互相依赖，也别打断现有任务和请求。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T22:32:18+08:00",
+      "codeFiles": [
+        ".github/workflows/mail-pack-intake.yml",
+        ".github/workflows/offline-tests.yml",
+        ".github/workflows/pr-review-tonkic.yml",
+        "src/desktop.rs",
+        "src/desktop/update.rs",
+        "src/desktop/update/gate.rs",
+        "src/main.rs",
+        "src/service.rs",
+        "src/update_gate.rs",
+        "tests/test_pr_review.py",
+        "tools/check_architecture.py",
+        "tools/package-windows.ps1",
+        "tools/pr_gate.py",
+        "tools/roadmap/seed.py",
+        "tools/test_architecture.py",
+        "tools/test_mail_pack_intake.py",
+        "tools/test_pr_gate.py",
+        "tools/tonkic_pr_review.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "agent",
+        "c0332b4f86084bb79af6a2a83dd958c3"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
     {
       "id": "ce1a7550493743079fe7f209c8f09192",
       "goal": "c0332b4f86084bb79af6a2a83dd958c3",

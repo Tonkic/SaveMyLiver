@@ -1,9 +1,27 @@
 //! One Windows file lock per installation. No request data or process IDs on disk.
-use super::{Result, fs, install_dir, packs};
-use anyhow::Context;
-use std::path::Path;
+use crate::packs;
+use anyhow::{Context, Result, ensure};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
-pub(super) fn open(root: &Path, name: &str) -> Result<fs::File> {
+pub(crate) fn install_dir() -> Result<PathBuf> {
+    let root =
+        PathBuf::from(env::var_os("LOCALAPPDATA").context("缺少本地目录")?).join("SaveMyLiver");
+    let exe = root.join("savemyliver.exe");
+    ensure!(
+        root == packs::home()?
+            && packs::plain(&root)?.is_dir()
+            && packs::plain(&exe)?.is_file()
+            && env::current_exe()?.canonicalize()? == exe.canonicalize()?
+            && packs::plain(&root.join("unins000.exe"))?.is_file(),
+        "仅默认目录的安装版支持自动安装"
+    );
+    Ok(root)
+}
+
+pub(crate) fn open(root: &Path, name: &str) -> Result<fs::File> {
     let dir = root.join("updates");
     fs::create_dir_all(&dir)?;
     anyhow::ensure!(packs::plain(&dir)?.is_dir(), "更新目录无效");

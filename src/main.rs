@@ -21,6 +21,8 @@ mod recognition;
 mod repair;
 mod scripts;
 mod service;
+#[cfg(windows)]
+mod update_gate;
 mod vision;
 mod web;
 mod window;
@@ -36,7 +38,7 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_default();
     #[cfg(windows)]
-    let _activity = desktop::update::activity(&command)?;
+    let _activity = update_gate::activity(&command)?;
     match command.as_str() {
         #[cfg(windows)]
         "update-worker" => {
