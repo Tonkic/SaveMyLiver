@@ -70,6 +70,47 @@
   ],
   "prompts": [
     {
+      "id": "87daf02535784a8fa3ef59b754f7b9cc",
+      "goal": "6e986e3b6de24954afd819f2f18cb7f8",
+      "text": "把脚本巡检的判断和 Yomori 的消息格式分开，别把其他通道的进展算到当前任务上。让窗口执行器负责确认目标，取帧失败时别重复输入。路线图里能否分开看业务规则和源码依赖，直接找到实现和测试？项目专用投稿邮箱可以公开，审阅时别误报，也别放宽其他隐私检查。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T23:07:58+08:00",
+      "codeFiles": [
+        "src/frames.rs",
+        "src/frames/contract.rs",
+        "src/scripts/patrol.rs",
+        "src/scripts/patrol/policy.rs",
+        "src/vision.rs",
+        "src/window.rs",
+        "tests/test_pr_review.py",
+        "tools/check_architecture.py",
+        "tools/roadmap/app.js",
+        "tools/roadmap/architecture.css",
+        "tools/roadmap/architecture.js",
+        "tools/roadmap/architecture.py",
+        "tools/roadmap/export_static.py",
+        "tools/roadmap/index.html",
+        "tools/roadmap/seed.py",
+        "tools/roadmap/server.py",
+        "tools/roadmap/test_roadmap.py",
+        "tools/test_architecture.py",
+        "tools/tonkic_pr_review.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts",
+        "frames",
+        "run",
+        "aa297db62a414aab850a8eb0707c963e"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "a23fee061cbf49f6ae3b8be177c62554",
       "goal": "6e986e3b6de24954afd819f2f18cb7f8",
       "text": "以后改护肝酱都走普通 PR，测试不通过就别合并，邮件投稿也一样。希望接手的 Agent 看一份指南就知道该读哪里、怎么检查和交接。先把更新协调从桌面界面里分开，别让模块又互相依赖，也别打断现有任务和请求。",

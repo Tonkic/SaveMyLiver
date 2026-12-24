@@ -1,5 +1,6 @@
 //! Window identity and lease ownership belong to Yomori, never to a pack.
 use crate::frames::{self, Transport};
+pub(crate) use crate::frames::{Frame, Target, fresh};
 use crate::{
     event::Graph,
     packs, queue,
@@ -10,10 +11,12 @@ use image::RgbImage;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     fs::{self, File},
     path::Path,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 #[derive(Deserialize)]
@@ -34,32 +37,18 @@ struct StoredTarget {
     approved: std::collections::HashMap<String, String>,
 }
 
-#[derive(Clone, Debug)]
-pub struct Target {
-    pub alias: String,
-    pub channel_id: String,
-    pub process_exe: Option<String>,
-    pub adapter_luid: Option<String>,
-    pub size: [u32; 2],
-    pub client_origin: [u32; 2],
-    pub transport: Transport,
-    pub approved: std::collections::HashMap<String, String>,
-    pub window_ref: Option<String>,
-    pub(crate) window_identity: Option<Value>,
+// Keep the control sequence here. Transport must never choose or rebind a window.
+impl frames::Source<'_> {
+    fn reopen_after_input(&mut self) -> Result<()> {
+        #[cfg(windows)]
+        if let Some((api, original)) = self.retire_after_input() {
+            let verified = after_input(api, original)?;
+            self.reopen_verified(&verified)?;
+        }
+        Ok(())
+    }
 }
-pub struct Frame {
-    pub meta: Value,
-    pub pixels: RgbImage,
-}
-pub fn fresh(m: &Value) -> Result<()> {
-    let t = m["capturedAtMs"].as_u64().context("missing timestamp")?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-    ensure!(
-        now.checked_sub(t as u128).is_some_and(|d| d < 5000),
-        "stale capture"
-    );
-    Ok(())
-}
+
 pub fn fingerprint(img: &RgbImage, [x, y, w, h]: [u32; 4]) -> Result<String> {
     rgb_digest(img, [x, y, w, h], None)
 }
@@ -823,6 +812,7 @@ fn identity(row: &Value) -> Value {
     json!({"pid":row["pid"],"process_id":row["process_id"],"hwnd":row["hwnd"],"class_name":row["class_name"]})
 }
 
+#[cfg(any(windows, test))]
 fn rebound_ref(t: &Target, list: &Value) -> Result<String> {
     let exe = t.process_exe.as_deref().context("missing process")?;
     let mut rows = list["windows"]
@@ -864,7 +854,8 @@ fn rebound_ref(t: &Target, list: &Value) -> Result<String> {
     Ok(key.to_owned())
 }
 
-pub(crate) fn after_input(api: &Local, t: &Target) -> Result<Target> {
+#[cfg(windows)]
+fn after_input(api: &Local, t: &Target) -> Result<Target> {
     let mut next = t.clone();
     if t.window_ref.is_some() && t.process_exe.is_some() {
         next.window_ref = Some(rebound_ref(

@@ -5,19 +5,19 @@ MODULES = [
     ('session', '副会话连接', 'yomori.rs channel.rs'),
     ('packs', '活动包管理', 'packs.rs plugins.rs bundle.rs community.rs'),
     ('scripts', '脚本交接', 'scripts.rs'),
-    ('frames', '显存取帧', 'frames.rs gpu.rs'),
+    ('frames', '显存取帧', 'frames.rs frames/contract.rs gpu.rs'),
     ('events', '活动编排', 'event.rs modules.rs'),
     ('nav', '视觉导航', 'window/navigate.rs window/align.rs'),
     ('ocr', 'OCR 文字识别', 'ocr_onnx.rs recognition.rs'),
     ('run', '活动执行', 'window.rs window/direct.rs window/recording.rs'),
     ('wait', '条件等待', 'window/wait.rs'),
-    ('monitor', '监控与修复', 'monitor.rs monitor/telemetry.rs scripts/patrol.rs service/usage.rs repair.rs'),
+    ('monitor', '监控与修复', 'monitor.rs monitor/telemetry.rs scripts/patrol.rs scripts/patrol/policy.rs service/usage.rs repair.rs'),
     ('vision', '图像分析', 'vision.rs analysis.rs analysis/benchmark.rs'),
     ('guides', '攻略与本机资料', 'guides.rs web.rs'),
     ('admin', '访问与队列校验', 'admin.rs queue.rs'),
     ('desktop', '桌面管理器', 'desktop.rs desktop/activity.rs desktop/assistance.rs desktop/assistance/pi.rs desktop/controls.rs desktop/download.rs desktop/overview.rs desktop/pet.rs desktop/tray.rs desktop/update.rs desktop/update/switch.rs desktop/update/switch/apply.rs'),
     ('tests', '回归测试', 'tests.rs analysis_tests.rs window/recognition_tests.rs'),
-    ('roadmap', '开发路线图', 'tools/roadmap/server.py tools/roadmap/record.py tools/roadmap/export_static.py tools/roadmap/seed.py tools/roadmap/app.js tools/roadmap/map.js'),
+    ('roadmap', '开发路线图', 'tools/roadmap/server.py tools/roadmap/record.py tools/roadmap/export_static.py tools/roadmap/seed.py tools/roadmap/app.js tools/roadmap/map.js tools/roadmap/architecture.py tools/roadmap/architecture.js tools/roadmap/architecture.css tools/check_architecture.py'),
 ]
 
 GOALS = [

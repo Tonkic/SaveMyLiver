@@ -1,12 +1,11 @@
 //! Window or desktop frame acquisition across Yomori v1 and v2 MCP protocols.
 #[cfg(windows)]
 use crate::yomori::Backend;
-use crate::{
-    window::{Frame, Target, fresh},
-    yomori::Local,
-};
+use crate::yomori::Local;
+mod contract;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+pub(crate) use contract::{Frame, Target, fresh};
 use image::RgbImage;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -74,15 +73,25 @@ impl Source<'_> {
         }
     }
 
-    pub fn reopen_after_input(&mut self) -> Result<()> {
-        #[cfg(windows)]
+    #[cfg(windows)]
+    pub(crate) fn retire_after_input(&mut self) -> Option<(&Local, &Target)> {
         if let SourceMode::D3d11(stream) = &mut self.mode
             && stream.v2_open
         {
-            stream.reopen(self.target, self.live)?;
+            stream.retire();
             self.previous = None;
+            return Some((self.api, self.target));
         }
-        Ok(())
+        None
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn reopen_verified(&mut self, target: &Target) -> Result<()> {
+        let SourceMode::D3d11(stream) = &mut self.mode else {
+            bail!("no D3D11 stream to reopen");
+        };
+        ensure!(stream.closed && stream.v2_open, "stream not retired");
+        stream.reopen(target, self.live)
     }
 
     pub fn set_area(&mut self, area: [u32; 4]) -> Result<()> {
@@ -652,7 +661,7 @@ impl<'a> Stream<'a> {
             exclude_cursor,
         })
     }
-    fn reopen(&mut self, t: &Target, live: bool) -> Result<()> {
+    fn retire(&mut self) {
         if let Some(reader) = self.reader.as_mut() {
             reader.reset_source();
         }
@@ -663,6 +672,9 @@ impl<'a> Stream<'a> {
                 .api
                 .call("yomori_frames", json!({"action":"close","stream":id}));
         }
+    }
+
+    fn reopen(&mut self, t: &Target, live: bool) -> Result<()> {
         let scope = if t.process_exe.is_some() {
             "window"
         } else {
@@ -681,8 +693,7 @@ impl<'a> Stream<'a> {
         if let Some(luid) = t.adapter_luid.as_deref() {
             req["adapter_luid"] = json!(luid);
         }
-        let fresh = crate::window::after_input(self.api, t)?;
-        if let Some(wref) = fresh.window_ref.as_deref() {
+        if let Some(wref) = t.window_ref.as_deref() {
             req["window_ref"] = json!(wref);
         }
         if self.exclude_cursor {

@@ -13,10 +13,10 @@ from pathlib import Path
 
 from record import SENSITIVE
 from seed import initial
-from server import Archive, HERE, STATUSES, archive_path, check, git, history, validate
+from server import ASSETS, Archive, HERE, STATUSES, archive_path, architecture, check, git, history, validate
 
 REPO_URL = 'https://github.com/Tonkic/SaveMyLiver'
-STATIC_ASSETS = ('app.js', 'map.js', 'style.css', 'map.css')
+STATIC_ASSETS = tuple(name for url, (name, _) in ASSETS.items() if url != '/')
 PUBLIC_PATH = HERE / 'public.json'
 MAX_COMMITS = 200
 LOCAL_PATH = re.compile(r'tools[/\\]+promo(?:[/\\]+|$)', re.I)
@@ -270,6 +270,7 @@ def export_static(
         'pending': 0,
         'data': data,
         'commits': commits,
+        'architecture': architecture(),
     }
     (out / 'static-state.json').write_text(
         json.dumps(payload, ensure_ascii=False, separators=(',', ':')),

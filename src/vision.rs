@@ -1,5 +1,8 @@
 //! Images are only produced on explicit observation requests, never stored in the run journal.
-use crate::{frames, window::Target, yomori::Local};
+use crate::{
+    frames::{self, Target},
+    yomori::Local,
+};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{

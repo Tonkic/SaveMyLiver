@@ -100,9 +100,47 @@ class RoadmapTests(unittest.TestCase):
             self.assertIn('href="./style.css"', html)
             state = json.loads((out / 'static-state.json').read_text(encoding='utf-8'))
             self.assertTrue(state['readonly'])
+            for asset in ('architecture.js', 'architecture.css'):
+                self.assertTrue((out / asset).is_file())
+                self.assertIn('./' + asset, html)
+            self.assertNotIn('architecture', state['data'])
+            from server import architecture
+            self.assertEqual(state['architecture'], architecture())
             self.assertEqual(len(state['data']['prompts']), 1)
             self.assertLessEqual(len(state['commits']), 5)
             validate_public(state['data'])
+
+    def test_contracts_link_to_real_functions_and_tests(self):
+        from server import ROOT, architecture
+        graph = architecture()
+        self.assertTrue(graph['contracts'])
+        for contract in graph['contracts']:
+            self.assertIn(contract['module'], graph['modules'])
+            for key in ('implementation', 'test'):
+                entry = contract[key]
+                self.assertIsNotNone(entry, (contract['goal'], key))
+                lines = (ROOT / entry['path']).read_text(encoding='utf-8').splitlines()
+                self.assertIn('fn ' + entry['symbol'] + '(', lines[entry['line'] - 1])
+        edges = {(e['source'], e['target']) for e in graph['edges']}
+        self.assertIn(('window', 'frames'), edges)
+        self.assertNotIn(('frames', 'window'), edges)
+
+    def test_source_view_uses_only_tracked_rust_paths_and_first_reference(self):
+        from architecture import describe
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / 'src').mkdir()
+            (root / 'src/a.rs').write_text('// private text\nuse crate::b;\nuse crate::b;\nuse crate::hidden;')
+            (root / 'src/b.rs').write_text('use crate::a;')
+            (root / 'src/hidden.rs').write_text('use crate::a;')
+            (root / 'outside.rs').write_text('use crate::b;')
+            graph = describe(root, ['src/a.rs', 'src/b.rs', 'src/../outside.rs', 'tools/private.rs', ''])
+            self.assertEqual(graph['modules'], ['a', 'b'])
+            self.assertEqual(graph['edges'], [
+                dict(source='a', target='b', path='src/a.rs', line=2, reciprocal=True),
+                dict(source='b', target='a', path='src/b.rs', line=1, reciprocal=True)])
+            self.assertNotIn('private text', json.dumps(graph))
+            self.assertNotIn('hidden', json.dumps(graph))
 
     def test_public_history_omits_local_files_without_changing_local_history(self):
         local = 'tools/promo/local.py'

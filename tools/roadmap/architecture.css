@@ -1,0 +1,32 @@
+.architectureView{overflow:auto}
+.archPage{max-width:1230px;margin:auto;padding:28px 32px 44px}
+.archPage>p,.reciprocals p{font-size:13px;color:#636b81;margin:5px 0 16px}
+.contracts,.dependencies{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:18px 0}
+.archPage article,.reciprocals{background:white;border:1px solid var(--line);border-radius:14px;padding:20px 22px;min-width:0}
+.archPage h2{display:flex;align-items:center;gap:9px;font-size:17px;letter-spacing:0}
+.archPage h2 svg,.sourceRef b{color:var(--purple)}
+.contracts article{display:flex;flex-direction:column}
+.contracts dl{margin:14px 0;flex:1}
+.contracts dl div{display:flex;gap:12px;margin:8px 0;line-height:1.7;color:#495069}
+.contracts dt{color:#676f87;font-size:13px;font-weight:600;flex:none;padding-top:1px}
+.contracts dd{margin:0}
+.contracts .stop dt{color:#a3571b}
+.contractLinks,.depBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.archPage button,.archPage summary{min-height:32px}
+.archPage .chip{white-space:normal;max-width:100%}
+.archPage code{overflow-wrap:anywhere;white-space:normal}
+.sourceRef,.edgeLink{justify-content:flex-start;font-size:13px;padding:3px 6px;min-width:0;max-width:100%}
+.sourceRef{color:#596580;gap:10px}
+.sourceRef b{flex:none;font-size:12px}
+.sourceRef:hover,.edgeLink:hover{color:var(--purple);background:var(--light)}
+.depBar{margin:20px 0 14px;gap:12px}
+.depBar select{width:190px;max-width:100%;min-height:36px;border:1px solid var(--line);border-radius:8px;padding:4px 9px;background:white;font:600 15px Consolas,monospace;color:var(--purple)}
+.reciprocals{padding:8px 18px}
+.reciprocals summary{cursor:pointer;line-height:32px;font-weight:600}
+.reciprocals .chip{margin:0 5px 6px 0}
+.dependencies h2{margin-bottom:12px}
+.edgeRow{border-top:1px solid #edf0f6;padding:7px 0;display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.edgeLink{font-weight:600}
+.edgeLink span{background:#fff3df;color:#904f12;font-weight:500;font-size:12px;border-radius:5px;padding:2px 6px;flex:none}
+@media(max-width:900px){.contracts,.dependencies{grid-template-columns:minmax(0,1fr)}.archPage{padding:20px 16px 34px}}
+@media(max-width:760px){header nav{gap:0;justify-content:space-between}header nav button{padding:0 3px;white-space:nowrap}header nav button svg{display:none}.archPage article{padding:16px}.contracts,.dependencies{gap:12px}.archPage{padding:18px 10px 30px}}
