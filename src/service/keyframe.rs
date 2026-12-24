@@ -45,7 +45,7 @@ pub(super) fn capture(id: &str, args: &Value) -> Result<Value> {
     // Do not connect, change access mode, or acquire an input lease for a still.
     let mut t = window::resolve_target(&root, &api, args, false)?;
     ensure!(t.size != [w, h], "choose a crop that excludes private UI");
-    window::channel_ready(&api, &t.channel_id, false, false)?;
+    window::channel_ready(&api, &t.channel_id, queue::Access::Observe)?;
     t.transport = frames::Transport::D3d11;
     let verify = || check_window(&api.windows(&t.channel_id, t.process_exe.as_deref())?, &t);
     verify()?;

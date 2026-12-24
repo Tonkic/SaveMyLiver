@@ -1,7 +1,7 @@
 //! One reviewed change at a time. Yomori owns the inventory, task settings and queue.
 use super::patrol;
 use crate::{
-    packs, plugins, queue, repair, window,
+    dispatch, packs, plugins, queue, repair,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -52,7 +52,7 @@ fn channels(status: &Value, channel: &str) -> Result<Vec<String>> {
             super::require_idle(status, Some(id))?;
         } else {
             ensure!(
-                super::channel_queue(status, id) == Some(super::QueueState::Idle),
+                queue::channel_queue(status, id) == Some(queue::QueueState::Idle),
                 "channel queue not confirmed idle"
             );
         }
@@ -66,20 +66,13 @@ fn channels(status: &Value, channel: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-const PENDING: &str = "runs/rust-daily/update-pending.json";
-
-pub(super) fn require_settled(root: &Path) -> Result<()> {
-    ensure!(
-        !root.join(PENDING).try_exists()?,
-        "pending daily update; use daily_update status, do not resend"
-    );
-    Ok(())
-}
+use crate::dispatch::UPDATE_PENDING as PENDING;
+pub(super) use crate::dispatch::require_update_settled as require_settled;
 
 fn safe(root: &Path) -> Result<()> {
     ensure!(
         !root.join("STOP").try_exists()?
-            && !window::has_any_input_pending(root)?
+            && !dispatch::has_any_input_pending(root)?
             && !root.join("runs/rust-daily/pending.json").try_exists()?
             && !root.join("runs/daily/pending-scope.json").try_exists()?
             && patrol::summaries(root)?.is_empty(),
@@ -183,7 +176,7 @@ fn execute(api: &impl Backend, root: &Path, port: u16, args: &Value) -> Result<V
             "full access, confirm_update and digest required"
         );
         safe(root)?;
-        Some(window::dispatch_guard_for(root, None)?)
+        Some(dispatch::dispatch_guard_for(root, None)?)
     } else {
         None
     };
@@ -203,7 +196,7 @@ fn execute(api: &impl Backend, root: &Path, port: u16, args: &Value) -> Result<V
     let mut guards = vec![];
     if write {
         for id in &ids {
-            guards.push(window::dispatch_guard_for(root, Some(id))?);
+            guards.push(dispatch::dispatch_guard_for(root, Some(id))?);
         }
     }
     let inventory = scripts(api, json!({"action":"installed"}))?;

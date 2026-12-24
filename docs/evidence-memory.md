@@ -13,7 +13,11 @@
 
 ## 活动停止
 
-`event_execute` 在新版输入成功后重开显存流失败，或 `game_input` 在派发后无法提供请求的附图时，会返回 `handoff: true` 和 `reason: post_input_capture_failed`。
+`event_execute` 在新版输入成功后，若无法确认旧显存流已关闭、复核窗口或重开显存流，会返回 `handoff: true` 和 `reason: post_input_capture_failed`。`game_input` 在派发后无法提供请求的附图时也会这样交接。
+
+如果同时看到 `input_stage: preposition` 和 `click_dispatched: false`，本步只派发了指针移动，尚未点击。`trace` 仅保留此前的动作。不要把 `input_dispatched: true` 当成本步点击成功的证据，也不要直接补点。
+
+`game_align` 和 `game_navigate` 在派发后重开帧流失败时，立即停止，`dispatched_actions` 按顺序列出已发送的位移或按键，包括最后一次。若动作报告已经生成、只有结果附图失败，则保留原报告，用 `motion_reason` 表示原停止原因。没有派发输入时，附图错误不算输入后交接。
 
 1. 核对 `input_dispatched: true`，保留 `event_execute` 的 `trace` 或 `game_input` 的 `results`。输入已派发不等于游戏已响应。
 2. 通过当前宿主直连的 SML MCP 用 `game_view` 重新观察同一副会话窗口；始终核对 `d3d11` 和原生图片。无图或窗口身份不明时停止，不换工具取图，也不重发输入。
@@ -27,6 +31,8 @@
 查看最近一次切换时，核对监控或 `event_handoff` 中的 `transition`。`from` 是源节点，`target.expected` 列出最多 8 个预期后继，`to` 只在双帧确认后出现。`old_frames` 是仍唯一匹配旧节点的帧数，`elapsed_ms` 和 `limit_ms` 分别表示观察耗时和期限。`waiting` 表示仍在等待，`matched` 表示已确认这次切换，`timeout` 和 `stopped` 表示超时或中止。最近 5 个动作也保留各自的切换记录。切换成功不等于活动结算或领奖成功。
 
 在用户目录创建 `STOP` 文件可阻止后续活动点击、按键和 `game_input`，不中断已经发出的输入，也不取消队列。只读观察工具（`game_view`、`game_observe`、`event_handoff`）不占用通道派发锁，也不受 `input.pending`、`pending.json` 或队列运行中状态阻塞，便于随时检查现场。执行器在动作前建立按通道隔离的 `runs/rust-daily/input.<channel_id>.pending`（并继续识别旧版全局 `runs/rust-daily/input.pending`）；正常结束或租约确认释放后自动移除。若动作或释放存疑，先查看画面和主控状态；在 `standard` 模式下由本人手动移除标记，在 `full` 模式下 Agent 可用 `admin_state` 检查并清理全部通道及旧版未决标记（或向 `game_input` 传 `force: true`）。不要把未知结果直接当作领奖成功。
+
+直接输入、对准和导航在取得通道锁后再核对控制权、队列和 v2 进程窗口。`force` 只处理旧版全局及本通道的输入未决标记，不能跳过队列、窗口、`STOP` 或每日任务未决检查。不要用它试探能否恢复。`allow_busy_queue` 也不能接管同一路正在运行的任务。
 
 即使 `source_matches` 为 `[true, true]`，也只能说明松开后的前两帧仍匹配原区域。实机切换活动列表时曾出现这两帧未变、随后选中样式和详情正文都切换的情况。不要补点。只读检查原行、目标行和详情区，确认目标特有的内容在后续新帧中稳定出现。只有高亮变化可能是悬停，不能据此认定选中。
 

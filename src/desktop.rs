@@ -841,7 +841,7 @@ impl Desktop {
         self.library(ui, true);
         if ui.button(format!("{}   离线示例", icon::PLAY)).clicked() {
             self.start(|| {
-                crate::event::replay(serde_json::from_str(include_str!(
+                crate::modules::replay(serde_json::from_str(include_str!(
                     "../examples/replay.json"
                 ))?)
             });

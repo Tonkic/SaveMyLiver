@@ -7,11 +7,13 @@ mod community;
 mod connect;
 #[cfg(windows)]
 mod desktop;
+mod dispatch;
 mod event;
 mod frames;
 #[cfg(windows)]
 mod gpu;
 mod guides;
+mod local_paths;
 mod modules;
 mod monitor;
 mod ocr_onnx;
@@ -23,11 +25,13 @@ mod recognition;
 mod repair;
 mod scripts;
 mod service;
+mod targets;
 #[cfg(windows)]
 mod update_gate;
 mod vision;
 mod web;
 mod window;
+mod window_identity;
 mod yomori;
 
 #[cfg(test)]
@@ -138,7 +142,7 @@ fn main() -> Result<()> {
         }
         "demo" => println!(
             "{}",
-            event::replay(serde_json::from_str(include_str!(
+            modules::replay(serde_json::from_str(include_str!(
                 "../examples/replay.json"
             ))?)?
         ),

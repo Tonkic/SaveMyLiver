@@ -1,4 +1,4 @@
-use crate::{admin, event, packs, queue, repair, yomori::Local};
+use crate::{admin, modules, packs, queue, repair, yomori::Local};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
@@ -408,7 +408,7 @@ fn invoke(name: &str, args: Value) -> Result<Value> {
         let has_graph = args.get("graph").is_some();
         ensure!(has_pack ^ has_graph, "specify either pack or graph");
         return if has_graph {
-            event::replay(args)
+            modules::replay(args)
         } else {
             packs::call("event_run", &args)
         };

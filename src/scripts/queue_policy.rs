@@ -1,33 +1,11 @@
 //! Business decisions over confirmed observations. No transport, I/O or clock reads.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum QueueState {
-    Running,
-    Idle,
-    Abnormal,
-    Unknown,
-}
+use super::QueueState;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Phase {
     Starting,
     Waiting,
     SeenRunning,
-}
-
-impl QueueState {
-    pub(super) fn classify(running: Option<bool>, abnormal: Option<bool>) -> Self {
-        match (running, abnormal) {
-            (_, Some(true)) => Self::Abnormal,
-            (Some(true), Some(false)) => Self::Running,
-            (Some(false), Some(false)) => Self::Idle,
-            _ => Self::Unknown,
-        }
-    }
-
-    pub(super) fn can_start(self, control: bool) -> bool {
-        control && self == Self::Idle
-    }
 }
 
 impl Phase {

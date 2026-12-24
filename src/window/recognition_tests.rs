@@ -80,13 +80,11 @@ fn module_anchors_expand_capture_but_calls_cannot_match_pixels() -> Result<()> {
     let mut root = graph();
     root["nodes"][0] = json!({"id":"start","call":{"pack":"child","digest":pin},"next":["end"]});
     let p = Program::from_reader("root", |name| {
-        let raw = if name == "child" {
+        Ok(if name == "child" {
             child.clone()
         } else {
             root.clone()
-        };
-        let (g, d) = validate(&raw)?;
-        Ok((raw, g, d))
+        })
     })?;
     assert_eq!(p.area()?, [8, 8, 56, 16]);
     root["nodes"][0]["anchors"] = child["nodes"][0]["anchors"].clone();

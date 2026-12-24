@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
-    from check_architecture import scan
+    from check_architecture import cycles, scan
 finally:
     sys.path.pop(0)
 
@@ -27,21 +27,26 @@ CONTRACTS = (
      '恢复还必须确认全局队列空闲和输入释放，再复核原任务、重试次数及画面。',
      '归属不明、队列异常或证据不足时不派发。查看器的锁定标志不能证明释放。',
      'scripts/queue_policy.rs', 'can_recover', 'scripts/queue_policy.rs', 'parallel_dispatch_never_proves_release'),
-    ('run', '输入后还能继续吗？', '原窗口身份、客户区、输入回执和新窗口列表。',
-     '窗口执行器先停用旧显存流，再核实唯一的前台目标。',
-     '帧源按已核实的目标重开流，检查会话、尺寸和显卡。',
-     '目标变化或取帧失败时保留派发证据，交接后重新观察，不重放输入。',
-     'window.rs', 'reopen_after_input', 'window.rs', 'failed_post_capture_preserves_dispatch_and_trace'),
+    ('run', '输入后还能继续吗？', 'v2 显存流的关闭回执、原窗口身份、客户区和新窗口列表。',
+     '先确认旧流编号匹配且已关闭。原目标绑定了窗口引用时，再核实唯一前台窗口和客户区。',
+     '只更新窗口引用。重开后核对通道、会话、尺寸、显卡、格式和控制模式。',
+     '关闭未确认、目标变化或重开失败时立即停止。保留已派发证据，重新观察，不重放输入。',
+     'window.rs', 'restart_capture', 'window.rs', 'post_input_lifecycle_stops_at_first_failure'),
     ('frames', '可以用哪种帧源？', '目标的传输设置和宿主的显存要求。',
      '帧源在严格模式下只接受 D3D11，自动选择也受此限制。',
      '取帧器读取带元数据的画面。观察结果不授予输入权。',
      '严格模式下无法打开或读取显存流时返回错误，不改用截图。',
      'frames.rs', 'effective_transport', 'frames.rs', 'strict_host_never_selects_auto_or_png'),
-    ('events', '活动能调用这个模块吗？', '根图、模块名称、固定摘要和读取函数。',
-     '活动编排检查依赖、递归深度和尺寸，不执行包内代码。',
-     '执行器按校验后的图推进，子模块共享父级目标和预算。',
-     '摘要不符、循环引用或超限时拒绝加载。',
-     'modules.rs', 'from_reader', 'tests.rs', 'module_limits_and_pins'),
+    ('events', '活动能调用这个模块吗？', '根图、模块名称、固定摘要和各张图的原始数据。',
+     '解析器按包名读图并自行校验摘要、尺寸和调用深度。同名模块只读一次，每次引用都要核对摘要。',
+     '目录和归档使用相同的校验规则。执行前先解析全部依赖，不执行包内代码。',
+     '依赖缺失、摘要冲突、尺寸不符、递归或超限时拒绝加载。',
+     'modules.rs', 'from_reader', 'tests.rs', 'repeated_module_uses_one_snapshot_and_rechecks_pins'),
+    ('events', '子模块能绕过父级预算吗？', '当前节点、模块调用栈和各层剩余预算。',
+     '不能。游标推进一个动作时，当前模块和所有上层各扣一次。返回上层不会补回预算。',
+     '离线回放与窗口执行共用同一个游标实现。模块调用本身不派发输入。',
+     '任一层预算耗尽时，不再执行下一项动作。',
+     'modules/cursor.rs', 'advance', 'tests.rs', 'module_limits_and_pins'),
     ('run', '哪些像素能从锚点中排除？', '识别区域、相对遮罩、白字模式和可选的窗口点击位置。',
      '只允许在 RGB 区域内排除不超过一半的像素，并至少保留 64 个像素。',
      '图像分析和执行器共用同一套摘要规则。遮罩位置和大小也参与摘要计算。',
@@ -62,6 +67,50 @@ CONTRACTS = (
      '管理器检查空闲状态，更新进程复核后安装并试启动。',
      '任务未结束、输入未决或无法独占时不切换。',
      'update_gate.rs', 'request', 'update_gate.rs', 'request_prevents_exclusive_handoff_until_flushed'),
+    ('run', '拿到派发锁就能操作吗？', '通道 ID、全局和本路未决输入标记、每日任务未决标记。',
+     '先独占本通道，再检查未决标记。拿锁不等于主控允许输入。',
+     '活动执行和脚本交接共用派发锁。只读观察不占锁，不清理标记。',
+     '同路已有写入方、全局或本路有未决操作时，不开始活动执行。',
+     'dispatch.rs', 'dispatch_guard_for', 'dispatch.rs', 'dispatch_lock_is_isolated_per_channel'),
+    ('run', '另一路忙时能操作当前窗口吗？', '访问类型、控制权、全局和本路队列状态、运行归属。',
+     '允许并行时，运行任务必须明确属于另一路，且本路单独报告空闲。不能靠任务名猜归属。',
+     '执行器持锁核对通道和控制权。观察不授权操作，巡检预检不能替代窗口输入检查。',
+     '控制权缺失、同路占用、队列异常或状态不明时，不派发输入。',
+     'queue/state.rs', 'permits', 'queue/state.rs', 'parallel_input_requires_foreign_owner_and_local_idle'),
+    ('session', '窗口引用变了还是原窗口吗？', '指定进程的可见窗口、原引用、标识字段、客户区和前台状态。',
+     'v2 激活窗口前要求引用不变。输入后重新绑定时，只有身份一致且有非零稳定标识才接受新引用。',
+     '执行器按原进程检查唯一窗口，复核客户区；重开时还要求它在前台。',
+     '窗口缺失、重复、身份或客户区变化时停止，不改选其他窗口。',
+     'window.rs', 'checked_window_ref', 'window.rs', 'post_input_rebind_requires_unchanged_identity_and_unique_foreground'),
+    ('run', '画面能确认下一步吗？', '当前图的候选节点、锚点、允许的后继和两张新帧。',
+     '每帧单独判断，不能把不同帧上的锚点拼成一个命中。两帧须唯一命中同一允许节点。',
+     '确认后再检查动作预算。只读演练停在首次点击或按键之前。',
+     '歧义、非预期节点或确认超时就交接，不重复点击。',
+     'window.rs', 'hit', 'window/recognition_tests.rs', 'separate_frames_cannot_supply_different_anchors'),
+    ('run', '动作结束后能交回输入权吗？', '输入协议、租约、动作回执和未决标记。',
+     '旧协议在退出时请求关闭租约。动作或释放存疑时保留未决标记。',
+     '执行器记录派发，不把异常当作未发送。新协议不补发失败的动作。',
+     '交付或释放不确定时停止，核实主控和现场后再处理标记。',
+     'window.rs', 'with_input_mode', 'tests.rs', 'release_on_uncertain_delivery'),
+    ('monitor', '画面变化就算成功吗？', '允许的后继、确认时间、当前模块和根图终点。',
+     '过渡中等候后继双帧确认。子图结束返回父图；根图终点只确认图内流程。',
+     '查看运行记录的 trace、reason 和 transition。confirmed 不证明奖励到账。',
+     '迟到的确认不算成功。交接后先看时间线和最新画面，不重放动作。',
+     'monitor.rs', 'confirm_transition', 'monitor.rs', 'late_confirmation_cannot_finish_a_transition'),
+)
+
+# A reading order for one live activity, not the dependency DAG or a runtime trace.
+FLOW = (
+    ('选择目标', 'dispatch_guard_for', '选择目标和已审阅的活动包，按通道取得派发锁。'),
+    ('校验活动', 'from_reader', '核对根图、依赖摘要、目标尺寸、访问模式和批准范围。'),
+    ('检查输入权', 'permits', '确认通道就绪、有控制权；每次活动点击或按键前再核对。'),
+    ('核对窗口', 'checked_window_ref', 'v2 指定进程时核对唯一可见窗口、原引用和客户区。'),
+    ('观察画面', 'effective_transport', '选择帧源，用当前步骤的识别区域读取新帧。'),
+    ('双帧确认', 'hit', '两帧命中同一允许节点。若已到终点，跳过动作，直接确认或返回父图。'),
+    ('检查预算', 'advance', '执行前检查每层预算和循环限制，推进动作时逐层扣减。'),
+    ('派发动作', 'with_input_mode', '按协议派发一次，记录回执。等待节点不发输入，退出时核对释放。'),
+    ('重新取帧', 'restart_capture', 'v2 显存流先退流再复核和重开。已派发但取帧失败时交接，不补点。'),
+    ('确认或交接', 'confirm_transition', '后继回到双帧判断；根图终点结束。交接时查看运行证据，不推断到账。'),
 )
 
 
@@ -82,13 +131,16 @@ def describe(root, tracked):
         if path not in paths:
             return None
         text = paths[path].read_text(encoding='utf-8')
-        match = re.search(r'(?m)^\s*(?:pub(?:\((?:crate|super)\))?\s+)?fn\s+(' + re.escape(symbol) + r')\s*\(', text)
+        match = re.search(r'(?m)^\s*(?:pub(?:\((?:crate|super)\))?\s+)?fn\s+('
+                          + re.escape(symbol) + r')\s*(?:<[^>\n]+>\s*)?\(', text)
         if match:
             return dict(path=path, symbol=symbol, line=text.count('\n', 0, match.start(1)) + 1)
         return None
 
-    contracts = [dict(goal=goal, title=title, inputs=inputs, rule=rule, result=result, stop=stop,
+    contracts = [dict(id=fn, goal=goal, title=title, inputs=inputs, rule=rule, result=result, stop=stop,
                       module=source.split('/')[0].removesuffix('.rs'), implementation=entry(source, fn),
                       test=entry(test, case))
                  for goal, title, inputs, rule, result, stop, source, fn, test, case in CONTRACTS]
-    return dict(modules=modules, edges=links, contracts=contracts)
+    flow = [dict(label=label, contract=fn, detail=detail) for label, fn, detail in FLOW]
+    return dict(modules=modules, edges=links, contracts=contracts, flow=flow,
+                cycles=[list(ring) for ring in cycles(edges)])

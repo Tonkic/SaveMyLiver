@@ -2,8 +2,11 @@
 //! SML never stores script paths, presets, or a second daily queue; it coordinates
 //! single-input-owner handoff, bounded timeout, STOP abort, and read-only VRAM stop_watch.
 use crate::{
+    dispatch,
     event::{Graph, Node},
-    frames, packs, queue, repair,
+    frames, packs,
+    queue::{self, Access, QueueState, channel_queue, queue_state},
+    repair,
     window::{self, Target},
     yomori::{Backend, Local},
 };
@@ -18,7 +21,7 @@ use std::{
 pub(crate) mod daily_update;
 pub(crate) mod patrol;
 mod queue_policy;
-use queue_policy::{Phase, QueueState, TaskScope};
+use queue_policy::{Phase, TaskScope};
 const MAX_TASKS_PER_RUN: usize = 16;
 const STOP_CONFIRM_WAIT: Duration = Duration::from_secs(10);
 const START_GRACE_DEFAULT: Duration = Duration::from_millis(1500);
@@ -318,52 +321,6 @@ fn attach_optional_image(
     }
 }
 
-fn queue_state(q: &Value) -> QueueState {
-    let state = QueueState::classify(q["isRunning"].as_bool(), q["hasAbnormal"].as_bool());
-    if state != QueueState::Abnormal
-        && ["channelId", "currentTaskId"].iter().any(|&key| {
-            !q[key].is_null()
-                && q[key]
-                    .as_str()
-                    .is_none_or(|id| !id.is_empty() && !queue::token(id))
-        })
-    {
-        return QueueState::Unknown;
-    }
-    state
-}
-
-fn channel_queue(status: &Value, ch: &str) -> Option<QueueState> {
-    let Some(rows) = status["channels"].as_array() else {
-        return Some(QueueState::Unknown);
-    };
-    let mut matches = rows.iter().filter(|row| row["id"] == ch);
-    let Some(row) = matches.next() else {
-        return Some(QueueState::Unknown);
-    };
-    let q = &row["queue"];
-    let owner = &q["channelId"];
-    if matches.next().is_some() || (!owner.is_null() && owner != "" && owner != ch) {
-        return Some(QueueState::Unknown);
-    }
-    if q.is_null() {
-        return None;
-    }
-    let state = queue_state(q);
-    let global = &status["queue"];
-    let global_owner = &global["channelId"];
-    let task_id = |id: &Value| !id.is_null() && id != "";
-    if state != QueueState::Abnormal
-        && (global_owner.is_null() || global_owner == "" || global_owner == ch)
-        && task_id(&q["currentTaskId"])
-        && task_id(&global["currentTaskId"])
-        && q["currentTaskId"] != global["currentTaskId"]
-    {
-        return Some(QueueState::Unknown);
-    }
-    Some(state)
-}
-
 fn monitored_state(status: &Value, channel: Option<&str>) -> QueueState {
     let q = &status["queue"];
     let state = queue_state(q);
@@ -445,6 +402,18 @@ fn tracked_state(status: &Value, ch: &str, tasks: &mut TaskScope) -> QueueState 
                 .filter(|id| !id.is_empty())
         });
     tasks.observe(state, id)
+}
+
+// Pin the first observed task, but never authorize monitoring a replacement
+// (or a newly started task) from the pre-lock lookup alone.
+fn wait_initial(before: &Value, locked: &Value, ch: &str, tasks: &mut TaskScope) -> QueueState {
+    let previous = tracked_state(before, ch, tasks);
+    let current = tracked_state(locked, ch, tasks);
+    match (previous, current) {
+        (QueueState::Abnormal, _) | (_, QueueState::Abnormal) => QueueState::Abnormal,
+        (QueueState::Unknown, _) | (QueueState::Idle, QueueState::Running) => QueueState::Unknown,
+        _ => current,
+    }
 }
 
 fn queue_summary(status: &Value, channel: Option<&str>) -> Value {
@@ -1528,10 +1497,11 @@ pub fn run(args: &Value) -> Result<Value> {
                     "confirm_input: true required for wait with stop_watch, stop_on_timeout, or stop_on_stall in standard mode"
                 );
             }
-            let status = api.call("yomori_status", json!({"log_lines":0}))?;
-            let channel_id = wait_channel(&status, args)?;
+            let before = api.call("yomori_status", json!({"log_lines":0}))?;
+            let channel_id = wait_channel(&before, args)?;
             let ch = channel_id.as_str();
-            let _lock = window::dispatch_lock_for(&root, Some(ch))?;
+            let _lock = dispatch::dispatch_lock_for(&root, Some(ch))?;
+            let status = api.call("yomori_status", json!({"log_lines":0}))?;
             let finish = |mut out: Value| {
                 out["action"] = json!("wait");
                 out["channel_id"] = json!(ch);
@@ -1542,14 +1512,14 @@ pub fn run(args: &Value) -> Result<Value> {
                 out
             };
             let mut tasks = TaskScope::default();
-            let initial = tracked_state(&status, ch, &mut tasks);
+            let initial = wait_initial(&before, &status, ch, &mut tasks);
             let mut phase = Phase::Waiting;
             if let Some(reason) = phase.observe_queue(initial, true)
-                && !root.join("STOP").try_exists()?
+                && (initial != QueueState::Idle || !root.join("STOP").try_exists()?)
             {
                 return Ok(finish(json!({
                     "queue_idle":initial == QueueState::Idle, "reason":reason,
-                    "queue":queue_summary(&status, Some(ch)), "checks":0, "elapsed_ms":0,
+                    "queue":state_summary(&status, initial), "checks":0, "elapsed_ms":0,
                     "has_abnormal":status["queue"]["hasAbnormal"].as_bool()
                 })));
             }
@@ -1803,10 +1773,10 @@ fn status_with_backend<B: Backend>(
     let stop_exists = root.join("STOP").try_exists()?;
     let input_pending = match channel_id.as_deref() {
         Some(ch) => {
-            window::input_pending_path(root, None).try_exists()?
-                || window::input_pending_path(root, Some(ch)).try_exists()?
+            dispatch::input_pending_path(root, None).try_exists()?
+                || dispatch::input_pending_path(root, Some(ch)).try_exists()?
         }
-        None => window::has_any_input_pending(root)?,
+        None => dispatch::has_any_input_pending(root)?,
     };
     let mut out = json!({
         "action": "status",
@@ -1884,14 +1854,19 @@ where
         .as_array()
         .context("missing tasks array from yomori_tasks")?;
     let (channel_id, resolved) = resolve_task_refs(rows, &refs, channel_filter.as_deref())?;
-    let (lock, _guard) = window::dispatch_guard_for(root, Some(&channel_id))?;
-    if args["patrol"] == true {
+    let (lock, _guard) = dispatch::dispatch_guard_for(root, Some(&channel_id))?;
+    let access = if args["patrol"] == true {
         let lane = patrol::snapshot(api, &channel_id, &resolved[0].task_id)?;
         patrol::check_lane(&lane, &channel_id)?;
-    }
+        Access::PatrolPreflight
+    } else {
+        Access::Input {
+            allow_parallel: false,
+        }
+    };
 
     prepare_channel(&channel_id)?;
-    window::channel_ready(api, &channel_id, true, true)?;
+    window::channel_ready(api, &channel_id, access)?;
 
     // Validate stop_watch & evaluate pre_check BEFORE dispatching start so invalid specs
     // or blocked screens (e.g., modal popups) never launch scripts.
@@ -2349,6 +2324,24 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn wait_rechecks_the_same_task_under_lock() {
+        let mut running = status_json(true);
+        running["queue"]["currentTaskId"] = json!("first");
+        let mut replaced = running.clone();
+        replaced["queue"]["currentTaskId"] = json!("next");
+        let idle = status_json(false);
+        let check = |before: &Value, locked: &Value| {
+            wait_initial(before, locked, "ch2", &mut TaskScope::default())
+        };
+        assert_eq!(check(&running, &running), QueueState::Running);
+        assert_eq!(check(&running, &replaced), QueueState::Unknown);
+        assert_eq!(check(&idle, &running), QueueState::Unknown);
+        assert_eq!(check(&running, &idle), QueueState::Idle);
+        replaced["queue"]["channelId"] = json!("ch1");
+        assert_eq!(check(&running, &replaced), QueueState::Unknown);
     }
 
     #[test]

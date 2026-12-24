@@ -889,16 +889,17 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     let actions = parse_actions(args, t.size)?;
     let activate_settle_ms = parse_activate_settle_ms(args)?;
     let auto_connect = args.get("auto_connect").is_none_or(|v| v == true);
-    let allow_busy_queue = args.get("allow_busy_queue").is_none_or(|v| v == true);
     if auto_connect {
         crate::channel::prepare_mode(api, &t.channel_id, true)?;
     }
-    channel_ready(api, &t.channel_id, !allow_busy_queue, true)?;
-
-    let _lock = dispatch_lock_for(root, Some(&t.channel_id))?;
-    let guard = clear_or_reject_pending(root, &t.channel_id, args["force"] == true)?;
-
     let proto = api.protocol()?;
+    let (_lock, guard) = direct_access(
+        root,
+        api,
+        t,
+        args,
+        (!proto.window_input_v1).then_some(&proto),
+    )?;
     let start = Instant::now();
     let (protocol_name, results) = if proto.window_input_v1 {
         let area = [0, 0, t.size[0].min(16), t.size[1].min(16)];
@@ -926,7 +927,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             if activate_settle_ms > 0 && should_settle_after_activate(&reply) {
                 std::thread::sleep(Duration::from_millis(activate_settle_ms));
             }
-            reply?;
+            check_activation(&reply?)?;
         }
         let executed = run_actions_v2(
             api,

@@ -3,15 +3,18 @@ use crate::anchors::{anchor, validate_mask};
 use crate::frames::{self, Transport};
 pub(crate) use crate::frames::{Frame, Target, fresh};
 use crate::{
+    dispatch::{direct_guard, dispatch_guard_for, dispatch_lock_for, input_pending_path},
     event::Graph,
     packs, queue,
+    queue::Access,
+    targets::{self, StoredTarget, validate_exe_name},
+    window_identity::WindowIdentity,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, ensure};
 use image::RgbImage;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 #[cfg(test)]
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
@@ -20,32 +23,43 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredTarget {
-    channel_id: String,
-    #[serde(default)]
-    process_exe: Option<String>,
-    #[serde(default)]
-    adapter_luid: Option<String>,
-    #[serde(default)]
-    size: Option<[u32; 2]>,
-    #[serde(default)]
-    transport: Transport,
-    #[serde(default)]
-    port: Option<u16>,
-    #[serde(default)]
-    approved: std::collections::HashMap<String, String>,
+// Keep the control sequence here. Transport must never choose or rebind a window.
+#[cfg(any(windows, test))]
+trait RetiredCapture {
+    fn original(&self) -> &Target;
+    fn windows(&self) -> Result<Value>;
+    fn resume(self, window_ref: Option<String>) -> Result<()>;
 }
 
-// Keep the control sequence here. Transport must never choose or rebind a window.
+#[cfg(windows)]
+impl RetiredCapture for frames::Retired<'_, '_> {
+    fn original(&self) -> &Target {
+        self.binding().1
+    }
+
+    fn windows(&self) -> Result<Value> {
+        let (api, target) = self.binding();
+        api.windows(&target.channel_id, target.process_exe.as_deref())
+    }
+
+    fn resume(self, window_ref: Option<String>) -> Result<()> {
+        self.reopen(window_ref)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn restart_capture<R: RetiredCapture>(retire: impl FnOnce() -> Result<Option<R>>) -> Result<()> {
+    let Some(retired) = retire()? else {
+        return Ok(());
+    };
+    let window_ref = verified_window_ref(retired.original(), || retired.windows())?;
+    retired.resume(window_ref)
+}
+
 impl frames::Source<'_> {
     fn reopen_after_input(&mut self) -> Result<()> {
         #[cfg(windows)]
-        if let Some((api, original)) = self.retire_after_input() {
-            let verified = after_input(api, original)?;
-            self.reopen_verified(&verified)?;
-        }
+        restart_capture(move || self.retire_after_input())?;
         Ok(())
     }
 }
@@ -160,70 +174,37 @@ fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::ev
 fn post_action_changed(still_visible: [bool; 2]) -> bool {
     still_visible.iter().any(|visible| !visible)
 }
-fn queue_running_channel(api: &impl Backend, queue: &Value) -> Option<String> {
-    if let Some(ch) = queue["channelId"].as_str().filter(|s| !s.is_empty()) {
-        return Some(ch.to_owned());
-    }
-    let current = queue["currentTask"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != "-" && *s != "－")?;
-    let reply = api.call("yomori_tasks", json!({"action": "list"})).ok()?;
-    let rows = reply["tasks"].as_array()?;
-    let mut matches = rows
-        .iter()
-        .filter(|t| t["name"].as_str().is_some_and(|n| n.trim() == current))
-        .filter_map(|t| t["channelId"].as_str().filter(|s| !s.is_empty()));
-    let first = matches.next()?;
-    if matches.all(|id| id == first) {
-        Some(first.to_owned())
-    } else {
-        None
-    }
-}
-
-fn queue_blocks_channel(queue: &Value, ch: &str, resolved_channel: Option<&str>) -> bool {
-    if queue["hasAbnormal"] == true {
-        return true;
-    }
-    if queue["isRunning"] != true {
-        return false;
-    }
-    resolved_channel
-        .or_else(|| queue["channelId"].as_str().filter(|s| !s.is_empty()))
-        .is_none_or(|qch| qch == ch)
-}
-
-pub(crate) fn channel_ready(
-    api: &impl Backend,
-    ch: &str,
-    require_idle: bool,
-    require_control: bool,
-) -> Result<()> {
-    channel_snapshot(api, ch, require_idle, require_control).map(|_| ())
-}
-
-fn channel_snapshot(
-    api: &impl Backend,
-    ch: &str,
-    require_idle: bool,
-    require_control: bool,
-) -> Result<Value> {
-    let status = api.call("yomori_status", json!({"log_lines":0}))?;
-    let queue_busy = if require_idle {
-        let resolved = if status["queue"]["isRunning"] == true {
-            queue_running_channel(api, &status["queue"])
-        } else {
-            None
-        };
-        queue_blocks_channel(&status["queue"], ch, resolved.as_deref())
-    } else {
-        false
+fn check_activation(reply: &Value) -> Result<()> {
+    let confirmed = match reply.get("status") {
+        Some(status) => match status.as_str() {
+            Some("already_foreground" | "foreground") => true,
+            Some("activated") => reply.get("dispatched").is_none_or(|v| v == true),
+            _ => false,
+        },
+        None => reply["foreground"] == true,
     };
     ensure!(
-        !queue_busy && (!require_control || status["controlAllowed"] == true),
-        "queue busy or control unavailable"
+        confirmed
+            && reply["error"].is_null()
+            && ["ok", "success", "foreground"]
+                .iter()
+                .all(|key| reply.get(*key).is_none_or(|v| v == true)),
+        "window activation unconfirmed"
     );
+    Ok(())
+}
+
+pub(crate) fn channel_ready(api: &impl Backend, ch: &str, access: Access) -> Result<()> {
+    channel_snapshot(api, ch, access).map(|_| ())
+}
+
+fn channel_snapshot(api: &impl Backend, ch: &str, access: Access) -> Result<Value> {
+    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    check_channel(&status, ch, access)?;
+    Ok(status)
+}
+
+fn check_channel(status: &Value, ch: &str, access: Access) -> Result<()> {
     let rows = status["channels"].as_array().context("missing channels")?;
     let mut matches = rows.iter().filter(|v| v["id"] == ch);
     let c = matches.next().context("missing channel")?;
@@ -235,11 +216,50 @@ fn channel_snapshot(
             && c["clientMode"] == "direct_gpu",
         "target not ready"
     );
-    Ok(status)
+    if access == Access::Observe {
+        return Ok(());
+    }
+    let global = &status["queue"];
+    let other_owner = global["channelId"]
+        .as_str()
+        .filter(|id| !id.is_empty() && *id != ch);
+    if let Some(owner) = other_owner {
+        ensure!(
+            queue::token(owner) && rows.iter().filter(|r| r["id"] == owner).count() == 1,
+            "unknown queue owner"
+        );
+    }
+    ensure!(
+        access.permits(
+            status["controlAllowed"] == true,
+            queue::queue_state(global),
+            queue::channel_queue(status, ch),
+            other_owner.is_some()
+        ),
+        "queue busy or control unavailable"
+    );
+    Ok(())
 }
-fn idle(api: &impl Backend, ch: &str, live: bool) -> Result<()> {
-    channel_ready(api, ch, true, live)
+
+fn direct_access(
+    root: &Path,
+    api: &Local,
+    t: &Target,
+    args: &Value,
+    v2: Option<&crate::yomori::Protocol>,
+) -> Result<(File, std::path::PathBuf)> {
+    let access = Access::Input {
+        allow_parallel: args.get("allow_busy_queue").is_none_or(|v| v == true),
+    };
+    direct_guard(root, &t.channel_id, args["force"] == true, || {
+        channel_ready(api, &t.channel_id, access)?;
+        if let Some(proto) = v2 {
+            verify_input_target(api, t, proto)?;
+        }
+        Ok(())
+    })
 }
+
 fn require_atomic(caps: &Value, transport: &Transport) -> Result<()> {
     let path = match transport {
         Transport::D3d11 => "yomori_frames:control",
@@ -401,7 +421,7 @@ impl<B: Backend> Input<'_, B> {
             if let Some(wref) = v2.window_ref.as_deref() {
                 req["window_ref"] = json!(wref);
             }
-            self.api.call("yomori_window", req)?;
+            check_activation(&self.api.call("yomori_window", req)?)?;
             v2.activated = true;
         }
         Ok(())
@@ -654,14 +674,6 @@ fn sanitize_alias(raw: &str) -> String {
     }
 }
 
-fn validate_exe_name(exe: &str) -> Result<()> {
-    ensure!(
-        exe.to_ascii_lowercase().ends_with(".exe") && !exe.contains(['/', ':', '\\']),
-        "process_exe must be a plain .exe filename"
-    );
-    Ok(())
-}
-
 pub(crate) fn resolve_channel_from_status(
     status: &Value,
     requested: Option<&str>,
@@ -737,12 +749,22 @@ fn parse_bounds(v: &Value) -> Option<([u32; 2], [u32; 2])> {
     }
 }
 
-// Only retain identifiers, never window titles or other user content.
-fn identity(row: &Value) -> Value {
-    json!({"pid":row["pid"],"process_id":row["process_id"],"hwnd":row["hwnd"],"class_name":row["class_name"]})
+fn identity(row: &Value) -> Result<WindowIdentity> {
+    Ok(WindowIdentity::deserialize(row)?)
 }
 
-fn rebound_ref(t: &Target, list: &Value) -> Result<String> {
+fn verify_input_target(api: &Local, t: &Target, proto: &crate::yomori::Protocol) -> Result<()> {
+    if let Some(exe) = t.process_exe.as_deref() {
+        ensure!(
+            proto.window_v2 && t.window_ref.is_some(),
+            "missing v2 window binding"
+        );
+        checked_window_ref(t, &api.windows(&t.channel_id, Some(exe))?, false)?;
+    }
+    Ok(())
+}
+
+fn checked_window_ref(t: &Target, list: &Value, after: bool) -> Result<String> {
     let exe = t.process_exe.as_deref().context("missing process")?;
     let mut rows = list["windows"]
         .as_array()
@@ -754,21 +776,22 @@ fn rebound_ref(t: &Target, list: &Value) -> Result<String> {
                     .as_str()
                     .is_some_and(|s| s.eq_ignore_ascii_case(exe))
         });
-    let row = rows.next().context("window disappeared after input")?;
+    let row = rows.next().context("window disappeared")?;
     let key = row["window_ref"]
         .as_str()
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.trim().is_empty())
         .context("missing window reference")?;
-    let id = identity(row);
+    let id = identity(row)?;
     let [x, y] = t.client_origin;
     let [w, h] = t.size;
-    let stable = ["pid", "process_id", "hwnd"].iter().any(|k| {
-        id[*k].as_u64().is_some_and(|v| v > 0)
-            || id[*k].as_str().is_some_and(|v| !v.is_empty() && v != "0")
-    });
+    let same_ref = t.window_ref.as_deref() == Some(key);
     ensure!(
         rows.next().is_none()
-            && row["foreground"] == true
+            && (if after {
+                row["foreground"] == true
+            } else {
+                same_ref
+            })
             && row["client_bounds"]
                 == json!([
                     x,
@@ -776,21 +799,32 @@ fn rebound_ref(t: &Target, list: &Value) -> Result<String> {
                     u64::from(x) + u64::from(w),
                     u64::from(y) + u64::from(h)
                 ])
-            && t.window_identity.as_ref() == Some(&id)
-            && (t.window_ref.as_deref() == Some(key) || stable),
-        "ambiguous or changed window after input"
+            && t.window_identity
+                .as_ref()
+                .is_some_and(|old| old.same_window(&id, same_ref)),
+        "ambiguous or changed window"
     );
     Ok(key.to_owned())
 }
 
+fn rebound_ref(t: &Target, list: &Value) -> Result<String> {
+    checked_window_ref(t, list, true)
+}
+
+fn verified_window_ref(
+    t: &Target,
+    windows: impl FnOnce() -> Result<Value>,
+) -> Result<Option<String>> {
+    if t.window_ref.is_some() && t.process_exe.is_some() {
+        return rebound_ref(t, &windows()?).map(Some);
+    }
+    Ok(t.window_ref.clone())
+}
+
 fn after_input(api: &Local, t: &Target) -> Result<Target> {
     let mut next = t.clone();
-    if t.window_ref.is_some() && t.process_exe.is_some() {
-        next.window_ref = Some(rebound_ref(
-            t,
-            &api.windows(&t.channel_id, t.process_exe.as_deref())?,
-        )?);
-    }
+    next.window_ref =
+        verified_window_ref(t, || api.windows(&t.channel_id, t.process_exe.as_deref()))?;
     Ok(next)
 }
 
@@ -802,7 +836,100 @@ fn capture_handoff(out: &mut Value, error: anyhow::Error) {
     out["instruction"] = json!("输入已派发，后续画面未确认。请重新观察，不要重放输入。");
 }
 
-type WindowProbe = ([u32; 2], [u32; 2], Option<String>, Value);
+// A servo step is not reported until restart succeeds. Keep acknowledged
+// inputs separately, including the action that preceded a failed restart.
+#[derive(Default)]
+struct MotionLog {
+    dispatched: Vec<Value>,
+    restart_failed: bool,
+}
+
+impl MotionLog {
+    fn after_dispatch(
+        &mut self,
+        action: Value,
+        restart: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.dispatched.push(action);
+        restart().inspect_err(|_| self.restart_failed = true)
+    }
+
+    fn finish(
+        self,
+        result: Result<Value>,
+        mode: &str,
+        image: impl FnOnce(bool) -> Result<Option<Value>>,
+    ) -> Result<Value> {
+        let mut out = match result {
+            Ok(out) => out,
+            Err(error) if self.restart_failed => {
+                let mut out = json!({"mode":mode,"rewards_verified":false,"dispatched_actions":self.dispatched});
+                capture_handoff(&mut out, error);
+                return Ok(out);
+            }
+            Err(error) => return Err(error),
+        };
+        let sent = !self.dispatched.is_empty();
+        let shot = match image(sent) {
+            Ok(Some(shot)) => shot,
+            Ok(None) => return Ok(out),
+            Err(error) if sent => {
+                out["motion_reason"] = out["reason"].clone();
+                out["dispatched_actions"] = Value::Array(self.dispatched);
+                capture_handoff(&mut out, error);
+                return Ok(out);
+            }
+            Err(error) => return Err(error),
+        };
+        if let Some(image) = shot.get("image") {
+            out["image"] = image.clone();
+        }
+        out["capture"] = json!({
+            "transport": shot["transport"],
+            "captured_at_ms": shot["captured_at_ms"],
+            "image_size": shot["image_size"],
+            "format": shot["format"],
+            "mean_luma": shot["mean_luma"],
+            "image_digest": shot["image_digest"]
+        });
+        Ok(out)
+    }
+}
+
+fn motion_image(api: &Local, target: &Target, args: &Value, sent: bool) -> Result<Option<Value>> {
+    if args["include_image"] != true {
+        return Ok(None);
+    }
+    let verified = sent.then(|| after_input(api, target)).transpose()?;
+    crate::vision::capture(
+        api,
+        verified.as_ref().unwrap_or(target),
+        &crate::vision::forward_image_args(args),
+    )
+    .map(Some)
+}
+
+fn event_capture_failure(
+    mut out: Value,
+    trace: &[String],
+    frames: u32,
+    transport: &str,
+    preposition: bool,
+    error: anyhow::Error,
+) -> Value {
+    out["trace"] = json!(trace);
+    out["frames"] = json!(frames);
+    out["transport"] = json!(transport);
+    capture_handoff(&mut out, error);
+    if preposition {
+        out["input_stage"] = json!("preposition");
+        out["click_dispatched"] = json!(false);
+        out["instruction"] = json!("本步只移动了指针，尚未点击。请重新观察，不要重放输入。");
+    }
+    out
+}
+
+type WindowProbe = ([u32; 2], [u32; 2], Option<String>, WindowIdentity);
 
 fn probe_window_bounds(
     api: &Local,
@@ -816,7 +943,7 @@ fn probe_window_bounds(
         origin: [u32; 2],
         size: [u32; 2],
         window_ref: Option<String>,
-        identity: Value,
+        identity: WindowIdentity,
     }
     if !proto.window_v2 {
         return None;
@@ -825,7 +952,11 @@ fn probe_window_bounds(
     let windows = list["windows"].as_array()?;
     let mut best: Option<Candidate> = None;
     for w in windows {
-        if w["visible"] == false {
+        if w["visible"] != true
+            || !w["process_exe"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(process_exe))
+        {
             continue;
         }
         let Some((origin, size)) =
@@ -835,7 +966,10 @@ fn probe_window_bounds(
         };
         let foreground = w["foreground"] == true;
         let area = u64::from(size[0]) * u64::from(size[1]);
-        let window_ref = w["window_ref"].as_str().map(str::to_owned);
+        let window_ref = w["window_ref"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
         let better = match &best {
             None => true,
             Some(prev) => {
@@ -850,40 +984,11 @@ fn probe_window_bounds(
                 origin,
                 size,
                 window_ref,
-                identity: identity(w),
+                identity: identity(w).ok()?,
             });
         }
     }
     best.map(|c| (c.origin, c.size, c.window_ref, c.identity))
-}
-
-fn read_targets_file(root: &Path) -> Result<Option<Value>> {
-    let path = root.join("local/targets.json");
-    if !path.try_exists()? {
-        return Ok(None);
-    }
-    let meta = packs::plain(&path)?;
-    ensure!(
-        meta.is_file() && meta.len() < 1_048_576,
-        "invalid targets file"
-    );
-    let parsed: Value = serde_json::from_slice(&fs::read(&path)?)
-        .with_context(|| format!("invalid {}", path.display()))?;
-    ensure!(parsed.is_object(), "targets.json must be a JSON object");
-    Ok(Some(parsed))
-}
-
-pub(crate) fn registered_optional(root: &Path, api: &Local, alias: &str) -> Result<Option<Target>> {
-    let Some(targets) = read_targets_file(root)? else {
-        return Ok(None);
-    };
-    let Some(entry) = targets.get(alias).filter(|v| v.is_object()) else {
-        return Ok(None);
-    };
-    let alias_val = json!(alias);
-    let key = queue::id(&alias_val)?;
-    let stored: StoredTarget = serde_json::from_value(entry.clone())?;
-    Ok(Some(stored_to_target(key, stored, api, None, false)?))
 }
 
 fn stored_to_target(
@@ -891,61 +996,29 @@ fn stored_to_target(
     stored: StoredTarget,
     api: &Local,
     exe_override: Option<&str>,
-    probe_live: bool,
 ) -> Result<Target> {
-    let port = stored.port.unwrap_or(api.port);
-    ensure!(
-        port == api.port && queue::token(&stored.channel_id),
-        "invalid target"
-    );
-    let process_exe = match exe_override {
-        Some(exe) => {
-            validate_exe_name(exe)?;
-            Some(exe.to_owned())
-        }
-        None => {
-            if let Some(exe) = &stored.process_exe {
-                validate_exe_name(exe)?;
-            }
-            stored.process_exe
-        }
-    };
-    if let Some(luid) = &stored.adapter_luid {
-        ensure!(
-            luid.parse::<i64>().is_ok_and(|v| v != 0),
-            "invalid adapter_luid"
-        );
-    }
-    if let Some(size) = stored.size {
-        ensure!(
-            size.iter().all(|n| (8..=8192).contains(n)),
-            "invalid target size"
-        );
-    }
+    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    crate::channel::bound_channel(&status, &stored.channel_id)?;
+    let process_exe = exe_override.map(str::to_owned).or(stored.process_exe);
     let mut size = stored.size;
     let mut client_origin = [0, 0];
     let mut window_ref = None;
     let mut window_identity = None;
-    if probe_live {
-        if let (Some(exe), Ok(proto)) = (process_exe.as_deref(), api.protocol())
-            && let Some((origin, wsize, wref, id)) =
-                probe_window_bounds(api, &proto, &stored.channel_id, exe)
-        {
-            client_origin = origin;
-            if size.is_none() {
-                size = Some(wsize);
-            }
-            window_ref = wref;
-            window_identity = Some(id);
+    if let (Some(exe), Ok(proto)) = (process_exe.as_deref(), api.protocol())
+        && let Some((origin, wsize, wref, id)) =
+            probe_window_bounds(api, &proto, &stored.channel_id, exe)
+    {
+        client_origin = origin;
+        if size.is_none() {
+            size = Some(wsize);
         }
-        if size.is_none()
-            && let Ok(status) = api.call("yomori_status", json!({"log_lines":0}))
-            && let Ok((_, desktop)) = resolve_channel_from_status(&status, Some(&stored.channel_id))
-        {
-            size = Some(desktop);
-        }
+        window_ref = wref;
+        window_identity = Some(id);
     }
-    let final_size = size.unwrap_or([1920, 1080]);
+    let final_size = match size {
+        Some(size) => size,
+        None => resolve_channel_from_status(&status, Some(&stored.channel_id))?.1,
+    };
     Ok(Target {
         alias: alias.to_owned(),
         channel_id: stored.channel_id,
@@ -971,14 +1044,12 @@ pub(crate) fn resolve_target(root: &Path, api: &Local, args: &Value, full: bool)
     }
 
     if let Some(raw_target) = args.get("target").and_then(Value::as_str)
-        && let Some(targets) = read_targets_file(root)?
-        && let Some(entry) = targets.get(raw_target).filter(|v| v.is_object())
+        && let Some(stored) = targets::registered(root, api.port, raw_target)?
     {
-        let stored: StoredTarget = serde_json::from_value(entry.clone())?;
         if auto_connect {
-            let _ = crate::channel::prepare_mode(api, &stored.channel_id, full);
+            crate::channel::prepare_mode(api, &stored.channel_id, full)?;
         }
-        return stored_to_target(raw_target, stored, api, exe_arg, true);
+        return stored_to_target(raw_target, stored, api, exe_arg);
     }
 
     let mut requested_channel = args
@@ -1083,7 +1154,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     );
     let mut snapshot = Value::Null;
     if read_only {
-        snapshot = channel_snapshot(&api, &t.channel_id, false, false)?;
+        snapshot = channel_snapshot(&api, &t.channel_id, Access::Observe)?;
         if matches!(name, "game_view" | "event_handoff") {
             return crate::vision::capture(&api, &t, args);
         }
@@ -1103,14 +1174,17 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         )
     } else {
         let (lock, guard) = dispatch_guard_for(&root, Some(&t.channel_id))?;
+        if live {
+            crate::dispatch::require_update_settled(&root)?;
+        }
         (Some(lock), guard)
     };
     if !live && !read_only {
         if full {
             crate::channel::prepare_mode(&api, &t.channel_id, true)?;
-            channel_ready(&api, &t.channel_id, false, false)?;
+            channel_ready(&api, &t.channel_id, Access::Observe)?;
         } else {
-            idle(&api, &t.channel_id, false)?;
+            channel_ready(&api, &t.channel_id, Access::WatchIdle)?;
         }
     }
     if name == "game_observe" && (args["include_status"] == true || args["include_image"] == true) {
@@ -1744,7 +1818,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 .all(|p| p.graphs[&p.name].game_name.as_deref() == Some(game)),
             "cross-game selection forbidden"
         );
-        channel_ready(&api, &t.channel_id, false, false)?;
+        channel_ready(&api, &t.channel_id, Access::Observe)?;
         let area =
             crate::modules::nodes_area(choices.iter().flat_map(|p| &p.graphs[&p.name].nodes))?;
         return frames::with_source(&api, &t, false, area, |source| {
@@ -1813,6 +1887,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         None => 60,
     };
     let allow_busy_queue = full && args["allow_busy_queue"] == true;
+    let input_access = Access::Input {
+        allow_parallel: allow_busy_queue,
+    };
     let ignore_loop = full && args["ignore_loop"] == true;
     let segments = args
         .get("max_segments")
@@ -1857,10 +1934,11 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     let fallback = args.get("candidate").is_none() && crate::repair::enabled()?;
     if live {
         crate::channel::prepare_mode(&api, &t.channel_id, full)?;
-        channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
+        channel_ready(&api, &t.channel_id, input_access)?;
     }
     let proto = api.protocol()?;
     let v2_target = if live && !proto.window_input_v1 && proto.input_v2 {
+        verify_input_target(&api, &t, &proto)?;
         Some(V2InputTarget {
             channel_id: t.channel_id.clone(),
             process_exe: t.process_exe.clone(),
@@ -1988,7 +2066,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             json!({"mode":mode,"transport":transport,"reason":"before_click","node":cursor.label(node),"click":point,"preposition":node.preposition,"atomic_click":node.atomic_click,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
                         );
                     }
-                    channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
+                    channel_ready(&api, &t.channel_id, input_access)?;
                     check()?;
                     let mut control = b.meta;
                     if node.preposition {
@@ -2002,8 +2080,18 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             check()?;
                             input.position(&control, point, node.atomic_click)
                         })?;
-                        if input.v2.is_some() {
-                            source.reopen_after_input()?;
+                        if input.v2.is_some()
+                            && let Err(error) =
+                                monitor.timed("post_capture", || source.reopen_after_input())
+                        {
+                            return Ok(event_capture_failure(
+                                monitor.handoff("post_input_capture_failed".into()),
+                                &trace,
+                                frames,
+                                transport,
+                                true,
+                                error,
+                            ));
                         }
                         for _ in 0..2 {
                             check()?;
@@ -2026,7 +2114,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             );
                             control = hover.meta;
                         }
-                        channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
+                        channel_ready(&api, &t.channel_id, input_access)?;
                         check()?;
                     }
                     if node.atomic_click {
@@ -2046,7 +2134,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                             json!({"mode":mode,"transport":transport,"reason":"before_key","node":cursor.label(node),"key":key,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
                         );
                     }
-                    channel_ready(&api, &t.channel_id, !allow_busy_queue, true)?;
+                    channel_ready(&api, &t.channel_id, input_access)?;
                     check()?;
                     input.fence = None;
                     monitor.timed("input", || {
@@ -2072,12 +2160,14 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     && let Err(error) =
                         monitor.timed("post_capture", || source.reopen_after_input())
                 {
-                    let mut out = monitor.handoff("post_input_capture_failed".into());
-                    out["trace"] = json!(trace);
-                    out["frames"] = json!(frames);
-                    out["transport"] = json!(transport);
-                    capture_handoff(&mut out, error);
-                    return Ok(out);
+                    return Ok(event_capture_failure(
+                        monitor.handoff("post_input_capture_failed".into()),
+                        &trace,
+                        frames,
+                        transport,
+                        false,
+                        error,
+                    ));
                 }
                 if matches!(node.skill.as_deref(), Some("click_handoff" | "key_handoff")) {
                     // Only an explicitly pinned two-step root can resume a handoff.
@@ -2153,7 +2243,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         })
     });
     monitor.stop_transition();
-    // Both the lease and stream have been closed at this point. Never convert delivery or permission errors.
+    // Cleanup has run. Never convert delivery or permission errors into retryable work.
     let result = match result {
         Err(ref error)
             if fallback
@@ -2201,192 +2291,45 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     Ok(output)
 }
 
-fn channel_lock_key(channel_id: &str) -> String {
-    if !channel_id.is_empty()
-        && channel_id.len() <= 64
-        && channel_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        channel_id.to_owned()
-    } else {
-        let hex = format!("{:x}", Sha256::digest(channel_id.as_bytes()));
-        format!("ch_{}", &hex[..16])
-    }
-}
-
-pub(crate) fn input_pending_path(
-    root: &std::path::Path,
-    channel_id: Option<&str>,
-) -> std::path::PathBuf {
-    let dir = root.join("runs/rust-daily");
-    match channel_id.filter(|s| !s.is_empty()) {
-        Some(ch) => dir.join(format!("input.{}.pending", channel_lock_key(ch))),
-        None => dir.join("input.pending"),
-    }
-}
-
-pub(crate) fn list_input_pending_paths(root: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
-    let dir = root.join("runs/rust-daily");
-    let mut paths = Vec::new();
-    let legacy = dir.join("input.pending");
-    if legacy.try_exists()? {
-        paths.push(legacy);
-    }
-    if dir.try_exists()? {
-        for entry in fs::read_dir(&dir)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let Some(s) = name.to_str() else {
-                continue;
-            };
-            if s.starts_with("input.") && s.ends_with(".pending") && s != "input.pending" {
-                paths.push(entry.path());
-            }
-        }
-    }
-    paths.sort();
-    Ok(paths)
-}
-
-pub(crate) fn has_any_input_pending(root: &std::path::Path) -> Result<bool> {
-    Ok(!list_input_pending_paths(root)?.is_empty())
-}
-
-pub(crate) fn clear_or_reject_pending(
-    root: &std::path::Path,
-    channel_id: &str,
-    force: bool,
-) -> Result<std::path::PathBuf> {
-    let scoped = input_pending_path(root, Some(channel_id));
-    for candidate in [input_pending_path(root, None), scoped.clone()] {
-        if candidate.try_exists()? {
-            if force {
-                fs::remove_file(&candidate)?;
-            } else {
-                anyhow::bail!(
-                    "input.pending exists; pass force:true or call admin_state clear:[input_pending]"
-                );
-            }
-        }
-    }
-    Ok(scoped)
-}
-
-pub(crate) fn dispatch_lock_for(root: &std::path::Path, channel_id: Option<&str>) -> Result<File> {
-    let dir = root.join("runs/rust-daily");
-    fs::create_dir_all(&dir)?;
-    let filename = match channel_id.filter(|s| !s.is_empty()) {
-        Some(ch) => format!("dispatch.{}.lock", channel_lock_key(ch)),
-        None => "dispatch.lock".to_owned(),
+#[test]
+fn channel_input_never_guesses_ownership_from_a_task_name() {
+    let access = Access::Input {
+        allow_parallel: true,
     };
-    let lock = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.join(filename))?;
-    lock.try_lock()?;
-    Ok(lock)
-}
-
-#[cfg(test)]
-pub(crate) fn dispatch_lock(root: &std::path::Path) -> Result<File> {
-    dispatch_lock_for(root, None)
-}
-
-pub(crate) fn dispatch_guard_for(
-    root: &std::path::Path,
-    channel_id: Option<&str>,
-) -> Result<(File, std::path::PathBuf)> {
-    let dir = root.join("runs/rust-daily");
-    let lock = dispatch_lock_for(root, channel_id)?;
-    let legacy = input_pending_path(root, None);
-    let guard = input_pending_path(root, channel_id);
-    ensure!(
-        !legacy.try_exists()?
-            && !guard.try_exists()?
-            && !dir.join("pending.json").try_exists()?
-            && !root.join("runs/daily/pending-scope.json").try_exists()?,
-        "unresolved operation"
-    );
-    Ok((lock, guard))
-}
-
-#[cfg(test)]
-pub(crate) fn dispatch_guard(root: &std::path::Path) -> Result<(File, std::path::PathBuf)> {
-    dispatch_guard_for(root, None)
-}
-
-#[test]
-fn dispatch_requires_idle_and_no_pending() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let (lock, pending) = dispatch_guard(root).unwrap();
-    assert!(dispatch_guard(root).is_err());
-    drop(lock);
-    fs::write(&pending, []).unwrap();
-    assert!(dispatch_guard(root).is_err());
-    fs::remove_file(pending).unwrap();
-    assert!(dispatch_guard(root).is_ok());
-}
-
-#[test]
-fn dispatch_lock_is_isolated_per_channel() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let (lock_a, pending_a) = dispatch_guard_for(root, Some("ch_a")).unwrap();
-    assert!(dispatch_guard_for(root, Some("ch_a")).is_err());
-    let (lock_b, pending_b) = dispatch_guard_for(root, Some("ch_b")).unwrap();
-    assert_ne!(pending_a, pending_b);
-    drop(lock_a);
-    drop(lock_b);
-    fs::write(&pending_a, []).unwrap();
-    assert!(dispatch_guard_for(root, Some("ch_a")).is_err());
-    assert!(dispatch_guard_for(root, Some("ch_b")).is_ok());
-    assert!(has_any_input_pending(root).unwrap());
-    fs::remove_file(&pending_a).unwrap();
-    assert!(!has_any_input_pending(root).unwrap());
-    // Legacy global input.pending still blocks every channel
-    let legacy = input_pending_path(root, None);
-    fs::write(&legacy, []).unwrap();
-    assert!(dispatch_guard_for(root, Some("ch_b")).is_err());
-    assert!(dispatch_lock(root).is_ok());
-    fs::remove_file(&legacy).unwrap();
-}
-
-#[test]
-fn queue_busy_only_blocks_matching_or_unscoped_channel() {
-    assert!(!queue_blocks_channel(
-        &json!({"isRunning": false, "hasAbnormal": false}),
-        "20a1dbbf",
-        None
-    ));
-    assert!(!queue_blocks_channel(
-        &json!({"isRunning": true, "hasAbnormal": false, "channelId": "1acafc0f"}),
-        "20a1dbbf",
-        None
-    ));
-    assert!(!queue_blocks_channel(
-        &json!({"isRunning": true, "hasAbnormal": false}),
-        "20a1dbbf",
-        Some("1acafc0f")
-    ));
-    assert!(queue_blocks_channel(
-        &json!({"isRunning": true, "hasAbnormal": false, "channelId": "20a1dbbf"}),
-        "20a1dbbf",
-        None
-    ));
-    assert!(queue_blocks_channel(
-        &json!({"isRunning": true, "hasAbnormal": false}),
-        "20a1dbbf",
-        None
-    ));
-    assert!(queue_blocks_channel(
-        &json!({"isRunning": false, "hasAbnormal": true, "channelId": "1acafc0f"}),
-        "20a1dbbf",
-        Some("1acafc0f")
-    ));
+    let mut status = json!({"controlAllowed":true,"channels":[{"id":"one","state":"Connected","agentOnline":true,
+        "mcpReady":true,"clientMode":"direct_gpu"},{"id":"two"}]});
+    assert!(check_channel(&status, "one", Access::Observe).is_ok());
+    assert!(check_channel(&status, "one", access).is_err());
+    status["queue"] = json!({"isRunning":false,"hasAbnormal":false});
+    assert!(check_channel(&status, "one", access).is_ok());
+    status["queue"] =
+        json!({"isRunning":true,"hasAbnormal":false,"currentTask":"demo","channelId":"two"});
+    assert!(check_channel(&status, "one", access).is_err());
+    status["channels"][0]["queue"] = json!({"isRunning":false,"hasAbnormal":false});
+    assert!(check_channel(&status, "one", access).is_ok());
+    for id in ["one", "two"] {
+        let mut duplicate = status.clone();
+        duplicate["channels"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":id}));
+        assert!(check_channel(&duplicate, "one", access).is_err());
+    }
+    for owner in [
+        json!("one"),
+        json!("missing"),
+        json!(""),
+        Value::Null,
+        json!(1),
+    ] {
+        status["queue"]["channelId"] = owner;
+        assert!(check_channel(&status, "one", access).is_err());
+    }
+    status["queue"]["channelId"] = json!("two");
+    status["channels"][0]["queue"]["isRunning"] = json!(true);
+    assert!(check_channel(&status, "one", access).is_err());
+    status["controlAllowed"] = json!(false);
+    assert!(check_channel(&status, "one", Access::Observe).is_ok());
 }
 
 #[test]
@@ -2414,6 +2357,44 @@ fn atomic_click_requires_current_path_position_and_release() {
         bad[k] = v;
         assert!(click_receipt(&bad, "a", [4, 5], 6).is_err());
     }
+}
+
+#[test]
+fn rejected_window_activation_never_dispatches_input() {
+    struct Refused;
+    impl Backend for Refused {
+        fn call(&self, name: &str, args: Value) -> Result<Value> {
+            assert_eq!(name, "yomori_window");
+            assert_eq!(args["action"], "activate");
+            Ok(json!({"status":"failed","dispatched":true}))
+        }
+    }
+    for reply in [
+        json!({}),
+        json!({"dispatched":true}),
+        json!({"status":"activated","dispatched":false}),
+        json!({"ok":false,"status":"activated"}),
+        json!({"error":"refused","foreground":true}),
+    ] {
+        assert!(check_activation(&reply).is_err());
+    }
+    assert!(check_activation(&json!({"status":"already_foreground","dispatched":false})).is_ok());
+    let dir = tempfile::tempdir().unwrap();
+    let guard = dir.path().join("input.pending");
+    let v2 = V2InputTarget {
+        channel_id: "one".into(),
+        process_exe: Some("demo.exe".into()),
+        window_ref: Some("original".into()),
+        client_origin: [0, 0],
+        has_stop_tool: false,
+        has_window_tool: true,
+        activated: false,
+    };
+    let result = with_input_mode(&Refused, &guard, Some(v2), |input| {
+        input.v2_dispatch(json!({"action":"click"}))
+    });
+    assert!(result.is_err());
+    assert!(!guard.exists());
 }
 
 #[test]
@@ -2447,15 +2428,6 @@ fn v2_with_input_mode_recreates_guard_when_uncertain() {
         guard.exists(),
         "input.pending must be recreated when v2 run exits uncertain"
     );
-}
-
-#[test]
-fn read_targets_file_surfaces_invalid_json() {
-    let dir = tempfile::tempdir().unwrap();
-    let local = dir.path().join("local");
-    fs::create_dir_all(&local).unwrap();
-    fs::write(local.join("targets.json"), b"{not valid json").unwrap();
-    assert!(read_targets_file(dir.path()).is_err());
 }
 
 pub(crate) fn scale_minimap_spec(
@@ -2521,8 +2493,17 @@ fn post_input_rebind_requires_unchanged_identity_and_unique_foreground() {
         transport: Transport::D3d11,
         approved: Default::default(),
         window_ref: Some("old".into()),
-        window_identity: Some(identity(&row)),
+        window_identity: Some(identity(&row).unwrap()),
     };
+    // A fresh reference is allowed after input, never before activation.
+    assert!(checked_window_ref(&target, &json!({"windows":[row]}), false).is_err());
+    let mut initial = row.clone();
+    initial["window_ref"] = json!("old");
+    initial["foreground"] = json!(false);
+    assert!(checked_window_ref(&target, &json!({"windows":[initial]}), false).is_ok());
+    assert!(rebound_ref(&target, &json!({"windows":[initial]})).is_err());
+    initial["process_exe"] = json!("another.exe");
+    assert!(checked_window_ref(&target, &json!({"windows":[initial]}), false).is_err());
     assert_eq!(
         rebound_ref(&target, &json!({"windows":[row]})).unwrap(),
         "fresh"
@@ -2538,8 +2519,92 @@ fn post_input_rebind_requires_unchanged_identity_and_unique_foreground() {
         assert!(rebound_ref(&target, &json!({"windows":[changed]})).is_err());
     }
     row["pid"] = Value::Null;
-    target.window_identity = Some(identity(&row));
+    target.window_identity = Some(identity(&row).unwrap());
     assert!(rebound_ref(&target, &json!({"windows":[row]})).is_err());
+    target.window_ref = None;
+    assert_eq!(
+        verified_window_ref(&target, || panic!("no reference to rebind")).unwrap(),
+        None
+    );
+    target.process_exe = None;
+    assert_eq!(
+        verified_window_ref(&target, || panic!("channel is not a window")).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn post_input_lifecycle_stops_at_first_failure() {
+    use std::cell::RefCell;
+
+    struct Retired<'a> {
+        target: &'a Target,
+        calls: &'a RefCell<Vec<&'static str>>,
+        failure: &'static str,
+    }
+    impl RetiredCapture for Retired<'_> {
+        fn original(&self) -> &Target {
+            self.target
+        }
+        fn windows(&self) -> Result<Value> {
+            self.calls.borrow_mut().push("list");
+            ensure!(self.failure != "list", "list failed");
+            Ok(
+                json!({"windows":[{"window_ref":"fresh","process_exe":"demo.exe",
+                "pid":42,"visible":true,"foreground": self.failure != "identity",
+                "client_bounds":[10,20,810,620]}]}),
+            )
+        }
+        fn resume(self, window_ref: Option<String>) -> Result<()> {
+            self.calls.borrow_mut().push("open");
+            assert_eq!(window_ref.as_deref(), Some("fresh"));
+            ensure!(self.failure != "open", "open failed");
+            Ok(())
+        }
+    }
+    let target = Target {
+        alias: "test".into(),
+        channel_id: "test".into(),
+        process_exe: Some("demo.exe".into()),
+        adapter_luid: None,
+        size: [800, 600],
+        client_origin: [10, 20],
+        transport: Transport::D3d11,
+        approved: Default::default(),
+        window_ref: Some("old".into()),
+        window_identity: Some(identity(&json!({"pid":42})).unwrap()),
+    };
+    for (failure, expected, success) in [
+        ("legacy", &[][..], true),
+        ("close", &["close"][..], false),
+        ("list", &["close", "list"][..], false),
+        ("identity", &["close", "list"][..], false),
+        ("open", &["close", "list", "open"][..], false),
+        ("none", &["close", "list", "open"][..], true),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let result = restart_capture(|| {
+            if failure == "legacy" {
+                return Ok(None);
+            }
+            calls.borrow_mut().push("close");
+            ensure!(failure != "close", "unconfirmed close");
+            Ok(Some(Retired {
+                target: &target,
+                calls: &calls,
+                failure,
+            }))
+        });
+        assert_eq!(calls.into_inner(), expected, "{failure}");
+        assert_eq!(result.is_ok(), success, "{failure}");
+        if let Err(error) = result {
+            let mut out = json!({"trace":["click"],"rewards_verified":false});
+            capture_handoff(&mut out, error);
+            assert_eq!(out["reason"], "post_input_capture_failed");
+            assert_eq!(out["trace"], json!(["click"]));
+            assert_eq!(out["input_dispatched"], true);
+        }
+    }
 }
 
 #[test]
@@ -2554,4 +2619,65 @@ fn failed_post_capture_preserves_dispatch_and_trace() {
     );
     assert_eq!(out["reason"], "post_input_capture_failed");
     assert_eq!(out["rewards_verified"], false);
+}
+
+#[test]
+fn failed_preposition_restart_does_not_claim_a_click() {
+    let out = event_capture_failure(
+        json!({"actions":[], "rewards_verified":false}),
+        &["earlier".into()],
+        4,
+        "d3d11",
+        true,
+        anyhow::anyhow!("unconfirmed close"),
+    );
+    assert_eq!(out["trace"], json!(["earlier"]));
+    assert_eq!(out["actions"], json!([]));
+    assert_eq!(out["input_stage"], "preposition");
+    assert_eq!(out["click_dispatched"], false);
+    assert_eq!(out["input_dispatched"], true);
+    assert_eq!(out["reason"], "post_input_capture_failed");
+}
+
+#[test]
+fn motion_restart_failure_preserves_dispatch_without_retrying_capture() {
+    let mut log = MotionLog::default();
+    let turn = json!({"action":"move_relative","dx":12,"dy":0});
+    let walk = json!({"action":"key","key":"W","hold_ms":250});
+    log.after_dispatch(turn.clone(), || Ok(())).unwrap();
+    let error = log
+        .after_dispatch(walk.clone(), || anyhow::bail!("unconfirmed close"))
+        .unwrap_err();
+    let out = log
+        .finish(Err(error), "minimap_approach", |_| panic!("extra capture"))
+        .unwrap();
+    assert_eq!(out["dispatched_actions"], json!([turn, walk]));
+    assert_eq!(out["reason"], "post_input_capture_failed");
+    assert_eq!(out["input_dispatched"], true);
+    assert_eq!(out["rewards_verified"], false);
+}
+
+#[test]
+fn motion_handoff_requires_dispatch_and_an_observation_failure() {
+    let fail_image = |_| Err(anyhow::anyhow!("capture unavailable"));
+    let report = json!({"reason":"aligned", "steps":[1], "rewards_verified":false});
+    assert!(
+        MotionLog::default()
+            .finish(Ok(report.clone()), "align", fail_image)
+            .is_err()
+    );
+    let mut log = MotionLog::default();
+    log.after_dispatch(json!({"dx":1}), || Ok(())).unwrap();
+    let out = log.finish(Ok(report), "align", fail_image).unwrap();
+    assert_eq!(out["steps"], json!([1]));
+    assert_eq!(out["motion_reason"], "aligned");
+    assert_eq!(out["handoff"], true);
+    let mut log = MotionLog::default();
+    log.after_dispatch(json!({"dx":1}), || Ok(())).unwrap();
+    let error = log
+        .finish(Err(anyhow::anyhow!("dispatch failed")), "align", |_| {
+            panic!("extra capture")
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "dispatch failed");
 }

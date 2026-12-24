@@ -1,5 +1,5 @@
 //! One Windows file lock per installation. No request data or process IDs on disk.
-use crate::packs;
+use crate::local_paths;
 use anyhow::{Context, Result, ensure};
 use std::{
     env, fs,
@@ -11,11 +11,11 @@ pub(crate) fn install_dir() -> Result<PathBuf> {
         PathBuf::from(env::var_os("LOCALAPPDATA").context("缺少本地目录")?).join("SaveMyLiver");
     let exe = root.join("savemyliver.exe");
     ensure!(
-        root == packs::home()?
-            && packs::plain(&root)?.is_dir()
-            && packs::plain(&exe)?.is_file()
+        root == local_paths::home()?
+            && local_paths::plain(&root)?.is_dir()
+            && local_paths::plain(&exe)?.is_file()
             && env::current_exe()?.canonicalize()? == exe.canonicalize()?
-            && packs::plain(&root.join("unins000.exe"))?.is_file(),
+            && local_paths::plain(&root.join("unins000.exe"))?.is_file(),
         "仅默认目录的安装版支持自动安装"
     );
     Ok(root)
@@ -24,10 +24,10 @@ pub(crate) fn install_dir() -> Result<PathBuf> {
 pub(crate) fn open(root: &Path, name: &str) -> Result<fs::File> {
     let dir = root.join("updates");
     fs::create_dir_all(&dir)?;
-    anyhow::ensure!(packs::plain(&dir)?.is_dir(), "更新目录无效");
+    anyhow::ensure!(local_paths::plain(&dir)?.is_dir(), "更新目录无效");
     let path = dir.join(name);
     if path.try_exists()? {
-        anyhow::ensure!(packs::plain(&path)?.is_file(), "更新锁无效");
+        anyhow::ensure!(local_paths::plain(&path)?.is_file(), "更新锁无效");
     }
     Ok(fs::OpenOptions::new()
         .read(true)

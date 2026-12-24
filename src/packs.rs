@@ -1,5 +1,5 @@
 //! Shared packages contain data only. Machine state never defaults to the checkout.
-use crate::{event, queue};
+use crate::{event, modules, queue};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
@@ -7,72 +7,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn home() -> Result<PathBuf> {
-    let path = if let Some(p) = env::var_os("SML_HOME") {
-        PathBuf::from(p)
-    } else if cfg!(windows) {
-        PathBuf::from(env::var_os("LOCALAPPDATA").context("missing local data directory")?)
-            .join("SaveMyLiver")
-    } else {
-        env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-            .context("missing user home")?
-            .join("savemyliver")
-    };
-    validate_home(&path)?;
-    Ok(path)
-}
+// Keep existing call sites stable; lower-level consumers use local_paths directly.
+#[cfg(test)]
+pub(crate) use crate::local_paths::validate_home;
+pub(crate) use crate::local_paths::{home, plain};
 
-pub fn validate_home(path: &Path) -> Result<()> {
-    ensure!(
-        path.is_absolute()
-            && !path
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir)),
-        "SML_HOME must be absolute and normalized"
-    );
-    let existing = path
-        .ancestors()
-        .find(|p| p.exists())
-        .context("missing volume")?
-        .canonicalize()?;
-    for dir in existing.ancestors() {
-        ensure!(
-            !(dir.join(".git").try_exists()?
-                || (dir.join("Cargo.toml").is_file() && dir.join("event_packs").is_dir())),
-            "keep user data outside source repositories"
-        );
-    }
-    let packs = env::var_os("SML_PACKS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("event_packs"));
-    if let Ok(root) = packs.canonicalize() {
-        ensure!(
-            !existing.starts_with(root),
-            "keep user data outside event packs"
-        );
-    }
-    for sub in ["local", "runs", "runs/rust-daily"] {
-        let p = path.join(sub);
-        if p.try_exists()? {
-            ensure!(plain(&p)?.is_dir(), "unexpected data link");
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn plain(path: &Path) -> Result<fs::Metadata> {
-    let m = fs::symlink_metadata(path)?;
-    ensure!(!m.is_symlink(), "links are not supported");
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        ensure!(m.file_attributes() & 0x400 == 0, "no reparse points");
-    }
-    Ok(m)
-}
-pub fn read_graph(root: &Path, name: &str) -> Result<(Value, event::Graph, String)> {
+pub(crate) fn read_graph_data(root: &Path, name: &str) -> Result<Value> {
     ensure!(
         queue::token(name) && name == name.to_ascii_lowercase(),
         "invalid pack id"
@@ -88,13 +28,11 @@ pub fn read_graph(root: &Path, name: &str) -> Result<(Value, event::Graph, Strin
         meta.is_file() && meta.len() < 262144 && fs::read_dir(&dir)?.count() == 1,
         "a portable pack must contain only graph.json"
     );
-    let graph: Value = serde_json::from_slice(&fs::read(file)?)?;
-    let (parsed, digest) = event::validate(&graph)?;
-    Ok((graph, parsed, digest))
+    Ok(serde_json::from_slice(&fs::read(file)?)?)
 }
 #[cfg(test)]
-pub fn load(root: &Path, name: &str) -> Result<Value> {
-    Ok(crate::modules::Program::resolve(root, name)?.info())
+pub fn load(root: &Path, name: &str) -> Result<modules::Program> {
+    modules::Program::from_reader(name, |id| read_graph_data(root, id))
 }
 pub fn directory() -> PathBuf {
     env::var_os("SML_PACKS")
@@ -149,5 +87,5 @@ pub fn call(name: &str, args: &Value) -> Result<Value> {
         }
         return Ok(info);
     }
-    event::simulate(&program, &args["frames"])
+    modules::simulate(&program, &args["frames"])
 }

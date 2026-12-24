@@ -1,5 +1,5 @@
 use crate::{
-    packs, repair, window,
+    dispatch, packs, repair, targets,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, ensure};
@@ -21,6 +21,13 @@ fn channel<'a>(snapshot: &'a Value, id_or_name: &str) -> Result<&'a Value> {
     });
     let row = by_name.next().context("channel not found")?;
     ensure!(by_name.next().is_none(), "duplicate channel identity");
+    Ok(row)
+}
+
+// A display name is a selector, never a replacement for an already bound ID.
+pub(crate) fn bound_channel<'a>(snapshot: &'a Value, id: &str) -> Result<&'a Value> {
+    let row = channel(snapshot, id)?;
+    ensure!(row["id"] == id, "bound channel missing");
     Ok(row)
 }
 
@@ -51,7 +58,7 @@ fn choose(snapshot: &Value, requested: Option<&str>) -> Result<String> {
 }
 
 fn result(snapshot: Value, id: &str, reused: bool) -> Result<Value> {
-    let row = channel(&snapshot, id)?;
+    let row = bound_channel(&snapshot, id)?;
     ensure!(ready(row), "channel connected but agent is not ready");
     Ok(json!({
         "channel_id": id,
@@ -68,7 +75,7 @@ fn result(snapshot: Value, id: &str, reused: bool) -> Result<Value> {
 pub(crate) fn prepare_mode(api: &Local, channel_id: &str, full: bool) -> Result<()> {
     ensure!(!channel_id.is_empty(), "missing channel_id");
     let before = api.targets()?;
-    let row = channel(&before, channel_id)?;
+    let row = bound_channel(&before, channel_id)?;
     if ready(row) {
         return Ok(());
     }
@@ -85,7 +92,7 @@ pub(crate) fn prepare_mode(api: &Local, channel_id: &str, full: bool) -> Result<
         json!({"channel":channel_id,"disconnect":false}),
     )?;
     let after = api.targets()?;
-    let row = channel(&after, channel_id)?;
+    let row = bound_channel(&after, channel_id)?;
     ensure!(ready(row), "Yomori connection did not become ready");
     Ok(())
 }
@@ -113,8 +120,8 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
         "Yomori connect is unavailable"
     );
     let selected = if let Some(alias) = target {
-        if let Some(registered) = window::registered_optional(&root, api, alias)? {
-            let _ = channel(&initial, &registered.channel_id)?;
+        if let Some(registered) = targets::registered(&root, api.port, alias)? {
+            bound_channel(&initial, &registered.channel_id)?;
             registered.channel_id
         } else {
             choose(&initial, Some(alias))?
@@ -123,9 +130,9 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
         choose(&initial, channel_id)?
     };
     let _lock = if full {
-        window::dispatch_lock_for(&root, Some(&selected))?
+        dispatch::dispatch_lock_for(&root, Some(&selected))?
     } else {
-        window::dispatch_guard_for(&root, Some(&selected))?.0
+        dispatch::dispatch_guard_for(&root, Some(&selected))?.0
     };
 
     if disconnect {
@@ -134,7 +141,7 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
             json!({"channel":selected,"disconnect":true}),
         )?;
         let after = api.targets()?;
-        let row = channel(&after, &selected)?;
+        let row = bound_channel(&after, &selected)?;
         return Ok(json!({
             "channel_id": selected,
             "state": row["state"],
@@ -147,7 +154,7 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
         }));
     }
 
-    let before = channel(&initial, &selected)?;
+    let before = bound_channel(&initial, &selected)?;
     if ready(before) {
         return result(initial, &selected, true);
     }
@@ -177,6 +184,15 @@ mod tests {
     fn requested_channel_must_exist() {
         let error = choose(&json!({"channels":[{"id":"a"}]}), Some("b")).unwrap_err();
         assert!(error.to_string().contains("channel not found"));
+    }
+
+    #[test]
+    fn bound_id_cannot_follow_a_name_or_duplicate() {
+        let renamed = json!({"channels":[{"id":"new","name":"old"}]});
+        assert_eq!(choose(&renamed, Some("old")).unwrap(), "new");
+        assert!(bound_channel(&renamed, "old").is_err());
+        let duplicate = json!({"channels":[{"id":"old"},{"id":"old"}]});
+        assert!(bound_channel(&duplicate, "old").is_err());
     }
 
     #[test]

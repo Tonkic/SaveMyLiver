@@ -646,7 +646,7 @@ pub(super) fn dispatch_relative_v2(
     dx: i32,
     dy: i32,
     opts: &RelativeDispatchOpts,
-) -> Result<()> {
+) -> Result<Value> {
     let mut payload = json!({
         "action": "move_relative",
         "channel": channel_id,
@@ -675,7 +675,7 @@ pub(super) fn dispatch_relative_v2(
             if opts.settle_ms > 0 {
                 std::thread::sleep(Duration::from_millis(opts.settle_ms));
             }
-            Ok(())
+            Ok(json!({"action":"move_relative", "dx":dx, "dy":dy, "button":opts.button}))
         }
         Err(err) => {
             if has_stop {
@@ -795,11 +795,9 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     let dispatch_opts = RelativeDispatchOpts::parse(args)?;
 
     let auto_connect = args.get("auto_connect").is_none_or(|v| v == true);
-    let allow_busy_queue = args.get("allow_busy_queue").is_none_or(|v| v == true);
     if auto_connect {
         crate::channel::prepare_mode(api, &t.channel_id, true)?;
     }
-    channel_ready(api, &t.channel_id, !allow_busy_queue, true)?;
 
     let proto = api.protocol()?;
     ensure!(
@@ -807,13 +805,12 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         "game_align requires Yomori v2 yomori_input(action=\"move_relative\") (Yomori 3.2.20+)"
     );
 
-    let _lock = dispatch_lock_for(root, Some(&t.channel_id))?;
-    let guard = clear_or_reject_pending(root, &t.channel_id, args["force"] == true)?;
+    let (_lock, guard) = direct_access(root, api, t, args, Some(&proto))?;
 
     if proto.window_v2
         && let Some(exe) = t.process_exe.as_deref()
     {
-        let _ = api.activate_window(&t.channel_id, exe, t.window_ref.as_deref());
+        check_activation(&api.activate_window(&t.channel_id, exe, t.window_ref.as_deref())?)?;
     }
 
     let area = matcher.capture_area();
@@ -825,13 +822,14 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         Ok(())
     };
 
-    let mut out = if calibrate {
+    let mut motion = MotionLog::default();
+    let result = if calibrate {
         frames::with_source(api, t, true, area, |source| {
             let transport = source.transport_name();
             let mut frames = 0u32;
-            let send_and_reopen = |src: &mut frames::Source, dx: i32, dy: i32| -> Result<()> {
+            let mut send_and_reopen = |src: &mut frames::Source, dx: i32, dy: i32| -> Result<()> {
                 check_abort()?;
-                dispatch_relative_v2(
+                let action = dispatch_relative_v2(
                     api,
                     &guard,
                     &t.channel_id,
@@ -840,8 +838,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                     dy,
                     &dispatch_opts,
                 )?;
-                src.reopen_after_input()?;
-                Ok(())
+                motion.after_dispatch(action, || src.reopen_after_input())
             };
             let mut cal_x: Option<AxisCalibration> = None;
             let mut cal_y: Option<AxisCalibration> = None;
@@ -985,7 +982,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 reply["pixel_shift_y"] = json!(cy.pixel_shift);
             }
             Ok(reply)
-        })?
+        })
     } else {
         let cfg = ServoConfig {
             reference_point,
@@ -1010,7 +1007,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                     matcher.detect(&frame.pixels)
                 },
                 |dx, dy| {
-                    dispatch_relative_v2(
+                    let action = dispatch_relative_v2(
                         api,
                         &guard,
                         &t.channel_id,
@@ -1019,8 +1016,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                         dy,
                         &dispatch_opts,
                     )?;
-                    source_cell.borrow_mut().reopen_after_input()?;
-                    Ok(())
+                    motion.after_dispatch(action, || source_cell.borrow_mut().reopen_after_input())
                 },
                 check_abort,
             )?;
@@ -1048,25 +1044,14 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 "elapsed_us": start.elapsed().as_micros(),
                 "rewards_verified": false
             }))
-        })?
+        })
     };
 
-    if args["include_image"] == true {
-        let shot_args = crate::vision::forward_image_args(args);
-        let shot = crate::vision::capture(api, t, &shot_args)?;
-        if let Some(image) = shot.get("image") {
-            out["image"] = image.clone();
-        }
-        out["capture"] = json!({
-            "transport": shot["transport"],
-            "captured_at_ms": shot["captured_at_ms"],
-            "image_size": shot["image_size"],
-            "format": shot["format"],
-            "mean_luma": shot["mean_luma"],
-            "image_digest": shot["image_digest"]
-        });
-    }
-    Ok(out)
+    motion.finish(
+        result,
+        if calibrate { "calibrate" } else { "align" },
+        |sent| motion_image(api, t, args, sent),
+    )
 }
 
 #[cfg(test)]

@@ -36,10 +36,69 @@ crate::window::run();'''
                      ('frames', 'window'), ('vision', 'window'), ('analysis', 'window'),
                      ('ocr_onnx', 'recognition'), ('ocr_text', 'ocr_onnx'), ('anchors', 'event')]:
             self.assertTrue(list(violations({edge: 'location'}, set())))
-        self.assertFalse(list(violations({('update_gate', 'packs'): 'location'}, set())))
+        self.assertTrue(list(violations({('update_gate', 'packs'): 'location'}, set())))
+        self.assertFalse(list(violations({('update_gate', 'local_paths'): 'location'}, set())))
         for edge in [('window', 'anchors'), ('analysis', 'anchors'), ('event', 'anchors'),
                      ('recognition', 'ocr_onnx'), ('recognition', 'ocr_text'), ('ocr_onnx', 'ocr_text')]:
             self.assertFalse(list(violations({edge: 'location'}, set())))
+
+    def test_event_model_and_execution_do_not_choose_storage(self):
+        for owner in ('event', 'modules'):
+            for target in ('packs', 'bundle', 'plugins', 'window', 'yomori'):
+                with self.subTest(owner=owner, target=target):
+                    self.assertTrue(list(violations({(owner, target): 'location'}, set())))
+        self.assertTrue(list(violations({('event', 'modules'): 'location'}, set())))
+        allowed = {('packs', 'modules'), ('bundle', 'modules'), ('modules', 'event'),
+                   ('window', 'modules'), ('modules', 'queue')}
+        self.assertFalse(list(violations(dict.fromkeys(allowed, 'location'), set())))
+
+    def test_input_rules_and_adapters_do_not_call_execution(self):
+        for owner in ('admin', 'channel', 'repair', 'targets', 'dispatch', 'queue', 'window_identity'):
+            self.assertTrue(list(violations({(owner, 'window'): 'where'}, set())), owner)
+        for owner in ('local_paths', 'dispatch', 'window_identity', 'queue'):
+            self.assertTrue(list(violations({(owner, 'packs'): 'where'}, set())), owner)
+        self.assertTrue(list(violations({('ocr_onnx', 'packs'): 'where'}, set())))
+        self.assertFalse(list(violations({('window', 'dispatch'): 'x', ('frames', 'window_identity'): 'y'}, set())))
+
+    def test_indirect_infrastructure_back_edge_includes_source_locations(self):
+        edges = {('event', 'recognition'): 'first:1', ('recognition', 'engine'): 'second:2',
+                 ('engine', 'packs'): 'third:3', ('packs', 'event'): 'fourth:4'}
+        result = '\n'.join(violations(edges, set()))
+        self.assertIn('event -> recognition -> engine -> packs', result)
+        for loc in ('first:1', 'second:2', 'third:3'):
+            self.assertIn(loc, result)
+        del edges['packs', 'event']
+        self.assertTrue(list(violations(edges, set())))
+        del edges['engine', 'packs']
+        self.assertFalse(list(violations(edges, set())))
+
+    def test_pure_one_way_cycle_is_an_error_even_outside_protected_modules(self):
+        edges = {('a', 'b'): 'a:4', ('b', 'c'): 'b:1', ('c', 'a'): 'c:3'}
+        self.assertEqual(list(violations(edges, set())), ['multi-hop cycle a -> b -> c -> a: a:4, b:1, c:3'])
+        edges['b', 'a'] = 'b:2'
+        self.assertFalse(list(violations(edges, {('a', 'b')})))
+        edges['c', 'd'] = 'c:5'
+        edges['d', 'b'] = 'd:1'
+        self.assertTrue(list(violations(edges, {('a', 'b')})))
+
+    def test_cycle_witnesses_skip_pairs_and_include_mixed_cycles(self):
+        from tools.check_architecture import cycles
+        edges = {('a', 'b'): 'a:1', ('b', 'a'): 'b:1', ('a', 'c'): 'a:2', ('c', 'd'): 'c:1'}
+        self.assertEqual(cycles(edges), [])
+        edges['d', 'a'] = 'd:1'
+        edges['c', 'a'] = 'c:2'
+        self.assertEqual(cycles(edges), [('a', 'c', 'd', 'a')])
+        edges['d', 'b'] = 'd:2'
+        self.assertIn(('a', 'c', 'd', 'b', 'a'), cycles(edges))
+        self.assertEqual(cycles(edges), cycles(dict(reversed(list(edges.items())))))
+
+    def test_isolated_rules_have_no_transport_or_storage(self):
+        root = Path(__file__).resolve().parents[1] / 'src'
+        for source in ('queue/state.rs', 'window_identity.rs'):
+            text = (root / source).read_text(encoding='utf8')
+            for detail in ('crate::', 'serde_json', 'std::fs', 'std::net', 'std::process', 'std::time'):
+                self.assertNotIn(detail, text)
+
 
     def test_script_policies_only_consume_business_data(self):
         root = Path(__file__).resolve().parents[1] / 'src/scripts'

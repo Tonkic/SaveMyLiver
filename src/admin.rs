@@ -2,6 +2,7 @@
 use crate::{
     bundle::{Bundle, Manifest, valid},
     packs, plugins, queue, repair,
+    targets::load_targets,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -18,20 +19,6 @@ fn targets_path(root: &Path) -> Result<PathBuf> {
     fs::create_dir_all(&dir)?;
     ensure!(packs::plain(&dir)?.is_dir(), "invalid local directory");
     Ok(dir.join("targets.json"))
-}
-
-fn load_targets(root: &Path) -> Result<Map<String, Value>> {
-    let path = root.join("local/targets.json");
-    if !path.try_exists()? {
-        return Ok(Map::new());
-    }
-    let meta = packs::plain(&path)?;
-    ensure!(
-        meta.is_file() && meta.len() < 1_048_576,
-        "invalid targets file"
-    );
-    let map: Map<String, Value> = serde_json::from_slice(&fs::read(path)?)?;
-    Ok(map)
 }
 
 pub fn targets_list() -> Result<Value> {
@@ -258,7 +245,7 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
                 match name {
                     "stop" => targets.push(("stop", stop_path.clone())),
                     "input_pending" => {
-                        for p in crate::window::list_input_pending_paths(root)? {
+                        for p in crate::dispatch::list_input_pending_paths(root)? {
                             targets.push(("input_pending", p));
                         }
                     }
@@ -268,7 +255,7 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
                     }
                     "all" => {
                         targets.push(("stop", stop_path.clone()));
-                        for p in crate::window::list_input_pending_paths(root)? {
+                        for p in crate::dispatch::list_input_pending_paths(root)? {
                             targets.push(("input_pending", p));
                         }
                         targets.push(("daily_pending", daily_pending.clone()));
@@ -313,7 +300,7 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
         "home": root.display().to_string(),
         "markers": {
             "stop": stop_path.try_exists()?,
-            "input_pending": crate::window::has_any_input_pending(root)?,
+            "input_pending": crate::dispatch::has_any_input_pending(root)?,
             "daily_pending": daily_pending.try_exists()?,
             "legacy_daily_pending": legacy_pending.try_exists()?
         },

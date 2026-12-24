@@ -61,6 +61,35 @@ fn should_fallback_to_screenshot_v2(
     !live && fallback_screenshot_v2 && v2_open
 }
 
+// Only a confirmed retirement can create this one-use capability.
+#[cfg(windows)]
+pub(crate) struct Retired<'s, 'a> {
+    stream: &'s mut Stream<'a>,
+    old: Value,
+    target: &'a Target,
+    live: bool,
+}
+
+#[cfg(windows)]
+impl Retired<'_, '_> {
+    pub(crate) fn binding(&self) -> (&Local, &Target) {
+        (self.stream.api, self.target)
+    }
+
+    pub(crate) fn reopen(self, window_ref: Option<String>) -> Result<()> {
+        let api = self.stream.api;
+        let req = open_request(
+            self.target,
+            self.live,
+            window_ref.as_deref(),
+            self.stream.exclude_cursor,
+        );
+        let next = api.call("yomori_frames", req)?;
+        self.stream.open = Some(accept_reopen(&self.old, next, |id| close_stream(api, id))?);
+        Ok(())
+    }
+}
+
 impl Source<'_> {
     pub fn transport_name(&self) -> &'static str {
         match &self.mode {
@@ -72,28 +101,28 @@ impl Source<'_> {
             SourceMode::_Phantom(_) => unreachable!(),
         }
     }
+}
 
-    #[cfg(windows)]
-    pub(crate) fn retire_after_input(&mut self) -> Option<(&Local, &Target)> {
+#[cfg(windows)]
+impl<'a> Source<'a> {
+    pub(crate) fn retire_after_input(&mut self) -> Result<Option<Retired<'_, 'a>>> {
         if let SourceMode::D3d11(stream) = &mut self.mode
             && stream.v2_open
         {
-            stream.retire();
             self.previous = None;
-            return Some((self.api, self.target));
+            let old = stream.retire()?;
+            return Ok(Some(Retired {
+                stream,
+                old,
+                target: self.target,
+                live: self.live,
+            }));
         }
-        None
+        Ok(None)
     }
+}
 
-    #[cfg(windows)]
-    pub(crate) fn reopen_verified(&mut self, target: &Target) -> Result<()> {
-        let SourceMode::D3d11(stream) = &mut self.mode else {
-            bail!("no D3D11 stream to reopen");
-        };
-        ensure!(stream.closed && stream.v2_open, "stream not retired");
-        stream.reopen(target, self.live)
-    }
-
+impl Source<'_> {
     pub fn set_area(&mut self, area: [u32; 4]) -> Result<()> {
         let [x, y, w, h] = area;
         ensure!(
@@ -213,6 +242,7 @@ impl Source<'_> {
             }
             #[cfg(windows)]
             SourceMode::D3d11(stream) => {
+                ensure!(stream.open.is_some(), "inactive frame stream");
                 let (meta, pixels) = match stream.read(after) {
                     Ok(pair) => pair,
                     Err(_err)
@@ -534,14 +564,111 @@ pub fn check_ack(frame: &Value, ack: &Value) -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(any(windows, test))]
+fn check_close(open: &Value, ack: &Value) -> Result<()> {
+    ensure!(
+        open["stream"]
+            .as_str()
+            .is_some_and(|id| !id.trim().is_empty())
+            && ack["stream"] == open["stream"]
+            && ack["closed"] == true,
+        "unconfirmed close"
+    );
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn retire_stream(
+    active: &mut Option<Value>,
+    close: impl FnOnce(&str) -> Result<Value>,
+) -> Result<Value> {
+    // Never read or close this descriptor again, even if the RPC outcome is unknown.
+    let old = active.take().context("inactive frame stream")?;
+    let id = old["stream"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .context("no stream id")?;
+    let ack = close(id)?;
+    check_close(&old, &ack)?;
+    Ok(old)
+}
+
+#[cfg(any(windows, test))]
+fn check_reopen(old: &Value, next: &Value) -> Result<()> {
+    // The initial open already verified these fields against the immutable target.
+    ensure!(
+        next["stream"]
+            .as_str()
+            .is_some_and(|id| !id.trim().is_empty())
+            && [
+                "channelId",
+                "sessionGeneration",
+                "width",
+                "height",
+                "adapterLuid",
+                "format",
+                "forInput"
+            ]
+            .iter()
+            .all(|key| !old[*key].is_null() && next[*key] == old[*key]),
+        "window stream identity mismatch after input"
+    );
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn accept_reopen(
+    old: &Value,
+    next: Value,
+    close: impl FnOnce(&str) -> Result<Value>,
+) -> Result<Value> {
+    if let Err(error) = check_reopen(old, &next) {
+        let mut rejected = Some(next);
+        if let Err(cleanup) = retire_stream(&mut rejected, close) {
+            bail!("{error}; rejected stream close unconfirmed: {cleanup}");
+        }
+        return Err(error);
+    }
+    Ok(next)
+}
+
+#[cfg(windows)]
+fn close_stream(api: &Local, id: &str) -> Result<Value> {
+    api.call("yomori_frames", json!({"action":"close","stream":id}))
+}
+
+#[cfg(windows)]
+fn open_request(t: &Target, live: bool, window_ref: Option<&str>, exclude_cursor: bool) -> Value {
+    let mut req = json!({
+        "action": "open",
+        "channel_id": t.channel_id,
+        "scope": if t.process_exe.is_some() { "window" } else { "channel" },
+        "format": "d3d11",
+        "access": if live { "control" } else { "observe" }
+    });
+    if let Some(exe) = t.process_exe.as_deref() {
+        req["process_exe"] = json!(exe);
+    }
+    if let Some(luid) = t.adapter_luid.as_deref() {
+        req["adapter_luid"] = json!(luid);
+    }
+    if let Some(wref) = window_ref {
+        req["window_ref"] = json!(wref);
+    }
+    if exclude_cursor {
+        req["exclude_cursor"] = json!(true);
+    }
+    req
+}
+
 #[cfg(windows)]
 struct Stream<'a> {
     api: &'a Local,
-    open: Value,
+    open: Option<Value>,
     reader: Option<crate::gpu::Reader>,
     last: u64,
     pinned: Option<String>,
-    closed: bool,
     v2_open: bool,
     exclude_cursor: bool,
 }
@@ -556,31 +683,10 @@ impl<'a> Stream<'a> {
         exclude_cursor: bool,
     ) -> Result<Self> {
         let open = if v2_open {
-            let scope = if t.process_exe.is_some() {
-                "window"
-            } else {
-                "channel"
-            };
-            let mut req = json!({
-                "action": "open",
-                "channel_id": t.channel_id,
-                "scope": scope,
-                "format": "d3d11",
-                "access": if live { "control" } else { "observe" }
-            });
-            if let Some(exe) = t.process_exe.as_deref() {
-                req["process_exe"] = json!(exe);
-            }
-            if let Some(luid) = t.adapter_luid.as_deref() {
-                req["adapter_luid"] = json!(luid);
-            }
-            if let Some(wref) = t.window_ref.as_deref() {
-                req["window_ref"] = json!(wref);
-            }
-            if exclude_cursor {
-                req["exclude_cursor"] = json!(true);
-            }
-            api.call("yomori_frames", req)?
+            api.call(
+                "yomori_frames",
+                open_request(t, live, t.window_ref.as_deref(), exclude_cursor),
+            )?
         } else {
             let exe = t
                 .process_exe
@@ -602,7 +708,9 @@ impl<'a> Stream<'a> {
             )?
         };
         ensure!(
-            open["stream"].as_str().is_some_and(|s| !s.is_empty()),
+            open["stream"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty()),
             "no stream id"
         );
         struct CloseOnDrop<'a> {
@@ -652,101 +760,40 @@ impl<'a> Stream<'a> {
         close_guard.stream = None;
         Ok(Self {
             api,
-            open,
+            open: Some(open),
             reader: Some(reader),
             last: 0,
             pinned: None,
-            closed: false,
             v2_open,
             exclude_cursor,
         })
     }
-    fn retire(&mut self) {
+    fn retire(&mut self) -> Result<Value> {
         if let Some(reader) = self.reader.as_mut() {
             reader.reset_source();
         }
-        let old_stream = self.open["stream"].as_str().map(str::to_owned);
-        self.closed = true;
-        if let Some(id) = old_stream {
-            let _ = self
-                .api
-                .call("yomori_frames", json!({"action":"close","stream":id}));
-        }
-    }
-
-    fn reopen(&mut self, t: &Target, live: bool) -> Result<()> {
-        let scope = if t.process_exe.is_some() {
-            "window"
-        } else {
-            "channel"
-        };
-        let mut req = json!({
-            "action": "open",
-            "channel_id": t.channel_id,
-            "scope": scope,
-            "format": "d3d11",
-            "access": if live { "control" } else { "observe" }
-        });
-        if let Some(exe) = t.process_exe.as_deref() {
-            req["process_exe"] = json!(exe);
-        }
-        if let Some(luid) = t.adapter_luid.as_deref() {
-            req["adapter_luid"] = json!(luid);
-        }
-        if let Some(wref) = t.window_ref.as_deref() {
-            req["window_ref"] = json!(wref);
-        }
-        if self.exclude_cursor {
-            req["exclude_cursor"] = json!(true);
-        }
-        let open = self.api.call("yomori_frames", req)?;
-        ensure!(
-            open["stream"].as_str().is_some_and(|s| !s.is_empty()),
-            "no stream id"
-        );
-        let width = u32::try_from(open["width"].as_u64().context("missing stream width")?)
-            .context("stream width out of range")?;
-        let height = u32::try_from(open["height"].as_u64().context("missing stream height")?)
-            .context("stream height out of range")?;
-        let same_identity = open["channelId"] == t.channel_id
-            && open["sessionGeneration"]
-                .as_str()
-                .is_some_and(|g| !g.is_empty())
-            && open["sessionGeneration"] == self.open["sessionGeneration"]
-            && open["format"] == "d3d11"
-            && open["forInput"] == live
-            && width == t.size[0]
-            && height == t.size[1]
-            && open["adapterLuid"] == self.open["adapterLuid"];
-        if !same_identity {
-            let _ = self.api.call(
-                "yomori_frames",
-                json!({"action":"close","stream":open["stream"]}),
-            );
-            self.closed = true;
-            bail!("window stream identity mismatch after input");
-        }
-        self.open = open;
         self.last = 0;
         self.pinned = None;
-        self.closed = false;
-        Ok(())
+        let api = self.api;
+        retire_stream(&mut self.open, |id| close_stream(api, id))
     }
 
     fn set_area(&mut self, area: [u32; 4]) -> Result<()> {
+        ensure!(self.open.is_some(), "inactive frame stream");
         self.reader
             .as_mut()
             .context("closed reader")?
             .set_area(area)
     }
     fn read(&mut self, after: Option<u64>) -> Result<(Value, RgbImage)> {
-        let mut args = json!({"action":"acquire","stream":self.open["stream"],"after_seq":self.last,"timeout_ms":2000});
+        let open = self.open.as_ref().context("inactive frame stream")?;
+        let mut args = json!({"action":"acquire","stream":open["stream"],"after_seq":self.last,"timeout_ms":2000});
         if let Some(seq) = after {
             args["after_input_sequence"] = json!(seq);
         }
-        let stream = &self.open["stream"];
+        let stream = &open["stream"];
         let f = self.api.call("yomori_frames", args)?;
-        let name = check_frame(&self.open, &f, self.last, self.pinned.as_deref())?;
+        let name = check_frame(open, &f, self.last, self.pinned.as_deref())?;
         fresh(&f)?;
         let pixels = self.reader.as_mut().context("closed reader")?.read(name)?;
         let ack = self.api.call(
@@ -759,34 +806,132 @@ impl<'a> Stream<'a> {
         Ok((ack, pixels))
     }
     fn close(&mut self) -> Result<()> {
-        if self.closed {
-            return Ok(());
-        }
         self.reader.take();
-        self.closed = true;
-        let ack = self.api.call(
-            "yomori_frames",
-            json!({"action":"close","stream":self.open["stream"]}),
-        )?;
-        ensure!(
-            ack["stream"] == self.open["stream"] && ack["closed"] == true,
-            "unconfirmed close"
-        );
+        if self.open.is_some() {
+            self.retire()?;
+        }
         Ok(())
     }
 }
 #[cfg(windows)]
 impl Drop for Stream<'_> {
     fn drop(&mut self) {
-        if !self.closed {
-            let _ = self.close();
-        }
+        let _ = self.close();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Transport, effective_transport, should_fallback_to_screenshot_v2};
+
+    #[test]
+    fn retired_stream_needs_matching_close_and_reopen_identity() {
+        use super::{check_close, check_reopen, retire_stream};
+        use serde_json::{Value, json};
+
+        let old = json!({"stream":"old", "channelId":"ch", "sessionGeneration":"g",
+            "width":800, "height":600, "adapterLuid":"7", "format":"d3d11", "forInput":true});
+        let mut active = Some(old.clone());
+        let retired =
+            retire_stream(&mut active, |id| Ok(json!({"stream":id, "closed":true}))).unwrap();
+        assert!(active.is_none());
+        assert_eq!(retired, old);
+        for ack in [
+            json!({}),
+            json!({"stream":"other","closed":true}),
+            json!({"stream":"old","closed":false}),
+            json!({"stream":"old","closed":"true"}),
+        ] {
+            assert!(check_close(&old, &ack).is_err());
+        }
+        let mut next = old.clone();
+        next["stream"] = json!("new");
+        assert!(check_reopen(&old, &next).is_ok());
+        for key in [
+            "channelId",
+            "sessionGeneration",
+            "width",
+            "height",
+            "adapterLuid",
+            "format",
+            "forInput",
+            "stream",
+        ] {
+            let mut bad = next.clone();
+            bad[key] = Value::Null;
+            assert!(check_reopen(&old, &bad).is_err(), "{key}");
+        }
+        for (key, changed) in [
+            ("channelId", json!("other")),
+            ("sessionGeneration", json!("g2")),
+            ("adapterLuid", json!("8")),
+            ("width", json!(801)),
+            ("height", json!(601)),
+            ("format", json!("png")),
+            ("forInput", json!(false)),
+            ("stream", json!("")),
+        ] {
+            let mut bad = next.clone();
+            bad[key] = changed;
+            assert!(check_reopen(&old, &bad).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn failed_retirement_disarms_the_stream_before_cleanup() {
+        use super::retire_stream;
+        use serde_json::json;
+
+        for response in [
+            Err(anyhow::anyhow!("offline")),
+            Ok(json!({"stream":"other","closed":true})),
+        ] {
+            let mut active = Some(json!({"stream":"old"}));
+            assert!(
+                retire_stream(&mut active, |id| {
+                    assert_eq!(id, "old");
+                    response
+                })
+                .is_err()
+            );
+            assert!(active.is_none());
+            assert!(retire_stream(&mut active, |_| panic!("duplicate close")).is_err());
+        }
+    }
+
+    #[test]
+    fn rejected_reopen_closes_only_the_identified_new_stream() {
+        use super::accept_reopen;
+        use serde_json::json;
+
+        let old = json!({"stream":"old", "channelId":"ch", "sessionGeneration":"g",
+            "width":800, "height":600, "adapterLuid":"7", "format":"d3d11", "forInput":true});
+        let mut next = old.clone();
+        next["stream"] = json!("new");
+        assert!(accept_reopen(&old, next.clone(), |_| panic!("closed valid stream")).is_ok());
+        next.as_object_mut().unwrap().remove("width");
+        let mut closed = false;
+        let error = accept_reopen(&old, next.clone(), |id| {
+            assert_eq!(id, "new");
+            closed = true;
+            Ok(json!({"stream":id,"closed":true}))
+        })
+        .unwrap_err();
+        assert!(closed);
+        assert_eq!(
+            error.to_string(),
+            "window stream identity mismatch after input"
+        );
+        let error =
+            accept_reopen(&old, next, |_| Ok(json!({"stream":"old","closed":true}))).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("rejected stream close unconfirmed")
+        );
+        let error = accept_reopen(&old, json!({}), |_| panic!("unknown stream")).unwrap_err();
+        assert!(error.to_string().contains("no stream id"));
+    }
 
     #[test]
     fn strict_host_never_selects_auto_or_png() {

@@ -47,7 +47,7 @@ pub fn model_dir() -> Result<PathBuf> {
         );
         return Ok(p);
     }
-    Ok(crate::packs::home()?
+    Ok(crate::local_paths::home()?
         .join("models")
         .join("ocr")
         .join("ppocrv6"))

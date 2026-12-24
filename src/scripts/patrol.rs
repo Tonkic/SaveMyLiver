@@ -1,13 +1,12 @@
 //! A read-only observer, not a second scheduler. Only the existing script dispatcher
 //! can return control to a task. Keep one unresolved run per isolated channel.
 mod policy;
-use super::{
-    ResolvedTask, channel_input_locked, channel_queue,
-    queue_policy::{Lane, QueueState},
-    queue_state, require_idle,
-};
+use super::{ResolvedTask, channel_input_locked, queue_policy::Lane, require_idle};
 use crate::{
-    packs, plugins, queue, repair, window,
+    dispatch::dispatch_guard_for,
+    packs, plugins,
+    queue::{self, Access, QueueState, channel_queue, queue_state},
+    repair, window,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -675,12 +674,12 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
     let task = queue::id(&args["task"])?;
     if action == "check" {
         let api = Local::new()?;
-        let _guard = window::dispatch_guard_for(&root, Some(ch))?;
+        let _guard = dispatch_guard_for(&root, Some(ch))?;
         ensure!(!root.join("STOP").try_exists()?, "stopped");
         super::daily_update::require_settled(&root)?;
         let status = snapshot(&api, ch, task)?;
         check_lane(&status, ch)?;
-        window::channel_ready(&api, ch, true, true)?;
+        window::channel_ready(&api, ch, Access::PatrolPreflight)?;
         let pending = load(&root, ch)?.is_some();
         return Ok(
             json!({"channel_id":ch,"task":task,"unresolved":pending,"queue_check_ok":!pending,"input_locked":channel_input_locked(&status,Some(ch)),"dispatched":false}),
@@ -711,7 +710,7 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
         }
         return super::run(&request);
     }
-    let _dispatch = window::dispatch_guard_for(&root, Some(ch))?;
+    let _dispatch = dispatch_guard_for(&root, Some(ch))?;
     let _guard = lock(&root, ch, "update")?;
     if action == "attach" {
         let api = Local::new()?;

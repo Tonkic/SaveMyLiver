@@ -1103,7 +1103,7 @@ fn dispatch_key_hold_v2(
     key: &str,
     hold_ms: u64,
     settle_ms: u64,
-) -> Result<()> {
+) -> Result<Value> {
     let payload = json!({
         "action": "key",
         "channel": channel_id,
@@ -1123,7 +1123,7 @@ fn dispatch_key_hold_v2(
             if settle_ms > 0 {
                 std::thread::sleep(Duration::from_millis(settle_ms));
             }
-            Ok(())
+            Ok(json!({"action":"key", "key":normalize_key_v2(key), "hold_ms":hold_ms}))
         }
         Err(err) => {
             if has_stop {
@@ -1385,11 +1385,9 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     let origin = [capture_area[0], capture_area[1]];
 
     let auto_connect = args.get("auto_connect").is_none_or(|v| v == true);
-    let allow_busy_queue = args.get("allow_busy_queue").is_none_or(|v| v == true);
     if auto_connect {
         crate::channel::prepare_mode(api, &t.channel_id, true)?;
     }
-    channel_ready(api, &t.channel_id, !allow_busy_queue, true)?;
 
     let proto = api.protocol()?;
     ensure!(
@@ -1397,13 +1395,12 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         "game_navigate requires Yomori v2 yomori_input(action=\"move_relative\") (Yomori 3.2.20+)"
     );
 
-    let _lock = dispatch_lock_for(root, Some(&t.channel_id))?;
-    let guard = clear_or_reject_pending(root, &t.channel_id, args["force"] == true)?;
+    let (_lock, guard) = direct_access(root, api, t, args, Some(&proto))?;
 
     if proto.window_v2
         && let Some(exe) = t.process_exe.as_deref()
     {
-        let _ = api.activate_window(&t.channel_id, exe, t.window_ref.as_deref());
+        check_activation(&api.activate_window(&t.channel_id, exe, t.window_ref.as_deref())?)?;
     }
 
     let start = Instant::now();
@@ -1414,7 +1411,8 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         Ok(())
     };
 
-    let mut out = frames::with_source(api, t, true, capture_area, |source| {
+    let mut motion = MotionLog::default();
+    let result = frames::with_source(api, t, true, capture_area, |source| {
         let transport = source.transport_name();
         let check_stop = |pixels: &RgbImage| -> Result<bool> {
             match &stop_matcher {
@@ -1446,7 +1444,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 }));
             };
             check_abort()?;
-            dispatch_relative_v2(
+            let action = dispatch_relative_v2(
                 api,
                 &guard,
                 &t.channel_id,
@@ -1455,7 +1453,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 0,
                 &dispatch_opts,
             )?;
-            source.reopen_after_input()?;
+            motion.after_dispatch(action, || source.reopen_after_input())?;
             let (h2_opt, used) = sample_settled_heading(
                 h1,
                 MAX_CALIBRATE_SETTLE_FRAMES,
@@ -1469,7 +1467,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             frames += used;
             // Restore camera heading; propagate uncertain input error without swallowing.
             check_abort()?;
-            dispatch_relative_v2(
+            let action = dispatch_relative_v2(
                 api,
                 &guard,
                 &t.channel_id,
@@ -1478,7 +1476,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 0,
                 &dispatch_opts,
             )?;
-            source.reopen_after_input()?;
+            motion.after_dispatch(action, || source.reopen_after_input())?;
             let Some(h2) = h2_opt else {
                 return Ok(json!({
                     "mode": "turn_to_heading",
@@ -1520,43 +1518,36 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
 
         let source_cell = std::cell::RefCell::new(source);
         let dispatch_action = |action: NavAction| -> Result<()> {
-            match action {
-                NavAction::Turn { dx, dy } => {
-                    dispatch_relative_v2(
-                        api,
-                        &guard,
-                        &t.channel_id,
-                        proto.stop_v2,
-                        dx,
-                        dy,
-                        &dispatch_opts,
-                    )?;
-                }
-                NavAction::Walk { hold_ms } => {
-                    dispatch_key_hold_v2(
-                        api,
-                        &guard,
-                        &t.channel_id,
-                        proto.stop_v2,
-                        &move_key,
-                        hold_ms,
-                        dispatch_opts.settle_ms,
-                    )?;
-                }
-                NavAction::Strafe { key, hold_ms } => {
-                    dispatch_key_hold_v2(
-                        api,
-                        &guard,
-                        &t.channel_id,
-                        proto.stop_v2,
-                        &key,
-                        hold_ms,
-                        dispatch_opts.settle_ms,
-                    )?;
-                }
-            }
-            source_cell.borrow_mut().reopen_after_input()?;
-            Ok(())
+            let dispatched = match action {
+                NavAction::Turn { dx, dy } => dispatch_relative_v2(
+                    api,
+                    &guard,
+                    &t.channel_id,
+                    proto.stop_v2,
+                    dx,
+                    dy,
+                    &dispatch_opts,
+                )?,
+                NavAction::Walk { hold_ms } => dispatch_key_hold_v2(
+                    api,
+                    &guard,
+                    &t.channel_id,
+                    proto.stop_v2,
+                    &move_key,
+                    hold_ms,
+                    dispatch_opts.settle_ms,
+                )?,
+                NavAction::Strafe { key, hold_ms } => dispatch_key_hold_v2(
+                    api,
+                    &guard,
+                    &t.channel_id,
+                    proto.stop_v2,
+                    &key,
+                    hold_ms,
+                    dispatch_opts.settle_ms,
+                )?,
+            };
+            motion.after_dispatch(dispatched, || source_cell.borrow_mut().reopen_after_input())
         };
 
         match mode {
@@ -1820,24 +1811,10 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 }))
             }
         }
-    })?;
-
-    if args["include_image"] == true {
-        let shot_args = crate::vision::forward_image_args(args);
-        let shot = crate::vision::capture(api, t, &shot_args)?;
-        if let Some(image) = shot.get("image") {
-            out["image"] = image.clone();
-        }
-        out["capture"] = json!({
-            "transport": shot["transport"],
-            "captured_at_ms": shot["captured_at_ms"],
-            "image_size": shot["image_size"],
-            "format": shot["format"],
-            "mean_luma": shot["mean_luma"],
-            "image_digest": shot["image_digest"]
-        });
-    }
-    Ok(out)
+    });
+    motion.finish(result, mode.as_str(), |sent| {
+        motion_image(api, t, args, sent)
+    })
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! Data-only plugin archives. Never extract paths supplied by a ZIP.
-use crate::{event, modules::Program, packs, queue};
+use crate::{modules::Program, packs, queue};
 use anyhow::{Context, Result, ensure};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -40,20 +40,27 @@ pub fn valid(id: &str) -> Result<()> {
     Ok(())
 }
 impl Bundle {
-    pub fn program(&self) -> Result<Program> {
-        valid(&self.meta.id)?;
+    fn resolve(meta: &Manifest, mut read: impl FnMut(&str) -> Result<Value>) -> Result<Program> {
+        valid(&meta.id)?;
         ensure!(
-            self.meta.format == 1
-                && self.meta.version.to_string().len() <= 64
-                && self.meta.version.build.is_empty(),
+            meta.format == 1
+                && meta.version.to_string().len() <= 64
+                && meta.version.build.is_empty(),
             "invalid plugin manifest"
         );
-        let p = Program::from_reader(&self.meta.id, |id| {
+        Program::from_reader(&meta.id, |id| {
             valid(id)?;
-            let raw = self.graphs.get(id).context("missing bundled dependency")?;
-            ensure!(serde_json::to_vec(raw)?.len() < 262144, "oversized graph");
-            let (g, d) = event::validate(raw)?;
-            Ok((raw.clone(), g, d))
+            let raw = read(id)?;
+            ensure!(serde_json::to_vec(&raw)?.len() < 262144, "oversized graph");
+            Ok(raw)
+        })
+    }
+    pub fn program(&self) -> Result<Program> {
+        let p = Self::resolve(&self.meta, |id| {
+            self.graphs
+                .get(id)
+                .cloned()
+                .context("missing bundled dependency")
         })?;
         ensure!(
             p.graphs.len() == self.graphs.len(),
@@ -68,21 +75,19 @@ impl Bundle {
         )
     }
     pub fn legacy(root: &Path, id: &str, version: Version) -> Result<Self> {
-        let p = Program::resolve(root, id)?;
-        let mut graphs = BTreeMap::from([(id.to_string(), p.raw)]);
-        for dep in p.dependencies.keys() {
-            graphs.insert(dep.clone(), packs::read_graph(root, dep)?.0);
-        }
-        let b = Self {
-            meta: Manifest {
-                format: 1,
-                id: id.to_string(),
-                version,
-            },
-            graphs,
+        let meta = Manifest {
+            format: 1,
+            id: id.to_owned(),
+            version,
         };
-        b.program()?;
-        Ok(b)
+        let mut graphs = BTreeMap::new();
+        // Archive exactly the documents used to verify the pins, without reopening files.
+        Self::resolve(&meta, |name| {
+            let raw = packs::read_graph_data(root, name)?;
+            graphs.insert(name.to_owned(), raw.clone());
+            Ok(raw)
+        })?;
+        Ok(Self { meta, graphs })
     }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() <= MAX, "plugin exceeds size limit");

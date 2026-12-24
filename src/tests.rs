@@ -36,18 +36,18 @@ fn fixture() -> Value {
 #[test]
 fn double_frame_required() {
     let mut f = fixture();
-    let result = event::replay(f.clone()).unwrap();
+    let result = modules::replay(f.clone()).unwrap();
     assert_eq!(result["handoff"], false);
     assert_eq!(result["rewards_verified"], false);
     f["frames"][2]["id"] = json!("b");
-    assert_eq!(event::replay(f).unwrap()["reason"], "invalid_frame");
+    assert_eq!(modules::replay(f).unwrap()["reason"], "invalid_frame");
 }
 #[test]
 fn unexpected_or_ambiguous_stops() {
     for hits in [json!([]), json!(["summary"]), json!(["lobby", "summary"])] {
         let mut f = fixture();
         f["frames"][0]["hits"] = hits;
-        assert_eq!(event::replay(f).unwrap()["trace"], json!([]));
+        assert_eq!(modules::replay(f).unwrap()["trace"], json!([]));
     }
 }
 #[test]
@@ -62,16 +62,16 @@ fn no_untrusted_fields() {
     ] {
         let mut f = fixture();
         f["graph"][key] = json!("no");
-        assert!(event::replay(f).is_err())
+        assert!(modules::replay(f).is_err())
     }
 }
 #[test]
 fn budget_and_edges() {
     let mut f = fixture();
     f["graph"]["budget"] = json!(0);
-    assert_eq!(event::replay(f.clone()).unwrap()["reason"], "budget");
+    assert_eq!(modules::replay(f.clone()).unwrap()["reason"], "budget");
     f["graph"]["nodes"][0]["next"] = json!(["missing"]);
-    assert!(event::replay(f).is_err())
+    assert!(modules::replay(f).is_err())
 }
 #[test]
 fn portable_pack_only() {
@@ -79,7 +79,7 @@ fn portable_pack_only() {
     let p = tmp.0.join("demo");
     fs::create_dir(&p).unwrap();
     fs::write(p.join("graph.json"), fixture()["graph"].to_string()).unwrap();
-    let pack = packs::load(&tmp.0, "demo").unwrap();
+    let pack = packs::load(&tmp.0, "demo").unwrap().info();
     assert!(pack.get("status").is_none());
     assert!(packs::load(&tmp.0, "../demo").is_err());
     fs::write(p.join("tool.cmd"), "").unwrap();
@@ -201,16 +201,72 @@ fn gpu_slot_and_release_identity() -> Result<()> {
 }
 
 #[test]
+fn repeated_module_uses_one_snapshot_and_rechecks_pins() -> Result<()> {
+    let mut root: Value = serde_json::from_str(include_str!("../event_packs/reuse/graph.json"))?;
+    let child = fixture()["graph"].clone();
+    let frames: Value = serde_json::from_str(include_str!("../examples/reuse.json"))?;
+    let resolve = |root: &Value, child: &Value| {
+        let mut reads = Vec::new();
+        let result = modules::Program::from_reader("reuse", |id| {
+            reads.push(id.to_owned());
+            match id {
+                "reuse" => Ok(root.clone()),
+                "walkthrough" => Ok(child.clone()),
+                _ => panic!("unexpected read: {id}"),
+            }
+        });
+        assert_eq!(reads, ["reuse", "walkthrough"]);
+        result
+    };
+    let program = resolve(&root, &child)?;
+    let installed = bundle::Bundle::legacy(
+        std::path::Path::new("event_packs"),
+        "reuse",
+        semver::Version::new(1, 0, 0),
+    )?;
+    let bundled = bundle::Bundle::decode(&installed.encode()?)?.program()?;
+    assert_eq!(program.info(), bundled.info());
+    let report = modules::simulate(&program, &frames["frames"])?;
+    assert_eq!(report["reason"], "confirmed");
+    assert_eq!(report, modules::simulate(&bundled, &frames["frames"])?);
+    let mut changed = child.clone();
+    changed["budget"] = json!(0);
+    assert!(resolve(&root, &changed).is_err());
+    root["nodes"][1]["call"]["digest"] = json!("0".repeat(64));
+    assert!(
+        matches!(resolve(&root, &child), Err(e) if e.to_string() == "conflicting dependency pins")
+    );
+    Ok(())
+}
+
+#[test]
+fn inline_replay_cannot_load_a_dependency() -> Result<()> {
+    let root: Value = serde_json::from_str(include_str!("../event_packs/reuse/graph.json"))?;
+    let error = modules::replay(json!({"graph":root,"frames":[]})).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "use event_run to resolve module dependencies"
+    );
+    let input = fixture();
+    let program = modules::Program::from_reader("demo", |_| Ok(input["graph"].clone()))?;
+    assert_eq!(
+        modules::simulate(&program, &input["frames"])?,
+        modules::replay(input)?
+    );
+    Ok(())
+}
+
+#[test]
 fn module_return_needs_confirmation_and_new_frames() -> Result<()> {
-    let program = modules::Program::resolve(std::path::Path::new("event_packs"), "reuse")?;
+    let program = packs::load(std::path::Path::new("event_packs"), "reuse")?;
     let mut args: Value = serde_json::from_str(include_str!("../examples/reuse.json"))?;
-    let r = event::simulate(&program, &args["frames"])?;
+    let r = modules::simulate(&program, &args["frames"])?;
     assert_eq!(r["reason"], "confirmed");
     assert_eq!(r["trace"].as_array().unwrap().len(), 2);
     assert_eq!(r["trace"][1]["node"], "walkthrough::lobby");
     args["frames"][2]["hits"] = json!(["lobby"]);
     assert_eq!(
-        event::simulate(&program, &args["frames"])?["reason"],
+        modules::simulate(&program, &args["frames"])?["reason"],
         "terminal_changed"
     );
     Ok(())
@@ -228,12 +284,12 @@ fn module_limits_and_pins() -> Result<()> {
     let mut parent: Value = serde_json::from_str(include_str!("../event_packs/reuse/graph.json"))?;
     let mut child = fixture()["graph"].clone();
     let args: Value = serde_json::from_str(include_str!("../examples/reuse.json"))?;
-    let resolve = || modules::Program::resolve(&tmp.0, "parent");
+    let resolve = || packs::load(&tmp.0, "parent");
     parent["budget"] = json!(1);
     write("parent", &parent)?;
     assert!(resolve().is_err());
     write("walkthrough", &child)?;
-    let r = event::simulate(&resolve()?, &args["frames"])?;
+    let r = modules::simulate(&resolve()?, &args["frames"])?;
     assert_eq!(r["reason"], "budget");
     assert_eq!(r["trace"].as_array().unwrap().len(), 1);
     child["budget"] = json!(0);
@@ -245,7 +301,7 @@ fn module_limits_and_pins() -> Result<()> {
     }
     write("parent", &parent)?;
     assert_eq!(
-        event::simulate(&resolve()?, &args["frames"])?["trace"],
+        modules::simulate(&resolve()?, &args["frames"])?["trace"],
         json!([])
     );
     parent["nodes"][0]["call"]["pack"] = json!("parent");
@@ -265,7 +321,7 @@ fn module_depth_and_dimensions() -> Result<()> {
         let dir = tmp.0.join(&name);
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("graph.json"), graph.to_string())?;
-        let result = modules::Program::resolve(&tmp.0, &name);
+        let result = packs::load(&tmp.0, &name);
         assert_eq!(result.is_ok(), level <= 8);
         let digest = event::validate(&graph)?.1;
         graph = json!({"entry":"invoke","budget":0,"nodes":[
@@ -283,7 +339,7 @@ fn module_depth_and_dimensions() -> Result<()> {
         .unwrap()
         .push(json!({"id":"invoke","call":{"pack":"level1","digest":pin},"next":["done"]}));
     fs::write(tmp.0.join("level2/graph.json"), child.to_string())?;
-    assert!(modules::Program::resolve(&tmp.0, "level2").is_err());
+    assert!(packs::load(&tmp.0, "level2").is_err());
     Ok(())
 }
 #[test]
@@ -721,10 +777,7 @@ fn cursor_step_area_shrinks_roi_to_active_and_previous_nodes() -> Result<()> {
             {"id": "done", "region": [1700, 900, 100, 60], "sha256": d, "next": []}
         ]
     });
-    let program = modules::Program::from_reader("roi_demo", |_| {
-        let (graph, digest) = event::validate(&raw)?;
-        Ok((raw.clone(), graph, digest))
-    })?;
+    let program = modules::Program::from_reader("roi_demo", |_| Ok(raw.clone()))?;
     let full_area = program.area()?;
     assert_eq!(full_area, [100, 100, 1700, 860]);
 
@@ -808,7 +861,7 @@ fn shared_packs_select_one_branch_and_stop_at_handoff() -> Result<()> {
             ],
         ),
     ] {
-        let p = modules::Program::resolve(std::path::Path::new("event_packs"), id)?;
+        let p = packs::load(std::path::Path::new("event_packs"), id)?;
         let g = &p.graphs[id];
         assert!(event::audit(g).is_empty(), "unexpected warning for {id}");
         assert_eq!(g.entries.len(), 2);
@@ -818,7 +871,7 @@ fn shared_packs_select_one_branch_and_stop_at_handoff() -> Result<()> {
         let starts = paths.map(|path| path.split_whitespace().next().unwrap());
         let ambiguous = json!([{"id":"a", "hits":starts}]);
         assert_eq!(
-            event::simulate(&p, &ambiguous)?["reason"],
+            modules::simulate(&p, &ambiguous)?["reason"],
             "unknown_or_ambiguous"
         );
         for (i, path) in paths.iter().enumerate() {
@@ -827,11 +880,14 @@ fn shared_packs_select_one_branch_and_stop_at_handoff() -> Result<()> {
                 .enumerate()
                 .map(|(i, node)| json!({"id":format!("f{i}"),"hits":[node]}))
                 .collect();
-            let result = event::simulate(&p, &json!(frames))?;
+            let result = modules::simulate(&p, &json!(frames))?;
             assert_eq!(result["reason"], "after_click_handoff");
             assert_eq!(result["trace"].as_array().unwrap().len(), frames.len());
             let crossed = json!([frames[0], {"id":"b", "hits":[starts[1-i]]}]);
-            assert_eq!(event::simulate(&p, &crossed)?["reason"], "unexpected_state");
+            assert_eq!(
+                modules::simulate(&p, &crossed)?["reason"],
+                "unexpected_state"
+            );
         }
     }
     Ok(())
@@ -839,7 +895,7 @@ fn shared_packs_select_one_branch_and_stop_at_handoff() -> Result<()> {
 
 #[test]
 fn validate_visual_entries_and_capture_their_union() -> Result<()> {
-    let p = modules::Program::resolve(std::path::Path::new("event_packs"), "zzz-skip-dialogue")?;
+    let p = packs::load(std::path::Path::new("event_packs"), "zzz-skip-dialogue")?;
     let cursor = modules::Cursor::new(&p)?;
     assert_eq!(cursor.step_area(None)?, [1636, 46, 182, 110]);
     assert!(!cursor.accepts("confirm_menu_skip"));
@@ -866,10 +922,7 @@ fn continuous_handoff_consumes_root_budget() -> Result<()> {
         {"id":"open","region":[100,100,64,32],"sha256":d,"skill":"click","click":[120,116],"next":["ok"]},
         {"id":"ok","region":[200,100,64,32],"sha256":d,"skill":"click_handoff","click":[220,116],"next":[]}
     ]});
-    let p = modules::Program::from_reader("dialogue", |_| {
-        let (g, digest) = event::validate(&raw)?;
-        Ok((raw.clone(), g, digest))
-    })?;
+    let p = modules::Program::from_reader("dialogue", |_| Ok(raw.clone()))?;
     let mut c = modules::Cursor::new(&p)?;
     let entry = &c.graph().nodes[0];
     c.advance(entry)?;

@@ -11,8 +11,9 @@
 | 要改什么 | 从哪里读起 | 至少保留的行为 |
 | --- | --- | --- |
 | CLI、MCP、工具参数 | [入口](../src/main.rs) → [分派](../src/service.rs) `dispatch`、`invoke` | 校验失败不派发；回执未写完不能切换版本。 |
-| 活动包与执行 | [活动图](../src/event.rs) → [模块校验](../src/modules.rs) → [窗口执行](../src/window.rs) | 包是纯数据，按摘要审阅。已派发但结果未知时保留证据，不补点。 |
-| 观察、识别与导航 | [帧契约](../src/frames/contract.rs)、[帧源](../src/frames.rs)、[窗口执行](../src/window.rs) `reopen_after_input`、[识别](../src/recognition.rs)、[导航](../src/window/navigate.rs) | 观察不授权输入。帧源不选窗口；身份、尺寸、帧或释放状态不明时停止。 |
+| 活动包与执行 | [目录](../src/packs.rs)或[归档](../src/bundle.rs)提供图数据 → [模块解析器](../src/modules.rs)和[单图校验](../src/event.rs) → [执行游标](../src/modules/cursor.rs)，供[离线回放](../src/modules/simulation.rs)与[窗口执行](../src/window.rs)使用 | 解析器自己计算摘要，拒绝冲突的依赖。同一子图重复调用仍受上层预算限制。已派发但结果未知时保留证据，不补点。 |
+| 窗口输入与交接 | [登记检查](../src/targets.rs) → [派发锁](../src/dispatch.rs) → [输入权规则](../src/queue/state.rs) `permits` → [窗口执行](../src/window.rs) `checked_window_ref`、[身份规则](../src/window_identity.rs) `same_window` | 拿锁后再核对状态。窗口输入不能借用巡检预检，引用变化不能只凭类名重新绑定，释放不明不重试。 |
+| 观察、识别与导航 | [帧契约](../src/frames/contract.rs)、[帧源](../src/frames.rs) `retire_stream`、`accept_reopen`、[窗口执行](../src/window.rs) `restart_capture`、[识别](../src/recognition.rs)、[导航](../src/window/navigate.rs) | 观察不授权输入。帧源不选窗口。用 `RetiredCapture` 替身检查关闭、复核、重开顺序；任一步失败都要停止，不重放输入。 |
 | 锚点与 OCR | [像素锚点](../src/anchors.rs) `validate_mask`、`anchor`， [文字行](../src/ocr_text.rs) `OcrLine::new`， [引擎选择](../src/recognition.rs) `recognize_ocr_with_engine` | 保留旧摘要、遮罩边界和文字坐标。离线分析不调用窗口执行器，ONNX 引擎不依赖上层识别代码。 |
 | 脚本交接与巡检 | [脚本](../src/scripts.rs) → [队列判断](../src/scripts/queue_policy.rs) `observe_queue`、`can_recover`；[协议和日志](../src/scripts/patrol.rs) `sample` → [进展判断](../src/scripts/patrol/policy.rs) `Progress::observe` | 分通道确认进展。未知不等于空闲，空闲不证明完成，结束不代表奖励到账。参见[运行证据](evidence-memory.md)。 |
 | 管理器、桌宠、更新 | [界面准则](ui-design.md)、[管理器](../src/desktop.rs)、[更新协调](../src/update_gate.rs)、[版本切换](../src/desktop/update/switch.rs) | 不打断输入和任务，不改用户开关；立即更新也要检查安全条件。 |
@@ -39,7 +40,9 @@ git diff --check
 git status -sb -uall
 ```
 
-`--show` 列出显式模块引用和首个位置。遇到 `new reciprocal dependency`，先读两处源码，判断能否把共用规则交给不依赖入口的模块。遇到 `remove obsolete exception`，确认引用已移除后删除对应历史例外。检查只识别常见 Rust 路径和分组导入，不解析所有宏、别名、条件编译或多跳环；不能代替代码审阅和编译。
+`--show` 列出显式引用和首个位置。遇到 `new reciprocal dependency`，读两个方向的引用。遇到 `remove obsolete exception`，确认引用已移除后删除相应例外。`forbidden dependency` 会列出越过受保护边界的路径，逐跳核对读取方是否只需要一个更小的能力。
+
+`multi-hop cycle` 表示去掉双向引用后仍有环，必须解除。`cycle:` 列出包括双向边在内的多跳环路示例，便于复核。每条边只找一条最短的非直接返回路径，不枚举所有环。检查只识别常见 Rust 路径和分组导入，不解析所有宏、别名或条件编译；不能代替代码审阅和编译。
 
 按改动补跑相关 Python 测试。只在 GitHub Actions 运行 Rust 编译、Clippy、Rust 测试、打包和隔离安装。需要实机验证时另行确认权限，按仓库规则核对官方产物和摘要；不要运行本地构建或用模拟结果代替实机证据。
 

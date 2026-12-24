@@ -16,7 +16,7 @@ pub struct Target {
     pub transport: Transport,
     pub approved: std::collections::HashMap<String, String>,
     pub window_ref: Option<String>,
-    pub(crate) window_identity: Option<Value>,
+    pub(crate) window_identity: Option<crate::window_identity::WindowIdentity>,
 }
 
 pub struct Frame {

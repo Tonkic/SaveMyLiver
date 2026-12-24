@@ -138,7 +138,7 @@ pub fn check_ready() -> Result<()> {
         );
     }
     ensure!(
-        !crate::window::has_any_input_pending(&home)?,
+        !crate::dispatch::has_any_input_pending(&home)?,
         "stopped or unresolved operation"
     );
     Ok(())

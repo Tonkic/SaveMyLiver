@@ -120,10 +120,41 @@ class RoadmapTests(unittest.TestCase):
                 entry = contract[key]
                 self.assertIsNotNone(entry, (contract['goal'], key))
                 lines = (ROOT / entry['path']).read_text(encoding='utf-8').splitlines()
-                self.assertIn('fn ' + entry['symbol'] + '(', lines[entry['line'] - 1])
+                self.assertRegex(lines[entry['line'] - 1],
+                                 r'\bfn\s+' + entry['symbol'] + r'\s*(?:<[^>]+>\s*)?\(')
         edges = {(e['source'], e['target']) for e in graph['edges']}
         self.assertIn(('window', 'frames'), edges)
         self.assertNotIn(('frames', 'window'), edges)
+        self.assertIn(('modules', 'event'), edges)
+        self.assertIn(('packs', 'modules'), edges)
+        self.assertNotIn(('event', 'modules'), edges)
+        self.assertNotIn(('modules', 'packs'), edges)
+        budget = next(c for c in graph['contracts'] if c['implementation']['symbol'] == 'advance')
+        self.assertEqual(budget['implementation']['path'], 'src/modules/cursor.rs')
+        self.assertEqual(budget['test']['symbol'], 'module_limits_and_pins')
+
+    def test_activity_flow_and_cycle_witnesses_use_real_links(self):
+        from server import architecture
+        graph = architecture()
+        contracts = {c['id']: c for c in graph['contracts']}
+        self.assertEqual(len(contracts), len(graph['contracts']))
+        flow = [step['contract'] for step in graph['flow']]
+        self.assertEqual(flow, ['dispatch_guard_for', 'from_reader', 'permits', 'checked_window_ref',
+                                'effective_transport', 'hit', 'advance', 'with_input_mode',
+                                'restart_capture', 'confirm_transition'])
+        for step in flow:
+            self.assertTrue(contracts[step]['stop'])
+            self.assertTrue(contracts[step]['test'])
+        edges = {(e['source'], e['target']) for e in graph['edges']}
+        for adapter in ('admin', 'channel', 'repair'):
+            self.assertNotIn((adapter, 'window'), edges)
+            self.assertIn((adapter, 'dispatch'), edges)
+        for ring in graph['cycles']:
+            self.assertEqual(ring[0], ring[-1])
+            self.assertGreaterEqual(len(ring), 4)
+            self.assertTrue(set(zip(ring, ring[1:])) <= edges)
+            self.assertNotIn('window', ring)
+            self.assertNotIn('event', ring)
 
     def test_source_view_uses_only_tracked_rust_paths_and_first_reference(self):
         from architecture import describe
