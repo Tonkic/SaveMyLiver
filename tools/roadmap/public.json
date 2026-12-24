@@ -70,6 +70,25 @@
   ],
   "prompts": [
     {
+      "id": "d5e32ef5b756490a9f12bda4533eb4a6",
+      "goal": "6e986e3b6de24954afd819f2f18cb7f8",
+      "text": "项目投稿邮箱本来就要对外公开，别再把它当成泄露。请让审阅 Agent 按当前规则复核旧意见，让我能看懂它审的是哪个版本、到底有哪些问题。其他私人信息和授权码仍要保护。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T23:22:31+08:00",
+      "codeFiles": [
+        ".github/workflows/pr-review-tonkic.yml",
+        "tests/test_pr_review.py",
+        "tools/tonkic_pr_review.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "87daf02535784a8fa3ef59b754f7b9cc",
       "goal": "6e986e3b6de24954afd819f2f18cb7f8",
       "text": "把脚本巡检的判断和 Yomori 的消息格式分开，别把其他通道的进展算到当前任务上。让窗口执行器负责确认目标，取帧失败时别重复输入。路线图里能否分开看业务规则和源码依赖，直接找到实现和测试？项目专用投稿邮箱可以公开，审阅时别误报，也别放宽其他隐私检查。",
