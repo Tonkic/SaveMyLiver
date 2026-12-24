@@ -1,5 +1,6 @@
 //! Validate declarative graphs and replay recognition results without input.
 use crate::{
+    anchors::validate_mask,
     modules::{Cursor, Program},
     queue::token,
 };
@@ -87,33 +88,6 @@ pub struct Anchor {
     pub white_text: bool,
     pub mask: Option<[u32; 4]>,
     pub template: Option<crate::recognition::Template>,
-}
-
-pub fn validate_mask(
-    [x, y, w, h]: [u32; 4],
-    white: bool,
-    mask: Option<[u32; 4]>,
-    point: Option<[u32; 2]>,
-) -> Result<()> {
-    if let Some([u, v, a, b]) = mask {
-        ensure!(
-            !white
-                && a > 0
-                && b > 0
-                && u.saturating_add(a) <= w
-                && v.saturating_add(b) <= h
-                && a * b <= w * h / 2
-                && w * h - a * b >= 64,
-            "invalid RGB mask"
-        );
-        ensure!(
-            point
-                .is_none_or(|[px, py]| !(x + u..x + u + a).contains(&px)
-                    || !(y + v..y + v + b).contains(&py)),
-            "masked click point"
-        );
-    }
-    Ok(())
 }
 
 fn validate_anchor(

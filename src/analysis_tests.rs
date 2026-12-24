@@ -46,8 +46,11 @@ fn analysis_returns_auto_mask_and_method_scores() {
             b.put_pixel(x, y, Rgb([240, 240, 240]));
         }
     }
+    let expected = crate::anchors::anchor(&a, [0, 0, 80, 60], false, Some([0, 0, 10, 10])).unwrap();
     let v = analyze(&[a.clone(), b.clone(), a, b], None).unwrap();
     assert_eq!(v["selected"]["mask"], json!([0, 0, 10, 10]));
+    assert_eq!(v["selected"]["sha256"].as_str(), expected.as_deref());
+    assert_eq!(v["input_authorized"], false);
     assert!(
         v["auto_mask_candidates"]
             .as_array()

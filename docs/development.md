@@ -13,6 +13,7 @@
 | CLI、MCP、工具参数 | [入口](../src/main.rs) → [分派](../src/service.rs) `dispatch`、`invoke` | 校验失败不派发；回执未写完不能切换版本。 |
 | 活动包与执行 | [活动图](../src/event.rs) → [模块校验](../src/modules.rs) → [窗口执行](../src/window.rs) | 包是纯数据，按摘要审阅。已派发但结果未知时保留证据，不补点。 |
 | 观察、识别与导航 | [帧契约](../src/frames/contract.rs)、[帧源](../src/frames.rs)、[窗口执行](../src/window.rs) `reopen_after_input`、[识别](../src/recognition.rs)、[导航](../src/window/navigate.rs) | 观察不授权输入。帧源不选窗口；身份、尺寸、帧或释放状态不明时停止。 |
+| 锚点与 OCR | [像素锚点](../src/anchors.rs) `validate_mask`、`anchor`， [文字行](../src/ocr_text.rs) `OcrLine::new`， [引擎选择](../src/recognition.rs) `recognize_ocr_with_engine` | 保留旧摘要、遮罩边界和文字坐标。离线分析不调用窗口执行器，ONNX 引擎不依赖上层识别代码。 |
 | 脚本交接与巡检 | [脚本](../src/scripts.rs) → [协议和日志](../src/scripts/patrol.rs) `sample` → [规则](../src/scripts/patrol/policy.rs) `Progress::observe` | 分通道确认进展。规则只决定下一步，不自行恢复；结束不代表奖励到账。参见[运行证据](evidence-memory.md)。 |
 | 管理器、桌宠、更新 | [界面准则](ui-design.md)、[管理器](../src/desktop.rs)、[更新协调](../src/update_gate.rs)、[版本切换](../src/desktop/update/switch.rs) | 不打断输入和任务，不改用户开关；立即更新也要检查安全条件。 |
 | PR 与构建 | [交付流程](documentation-workflow.md)、[合并条件](../tools/pr_gate.py)、[产品工作流](../.github/workflows/windows-product.yml) | PR 只验证，不发布。自动审阅不是合并回执，合并也不是安装验收。 |

@@ -70,6 +70,43 @@
   ],
   "prompts": [
     {
+      "id": "c218a76aba614576809704c0886d084c",
+      "goal": "6e986e3b6de24954afd819f2f18cb7f8",
+      "text": "让离线图像分析和窗口执行共用同一套锚点及遮罩规则，让两种 OCR 引擎共用文字行和坐标计算。不要为了读取图像反向依赖窗口执行器，也不要让底层识别引擎依赖上层编排。保持原有活动包和识别结果兼容，在路线图上能查到这些规则和测试。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-25",
+      "capturedAt": "2026-12-25T00:11:08+08:00",
+      "codeFiles": [
+        "src/analysis/benchmark.rs",
+        "src/analysis_tests.rs",
+        "src/anchors.rs",
+        "src/event.rs",
+        "src/main.rs",
+        "src/ocr_onnx.rs",
+        "src/ocr_text.rs",
+        "src/recognition.rs",
+        "src/scripts.rs",
+        "src/tests.rs",
+        "src/window.rs",
+        "src/window/recognition_tests.rs",
+        "src/window/wait.rs",
+        "tools/check_architecture.py",
+        "tools/roadmap/architecture.py",
+        "tools/roadmap/seed.py",
+        "tools/test_architecture.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "ocr",
+        "run"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "d5e32ef5b756490a9f12bda4533eb4a6",
       "goal": "6e986e3b6de24954afd819f2f18cb7f8",
       "text": "项目投稿邮箱本来就要对外公开，别再把它当成泄露。请让审阅 Agent 按当前规则复核旧意见，让我能看懂它审的是哪个版本、到底有哪些问题。其他私人信息和授权码仍要保护。",

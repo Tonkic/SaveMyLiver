@@ -1,5 +1,6 @@
 mod admin;
 mod analysis;
+mod anchors;
 mod bundle;
 mod channel;
 mod community;
@@ -14,6 +15,7 @@ mod guides;
 mod modules;
 mod monitor;
 mod ocr_onnx;
+mod ocr_text;
 mod packs;
 mod plugins;
 mod queue;

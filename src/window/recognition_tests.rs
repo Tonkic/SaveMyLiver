@@ -1,33 +1,7 @@
 use super::*;
+use crate::anchors::fingerprint;
 use crate::{event::validate, modules::Program};
 use image::Rgb;
-
-#[test]
-fn mask_binds_geometry_and_only_skips_excluded_pixels() -> Result<()> {
-    let mut img = RgbImage::new(16, 8);
-    let region = [0, 0, 16, 8];
-    let mask = Some([0, 0, 4, 4]);
-    let expected = rgb_digest(&img, region, mask)?;
-    assert_eq!(
-        expected,
-        "ba9a7dd8a9dfa339923ce4d0942f422c6f39b9cf2a6f2d7d7880e53cea3dbc21"
-    );
-    assert_ne!(expected, rgb_digest(&img, region, Some([1, 0, 4, 4]))?);
-    assert_eq!(
-        fingerprint(&img, region)?,
-        format!("{:x}", Sha256::digest([0u8; 384]))
-    );
-    img.put_pixel(3, 3, Rgb([255; 3]));
-    assert_eq!(expected, rgb_digest(&img, region, mask)?);
-    img.put_pixel(4, 3, Rgb([255; 3]));
-    assert_ne!(expected, rgb_digest(&img, region, mask)?);
-    let text = RgbImage::from_fn(32, 12, |x, _| Rgb([if x < 16 { 200 } else { 199 }; 3]));
-    assert_eq!(
-        anchor(&text, [0, 0, 32, 12], true, None)?.unwrap(),
-        "4e954ed199e05d24468fd04742977c320017f726c84500aca1f5e656c487a98f"
-    );
-    Ok(())
-}
 
 fn graph() -> Value {
     let digest = "a".repeat(64);
