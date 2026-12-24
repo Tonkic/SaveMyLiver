@@ -17,7 +17,7 @@ use std::{
 
 pub(crate) mod patrol;
 mod queue_policy;
-use queue_policy::{Phase, QueueState};
+use queue_policy::{Phase, QueueState, TaskScope};
 const MAX_TASKS_PER_RUN: usize = 16;
 const STOP_CONFIRM_WAIT: Duration = Duration::from_secs(10);
 const START_GRACE_DEFAULT: Duration = Duration::from_millis(1500);
@@ -427,10 +427,30 @@ fn require_idle(status: &Value, channel: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+fn tracked_state(status: &Value, ch: &str, tasks: &mut TaskScope) -> QueueState {
+    let state = monitored_state(status, Some(ch));
+    let id = status["queue"]["currentTaskId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            status["channels"]
+                .as_array()?
+                .iter()
+                .find(|row| row["id"] == ch)?["queue"]["currentTaskId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+        });
+    tasks.observe(state, id)
+}
+
 fn queue_summary(status: &Value, channel: Option<&str>) -> Value {
+    state_summary(status, monitored_state(status, channel))
+}
+
+fn state_summary(status: &Value, state: QueueState) -> Value {
     let q = &status["queue"];
     json!({
-        "state": monitored_state(status, channel),
+        "state": state,
         "is_running": q["isRunning"].as_bool(),
         "has_abnormal": q["hasAbnormal"].as_bool(),
         "current_task": q["currentTask"],
@@ -1103,6 +1123,7 @@ fn request_stop<B: Backend>(
     poll: Duration,
     stop_script_only: bool,
     supports_stop_script_only: bool,
+    mut tasks: Option<&mut TaskScope>,
 ) -> Result<(bool, Value, bool)> {
     let mut stop_args = json!({"action": "stop"});
     if let Some(ch) = channel_id {
@@ -1127,9 +1148,16 @@ fn request_stop<B: Backend>(
     let start = Instant::now();
     loop {
         let status = api.call("yomori_status", json!({"log_lines":0}))?;
-        let idle = monitored_state(&status, channel_id) == QueueState::Idle;
-        if idle || start.elapsed() >= wait_limit {
-            return Ok((idle, status, applied));
+        let state = match (channel_id, tasks.as_deref_mut()) {
+            (Some(ch), Some(scope)) => tracked_state(&status, ch, scope),
+            _ => monitored_state(&status, channel_id),
+        };
+        if state != QueueState::Running || start.elapsed() >= wait_limit {
+            return Ok((
+                state == QueueState::Idle,
+                state_summary(&status, state),
+                applied,
+            ));
         }
         thread::sleep(poll.min(Duration::from_millis(250)));
     }
@@ -1150,6 +1178,7 @@ struct MonitorConfig {
     stall_threshold: f64,
     stall_sample_interval: Duration,
     phase: Phase,
+    tasks: TaskScope,
 }
 
 fn monitor_queue<B, W, S>(
@@ -1169,34 +1198,55 @@ where
     let stop_file = root.join("STOP");
     let start = Instant::now();
     let mut phase = cfg.phase;
+    let mut tasks = cfg.tasks;
     let mut checks = 0u32;
     let mut last_watch_error: Option<String> = None;
     let mut stall_baseline: Option<image::RgbImage> = None;
     let mut stall_since: Option<Instant> = None;
     let mut last_stall_sample: Option<Instant> = None;
 
+    // Screen checks may take time. Revalidate the same queue immediately before
+    // issuing a channel-scoped stop, then check the identity on its receipt too.
+    let stop =
+        |tasks: &mut TaskScope, reason: &str, script_only: bool, checks: u32| -> Result<Value> {
+            let fresh = api.call("yomori_status", json!({"log_lines":0}))?;
+            let state = tracked_state(&fresh, channel, tasks);
+            let (idle, queue, applied) = if state == QueueState::Running {
+                request_stop(
+                    api,
+                    channel_id,
+                    cfg.stop_wait,
+                    cfg.poll,
+                    script_only,
+                    cfg.supports_stop_script_only,
+                    Some(tasks),
+                )?
+            } else {
+                (
+                    state == QueueState::Idle,
+                    state_summary(&fresh, state),
+                    false,
+                )
+            };
+            let reason = match queue["state"].as_str() {
+                Some("unknown") => "queue_unknown",
+                Some("abnormal") => "queue_abnormal",
+                _ => reason,
+            };
+            Ok(
+                json!({"reason":reason, "stopped":state == QueueState::Running && idle,
+            "stop_script_only_applied":applied, "queue_idle":idle,
+            "elapsed_ms":start.elapsed().as_millis(), "checks":checks, "queue":queue}),
+            )
+        };
+
     loop {
         if stop_file.try_exists()? {
-            let (idle, status, applied) = request_stop(
-                api,
-                channel_id,
-                cfg.stop_wait,
-                cfg.poll,
-                cfg.stop_script_only,
-                cfg.supports_stop_script_only,
-            )?;
-            return Ok(json!({
-                "reason": "stopped_by_user",
-                "stop_script_only_applied": applied,
-                "queue_idle": idle,
-                "elapsed_ms": start.elapsed().as_millis(),
-                "checks": checks,
-                "queue": queue_summary(&status, channel_id)
-            }));
+            return stop(&mut tasks, "stopped_by_user", cfg.stop_script_only, checks);
         }
 
         let status = api.call("yomori_status", json!({"log_lines":0}))?;
-        let state = monitored_state(&status, channel_id);
+        let state = tracked_state(&status, channel, &mut tasks);
         let grace_left = cfg
             .start_grace
             .min(cfg.timeout)
@@ -1208,7 +1258,7 @@ where
                 "has_abnormal": status["queue"]["hasAbnormal"].as_bool(),
                 "elapsed_ms": start.elapsed().as_millis(),
                 "checks": checks,
-                "queue": queue_summary(&status, channel_id),
+                "queue": state_summary(&status, state),
                 "last_watch_error": last_watch_error
             }));
         }
@@ -1223,25 +1273,15 @@ where
         match check_watch() {
             Ok(Some(hit)) => {
                 if cfg.stop_on_watch_match {
-                    let (idle, final_status, applied) = request_stop(
-                        api,
-                        channel_id,
-                        cfg.stop_wait,
-                        cfg.poll,
+                    let mut out = stop(
+                        &mut tasks,
+                        "stop_watch_matched",
                         cfg.watch_stop_script_only || cfg.stop_script_only,
-                        cfg.supports_stop_script_only,
+                        checks,
                     )?;
-                    return Ok(json!({
-                        "reason": "stop_watch_matched",
-                        "matched": hit.matched,
-                        "transport": hit.transport,
-                        "stopped": idle,
-                        "stop_script_only_applied": applied,
-                        "queue_idle": idle,
-                        "elapsed_ms": start.elapsed().as_millis(),
-                        "checks": checks,
-                        "queue": queue_summary(&final_status, channel_id)
-                    }));
+                    out["matched"] = json!(hit.matched);
+                    out["transport"] = json!(hit.transport);
+                    return Ok(out);
                 }
                 return Ok(json!({
                     "reason": "stop_watch_alert",
@@ -1277,26 +1317,16 @@ where
                         {
                             let stalled_secs = since.elapsed().as_secs_f64();
                             if cfg.stop_on_stall {
-                                let (idle, final_status, applied) = request_stop(
-                                    api,
-                                    channel_id,
-                                    cfg.stop_wait,
-                                    cfg.poll,
+                                let mut out = stop(
+                                    &mut tasks,
+                                    "screen_stalled",
                                     cfg.stop_script_only,
-                                    cfg.supports_stop_script_only,
+                                    checks,
                                 )?;
-                                return Ok(json!({
-                                    "reason": "screen_stalled",
-                                    "stopped": idle,
-                                    "stop_script_only_applied": applied,
-                                    "stalled_secs": (stalled_secs * 10.0).round() / 10.0,
-                                    "frame_diff": (diff * 10000.0).round() / 10000.0,
-                                    "queue_idle": idle,
-                                    "elapsed_ms": start.elapsed().as_millis(),
-                                    "checks": checks,
-                                    "queue": queue_summary(&final_status, channel_id),
-                                    "last_watch_error": last_watch_error
-                                }));
+                                out["stalled_secs"] = json!((stalled_secs * 10.0).round() / 10.0);
+                                out["frame_diff"] = json!((diff * 10000.0).round() / 10000.0);
+                                out["last_watch_error"] = json!(last_watch_error);
+                                return Ok(out);
                             }
                             return Ok(json!({
                                 "reason": "screen_stalled",
@@ -1324,24 +1354,9 @@ where
 
         if start.elapsed() >= cfg.timeout {
             if cfg.stop_on_timeout {
-                let (idle, final_status, applied) = request_stop(
-                    api,
-                    channel_id,
-                    cfg.stop_wait,
-                    cfg.poll,
-                    cfg.stop_script_only,
-                    cfg.supports_stop_script_only,
-                )?;
-                return Ok(json!({
-                    "reason": "timeout",
-                    "stopped": idle,
-                    "stop_script_only_applied": applied,
-                    "queue_idle": idle,
-                    "elapsed_ms": start.elapsed().as_millis(),
-                    "checks": checks,
-                    "queue": queue_summary(&final_status, channel_id),
-                    "last_watch_error": last_watch_error
-                }));
+                let mut out = stop(&mut tasks, "timeout", cfg.stop_script_only, checks)?;
+                out["last_watch_error"] = json!(last_watch_error);
+                return Ok(out);
             }
             return Ok(json!({
                 "reason": "timeout",
@@ -1476,13 +1491,14 @@ pub fn run(args: &Value) -> Result<Value> {
             );
             let status = api.call("yomori_status", json!({"log_lines":0}))?;
             let channel_id = resolve_optional_channel(&status, args)?;
-            let (idle, final_status, applied) = request_stop(
+            let (idle, queue, applied) = request_stop(
                 &api,
                 channel_id.as_deref(),
                 STOP_CONFIRM_WAIT,
                 Duration::from_millis(poll_ms),
                 stop_script_only,
                 proto.tasks_stop_script_only,
+                None,
             )?;
             let mut out = json!({
                 "action": "stop",
@@ -1490,7 +1506,7 @@ pub fn run(args: &Value) -> Result<Value> {
                 "reason": if idle { "stopped" } else { "stop_requested" },
                 "stop_script_only_applied": applied,
                 "queue_idle": idle,
-                "queue": queue_summary(&final_status, channel_id.as_deref())
+                "queue": queue
             });
             if let Some(windows) =
                 summarize_channel_windows(&api, proto.window_v2, channel_id.as_deref())
@@ -1521,7 +1537,8 @@ pub fn run(args: &Value) -> Result<Value> {
                 attach_optional_image(&root, &api, Some(ch), args, full, &mut out);
                 out
             };
-            let initial = monitored_state(&status, Some(ch));
+            let mut tasks = TaskScope::default();
+            let initial = tracked_state(&status, ch, &mut tasks);
             let mut phase = Phase::Waiting;
             if let Some(reason) = phase.observe_queue(initial, true)
                 && !root.join("STOP").try_exists()?
@@ -1578,6 +1595,7 @@ pub fn run(args: &Value) -> Result<Value> {
                     stall_threshold,
                     stall_sample_interval: Duration::from_secs(2),
                     phase,
+                    tasks,
                 },
                 || match &watch {
                     Some(w) => check_watch_once(&api, w),
@@ -1731,6 +1749,9 @@ pub fn run(args: &Value) -> Result<Value> {
                     stall_threshold,
                     stall_sample_interval: Duration::from_secs(2),
                     phase: Phase::Starting,
+                    tasks: TaskScope::dispatched(
+                        resolved.iter().map(|t| t.task_id.clone()).collect(),
+                    ),
                 },
                 || match &prepared_watch {
                     Some(w) => check_watch_once(&api, w),
@@ -2310,7 +2331,18 @@ mod tests {
                     .iter()
                     .any(|(name, _)| name == "yomori_tasks")
             );
-            assert!(!request_stop(&m, Some("ch2"), Duration::ZERO, Duration::ZERO, true, true)?.0);
+            assert!(
+                !request_stop(
+                    &m,
+                    Some("ch2"),
+                    Duration::ZERO,
+                    Duration::ZERO,
+                    true,
+                    true,
+                    None
+                )?
+                .0
+            );
         }
         Ok(())
     }
@@ -2375,7 +2407,8 @@ mod tests {
                     Duration::ZERO,
                     Duration::ZERO,
                     true,
-                    true
+                    true,
+                    None,
                 )?
                 .0
             );
@@ -2448,12 +2481,64 @@ mod tests {
             stop_on_stall: false,
             stall_threshold: 0.003,
             stall_sample_interval: Duration::ZERO,
+            tasks: TaskScope::default(),
             phase: if initially_running {
                 Phase::SeenRunning
             } else {
                 Phase::Starting
             },
         }
+    }
+
+    #[test]
+    fn task_replacement_cannot_complete_or_stop_another_run() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let running = |id: &str| {
+            let mut s = status_json(true);
+            s["queue"]["currentTaskId"] = json!(id);
+            s
+        };
+        for (start, trigger_stop) in [(false, false), (false, true), (true, false)] {
+            let mut cfg = monitor_config(Duration::from_secs(1), !start);
+            let mut samples = vec![running("b"), status_json(false)];
+            if start {
+                cfg.tasks = TaskScope::dispatched(vec!["a".into()]);
+            } else {
+                samples.insert(0, running("a"));
+            }
+            let mock = MockYomori::new(samples);
+            let mut watches = 0;
+            let out = monitor_queue(
+                &mock,
+                tmp.path(),
+                "ch2",
+                cfg,
+                || {
+                    watches += 1;
+                    Ok(trigger_stop.then(|| WatchHit {
+                        matched: "hit".into(),
+                        transport: "d3d11",
+                    }))
+                },
+                || Ok(None),
+            )?;
+            assert_eq!(out["reason"], "queue_unknown");
+            assert_eq!(out["queue"]["state"], "unknown");
+            assert_eq!(out["queue_idle"], false);
+            assert_eq!(watches, if start { 0 } else { 1 });
+            assert!(
+                mock.calls
+                    .borrow()
+                    .iter()
+                    .all(|(tool, _)| tool == "yomori_status")
+            );
+        }
+        let mock = MockYomori::new(vec![running("a"), running("b"), status_json(false)]);
+        let mut cfg = monitor_config(Duration::from_secs(1), false);
+        cfg.tasks = TaskScope::dispatched(vec!["a".into(), "b".into()]);
+        let out = monitor_queue(&mock, tmp.path(), "ch2", cfg, || Ok(None), || Ok(None))?;
+        assert_eq!(out["reason"], "completed");
+        Ok(())
     }
 
     #[test]
@@ -2475,7 +2560,11 @@ mod tests {
         assert_eq!(r1["queue_idle"], true);
 
         // 2. stop_watch hit issues yomori_tasks stop (with stop_script_only when set) and confirms idle
-        let m2 = MockYomori::new(vec![status_json(true), status_json(false)]);
+        let m2 = MockYomori::new(vec![
+            status_json(true),
+            status_json(true),
+            status_json(false),
+        ]);
         let mut cfg2 = base_cfg(Duration::from_secs(5), false);
         cfg2.watch_stop_script_only = true;
         let r2 = monitor_queue(

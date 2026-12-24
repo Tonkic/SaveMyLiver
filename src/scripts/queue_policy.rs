@@ -54,6 +54,54 @@ impl Phase {
     }
 }
 
+/// A wait follows one identified task. A start may advance through its own
+/// ordered dispatch, but never adopt an unrelated or already passed task.
+#[derive(Default)]
+pub(super) struct TaskScope {
+    remaining: Vec<String>,
+    current: Option<String>,
+}
+
+impl TaskScope {
+    pub(super) fn dispatched(remaining: Vec<String>) -> Self {
+        Self {
+            remaining,
+            current: None,
+        }
+    }
+
+    pub(super) fn observe(&mut self, state: QueueState, id: Option<&str>) -> QueueState {
+        if !matches!(state, QueueState::Running | QueueState::Idle) {
+            return state;
+        }
+        let Some(id) = id else {
+            // Older controllers may never report IDs. Once bound, losing the
+            // ID during execution is not evidence that the same task is running.
+            return if state == QueueState::Running && self.current.is_some() {
+                QueueState::Unknown
+            } else {
+                state
+            };
+        };
+        if self.current.as_deref() == Some(id) {
+            return state;
+        }
+        if self.remaining.is_empty() {
+            if self.current.is_some() {
+                return QueueState::Unknown;
+            }
+        } else if let Some(index) = self.remaining.iter().position(|task| task == id) {
+            self.remaining.drain(..index);
+        } else {
+            return QueueState::Unknown;
+        }
+        if state == QueueState::Running {
+            self.current = Some(id.to_owned());
+        }
+        state
+    }
+}
+
 pub(super) struct Lane {
     pub queue: QueueState,
     pub control: bool,
@@ -96,6 +144,18 @@ mod tests {
             phase.observe_queue(QueueState::Idle, true),
             Some("completed")
         );
+    }
+
+    #[test]
+    fn dispatch_allows_only_forward_progress_in_its_own_tasks() {
+        use QueueState::{Idle, Running, Unknown};
+        let mut tasks = TaskScope::dispatched(vec!["a".into(), "b".into()]);
+        assert_eq!(tasks.observe(Running, Some("other")), Unknown);
+        assert_eq!(tasks.observe(Running, Some("a")), Running);
+        assert_eq!(tasks.observe(Running, None), Unknown);
+        assert_eq!(tasks.observe(Running, Some("b")), Running);
+        assert_eq!(tasks.observe(Running, Some("a")), Unknown);
+        assert_eq!(tasks.observe(Idle, None), Idle);
     }
 
     #[test]
