@@ -190,6 +190,20 @@ fn scan(run: &mut Run, mut file: File) -> Result<(bool, Vec<String>)> {
     Ok((failure, progress))
 }
 
+// An explicit task ID on this lane wins over a running badge or missing local ID.
+fn task_conflict(status: &Value, ch: &str, task: &str) -> bool {
+    let conflicts = |q: &Value| {
+        let id = &q["currentTaskId"];
+        !id.is_null() && id != "" && id != task
+    };
+    let global = &status["queue"];
+    (global["channelId"] == ch && conflicts(global))
+        || status["channels"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["id"] == ch && conflicts(&row["queue"]))
+        })
+}
+
 // The viewer's inputLocked flag can be true on an idle, controllable session.
 // Keep it as diagnostic data, never use it as an ownership or release receipt.
 fn with_tasks(mut status: Value, list: &Value, ch: &str, task: &str) -> Result<Value> {
@@ -221,28 +235,14 @@ fn with_tasks(mut status: Value, list: &Value, ch: &str, task: &str) -> Result<V
                 q["currentTaskId"] = owner["taskId"].clone();
             }
         }
-        // A running badge cannot override a different task on this same lane.
-        let conflicts = |queue: &Value| {
-            let id = &queue["currentTaskId"];
-            !id.is_null() && id != "" && id != task
-        };
-        let conflict = (q["channelId"] == ch && conflicts(q))
-            || (!q["channelId"].is_null() && !q["channelId"].is_string())
-            || status["channels"].as_array().is_some_and(|channels| {
-                channels.iter().any(|c| {
-                    c["id"] == ch && c["queue"]["isRunning"] == true && conflicts(&c["queue"])
-                })
-            });
-        if conflict {
-            status["patrolUncertain"] = json!(true);
-        }
         status["patrolActive"] = json!(row["isRunning"] == true || row["badge"] == "运行中");
         // A legacy task ID without a channel is evidence only if globally unique.
         // This hint is for observation only, never for dispatch or release.
         status["patrolUniqueId"] = json!(rows.iter().filter(|r| r["taskId"] == task).count() == 1);
-    } else if !consistent || !idle {
-        status["patrolUncertain"] = json!(true);
     }
+    status["patrolUncertain"] = json!(
+        !consistent || (list["isRunning"] == false && !idle) || task_conflict(&status, ch, task)
+    );
     Ok(status)
 }
 
@@ -260,6 +260,20 @@ fn conflicting_task_id_blocks_progress_even_with_running_badge() -> Result<()> {
         json!({"isRunning":true,"tasks":[{"taskId":"t","channelId":"one","badge":"运行中"}]});
     let mut status = json!({"queue":{"channelId":"one","isRunning":true,"hasAbnormal":false,"currentTaskId":"other"},
         "channels":[{"id":"one","state":"Connected","agentOnline":true,"mcpReady":true}]});
+    let mut missing_id = status.clone();
+    missing_id["channels"][0]["queue"] =
+        json!({"isRunning":true,"hasAbnormal":false,"progress":"1 / 2"});
+    let idle_list =
+        json!({"isRunning":false,"tasks":[{"taskId":"t","channelId":"one","badge":"空闲"}]});
+    let combined = with_tasks(missing_id.clone(), &idle_list, "one", "t")?;
+    assert_eq!(combined["patrolUncertain"], true);
+    for snapshot in [missing_id, combined] {
+        let mut run = Run::new("one", "t", 0);
+        sample(root.path(), &mut run, &snapshot, 10)?;
+        assert_eq!(run.reason.as_deref(), Some("observation_gap"));
+        assert!(!run.progress.seen_running);
+        assert_eq!(run.progress.last_progress, 0);
+    }
     for local in [false, true] {
         if local {
             status["channels"][0]["queue"] = status["queue"].clone();
@@ -312,7 +326,11 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
         Some(lane) => lane,
     };
     let activity = match state {
-        _ if status["patrolUncertain"] == true => Activity::Unknown,
+        _ if status["patrolUncertain"] == true
+            || task_conflict(status, &run.channel_id, &run.task) =>
+        {
+            Activity::Unknown
+        }
         QueueState::Idle if status["patrolActive"] == true => Activity::Unknown,
         QueueState::Unknown | QueueState::Abnormal => Activity::Unknown,
         QueueState::Idle => Activity::Idle,
