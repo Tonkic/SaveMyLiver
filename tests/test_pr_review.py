@@ -546,10 +546,16 @@ def test_build_review_prompts_and_main_convergence_mode(
     monkeypatch.setenv("PR_AUTHOR", "Tonkic")
     monkeypatch.setenv("PR_SAME_REPO", "true")
     monkeypatch.setenv("AUTO_MERGE_ALLOWLIST", "Tonkic")
+    monkeypatch.setenv("PR_BASE_SHA", "a" * 40)
+    monkeypatch.setenv("PR_HEAD_SHA", "b" * 40)
     assert pr_review.main() == 0
     assert seen["review_round"] == 3
     assert seen["max_reviews"] == 5
     assert seen["prior_blocking_issues"] == ["round 2 blocker"]
+    body = comment_out.read_text(encoding="utf-8")
+    assert "**规则基线**：`aaaaaaaaaaaa` · **被审提交**：`bbbbbbbbbbbb`" in body
+    assert "**阻塞项数量**：0" in body
+    assert pr_review.count_prior_auto_reviews([_bot_comment(body)]) == (1, False, "b" * 40)
 
 
 def test_truncated_review_is_never_merge_eligible(tmp_path, monkeypatch):
@@ -571,7 +577,26 @@ def test_truncated_review_is_never_merge_eligible(tmp_path, monkeypatch):
 
 def test_public_contact_is_a_narrow_review_exception():
     for number in (1, 3):
-        policy, _ = pr_review.build_review_prompts(title="docs", body="", diff_text="", review_round=number)
+        policy, request = pr_review.build_review_prompts(
+            title="docs", body="", diff_text="+投稿邮箱：savemyliver@163.com", review_round=number,
+            prior_blocking_issues=["旧规则禁止明文投稿邮箱"],
+        )
+        assert "投稿邮箱：savemyliver@163.com" in request
+        assert ("旧规则禁止明文投稿邮箱" in request) == (number >= 3)
+        assert "Recheck prior findings under this policy" in policy
+        assert "not a whole-line or whole-file exception" in policy
         assert "exact public project contact savemyliver@163.com" in policy
         assert "All other email addresses" in policy
         assert "mailbox authorization codes remain blocked" in policy
+
+
+def test_blocking_review_shows_revision_without_granting_approval():
+    review = {"verdict": "request_changes", "summary": "需修改", "blocking_issues": ["私人发件人信息"],
+              "suggestions": ["补充说明"]}
+    body = pr_review.format_comment(review, auto_merge=False, base_sha="a" * 40, head_sha="b" * 40)
+    assert "**规则基线**：`aaaaaaaaaaaa` · **被审提交**：`bbbbbbbbbbbb`" in body
+    assert "**阻塞项数量**：1" in body
+    assert pr_review.count_prior_auto_reviews([_bot_comment(body)]) == (1, False, None)
+    assert pr_review.extract_last_bot_blocking_issues([_bot_comment(body)]) == review["blocking_issues"]
+    invalid = pr_review.format_comment(review, auto_merge=False, base_sha="not a revision", head_sha="b" * 40)
+    assert "规则基线" not in invalid and "not a revision" not in invalid
