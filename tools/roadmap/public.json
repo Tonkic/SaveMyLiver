@@ -59,6 +59,35 @@
   ],
   "prompts": [
     {
+      "id": "f52ade0284dd45aa814dfb1b6bbfe5f6",
+      "goal": "c0332b4f86084bb79af6a2a83dd958c3",
+      "text": "每次有新版都要关掉护肝酱和 AI 客户端再手动安装，很麻烦。能不能让正式版和测试版都在空闲时自动装好并重新打开？我也想随时点一下立即更新。别打断正在跑的任务，保留我的设置，新版打不开就恢复旧版。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-24",
+      "capturedAt": "2026-12-24T20:41:26+08:00",
+      "codeFiles": [
+        "Cargo.toml",
+        "src/desktop.rs",
+        "src/desktop/update.rs",
+        "src/desktop/update/gate.rs",
+        "src/desktop/update/switch.rs",
+        "src/desktop/update/switch/apply.rs",
+        "src/main.rs",
+        "src/service.rs",
+        "tools/roadmap/seed.py",
+        "tools/test-installer.ps1"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "agent"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "06a1c40f800b439088af051f61e427a9",
       "goal": "c0332b4f86084bb79af6a2a83dd958c3",
       "text": "想试试刚修好的版本，每次都要自己找安装包。能不能让我在正式版和测试版之间选？选了测试版，就自动下载 GitHub 主线最新通过检查的版本，等任务都停了再装。还有，游戏里明明点过了，没拿到新画面却显示没点过。请查查新版还有没有这个问题，别漏记，也别再点一次。路线图里的提示词也请用大白话说清哪里不方便、希望怎么改，别写成工作总结。",

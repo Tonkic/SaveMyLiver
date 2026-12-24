@@ -1,0 +1,333 @@
+//! Prepare in the background; only a clean manager exit commits the handoff.
+use super::*;
+use std::process::{ChildStdin, Stdio};
+use std::thread;
+
+mod apply;
+pub(crate) use apply::worker;
+
+const QUIET: Duration = Duration::from_secs(60);
+const RETRY: Duration = Duration::from_secs(60);
+const EXE: &str = "savemyliver.exe";
+const DLL: &str = "DirectML.dll";
+const FAILED: &str = "updates/failed.sha256";
+const TRIAL: &str = "--update-trial";
+
+pub(crate) fn is_trial() -> bool {
+    env::args().nth(2).as_deref() == Some(TRIAL)
+}
+
+pub(super) fn failed(root: &Path, digest: &str) -> Result<bool> {
+    let path = root.join(FAILED);
+    if !path.try_exists()? {
+        return Ok(false);
+    }
+    let meta = packs::plain(&path)?;
+    ensure!(meta.is_file() && meta.len() == 64, "更新状态无效");
+    Ok(fs::read_to_string(path)? == digest)
+}
+
+fn verified(path: &Path, digest: &str) -> Result<fs::File> {
+    ensure!(packs::plain(path)?.is_file(), "更新文件无效");
+    let mut file = fs::OpenOptions::new().read(true).share_mode(1).open(path)?;
+    ensure!(
+        file.metadata()?.len() <= MAX && sha(&mut file)? == digest,
+        "文件校验失败"
+    );
+    Ok(file)
+}
+
+fn snapshot(root: &Path, previous: &Path, name: &str) -> Result<fs::File> {
+    let source = root.join(name);
+    let meta = packs::plain(&source)?;
+    ensure!(
+        meta.is_file() && (1..=MAX).contains(&meta.len()),
+        "旧版文件无效"
+    );
+    let dest = previous.join(name);
+    let bytes = fs::read(source)?;
+    plugins::atomic(&dest, &bytes)?;
+    verified(&dest, &plugins::hash(&bytes))
+}
+
+fn command(path: &Path) -> Command {
+    let mut cmd = Command::new(path);
+    cmd.creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
+}
+
+// Bounded line on a private process handle, never a persisted command or path.
+fn receive(stream: impl Read + Send + 'static, timeout: Duration) -> Result<String> {
+    use std::io::BufRead;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        let result = io::BufReader::new(stream.take(1025)).read_line(&mut line);
+        let _ = tx.send(result.map(|_| line));
+    });
+    let line = rx.recv_timeout(timeout).context("等待更新进程超时")??;
+    ensure!(
+        line.len() <= 1024 && line.ends_with('\n'),
+        "更新进程未正常响应"
+    );
+    Ok(line.trim_end().to_owned())
+}
+
+struct Handoff {
+    pipe: ChildStdin,
+    received: Instant,
+}
+
+fn prepare(ready: &Ready, channel: Channel) -> Result<Handoff> {
+    let root = install_dir()?;
+    ensure!(
+        ready.checked.elapsed() < INTERVAL && load()? == channel,
+        "版本选择已变化"
+    );
+    let single = gate::open(&root, "prepare.lock")?;
+    single.try_lock().context("其他管理器正在准备更新")?;
+    apply::idle(&root)?;
+    let previous = root.join("updates/previous");
+    fs::create_dir_all(&previous)?;
+    ensure!(packs::plain(&previous)?.is_dir(), "备份目录无效");
+    // Run the current trusted program outside the installation's replaceable files.
+    let _dll = snapshot(&root, &previous, DLL)?;
+    let _exe = snapshot(&root, &previous, EXE)?;
+    let mut child = command(&previous.join(EXE))
+        .arg("update-worker")
+        .current_dir(&previous)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().context("更新进程不可用")?;
+    let file = ready
+        .package
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("更新暂存名无效")?;
+    let info = json!({"channel":channel,"digest":ready.digest,"file":file});
+    writeln!(input, "{info}")?;
+    let reply = receive(
+        child.stdout.take().context("缺少更新回执")?,
+        Duration::from_secs(100),
+    )?;
+    ensure!(reply == "READY", "{reply}");
+    // Dropping this pipe (cancel, channel change, abnormal exit) never authorizes installation.
+    drop(child);
+    Ok(Handoff {
+        pipe: input,
+        received: Instant::now(),
+    })
+}
+
+pub(super) struct Restart {
+    quiet_since: Instant,
+    retry_at: Instant,
+    immediate: bool,
+    preparing: Option<Receiver<Result<Handoff>>>,
+    commit: Option<ChildStdin>,
+    trial: bool,
+    rendered: bool,
+}
+
+impl Restart {
+    pub(super) fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            quiet_since: now,
+            retry_at: now,
+            immediate: false,
+            preparing: None,
+            commit: None,
+            trial: is_trial(),
+            rendered: false,
+        }
+    }
+    pub(super) fn preparing(&self) -> bool {
+        self.preparing.is_some()
+    }
+    pub(super) fn request(&mut self) {
+        self.immediate = true;
+        self.retry_at = Instant::now();
+    }
+    pub(super) fn cancel(&mut self) {
+        self.preparing = None;
+        self.commit = None;
+        self.immediate = false;
+        self.quiet_since = Instant::now();
+        self.retry_at = self.quiet_since;
+    }
+    fn eligible(&self, blocked: bool, paused: bool) -> bool {
+        !blocked && (self.immediate || (!paused && self.quiet_since.elapsed() >= QUIET))
+    }
+    pub(super) fn tick(
+        &mut self,
+        ctx: &egui::Context,
+        channel: Channel,
+        ready: Option<&Arc<Ready>>,
+        blocked: bool,
+        status: &mut String,
+    ) -> bool {
+        if self.commit.is_some() {
+            return true;
+        }
+        let Some(ready) = ready else { return false };
+        let (input, closing) = ctx.input(|i| {
+            (
+                !i.events.is_empty() || i.pointer.any_down(),
+                i.viewport().close_requested(),
+            )
+        });
+        if input || blocked {
+            self.quiet_since = Instant::now();
+        }
+        if closing || ((blocked || input) && self.preparing()) {
+            if self.preparing() {
+                *status = "正在使用，已推迟更新。".into();
+            }
+            ctx.request_repaint_after(QUIET);
+            self.cancel();
+            return false;
+        }
+        let eligible = self.eligible(blocked, ready.paused) && ready.checked.elapsed() < INTERVAL;
+        if let Some(rx) = &self.preparing {
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                    return false;
+                }
+                Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("更新准备中断")),
+            };
+            self.preparing = None;
+            self.immediate = false;
+            match result {
+                Ok(ticket) if eligible && ticket.received.elapsed() < Duration::from_secs(10) => {
+                    self.commit = Some(ticket.pipe);
+                    return true;
+                }
+                Ok(_) => *status = "正在使用，已推迟更新。".into(),
+                Err(e) => {
+                    *status = format!("更新已推迟：{e}");
+                    self.retry_at = Instant::now() + RETRY;
+                }
+            }
+        } else if eligible && Instant::now() >= self.retry_at {
+            let ready = Arc::clone(ready);
+            let (tx, rx) = mpsc::channel();
+            self.preparing = Some(rx);
+            *status = "正在复核更新和任务状态…".into();
+            thread::spawn(move || {
+                let _ = tx.send(prepare(&ready, channel));
+            });
+        } else if blocked && self.immediate {
+            *status = "请先完成当前操作，再更新。".into();
+            self.immediate = false;
+        }
+        if !ready.paused || self.preparing() {
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        false
+    }
+    pub(super) fn commit_exit(&mut self) {
+        if let Some(mut pipe) = self.commit.take() {
+            let _ = writeln!(pipe, "COMMIT");
+        }
+    }
+
+    // The trial process must not accept UI work before the supervisor authenticates it.
+    pub(super) fn startup(&mut self, ctx: &egui::Context) -> bool {
+        if !self.trial {
+            return false;
+        }
+        if !self.rendered {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.spinner();
+                ui.label("正在启动护肝酱…");
+            });
+            self.rendered = true;
+            ctx.request_repaint();
+            return true;
+        }
+        let identity = json!({"kind":KIND,"version":VERSION,"build":BUILD});
+        let sent = writeln!(io::stdout(), "{identity}").and_then(|_| io::stdout().flush());
+        if sent.is_ok() && receive(io::stdin(), Duration::from_secs(5)).is_ok_and(|s| s == "ACCEPT")
+        {
+            self.trial = false;
+            return false;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn immediate_never_overrides_a_busy_manager() {
+        let mut restart = Restart::new();
+        assert!(!restart.eligible(false, false));
+        restart.quiet_since -= QUIET;
+        assert!(restart.eligible(false, false));
+        assert!(!restart.eligible(true, false));
+        assert!(!restart.eligible(false, true));
+        restart.request();
+        assert!(restart.eligible(false, true));
+        assert!(!restart.eligible(true, true));
+        let (tx, rx) = mpsc::channel();
+        restart.preparing = Some(rx);
+        restart.cancel();
+        assert!(tx.send(Err(anyhow::anyhow!("stale"))).is_err());
+        assert!(!restart.eligible(false, false));
+    }
+
+    #[test]
+    fn interaction_or_close_discards_in_flight_handoff() -> Result<()> {
+        let ready = Arc::new(Ready {
+            package: tempfile::NamedTempFile::new()?.into_temp_path(),
+            digest: "b".repeat(64),
+            label: String::new(),
+            checked: Instant::now(),
+            paused: false,
+        });
+        for closing in [false, true] {
+            let ctx = egui::Context::default();
+            let mut raw = egui::RawInput::default();
+            if closing {
+                raw.viewports
+                    .entry(egui::ViewportId::ROOT)
+                    .or_default()
+                    .events
+                    .push(egui::ViewportEvent::Close);
+            } else {
+                raw.events.push(egui::Event::PointerMoved(egui::Pos2::ZERO));
+            }
+            let mut restart = Restart::new();
+            restart.request();
+            let (tx, rx) = mpsc::channel();
+            restart.preparing = Some(rx);
+            let _ = ctx.run(raw, |ctx| {
+                assert!(!restart.tick(ctx, Channel::Beta, Some(&ready), false, &mut String::new()));
+            });
+            assert!(!restart.preparing() && !restart.immediate && restart.commit.is_none());
+            assert!(tx.send(Err(anyhow::anyhow!("late"))).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn eof_and_oversized_messages_cannot_commit() {
+        let timeout = Duration::from_secs(2);
+        assert!(receive(io::Cursor::new(b"COMMIT"), timeout).is_err());
+        assert!(receive(io::Cursor::new(vec![b'x'; 1025]), timeout).is_err());
+        assert_eq!(
+            receive(io::Cursor::new(b"READY\n"), timeout).unwrap(),
+            "READY"
+        );
+    }
+}

@@ -35,7 +35,14 @@ use std::env;
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_default();
+    #[cfg(windows)]
+    let _activity = desktop::update::activity(&command)?;
     match command.as_str() {
+        #[cfg(windows)]
+        "update-worker" => {
+            ensure!(args.next().is_none(), "unexpected updater arguments");
+            desktop::update::worker()?;
+        }
         "compatibility" => {
             let state = match args.next().as_deref() {
                 Some("on") => repair::configure(true)?,

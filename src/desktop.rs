@@ -24,7 +24,7 @@ mod overview;
 use controls::{Palette, activities, empty, game, section};
 mod pet;
 mod tray;
-mod update;
+pub(crate) mod update;
 const ICONS: [&str; 3] = [icon::PULSE, icon::COMPASS, icon::FADERS_HORIZONTAL];
 const SHORT: [&str; 3] = ["监控", "社区", "设置"];
 const TITLES: [&str; 3] = ["运行监控", "社区", "设置"];
@@ -315,7 +315,9 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
     use windows::core::{HSTRING, w};
 
     // Only desktop entry points request UAC. Keep CLI and stdio MCP in their caller's process.
+    let trial = !companion && update::is_trial();
     if !unsafe { IsUserAnAdmin() }.as_bool() {
+        anyhow::ensure!(!trial, "试启动不能重新请求管理员权限");
         anyhow::ensure!(!relaunched, "未获得管理员权限，已停止启动护肝酱。");
         let exe = HSTRING::from(std::env::current_exe()?.as_os_str());
         let mode = if companion {
@@ -333,6 +335,11 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
         return Ok(());
     }
 
+    let _manager = if companion {
+        None
+    } else {
+        update::manager(trial)?
+    };
     // Detach only the GUI process's own console, not a calling shell.
     unsafe {
         use windows::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
@@ -363,14 +370,11 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
             let mut desktop = Desktop::new();
             theme_mode(&cc.egui_ctx, desktop.dark_mode);
             if companion {
+                desktop.check_yomori(true);
                 desktop.standalone_pet = true;
                 desktop.pet_enabled = true;
                 Ok(Box::new(pet::Companion::new(&cc.egui_ctx, desktop)?))
             } else {
-                desktop.tray = Some(tray::TrayIcon::spawn(
-                    cc.egui_ctx.clone(),
-                    desktop.pet_enabled,
-                ));
                 Ok(Box::new(desktop))
             }
         }),
@@ -515,7 +519,6 @@ impl Desktop {
                 _ => unreachable!(),
             }
         }
-        s.check_yomori(true);
         s
     }
     fn reload(&mut self) {
@@ -2201,17 +2204,27 @@ impl eframe::App for Desktop {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         if !self.standalone_pet && !self.blocks_close() && !std::thread::panicking() {
             self.pet_overlay = None;
-            self.updates.on_exit();
+            self.updates.commit_exit();
         }
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if !self.standalone_pet && self.updates.startup(ctx) {
+            return;
+        }
+        if !self.standalone_pet && self.tray.is_none() {
+            self.tray = Some(tray::TrayIcon::spawn(ctx.clone(), self.pet_enabled));
+            self.check_yomori(true);
+        }
         let tray_hwnd = self.tray.as_ref().map_or(0, tray::TrayIcon::tray_hwnd);
         sync_native_window_icons(tray_hwnd);
         let actions = self
             .tray
             .as_ref()
             .map_or_else(Vec::new, tray::TrayIcon::poll);
+        if !actions.is_empty() {
+            self.updates.interrupted();
+        }
         for action in actions {
             match action {
                 tray::TrayAction::ShowManager => {
@@ -2252,7 +2265,6 @@ impl eframe::App for Desktop {
             }
         }
         if !self.standalone_pet {
-            self.updates.tick(ctx);
             if self.pet_enabled {
                 let needs_spawn = self
                     .pet_overlay
@@ -2275,6 +2287,9 @@ impl eframe::App for Desktop {
                 .pet_overlay
                 .as_ref()
                 .map_or_else(Vec::new, pet::OverlayChild::poll);
+            if !pet_events.is_empty() {
+                self.updates.interrupted();
+            }
             for ev in pet_events {
                 match ev {
                     pet::OverlayEvent::Show => {
@@ -2318,6 +2333,12 @@ impl eframe::App for Desktop {
                         }
                     }
                 }
+            }
+            let blocked =
+                self.blocks_close() || self.confirm.is_some() || self.connecting || self.launching;
+            if self.updates.tick(ctx, blocked) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
             }
         }
         self.poll();

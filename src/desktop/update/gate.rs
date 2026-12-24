@@ -1,0 +1,120 @@
+//! One Windows file lock per installation. No request data or process IDs on disk.
+use super::{Result, fs, install_dir, packs};
+use anyhow::Context;
+use std::path::Path;
+
+pub(super) fn open(root: &Path, name: &str) -> Result<fs::File> {
+    let dir = root.join("updates");
+    fs::create_dir_all(&dir)?;
+    anyhow::ensure!(packs::plain(&dir)?.is_dir(), "更新目录无效");
+    let path = dir.join(name);
+    if path.try_exists()? {
+        anyhow::ensure!(packs::plain(&path)?.is_file(), "更新锁无效");
+    }
+    Ok(fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .create(true)
+        .open(path)?)
+}
+
+pub(crate) fn activity(command: &str) -> Result<Option<fs::File>> {
+    // The manager arbitrates its own jobs. Its overlay is reaped before commit.
+    if matches!(
+        command,
+        "" | "gui" | "pet-overlay" | "mcp" | "update-worker"
+    ) {
+        return Ok(None);
+    }
+    let Ok(root) = install_dir() else {
+        return Ok(None);
+    };
+    let file = open(&root, "activity.lock")?;
+    file.try_lock_shared().context("正在更新，未执行操作")?;
+    Ok(Some(file))
+}
+
+// Only the installed manager participates. A second copy would otherwise keep
+// the old EXE mapped after commit and cause repeated unsuccessful restarts.
+pub(crate) fn manager(trial: bool) -> Result<Option<fs::File>> {
+    let Ok(root) = install_dir() else {
+        anyhow::ensure!(!trial, "试启动需要默认安装目录");
+        return Ok(None);
+    };
+    let file = open(&root, "manager.lock")?;
+    file.try_lock().context("管理器已打开")?;
+    if !trial {
+        open(&root, "activity.lock")?
+            .try_lock_shared()
+            .context("正在切换版本")?;
+    }
+    Ok(Some(file))
+}
+
+pub(crate) struct Session {
+    requests: fs::File,
+    drain: fs::File,
+}
+
+impl Session {
+    pub(crate) fn installed() -> Result<Option<Self>> {
+        let Ok(root) = install_dir() else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            requests: open(&root, "activity.lock")?,
+            drain: open(&root, "drain.lock")?,
+        }))
+    }
+
+    pub(crate) fn request(&self) -> Result<()> {
+        self.requests
+            .try_lock_shared()
+            .context("正在更新，未派发请求")
+    }
+
+    pub(crate) fn complete(&self) -> Result<()> {
+        Ok(self.requests.unlock()?)
+    }
+
+    // A prepared but cancelled restart must not disconnect an idle host.
+    pub(crate) fn draining(&self) -> Result<bool> {
+        match self.drain.try_lock_shared() {
+            Ok(()) => {
+                self.drain.unlock()?;
+                Ok(false)
+            }
+            Err(fs::TryLockError::WouldBlock) => Ok(true),
+            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_prevents_exclusive_handoff_until_flushed() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let session = Session {
+            requests: open(root.path(), "activity.lock")?,
+            drain: open(root.path(), "drain.lock")?,
+        };
+        let writer = open(root.path(), "activity.lock")?;
+        let drain = open(root.path(), "drain.lock")?;
+        session.request()?;
+        assert!(writer.try_lock().is_err());
+        session.complete()?;
+        writer.try_lock()?;
+        assert!(session.request().is_err());
+        assert!(!session.draining()?);
+        drain.try_lock()?;
+        assert!(session.draining()?);
+        drop((drain, writer));
+        assert!(!session.draining()?);
+        session.request()?;
+        session.complete()
+    }
+}

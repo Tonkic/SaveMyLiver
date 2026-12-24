@@ -600,16 +600,64 @@ pub fn handle(req: &Value) -> Option<Value> {
     };
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
+fn read_request(src: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    let n = src.by_ref().take(1_048_577).read_until(b'\n', &mut line)?;
+    ensure!(n <= 1_048_576, "oversized MCP request");
+    Ok((n != 0).then_some(line))
+}
+
 pub fn serve() -> Result<()> {
-    let mut src = io::stdin().lock();
+    #[cfg(windows)]
+    let session = crate::desktop::update::Session::installed()?;
+    // Keep the blocking stdin read separate so an idle server can retire between calls.
+    // Only this thread dispatches requests and writes replies. Never replay a line.
+    let (tx, rx) = std::sync::mpsc::sync_channel(0);
+    std::thread::spawn(move || {
+        let mut src = io::stdin().lock();
+        loop {
+            let request = read_request(&mut src);
+            let finished = !matches!(&request, Ok(Some(_)));
+            if tx.send(request).is_err() || finished {
+                break;
+            }
+        }
+    });
     let mut notifier = crate::scripts::patrol::Notifier::default();
     loop {
-        let mut line = Vec::new();
-        let n = src.by_ref().take(1_048_577).read_until(b'\n', &mut line)?;
-        if n == 0 {
-            break;
+        use std::sync::mpsc::RecvTimeoutError;
+        let line = match rx.recv_timeout(std::time::Duration::from_secs(1)) {
+            Ok(value) => match value? {
+                Some(line) => line,
+                None => break,
+            },
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                #[cfg(windows)]
+                if let Some(session) = &session
+                    && session.draining()?
+                {
+                    break;
+                }
+                continue;
+            }
+        };
+        #[cfg(windows)]
+        if let Some(session) = &session
+            && let Err(e) = session.request()
+        {
+            if let Ok(req) = serde_json::from_slice::<Value>(&line)
+                && let Some(id) = req.get("id")
+            {
+                let mut dst = io::stdout().lock();
+                writeln!(dst, "{}", error(id, -32000, &e.to_string()))?;
+                dst.flush()?;
+            }
+            if session.draining()? {
+                break;
+            }
+            continue;
         }
-        ensure!(n <= 1_048_576, "oversized MCP request");
         let reply = match serde_json::from_slice(&line) {
             Ok(v) => {
                 let response = handle(&v);
@@ -626,6 +674,10 @@ pub fn serve() -> Result<()> {
             let mut dst = io::stdout().lock();
             writeln!(dst, "{r}")?;
             dst.flush()?;
+        }
+        #[cfg(windows)]
+        if let Some(session) = &session {
+            session.complete()?;
         }
     }
     Ok(())

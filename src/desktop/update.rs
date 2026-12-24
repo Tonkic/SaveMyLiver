@@ -16,6 +16,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod gate;
+mod switch;
+pub(crate) use gate::{Session, activity, manager};
+use std::sync::Arc;
+use switch::Restart;
+pub(crate) use switch::{is_trial, worker};
+
 const REPO: &str = "Tonkic/SaveMyLiver";
 const SETUP: &str = "SaveMyLiver-Setup.exe";
 const MAX: u64 = 128 * 1024 * 1024;
@@ -104,6 +111,7 @@ fn metadata(client: &Client, endpoint: &str) -> Result<Value> {
 }
 
 struct Asset {
+    target: String,
     label: String,
     url: String,
     hash: String,
@@ -161,6 +169,7 @@ fn stable(release: &Value, current: &Version, from_beta: bool) -> Result<Option<
     );
     let (hash, size, _) = asset(&release["assets"], SETUP, "size")?;
     Ok(Some(Asset {
+        target: version.to_string(),
         label: tag.into(),
         hash,
         size,
@@ -213,6 +222,7 @@ fn latest(client: &Client, channel: Channel) -> Result<Option<Asset>> {
     let (hash, size, artifact) =
         asset(&data["artifacts"], "sml-beta-windows-x64", "size_in_bytes")?;
     Ok(Some(Asset {
+        target: head.to_owned(),
         label: format!("测试版 {}", &head[..8]),
         hash,
         size,
@@ -222,10 +232,11 @@ fn latest(client: &Client, channel: Channel) -> Result<Option<Asset>> {
 }
 
 struct Ready {
-    setup: tempfile::TempPath,
+    package: tempfile::TempPath,
     digest: String,
     label: String,
     checked: Instant,
+    paused: bool,
 }
 
 fn sha(file: &mut fs::File) -> Result<String> {
@@ -245,9 +256,27 @@ fn stage(client: &Client, item: Asset, root: &Path) -> Result<Ready> {
         bytes.len() as u64 == item.size && plugins::hash(&bytes) == item.hash,
         "更新包校验失败"
     );
-    let mut setup = tempfile::Builder::new().suffix(".exe").tempfile_in(&dir)?;
+    let mut package = tempfile::Builder::new().suffix(".pkg").tempfile_in(&dir)?;
+    package.write_all(&bytes)?;
+    package.as_file().sync_all()?;
+    let paused = switch::failed(root, &item.hash)?;
+    Ok(Ready {
+        package: package.into_temp_path(),
+        digest: item.hash,
+        label: item.label,
+        checked: Instant::now(),
+        paused,
+    })
+}
+
+fn unpack(bytes: &[u8], item: &Asset, dir: &Path) -> Result<(tempfile::TempPath, String)> {
+    ensure!(
+        bytes.len() as u64 == item.size && plugins::hash(bytes) == item.hash,
+        "更新包已改变"
+    );
+    let mut setup = tempfile::Builder::new().suffix(".exe").tempfile_in(dir)?;
     let digest = if item.zipped {
-        let mut zip = zip::ZipArchive::new(io::Cursor::new(&bytes))?;
+        let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes))?;
         ensure!(zip.len() == 1, "更新包内容异常");
         let entry = zip.by_index(0)?;
         let size = entry.size();
@@ -271,17 +300,12 @@ fn stage(client: &Client, item: Asset, root: &Path) -> Result<Ready> {
         ensure!(count == size, "安装包不完整");
         format!("{:x}", hash.finalize())
     } else {
-        setup.write_all(&bytes)?;
-        item.hash
+        setup.write_all(bytes)?;
+        item.hash.clone()
     };
     setup.as_file().sync_all()?;
     ensure!(sha(&mut setup.reopen()?)? == digest, "安装包校验失败");
-    Ok(Ready {
-        setup: setup.into_temp_path(),
-        digest,
-        label: item.label,
-        checked: Instant::now(),
-    })
+    Ok((setup.into_temp_path(), digest))
 }
 
 fn queue_idle(reply: &Value) -> bool {
@@ -308,73 +332,12 @@ fn check(channel: Channel) -> Result<Option<Ready>> {
         .map(Some)
 }
 
-impl Ready {
-    fn install(self, channel: Channel) -> Result<()> {
-        let root = install_dir()?;
-        ensure!(
-            self.checked.elapsed() < INTERVAL && load()? == channel,
-            "更新已过期"
-        );
-        let state = crate::admin::state(&json!({}))?;
-        ensure!(
-            state["markers"]
-                .as_object()
-                .is_some_and(|m| m.values().all(|v| *v == false))
-                && crate::scripts::patrol::summaries(&root)?.is_empty(),
-            "仍有任务待处理"
-        );
-        // If Yomori isn't installed/running, the installer confirms its absence separately.
-        let snapshot = Local::new()
-            .and_then(|api| api.raw_call("yomori_status", json!({"log_lines":0}), Some(3)));
-        let idle = snapshot.as_ref().is_ok_and(queue_idle);
-        ensure!(snapshot.is_err() || idle, "队列正在运行或状态不明");
-        ensure!(
-            packs::plain(&root.join("updates"))?.is_dir(),
-            "更新目录无效"
-        );
-        let mut locked = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(1)
-            .open(&self.setup)?;
-        ensure!(
-            locked.metadata()?.len() <= MAX && sha(&mut locked)? == self.digest,
-            "安装包已改变"
-        );
-        let path = root.join("updates/SaveMyLiver-Setup.exe");
-        drop(locked);
-        self.setup.persist(&path)?;
-        let mut locked = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(1)
-            .open(&path)?;
-        ensure!(
-            locked.metadata()?.len() <= MAX && sha(&mut locked)? == self.digest,
-            "安装包已改变"
-        );
-        let child = Command::new(&path)
-            .current_dir(&root)
-            .args([
-                "/VERYSILENT",
-                "/NORESTART",
-                "/SUPPRESSMSGBOXES",
-                "/SP-",
-                "/NOCLOSEAPPLICATIONS",
-                "/SMLUPDATE=1",
-            ])
-            .arg(format!("/DIR={}", root.display()))
-            .env("SML_QUEUE_IDLE", if idle { "1" } else { "0" })
-            .creation_flags(0x08000000)
-            .spawn()?;
-        drop(child); // Inno checks for an unlocked executable after the manager exits.
-        Ok(())
-    }
-}
-
 pub(super) struct Updates {
     channel: Channel,
     next: Option<Instant>,
     pending: Option<Receiver<Result<Option<Ready>>>>,
-    ready: Option<Ready>,
+    ready: Option<Arc<Ready>>,
+    restart: Restart,
     status: String,
 }
 
@@ -383,6 +346,7 @@ impl Updates {
         let choice = load();
         let valid = choice.is_ok();
         Self {
+            restart: Restart::new(),
             channel: choice.unwrap_or_default(),
             next: valid.then(Instant::now),
             pending: None,
@@ -396,6 +360,7 @@ impl Updates {
     }
 
     fn start(&mut self) {
+        self.restart.cancel();
         let channel = self.channel;
         let (tx, rx) = mpsc::channel();
         self.ready = None;
@@ -406,25 +371,37 @@ impl Updates {
         });
     }
 
-    pub(super) fn tick(&mut self, ctx: &egui::Context) {
+    pub(super) fn tick(&mut self, ctx: &egui::Context, blocked: bool) -> bool {
+        if self.restart.tick(
+            ctx,
+            self.channel,
+            self.ready.as_ref(),
+            blocked,
+            &mut self.status,
+        ) {
+            return true;
+        }
         if let Some(rx) = &self.pending {
             let result = match rx.try_recv() {
                 Ok(result) => result,
                 Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("更新检查中断")),
                 Err(TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(500));
-                    return;
+                    return false;
                 }
             };
             self.pending = None;
             self.next = Some(Instant::now() + INTERVAL);
             self.status = match result {
                 Ok(Some(ready)) => {
-                    let text = format!(
-                        "{} 已就绪。退出时若有任务或 MCP 占用，将推迟安装。",
-                        ready.label
-                    );
-                    self.ready = Some(ready);
+                    let text = if ready.paused {
+                        format!("{} 上次未成功，已暂停自动重试。", ready.label)
+                    } else {
+                        format!("{} 已就绪，等待空闲。", ready.label)
+                    };
+                    self.ready = Some(Arc::new(ready));
+                    self.restart.cancel();
+                    ctx.request_repaint_after(Duration::from_secs(1));
                     text
                 }
                 Ok(None) => "已是所选通道的最新版本".into(),
@@ -438,13 +415,14 @@ impl Updates {
             };
         }
         if let Some(next) = self.next {
-            if next <= Instant::now() {
+            if next <= Instant::now() && !self.restart.preparing() {
                 self.start();
                 ctx.request_repaint();
             } else {
                 ctx.request_repaint_after(next.saturating_duration_since(Instant::now()));
             }
         }
+        false
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui) {
@@ -477,18 +455,32 @@ impl Updates {
                     }
                 }
                 if ui
-                    .add_enabled(self.pending.is_none(), egui::Button::new("检查更新"))
+                    .add_enabled(
+                        self.pending.is_none() && !self.restart.preparing(),
+                        egui::Button::new("检查更新"),
+                    )
                     .clicked()
                 {
                     self.start();
                 }
             });
+            if self.ready.is_some()
+                && ui
+                    .add_enabled(
+                        !self.restart.preparing(),
+                        super::primary(ui, "立即更新并重启"),
+                    )
+                    .clicked()
+            {
+                self.restart.request();
+                ui.ctx().request_repaint();
+            }
             caption(
                 ui,
                 if self.channel == Channel::Beta {
-                    "跟随 GitHub 主线，可能不稳定。空闲退出时自动安装。"
+                    "跟随主线，可能不稳定。空闲时自动更新并重启护肝酱。"
                 } else {
-                    "跟随正式发布，空闲退出时自动安装。"
+                    "跟随正式发布。空闲时自动更新并重启护肝酱。"
                 },
             );
             ui.label(&self.status);
@@ -501,12 +493,19 @@ impl Updates {
         });
     }
 
-    pub(super) fn on_exit(&mut self) {
-        if let Some(ready) = self.ready.take()
-            && let Err(err) = ready.install(self.channel)
-        {
-            eprintln!("已推迟更新：{err}");
+    pub(super) fn interrupted(&mut self) {
+        if self.restart.preparing() {
+            self.status = "正在使用，已推迟更新。".into();
         }
+        self.restart.cancel();
+    }
+
+    pub(super) fn startup(&mut self, ctx: &egui::Context) -> bool {
+        self.restart.startup(ctx)
+    }
+
+    pub(super) fn commit_exit(&mut self) {
+        self.restart.commit_exit();
     }
 }
 
@@ -581,7 +580,14 @@ mod tests {
                 channel: Channel::Beta,
                 next: Some(Instant::now()),
                 pending: None,
-                ready: None,
+                ready: Some(Arc::new(Ready {
+                    package: tempfile::NamedTempFile::new().unwrap().into_temp_path(),
+                    digest: "a".repeat(64),
+                    label: "测试版 01234567".into(),
+                    checked: Instant::now(),
+                    paused: false,
+                })),
+                restart: Restart::new(),
                 status: "正在检查并下载可用更新…".into(),
             };
             let _ = ctx.run(

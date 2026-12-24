@@ -92,6 +92,44 @@ try {
     Assert ($updated -eq 0 -and [IO.File]::ReadAllText($config) -ceq '{}') 'idle update failed or rewrote MCP config'
     [IO.File]::WriteAllText($config,$pi)
 
+    # Default-layout MCP: cancellation preserves the server, a committed drain releases it.
+    # Never touch a real host, channel, task or game; use only JSON-RPC ping.
+    $isolated = Join-Path $localRoot 'SaveMyLiver'
+    $locks = Join-Path $isolated 'updates'
+    [void][IO.Directory]::CreateDirectory($locks)
+    Copy-Item -LiteralPath $exe,$directMl,$uninstaller -Destination $isolated
+    $psi.FileName = Join-Path $isolated 'savemyliver.exe'
+    $psi.WorkingDirectory = $isolated
+    $psi.EnvironmentVariables['SML_HOME'] = $isolated
+    function Ping-Server($server) {
+        $server.StandardInput.WriteLine('{"jsonrpc":"2.0","id":3,"method":"ping"}')
+        $server.StandardInput.Flush()
+        $read = $server.StandardOutput.ReadLineAsync()
+        Assert ($read.Wait(10000) -and $read.Result) 'MCP ping timed out'
+        return ($read.Result | ConvertFrom-Json)
+    }
+    $server = [Diagnostics.Process]::Start($psi)
+    try {
+        Assert ((Ping-Server $server).id -eq 3) 'initial ping failed'
+        $activity = [IO.File]::Open((Join-Path $locks 'activity.lock'),'Open','ReadWrite','ReadWrite')
+        $drain = [IO.File]::Open((Join-Path $locks 'drain.lock'),'Open','ReadWrite','ReadWrite')
+        try {
+            $activity.Lock(0,1)
+            Assert ((Ping-Server $server).error.code -eq -32000) 'request entered during switch'
+            $activity.Unlock(0,1)
+            Assert ($null -ne (Ping-Server $server).result) 'cancelled update disrupted MCP'
+            $activity.Lock(0,1)
+            $drain.Lock(0,1)
+            Assert ($server.WaitForExit(10000) -and $server.ExitCode -eq 0) 'idle MCP did not retire'
+        } finally { $drain.Dispose(); $activity.Dispose() }
+        $server.Dispose()
+        $server = [Diagnostics.Process]::Start($psi)
+        Assert ($null -ne (Ping-Server $server).result) 'MCP reconnect failed'
+    } finally {
+        if (!$server.HasExited) { $server.StandardInput.Close(); Assert ($server.WaitForExit(10000)) 'MCP did not close' }
+        $server.Dispose()
+    }
+
     # 5. Verify unpinned Yomori source and bad SHA-256 ZIP are rejected.
     $badPinCode = Invoke-Setup $setup ($baseArgs + @('/INSTALLYOMORI','/YOMORISOURCE=https://example.invalid/yomori.zip'))
     Assert ($badPinCode -ne 0 -and !(Test-Path $yomori)) "unpinned Yomori source accepted (exit $badPinCode)"
