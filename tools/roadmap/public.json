@@ -70,6 +70,24 @@
   ],
   "prompts": [
     {
+      "id": "8a00308916654cacac9f152e9a3634bb",
+      "goal": "c0332b4f86084bb79af6a2a83dd958c3",
+      "text": "明明没在操作，更新却提示正在使用。请查清哪些情况会误判，别让鼠标移开或切换窗口打断更新。确实需要等待时请告诉我原因，不要中断正在执行的任务。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-25",
+      "capturedAt": "2026-12-25T21:27:47+08:00",
+      "codeFiles": [
+        "src/desktop/update.rs",
+        "src/desktop/update/switch.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "a2615018004348e481112705d26f8d93",
       "goal": "scripts",
       "text": "每轮玩游戏时，请让 Agent 自己先看看本机脚本能做什么，不要等我点名。比如有合适的独立自动战斗任务就优先复用，不要为了一场战斗跑整套日常。把已配置的任务和仅安装的预设分开列，方便判断哪些能力能用。",

@@ -530,7 +530,7 @@ impl Updates {
 
     pub(super) fn interrupted(&mut self) {
         if self.restart.preparing() {
-            self.status = "正在使用，已推迟更新。".into();
+            self.status = "收到托盘或桌宠操作，已推迟更新。".into();
         }
         self.restart.cancel();
     }

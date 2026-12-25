@@ -123,6 +123,22 @@ fn prepare(ready: &Ready, channel: Channel) -> Result<Handoff> {
     })
 }
 
+// Moving away from the update button or changing focus is not another command.
+// Keep unknown events conservative, and include drags even on frames without events.
+fn interacting(input: &egui::InputState) -> bool {
+    input.pointer.any_down()
+        || input.events.iter().any(|event| {
+            !matches!(
+                event,
+                egui::Event::PointerMoved(_)
+                    | egui::Event::MouseMoved(_)
+                    | egui::Event::PointerGone
+                    | egui::Event::WindowFocused(_)
+                    | egui::Event::Screenshot { .. }
+            )
+        })
+}
+
 pub(super) struct Restart {
     quiet_since: Instant,
     retry_at: Instant,
@@ -175,18 +191,20 @@ impl Restart {
             return true;
         }
         let Some(ready) = ready else { return false };
-        let (input, closing) = ctx.input(|i| {
-            (
-                !i.events.is_empty() || i.pointer.any_down(),
-                i.viewport().close_requested(),
-            )
-        });
+        let (input, closing) = ctx.input(|i| (interacting(i), i.viewport().close_requested()));
         if input || blocked {
             self.quiet_since = Instant::now();
         }
         if closing || ((blocked || input) && self.preparing()) {
             if self.preparing() {
-                *status = "正在使用，已推迟更新。".into();
+                *status = if closing {
+                    "管理器正在关闭，已取消更新。"
+                } else if blocked {
+                    "有任务或待确认操作，已推迟更新。"
+                } else {
+                    "检测到界面交互，已推迟更新。"
+                }
+                .into();
             }
             ctx.request_repaint_after(QUIET);
             self.cancel();
@@ -209,7 +227,7 @@ impl Restart {
                     self.commit = Some(ticket.pipe);
                     return true;
                 }
-                Ok(_) => *status = "正在使用，已推迟更新。".into(),
+                Ok(_) => *status = "更新校验已过期，请重新检查更新。".into(),
                 Err(e) => {
                     *status = format!("更新已推迟：{e}");
                     self.retry_at = Instant::now() + RETRY;
@@ -224,7 +242,7 @@ impl Restart {
                 let _ = tx.send(prepare(&ready, channel));
             });
         } else if blocked && self.immediate {
-            *status = "请先完成当前操作，再更新。".into();
+            *status = "有任务或待确认操作，已推迟更新。".into();
             self.immediate = false;
         }
         if !ready.paused || self.preparing() {
@@ -286,15 +304,93 @@ mod tests {
         assert!(!restart.eligible(false, false));
     }
 
-    #[test]
-    fn interaction_or_close_discards_in_flight_handoff() -> Result<()> {
-        let ready = Arc::new(Ready {
+    fn ready_package() -> Result<Arc<Ready>> {
+        Ok(Arc::new(Ready {
             package: tempfile::NamedTempFile::new()?.into_temp_path(),
             digest: "b".repeat(64),
             label: String::new(),
             checked: Instant::now(),
             paused: false,
-        });
+        }))
+    }
+
+    fn button(pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: egui::Pos2::ZERO,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn passive_events_preserve_quiet_time_and_in_flight_checks() -> Result<()> {
+        let ready = ready_package()?;
+        for immediate in [false, true] {
+            let ctx = egui::Context::default();
+            let mut restart = Restart::new();
+            restart.quiet_since -= QUIET;
+            let quiet = restart.quiet_since;
+            if immediate {
+                restart.request();
+            }
+            let (tx, rx) = mpsc::channel();
+            restart.preparing = Some(rx);
+            let mut status = String::from("checking");
+            for event in [
+                egui::Event::PointerMoved(egui::pos2(5., 3.)),
+                egui::Event::MouseMoved(egui::vec2(2., 3.)),
+                egui::Event::PointerGone,
+                egui::Event::WindowFocused(false),
+                egui::Event::WindowFocused(true),
+            ] {
+                let raw = egui::RawInput {
+                    events: vec![event],
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw, |ctx| {
+                    assert!(!restart.tick(ctx, Channel::Beta, Some(&ready), false, &mut status));
+                });
+                assert_eq!(restart.quiet_since, quiet);
+                assert_eq!(restart.immediate, immediate);
+                assert!(restart.preparing());
+                assert_eq!(status, "checking");
+            }
+            assert!(tx.send(Err(anyhow::anyhow!("test"))).is_ok());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn busy_or_held_pointer_still_cancels_manual_update() -> Result<()> {
+        let ready = ready_package()?;
+        for busy in [true, false] {
+            let ctx = egui::Context::default();
+            if !busy {
+                let raw = egui::RawInput {
+                    events: vec![button(true)],
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw, |_| {});
+            }
+            let mut restart = Restart::new();
+            restart.request();
+            let (tx, rx) = mpsc::channel();
+            restart.preparing = Some(rx);
+            let mut status = String::new();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                assert!(!restart.tick(ctx, Channel::Beta, Some(&ready), busy, &mut status));
+            });
+            assert!(!restart.preparing() && restart.commit.is_none());
+            assert!(status.contains(if busy { "任务" } else { "交互" }));
+            assert!(tx.send(Err(anyhow::anyhow!("late"))).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn interaction_or_close_discards_in_flight_handoff() -> Result<()> {
+        let ready = ready_package()?;
         for closing in [false, true] {
             let ctx = egui::Context::default();
             let mut raw = egui::RawInput::default();
@@ -305,7 +401,7 @@ mod tests {
                     .events
                     .push(egui::ViewportEvent::Close);
             } else {
-                raw.events.push(egui::Event::PointerMoved(egui::Pos2::ZERO));
+                raw.events.push(button(true));
             }
             let mut restart = Restart::new();
             restart.request();
