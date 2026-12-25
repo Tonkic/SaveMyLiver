@@ -70,6 +70,42 @@
   ],
   "prompts": [
     {
+      "id": "d1e6be6c9b3d4113b4cb2f3bd5310cdc",
+      "goal": "monitor",
+      "text": "遇到自动战斗这类现成脚本就能做的事，能不能直接交给对应的独立任务，不要误跑整套日常？让程序自己在本机保存运行记录，别为了写日志调用 Agent 或占用上下文。下次卡住时能查到上次做到了哪一步，少走弯路。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-25",
+      "capturedAt": "2026-12-25T17:56:20+08:00",
+      "codeFiles": [
+        "src/desktop/activity.rs",
+        "src/journal.rs",
+        "src/journal/store.rs",
+        "src/journal/tests.rs",
+        "src/main.rs",
+        "src/monitor.rs",
+        "src/monitor/telemetry.rs",
+        "src/scripts.rs",
+        "src/scripts/assist.rs",
+        "src/scripts/patrol.rs",
+        "src/scripts/queue_policy.rs",
+        "src/service.rs",
+        "src/service/usage.rs",
+        "src/window.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts",
+        "run",
+        "7d27d1c81a884556ba1d0c5bbeb6adae"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "f8138473089f4dd1a7c9768f8bbc482e",
       "goal": "c0332b4f86084bb79af6a2a83dd958c3",
       "text": "请把当前主线准备成下一个正式版，统一程序、安装器和版本清单里的版本号，说明旧版如何升级。先检查正式安装包和便携包，再对外发布。",

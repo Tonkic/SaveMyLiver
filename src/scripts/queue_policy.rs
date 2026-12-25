@@ -41,6 +41,13 @@ pub(super) struct TaskScope {
 }
 
 impl TaskScope {
+    pub(super) fn pinned(task: String) -> Self {
+        Self {
+            remaining: Vec::new(),
+            current: Some(task),
+        }
+    }
+
     pub(super) fn dispatched(remaining: Vec<String>) -> Self {
         Self {
             remaining,
@@ -106,6 +113,24 @@ impl Lane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_helper_never_adopts_an_unidentified_or_replacement_task() {
+        let mut scope = TaskScope::pinned("helper".into());
+        assert_eq!(
+            scope.observe(QueueState::Running, None),
+            QueueState::Unknown
+        );
+        assert_eq!(
+            scope.observe(QueueState::Running, Some("other")),
+            QueueState::Unknown
+        );
+        assert_eq!(
+            scope.observe(QueueState::Running, Some("helper")),
+            QueueState::Running
+        );
+        assert_eq!(scope.observe(QueueState::Idle, None), QueueState::Idle);
+    }
 
     #[test]
     fn only_observed_running_then_idle_completes() {

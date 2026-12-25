@@ -26,19 +26,32 @@ pub(super) fn measure(
         "event_execute" | "event_watch" => fields.get("pack").cloned(),
         _ => None,
     });
-    let Some(group) = group else {
-        ensure!(tokens.is_none(), "host_tokens needs activity_id");
-        return run(args);
-    };
-    let id = crate::queue::id(&group)?;
+    let id = group.as_ref().map(crate::queue::id).transpose()?;
+    ensure!(
+        id.is_some() || tokens.is_none(),
+        "host_tokens needs activity_id"
+    );
     ensure!(
         tokens.as_ref().is_none_or(Value::is_u64),
         "invalid host_tokens"
     );
-    let start_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-    let start = Instant::now();
-    let mut result = run(args);
-    let elapsed = start.elapsed().as_micros();
+    let start_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let log = crate::journal::Call::new(name, &args, id, start_ms);
+    let mut elapsed = 0;
+    let work = || {
+        let start = Instant::now();
+        let result = run(args);
+        elapsed = start.elapsed().as_micros();
+        result
+    };
+    let mut result = match log {
+        Some(call) => call.capture(crate::local_paths::home().ok().as_deref(), work),
+        None => work(),
+    };
+    let Some(id) = id else { return result };
     let value = result.as_ref().ok().unwrap_or(&Value::Null);
     let failed = result.is_err() || value["reason"] == "post_input_capture_failed";
     let row = json!({"tool":name,"start_ms":start_ms,"elapsed_us":elapsed,"error":failed,"host_tokens":tokens,

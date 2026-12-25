@@ -216,7 +216,8 @@ impl Run {
                 && self.data["transition"]["old_frames"]
                     .as_u64()
                     .unwrap_or_default()
-                    > 0 =>
+                    > 0
+                && self.data["transition"]["transient_frames"] == 0 =>
             {
                 "source_timeout"
             }
@@ -238,6 +239,27 @@ impl Run {
         Ok(())
     }
 }
+#[test]
+fn transition_timeout_distinguishes_unrecognized_frames() {
+    for (old, unknown, code) in [
+        (1, 125, "confirmation_timeout"),
+        (0, 0, "confirmation_timeout"),
+        (8, 0, "source_timeout"),
+    ] {
+        let mut run = Run {
+            path: PathBuf::new(),
+            start: Instant::now(),
+            last: Instant::now(),
+            transition: None,
+            data: json!({"timeline":[],"reason":"transition timeout; handoff",
+                "transition":{"old_frames":old,"transient_frames":unknown}}),
+        };
+        run.diagnose(&Ok(Value::Null)).unwrap();
+        assert_eq!(run.data["diagnosis"]["code"], code);
+        assert_eq!(run.data["diagnosis"]["auto_retry"], false);
+    }
+}
+
 #[test]
 fn ring_and_history() -> Result<()> {
     let dir = tempfile::tempdir()?;

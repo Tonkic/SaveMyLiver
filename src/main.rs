@@ -13,6 +13,7 @@ mod frames;
 #[cfg(windows)]
 mod gpu;
 mod guides;
+mod journal;
 mod local_paths;
 mod modules;
 mod monitor;

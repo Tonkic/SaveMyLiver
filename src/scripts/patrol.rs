@@ -405,6 +405,7 @@ pub(crate) fn worker(ch: &str) -> Result<()> {
             return Ok(());
         }
         let time = now()?;
+        let previous = (run.progress.last_progress, run.progress.seen_running);
         if root.join("STOP").try_exists()? {
             run.reason = Some("stopped".into());
         } else {
@@ -426,6 +427,11 @@ pub(crate) fn worker(ch: &str) -> Result<()> {
                 continue;
             }
             save(&root, &run)?;
+        }
+        if run.reason.is_some()
+            || previous != (run.progress.last_progress, run.progress.seen_running)
+        {
+            crate::journal::patrol(&root, &run.summary(time), time);
         }
         if run.reason.is_some() {
             return Ok(());

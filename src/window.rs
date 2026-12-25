@@ -2275,6 +2275,7 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         monitor.mark_candidate(pin);
     }
     let recorded = monitor.finish(&result);
+    monitor.archive(&root);
     let _ = fs::remove_file(cancel);
     if let Err(error) = recorded {
         let reason = result

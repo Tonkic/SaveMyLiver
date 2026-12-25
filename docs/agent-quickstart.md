@@ -123,6 +123,15 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 **下载或写入中断时**，使用 `status`，不要重复 `apply`。本机 `runs/rust-daily/update-pending.json` 保存待核对的操作，不保存脚本路径和启动参数。存在记录时，SML 拒绝新的脚本派发和更新，不停止已运行的任务。`running` 表示仍在下载，`completed` 需要回读入口，`failed` 不等于已安装。若没有操作号且显示 `unconfirmed`，必须由本人先在主控核实是否写入、操作是否结束。确认已经处理后，用 `resolve` 传回本次 `status` 给出的 `digest`（不是预览摘要）、`confirm_update:true` 和 `confirm_resolved:true`，再预览。关闭记录不重放操作，也不证明任务完成。若操作号存在但无法确认终态，保留记录并排查主控。
 
+## 单独交接自动战斗等辅助任务
+
+当游戏已经进入战斗、只需要辅助操作时，优先使用独立脚本，不启动整套日常。以下是新源码接口，不会安装、启用或修改 Yomori 任务。
+
+1. 核对已授权的副会话、游戏窗口和实际收到的 D3D11 画面，检查 `script_patrol status`。用 `script_tasks` 传 `{"channel_id":"CHANNEL_ID","game_name":"绝区零","capability":"自动战斗"}`。两个关键词都必须出现在脚本任务名中；不传筛选词时仍返回完整清单。默认也显示未启用的候选，不表示已授权启动。
+2. 在本机核实任务实际命令、参数及退出行为。缺少独立任务、多个候选无法区分、任务未经审阅或只有日常任务时停止。`task_digest` 只绑定控制器返回的任务配置（不含序号、徽标），不验证脚本文件或用途。复查和启动是两次请求，交接期间请勿编辑任务或更换脚本。
+3. 只向 `script_run` 提交已审阅的一个 `task` ID、`channel_id` 和 `task_digest`，另传 `confirm_input:true`、`stop_script_only:true`、`pre_check.require` 和 `stop_watch`。两项画面规则都需显式指定同一 `process_exe`，不用别名；按现场核实入口和结算条件。设置有限的 `timeout_secs`，保持等待、匹配停止和超时停止；配置静默检测时也要启用 `stop_on_stall`。不支持仅停脚本、配置变化或入口未确认时不启动。不提供摘要的原有队列接口仍可用，不作为失败后的降级路径。
+4. 等待期间不并发操作。带摘要的辅助任务运行时必须能核实任务 ID；缺失或被替换时交接，不停止身份不明的任务。结算监测报错时，复核同一任务仍在运行才请求仅停脚本（`watch_unavailable`）。停止请求、队列空闲和命中结算条件都不证明输入已释放或战斗胜利。先复查通道、脚本、输入释放和游戏结果；回执不明不重发。重复卡点再按需查[本机执行记录](evidence-memory.md#查看本机执行记录)。
+
 ## 每日任务与 Yomori 脚本交接
 
 每日脚本配置、通道任务绑定与队列状态统一保存在 Yomori 中，SML 不维护第二套每日白名单或脚本安装器；在需要于活动流程中安全调用本机已有脚本（如日常或自动战斗脚本）时，提供单输入源交接能力：

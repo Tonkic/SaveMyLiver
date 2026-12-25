@@ -29,7 +29,8 @@ pub(super) fn outcome(r: &Value) -> &'static str {
                 Some("unknown_screen" | "ambiguous_screen" | "unexpected_successor") => {
                     "画面未识别，请检查游戏"
                 }
-                Some("source_timeout" | "confirmation_timeout") => "等待超时，请确认进度",
+                Some("source_timeout") => "仍匹配原界面，请检查操作结果",
+                Some("confirmation_timeout") => "未确认下一界面，请重新观察",
                 Some("capture_failed") => "截图失败，请检查窗口",
                 Some("target_moved" | "unstable_screen") => "等待画面稳定",
                 Some("loop_blocked") => "重复操作已拦截",

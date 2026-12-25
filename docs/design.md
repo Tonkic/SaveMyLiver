@@ -4,7 +4,7 @@
 
 护肝酱把已知流程写成可检查的活动包。Agent 选择目标，护肝酱决定当前步骤能否执行，Yomori 在独立副会话中执行操作。无法确认结果时，护肝酱停止并交回证据，而不是猜测下一步。
 
-先看下面五个问题。表中是现有职责的阅读索引，不是五个已经隔离的代码层。箭头表示一次请求的处理顺序，不表示源码依赖。
+下表按问题列出职责和源码入口，不代表独立的代码层。箭头表示一次请求的处理顺序，不表示源码依赖。
 
 ```text
 活动：选择已审阅的包 → 校验依赖和预算 → 用新帧确认当前步骤 → 派发一次 → 复核后继或交接
@@ -17,6 +17,8 @@
 | 下一步允许做什么？ | 活动图声明候选步骤，解析器核对依赖和摘要，游标检查当前分支和剩余预算。 | [活动图](../src/event.rs) `Graph`、`Node` 和[执行游标](../src/modules/cursor.rs) `Cursor` |
 | 可以操作哪个窗口？ | 执行器按通道拿锁，复核控制权、队列、窗口和帧。Yomori 执行输入，不判定活动成功。 | [输入权规则](../src/queue/state.rs) `Access::permits`、[窗口身份](../src/window_identity.rs) `same_window` 和[窗口执行](../src/window.rs) `run` |
 | 日常跑完了吗？ | Yomori 拥有任务队列。护肝酱按通道巡检并保存交接状态；队列结束不代表奖励已领取。 | [巡检适配](../src/scripts/patrol.rs) `sample` 和[业务规则](../src/scripts/patrol/policy.rs) `Progress::observe` |
+| 能否单独运行辅助脚本？ | 名称只筛选候选；按通道、任务 ID 和配置摘要复核，沿用交接锁、入口检查与停止监控。 | [独立脚本](../src/scripts/assist.rs) `validate`、`verify` 与[交接](../src/scripts.rs) `start_checked` |
+| 如何复盘上次卡点？ | 工具调用、活动执行和巡检各自提交脱敏证据。本机轮转记录只用于排查，不参与授权、恢复或输入。 | [记录与摘要](../src/journal.rs) `Call`、`archive`、`recall` 和[轮转](../src/journal/store.rs) |
 | 何时可以换版本？ | 管理器提出更新，更新进程复核来源与空闲条件。执行中的请求必须先写完回执，未决输入会阻止切换。 | [软件更新](#软件更新)和[请求协调](../src/update_gate.rs) `Session` |
 
 **例子：点击后没拿到下一帧。** 如果回执是 `input_dispatched: true`、`reason: "post_input_capture_failed"`，含义是“已经派发，结果未知”。先看[运行证据](evidence-memory.md)，重新确认输入释放和最新画面，不自动补点。要理解这条规则，不必先读显存纹理如何重建。

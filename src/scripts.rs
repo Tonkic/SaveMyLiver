@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod assist;
 pub(crate) mod daily_update;
 pub(crate) mod patrol;
 mod queue_policy;
@@ -462,6 +463,9 @@ fn list_tasks_with_backend<B: Backend>(api: &B, has_scripts: bool, args: &Value)
         req["channel"] = json!(ch);
     }
     let reply = api.call("yomori_tasks", req)?;
+    if args.get("game_name").is_some() || args.get("capability").is_some() {
+        return assist::candidates(assist::inventory(&reply)?, args, channel_filter.as_deref());
+    }
     let tasks: Vec<Value> = reply["tasks"]
         .as_array()
         .map(|rows| {
@@ -1146,6 +1150,7 @@ struct MonitorConfig {
     supports_stop_script_only: bool,
     stop_on_watch_match: bool,
     watch_stop_script_only: bool,
+    stop_on_watch_error: bool,
     stall_timeout: Option<Duration>,
     stop_on_stall: bool,
     stall_threshold: f64,
@@ -1269,6 +1274,9 @@ where
             }
             Ok(None) => {}
             Err(err) => {
+                if cfg.stop_on_watch_error {
+                    return stop(&mut tasks, "watch_unavailable", true, checks);
+                }
                 last_watch_error = Some(err.to_string());
             }
         }
@@ -1388,6 +1396,9 @@ pub fn run(args: &Value) -> Result<Value> {
     let proto = api.protocol()?;
     ensure!(proto.tasks, "Yomori yomori_tasks tool unavailable");
 
+    if args.get("task_digest").is_some() {
+        assist::validate(args, proto.tasks_stop_script_only)?;
+    }
     let action = args
         .get("action")
         .and_then(Value::as_str)
@@ -1564,6 +1575,7 @@ pub fn run(args: &Value) -> Result<Value> {
                     supports_stop_script_only: proto.tasks_stop_script_only,
                     stop_on_watch_match,
                     watch_stop_script_only,
+                    stop_on_watch_error: false,
                     stall_timeout,
                     stop_on_stall,
                     stall_threshold,
@@ -1718,14 +1730,17 @@ pub fn run(args: &Value) -> Result<Value> {
                     supports_stop_script_only: proto.tasks_stop_script_only,
                     stop_on_watch_match,
                     watch_stop_script_only,
+                    stop_on_watch_error: args.get("task_digest").is_some(),
                     stall_timeout,
                     stop_on_stall,
                     stall_threshold,
                     stall_sample_interval: Duration::from_secs(2),
                     phase: Phase::Starting,
-                    tasks: TaskScope::dispatched(
-                        resolved.iter().map(|t| t.task_id.clone()).collect(),
-                    ),
+                    tasks: if args.get("task_digest").is_some() {
+                        TaskScope::pinned(resolved[0].task_id.clone())
+                    } else {
+                        TaskScope::dispatched(resolved.iter().map(|t| t.task_id.clone()).collect())
+                    },
                 },
                 || match &prepared_watch {
                     Some(w) => check_watch_once(&api, w),
@@ -1850,10 +1865,16 @@ where
         list_req["channel"] = json!(ch);
     }
     let list_reply = api.call("yomori_tasks", list_req)?;
-    let rows = list_reply["tasks"]
-        .as_array()
-        .context("missing tasks array from yomori_tasks")?;
-    let (channel_id, resolved) = resolve_task_refs(rows, &refs, channel_filter.as_deref())?;
+    let (channel_id, resolved) = if args.get("task_digest").is_some() {
+        let channel = channel_filter.context("channel_id required")?;
+        let task = assist::verify(assist::inventory(&list_reply)?, args, &channel)?;
+        (channel, vec![task])
+    } else {
+        let rows = list_reply["tasks"]
+            .as_array()
+            .context("missing tasks array from yomori_tasks")?;
+        resolve_task_refs(rows, &refs, channel_filter.as_deref())?
+    };
     let (lock, _guard) = dispatch::dispatch_guard_for(root, Some(&channel_id))?;
     let access = if args["patrol"] == true {
         let lane = patrol::snapshot(api, &channel_id, &resolved[0].task_id)?;
@@ -1875,6 +1896,14 @@ where
         return Ok((channel_id, resolved, (Value::Null, pre_outcome), lock));
     }
 
+    if args.get("task_digest").is_some() {
+        // The task can be edited while the channel connects or the entry screen is checked.
+        let latest = api.call(
+            "yomori_tasks",
+            json!({"action":"list","channel":channel_id}),
+        )?;
+        assist::verify(assist::inventory(&latest)?, args, &channel_id)?;
+    }
     let task_ids: Vec<&str> = resolved.iter().map(|t| t.task_id.as_str()).collect();
     let start_reply = patrol::dispatch(
         api,
@@ -2064,6 +2093,47 @@ mod tests {
         )?;
         assert_eq!(enabled["count"], 1);
         assert_eq!(enabled["tasks"][0]["task_id"], "t_dup2");
+        Ok(())
+    }
+
+    #[test]
+    fn pinned_assist_rechecks_the_list_and_dispatches_exactly_one_id() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mock = MockYomori::new(vec![status_json(false)]);
+        let found = list_tasks_with_backend(
+            &mock,
+            true,
+            &json!({
+                "channel_id":"ch2","game_name":"Auto","capability":"Battle"
+            }),
+        )?;
+        let one = &found["tasks"][0];
+        let request = json!({"task":one["task_id"],"channel_id":one["channel_id"],
+            "task_digest":one["task_digest"],"confirm_input":true,"stop_script_only":true,
+            "pre_check":{"require":{"process_exe":"example.exe"}},"stop_watch":{"process_exe":"example.exe"}});
+        assist::validate(&request, true)?;
+        mock.calls.borrow_mut().clear();
+        let (_ch, _tasks, _reply, _lock) = start_checked(
+            &mock,
+            tmp.path(),
+            &request,
+            false,
+            |_| Ok(()),
+            |_| Ok(PreStartResult::Proceed(())),
+        )?;
+        let calls = mock.calls.borrow();
+        let requests: Vec<_> = calls
+            .iter()
+            .filter(|(name, _)| name == "yomori_tasks")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[0]["action"], "list");
+        assert_eq!(requests[1]["action"], "list");
+        assert_eq!(
+            *requests[2],
+            json!({"action":"start","channel":"ch2","tasks":["t_auto_battle"]})
+        );
         Ok(())
     }
 
@@ -2474,6 +2544,7 @@ mod tests {
             supports_stop_script_only: true,
             stop_on_watch_match: true,
             watch_stop_script_only: false,
+            stop_on_watch_error: false,
             stall_timeout: None,
             stop_on_stall: false,
             stall_threshold: 0.003,
@@ -2485,6 +2556,36 @@ mod tests {
                 Phase::Starting
             },
         }
+    }
+
+    #[test]
+    fn assist_lost_watch_stops_only_the_same_script() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut running = status_json(true);
+        running["queue"]["currentTaskId"] = json!("helper");
+        let mock = MockYomori::new(vec![running.clone(), running, status_json(false)]);
+        let mut cfg = monitor_config(Duration::from_secs(1), false);
+        cfg.stop_on_watch_error = true;
+        cfg.tasks = TaskScope::pinned("helper".into());
+        let out = monitor_queue(
+            &mock,
+            tmp.path(),
+            "ch2",
+            cfg,
+            || bail!("capture failed"),
+            || Ok(None),
+        )?;
+        assert_eq!(out["reason"], "watch_unavailable");
+        assert_eq!(out["stop_script_only_applied"], true);
+        assert!(
+            mock.calls
+                .borrow()
+                .iter()
+                .any(|(name, args)| name == "yomori_tasks"
+                    && args["action"] == "stop"
+                    && args["stop_script_only"] == true)
+        );
+        Ok(())
     }
 
     #[test]

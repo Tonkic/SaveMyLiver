@@ -24,7 +24,7 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 - **状态驱动，固定点位优先**：先核验窗口、尺寸、布局和允许该动作的具体状态。静态锚点用递增新帧双帧确认；已知固定按钮直接用已验证的坐标或快捷键，不逐个匹配模板。仅当位置或可用性不确定时再用局部颜色、模板、OCR 或看图。战斗状态不等于技能就绪。每次输入后重新观察，未知弹窗、分支、未决回执立即停；不得绕过已审阅图的必需锚点或用固定点击替代每日队列。
 - **慢档（低实时性交互）**：配队、换装备、商店、对话、解谜、领奖、探索界面 -> 直接用 `game_view` + `game_input`（支持 `click.pre_hover_ms`、`chord` 组合键及非前台窗口自动 `activate_settle_ms` 焦点等待）边看边点，无需先录活动包。
 - **中档（确定性 UI 与 3D 跑图）**：固定多步 UI 用 `event_execute`（可用 `any_anchors` 覆盖同位置多文案，留意 `event_context` 返回的光标遮挡 `warnings`）；3D 视角对准与相机灵敏度标定用 `game_align`；小地图朝向转向/路标逼近（可选 `unstuck_keys` 侧移脱困）/屏幕 3D 信标逼近用 `game_navigate`。
-- **快档（高实时性动作战斗与日常脚本）**：需要毫秒级闪避、弹反或高频切人连招时，**不要逐帧截图硬打**；先用 `script_tasks` 检查 Yomori 已配置的本机脚本，用 `script_run`（支持 `pre_check`/`post_check`、`stall_timeout_secs` 静默卡死检测、`stop_script_only: true` 仅停脚本保留游戏、多规则 `stop_watch`（设 `stop_on_match: false` 可在登录/更新弹窗仅告警不杀游戏，OCR 建议传小框 `region`）及 `status` 的 `include_image: true` + `active_windows`）单输入源交接，结束后自动接回控制权。
+- **快档（实时战斗）**：不要逐帧硬打。先查 `script_patrol status`，用 `script_tasks(channel_id,game_name,capability)` 筛选已配置的独立脚本，名称不是授权。仅交接已审阅单任务：`script_run` 传 `channel_id`、`task` ID、`task_digest`、`confirm_input:true`、同一 `process_exe` 的 `pre_check.require` 和 `stop_watch`、`stop_script_only:true`，保持等待和超时停止。无合适任务不代跑日常。复核输入释放和结算后再接管。日志由本机写，勿逐步总结；卡点才用 `activity_metrics(history:"pack"|"task",activity_id:对应ID)` 查摘要。
 
 ### 剧情跳过：按游戏和当前画面选择已有包
 

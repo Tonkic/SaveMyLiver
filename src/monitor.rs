@@ -229,6 +229,9 @@ impl Run {
         self.remember(&entry)?;
         self.publish()
     }
+    pub fn archive(&self, root: &std::path::Path) {
+        crate::journal::archive(root, &self.data);
+    }
     pub fn finish(&mut self, result: &Result<Value>) -> Result<()> {
         match result {
             Ok(v) => {

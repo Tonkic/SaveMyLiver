@@ -6,7 +6,7 @@ use std::io::{self, BufRead, Read, Write};
 const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP。先用 game_targets 核对副会话和窗口，再用 game_view 确认 d3d11 原生 image。缺工具或图片、未知画面、未决回执或 STOP 就停，不重发，不通过 CLI、文件、浏览器、脚本或直连 Yomori 回退。仅限独立副会话、单输入源；禁用全局键鼠，不绕过反作弊或验证码，不读凭据。获授权才用 game_keyframe 留去隐私图片。\n\
 观察用 game_observe，等待用 game_wait，低频操作用 game_input，跑图用 game_align / game_navigate。攻略先查 game_guide，不足再联网或用 guide_search；网页仅作参考，操作前核实现场。\n\
 活动用 event_catalog → event_context → event_watch，双帧唯一匹配且获授权才 event_execute。每个活动一个主包；社区用 plugin_manage 的 community_list / community_install。\n\
-每日配置用 daily_update，从 status 开始；配置不启动游戏。执行已审阅的完整队列先查 script_tasks 和 script_patrol status，再用 script_patrol 或 script_run 交接。勿重复启动或挂接，核实释放后才接管；高频战斗不逐帧操作。";
+每日配置用 daily_update，从 status 开始；配置不启动游戏。交接前查 script_tasks 和 script_patrol status，再用 script_patrol 或 script_run。勿重复启动或挂接，核实释放后才接管；高频战斗优先查独立辅助脚本，不逐帧操作，不代跑日常。";
 
 pub fn tools() -> Vec<Value> {
     let text = json!({"type":"string"});
@@ -50,8 +50,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "script_tasks",
-        "只读核对 Yomori 本机任务、已安装脚本和通道队列状态，隐藏本机路径。",
-        json!({"channel":text,"channel_id":text,"enabled_only":flag}),
+        "只读查本机任务。game_name + capability 按任务名筛选独立脚本候选，名称不证明用途，须审阅。",
+        json!({"channel":text,"channel_id":text,"enabled_only":flag,"game_name":text,"capability":text}),
         &[],
         true,
     );
@@ -64,7 +64,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "script_run",
-        "交接已审阅的 Yomori 任务。默认 start 并等待；start 等待和 wait 默认 300 秒超时尝试停止脚本。只查进展用 status，可带 include_image。长任务优先 script_patrol，异常先核实输入释放。",
+        "交接已审阅任务。默认 start 等待 300 秒，超时尝试停止；查进度用 status，长任务用 script_patrol。独立辅助传 task_digest、task ID、channel_id、confirm_input、同进程 pre_check.require 和 stop_watch、stop_script_only:true。",
         json!({"action":{"type":"string","enum":["start","status","wait","stop"]},"channel":text,"channel_id":text,"process_exe":text,"task":text,"tasks":{"type":"array","items":text,"minItems":1,"maxItems":16},"confirm_input":yes,"auto_connect":flag,"wait":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":3600},"poll_ms":{"type":"integer","minimum":200,"maximum":5000},"stop_on_timeout":flag,"stop_script_only":flag,"stall_timeout_secs":{"type":"integer","minimum":10,"maximum":1800},"stop_on_stall":flag,"stall_threshold":{"type":"number","minimum":0.0005,"maximum":0.05},"pre_check":{"type":"object"},"post_check":{"type":"object"},"stop_watch":{"type":"object"},"include_image":flag,"full_resolution":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840},"regions":{"type":"array","minItems":1,"maxItems":8,"items":region},"exclude_cursor":flag}),
         &[],
         false,
@@ -293,8 +293,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "activity_metrics",
-        "按活动 ID 汇总本机调用、耗时和宿主上报的 Token；缺失不视为零。",
-        json!({"activity_id":text}),
+        "按活动 ID 汇总调用、耗时及 Token 覆盖。可选 history 按活动、包或任务 ID 只查停止摘要。",
+        json!({"activity_id":text,"history":{"type":"string","enum":["activity","pack","task"]}}),
         &["activity_id"],
         true,
     );
@@ -305,6 +305,9 @@ pub fn tools() -> Vec<Value> {
             fields["activity_id"] =
                 json!({"type":"string","description":"本地活动分组 ID，建议每次探索使用新 ID"});
             fields["host_tokens"] = json!({"type":"integer","minimum":0,"description":"宿主实测且只归属本次调用的 Token 增量；未知时省略"});
+        }
+        if name == "script_run" {
+            fields["task_digest"] = text.clone();
         }
         let hint = match name.as_str() {
             "game_observe" => {
@@ -369,6 +372,13 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
         "missing arguments"
     );
     if name == "activity_metrics" {
+        if let Some(scope) = args["history"].as_str() {
+            return crate::journal::recall(
+                &packs::home()?,
+                scope,
+                queue::id(&args["activity_id"])?,
+            );
+        }
         return usage::report(queue::id(&args["activity_id"])?);
     }
     if name == "game_keyframe" {
