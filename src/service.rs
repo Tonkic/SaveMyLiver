@@ -6,7 +6,7 @@ use std::io::{self, BufRead, Read, Write};
 const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP。先用 game_targets 核对副会话和窗口，再用 game_view 确认 d3d11 原生 image。缺工具或图片、未知画面、未决回执或 STOP 就停，不重发，不通过 CLI、文件、浏览器、脚本或直连 Yomori 回退。仅限独立副会话、单输入源；禁用全局键鼠，不绕过反作弊或验证码，不读凭据。获授权才用 game_keyframe 留去隐私图片。\n\
 观察用 game_observe，等待用 game_wait，低频操作用 game_input，跑图用 game_align / game_navigate。攻略先查 game_guide，不足再联网或用 guide_search；网页仅作参考，操作前核实现场。\n\
 活动用 event_catalog → event_context → event_watch，双帧唯一匹配且获授权才 event_execute。每个活动一个主包；社区用 plugin_manage 的 community_list / community_install。\n\
-每日配置用 daily_update，从 status 开始；配置不启动游戏。交接前查 script_tasks 和 script_patrol status，再用 script_patrol 或 script_run。勿重复启动或挂接，核实释放后才接管；高频战斗优先查独立辅助脚本，不逐帧操作，不代跑日常。";
+每轮游戏主动查一次 script_tasks(skills:true,game_name,channel_id)，不等用户点名。优先复用已授权且审阅过的对应任务；预设或名称不是授权。交接前查 script_patrol status，再用 script_patrol 或 script_run；不逐帧硬打，不用日常代替战斗，核实释放后再接管。配置用 daily_update，从 status 开始。";
 
 pub fn tools() -> Vec<Value> {
     let text = json!({"type":"string"});
@@ -50,8 +50,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "script_tasks",
-        "只读查本机任务。game_name + capability 按任务名筛选独立脚本候选，名称不证明用途，须审阅。",
-        json!({"channel":text,"channel_id":text,"enabled_only":flag,"game_name":text,"capability":text}),
+        "只读查任务。每轮先用 skills:true 按 game_name 发现本机任务与预设，capability 可选。无 skills 时两词一起筛选任务名。",
+        json!({"channel":text,"channel_id":text,"enabled_only":flag,"skills":flag,"game_name":text,"capability":text}),
         &[],
         true,
     );

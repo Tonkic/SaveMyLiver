@@ -85,6 +85,29 @@ fn check_preset(row: &Value, id: &Value) -> Result<()> {
     Ok(())
 }
 
+pub(in crate::scripts) fn installed_presets<'a>(
+    inventory: &'a Value,
+    project: &Value,
+) -> Vec<&'a Value> {
+    let Ok(Some(item)) = entry(inventory, project) else {
+        return vec![];
+    };
+    item["presets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| check_preset(item, &p["presetId"]).is_ok())
+        .collect()
+}
+
+pub(in crate::scripts) fn binding(inventory: &Value, task: &Value) -> Option<Value> {
+    let recipe = json!({"format":1,"project_id":task["projectId"],"preset_id":task["presetId"]});
+    validate(&recipe).ok()?;
+    let installed = entry(inventory, &task["projectId"]).ok()??;
+    check_preset(installed, &task["presetId"]).ok()?;
+    same_entry(installed, task).then_some(recipe)
+}
+
 // Export only portable identifiers. Neither a display name nor a projectHint is a binding.
 pub(super) fn discover(
     status: &Value,
@@ -116,14 +139,8 @@ pub(super) fn discover(
     let bindings: Vec<_> = tasks(inventory)?
         .iter()
         .map(|t| {
-            let recipe = json!({"format":1,"project_id":t["projectId"],"preset_id":t["presetId"]});
-            let verified = validate(&recipe).is_ok()
-                && entry(inventory, &t["projectId"])
-                    .ok()
-                    .flatten()
-                    .is_some_and(|e| check_preset(e, &t["presetId"]).is_ok() && same_entry(e, t));
             json!({"task_id":t["taskId"],"channel_id":t["channelId"],"enabled":t["enabled"],
-            "recipe":verified.then_some(recipe)})
+            "recipe":binding(inventory,t)})
         })
         .collect();
     let next = if channels.is_empty() {

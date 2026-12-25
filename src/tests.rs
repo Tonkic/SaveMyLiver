@@ -720,6 +720,16 @@ fn game_observe_schema_accepts_batch_regions() {
     let instr = init["result"]["instructions"].as_str().unwrap_or_default();
     assert!(instr.contains("guide_search"));
     assert!(instr.contains("script_run"));
+    assert!(instr.contains("script_tasks") && instr.contains("skills:true"));
+    let tasks = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "script_tasks")
+        .unwrap();
+    assert_eq!(
+        tasks["inputSchema"]["properties"]["skills"]["type"],
+        "boolean"
+    );
+    assert_eq!(tasks["annotations"]["readOnlyHint"], true);
     assert!(instr.contains("community_install"));
     assert!(instr.contains("daily_update"));
     assert!(instr.contains("d3d11") && instr.contains("STOP"));

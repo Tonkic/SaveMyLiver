@@ -2,7 +2,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-fn fingerprint(row: &Value) -> String {
+pub(super) fn fingerprint(row: &Value) -> String {
     // Pin all controller-supplied configuration, including fields unknown to SML.
     let mut stable = row.clone();
     if let Some(fields) = stable.as_object_mut() {

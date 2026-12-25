@@ -11,10 +11,11 @@ use std::{fs, path::Path};
 mod contract;
 pub(crate) use contract::actions;
 mod plan;
+pub(super) use plan::{binding, installed_presets};
 #[cfg(test)]
 mod tests;
 
-fn scripts(api: &impl Backend, request: Value) -> Result<Value> {
+pub(super) fn scripts(api: &impl Backend, request: Value) -> Result<Value> {
     let inspect = request["action"] == "inspect";
     let reply = api.call("yomori_scripts", request).map_err(|_| {
         anyhow::anyhow!("Yomori script request failed; check daily_update status before retrying")

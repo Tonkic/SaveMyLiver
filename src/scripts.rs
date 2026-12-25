@@ -22,6 +22,7 @@ mod assist;
 pub(crate) mod daily_update;
 pub(crate) mod patrol;
 mod queue_policy;
+mod skills;
 use queue_policy::{Phase, TaskScope};
 const MAX_TASKS_PER_RUN: usize = 16;
 const STOP_CONFIRM_WAIT: Duration = Duration::from_secs(10);
@@ -463,6 +464,9 @@ fn list_tasks_with_backend<B: Backend>(api: &B, has_scripts: bool, args: &Value)
         req["channel"] = json!(ch);
     }
     let reply = api.call("yomori_tasks", req)?;
+    if args["skills"] == true {
+        return skills::discover(api, has_scripts, &reply, args, channel_filter.as_deref());
+    }
     if args.get("game_name").is_some() || args.get("capability").is_some() {
         return assist::candidates(assist::inventory(&reply)?, args, channel_filter.as_deref());
     }
@@ -2072,6 +2076,26 @@ mod tests {
                 }
             ]
         })
+    }
+
+    #[test]
+    fn skill_discovery_on_legacy_controller_never_dispatches() -> Result<()> {
+        let mock = MockYomori::new(vec![status_json(false)]);
+        let out = list_tasks_with_backend(
+            &mock,
+            false,
+            &json!({"skills":true,"channel_id":"ch2","game_name":"Auto"}),
+        )?;
+        assert_eq!(out["task_count"], 1);
+        assert_eq!(out["tasks"][0]["source"], "name_only");
+        assert!(
+            mock.calls
+                .borrow()
+                .iter()
+                .all(|(name, args)| name == "yomori_status"
+                    || (name == "yomori_tasks" && args["action"] == "list"))
+        );
+        Ok(())
     }
 
     #[test]

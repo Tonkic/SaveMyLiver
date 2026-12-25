@@ -70,6 +70,34 @@
   ],
   "prompts": [
     {
+      "id": "a2615018004348e481112705d26f8d93",
+      "goal": "scripts",
+      "text": "每轮玩游戏时，请让 Agent 自己先看看本机脚本能做什么，不要等我点名。比如有合适的独立自动战斗任务就优先复用，不要为了一场战斗跑整套日常。把已配置的任务和仅安装的预设分开列，方便判断哪些能力能用。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-25",
+      "capturedAt": "2026-12-25T18:23:40+08:00",
+      "codeFiles": [
+        "src/scripts.rs",
+        "src/scripts/assist.rs",
+        "src/scripts/daily_update.rs",
+        "src/scripts/daily_update/plan.rs",
+        "src/scripts/skills.rs",
+        "src/service.rs",
+        "src/tests.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "agent",
+        "6e986e3b6de24954afd819f2f18cb7f8"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "d1e6be6c9b3d4113b4cb2f3bd5310cdc",
       "goal": "monitor",
       "text": "遇到自动战斗这类现成脚本就能做的事，能不能直接交给对应的独立任务，不要误跑整套日常？让程序自己在本机保存运行记录，别为了写日志调用 Agent 或占用上下文。下次卡住时能查到上次做到了哪一步，少走弯路。",

@@ -17,6 +17,7 @@
 | 下一步允许做什么？ | 活动图声明候选步骤，解析器核对依赖和摘要，游标检查当前分支和剩余预算。 | [活动图](../src/event.rs) `Graph`、`Node` 和[执行游标](../src/modules/cursor.rs) `Cursor` |
 | 可以操作哪个窗口？ | 执行器按通道拿锁，复核控制权、队列、窗口和帧。Yomori 执行输入，不判定活动成功。 | [输入权规则](../src/queue/state.rs) `Access::permits`、[窗口身份](../src/window_identity.rs) `same_window` 和[窗口执行](../src/window.rs) `run` |
 | 日常跑完了吗？ | Yomori 拥有任务队列。护肝酱按通道巡检并保存交接状态；队列结束不代表奖励已领取。 | [巡检适配](../src/scripts/patrol.rs) `sample` 和[业务规则](../src/scripts/patrol/policy.rs) `Progress::observe` |
+| 本机有哪些脚本能力？ | Agent 每轮先按游戏和通道查询。目录将已配置任务与安装预设分列，复用每日配置的入口校验。社区目录只补充游戏名，不能授予执行权。 | [技能目录](../src/scripts/skills.rs) `discover`、`cards` 和[预设绑定](../src/scripts/daily_update/plan.rs) `binding` |
 | 能否单独运行辅助脚本？ | 名称只筛选候选；按通道、任务 ID 和配置摘要复核，沿用交接锁、入口检查与停止监控。 | [独立脚本](../src/scripts/assist.rs) `validate`、`verify` 与[交接](../src/scripts.rs) `start_checked` |
 | 如何复盘上次卡点？ | 工具调用、活动执行和巡检各自提交脱敏证据。本机轮转记录只用于排查，不参与授权、恢复或输入。 | [记录与摘要](../src/journal.rs) `Call`、`archive`、`recall` 和[轮转](../src/journal/store.rs) |
 | 何时可以换版本？ | 管理器提出更新，更新进程复核来源与空闲条件。执行中的请求必须先写完回执，未决输入会阻止切换。 | [软件更新](#软件更新)和[请求协调](../src/update_gate.rs) `Session` |
