@@ -26,6 +26,24 @@ fn consent_options_and_private_input_are_fail_closed() -> Result<()> {
     Ok(())
 }
 #[test]
+fn trial_options_are_rejected_before_any_window_or_catalog_lookup() {
+    let mut request = json!({"pack":"example","experiment":{"exploration_id":"local","version_digest":"a".repeat(64),"round_id":"r"}});
+    for field in [
+        "allow_busy_queue",
+        "ignore_loop",
+        "cache_frames",
+        "adaptive_contrast",
+    ] {
+        for value in [true, false] {
+            request[field] = json!(value);
+            let err = trial::route("event_execute", &request).unwrap_err();
+            assert_eq!(err.to_string(), "conflicting experiment options");
+        }
+        request.as_object_mut().unwrap().remove(field);
+    }
+}
+
+#[test]
 fn segments_are_pinned_and_nonblocking() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();

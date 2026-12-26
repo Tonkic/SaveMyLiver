@@ -234,14 +234,14 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "event_watch",
-        "用真实观察帧演练活动包（动态 ROI 显存采集），在首次点击或按键前停止。支持直接传 channel/process_exe；full 模式可省略 digest。",
+        "只读演练，首次输入前停在 before_click、before_key 或 before_sequence。普通包在 full 下可省略 digest。实验版须传 pack、digest、experiment 和本轮 activity_id；先推演，不接受 candidate、allow_busy_queue 或 ignore_loop。",
         json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"pack":text,"digest":text,"candidate":text,"cache_frames":flag}),
         &["pack"],
         true,
     );
     add(
         "event_execute",
-        "执行活动包（兼容新旧 Yomori 协议，动态 ROI 显存采集，支持免 targets.json 直接传 channel/process_exe）。standard 模式需本机批准摘要与 confirm_input:true；full 模式可省略 digest/confirm_input，支持候选包、最高 512 步预算、最长 600 秒超时与 ignore_loop。",
+        "执行活动包。普通包 standard 需本机批准摘要和 confirm_input:true，full 可免。实验试跑和含 sequence 的图都需显式 digest、confirm_input:true 和 D3D11 控制租约，不能关闭循环保护。整包序列预检在本次图输入循环前执行，不说明同轮其他调用的结果。实验试跑另需 full、本轮 activity_id、experiment、有效 watch_id 和 trial_id；不得传 allow_busy_queue 或 ignore_loop。中断不重放。",
         json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"pack":text,"digest":text,"candidate":text,"confirm_input":yes,"cache_frames":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":600},"ignore_loop":flag,"allow_busy_queue":flag}),
         &["pack"],
         false,
@@ -290,7 +290,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "event_run",
-        "离线推演/回放识别结果，不派发输入。传 pack 解析已安装活动包及其模块依赖，或直接传 graph 对象回放单图。",
+        "离线推演给定识别结果，不派发输入。传 pack 解析活动包，或传 graph 回放单图。实验版用 pack 和 experiment，省略 activity_id；结果只供同版试跑预检，不证明业务成功。",
         json!({"pack":text,"graph":{"type":"object"},"frames":{"type":"array","maxItems":modules::MAX_REPLAY_FRAMES}}),
         &["frames"],
         true,
@@ -311,7 +311,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "exploration",
-        "本机授权自示教。先 help；start 需明确授权、窗口和安全区域。用返回的 activity_id 关联本轮，summary/step 局部复盘。记录不授权输入。",
+        "本机授权自示教。先 help；start 需明确授权、窗口和安全区域。用返回的 activity_id 关联本轮窗口操作，summary/step 局部复盘。draft/stage 整理隔离版本，compare 比较实测结果，promote 只整理待审包。记录不授权输入或安装。",
         crate::exploration::properties(),
         &["action"],
         false,

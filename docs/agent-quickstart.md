@@ -43,7 +43,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 2. **窗口目标无需强制预先登记**：`game_view`、`game_wait`、`game_observe`、`game_input`、`game_align`、`game_navigate`、`event_record`、`event_watch`、`event_execute` 和 `event_handoff` 均支持不查 `local/targets.json`，直接传 `channel`（通道名或 ID）和可选 `process_exe`（单通道在线时甚至可省略），自动识别通道分辨率、窗口客户区偏移与尺寸；可先用 `game_targets`（传 `channel`）列出副会话中的可见窗口。如果希望复用固定别名或在 `standard` 模式下保存 `approved` 摘要，可用 `game_target`（`action: "save"`）登记，其中 `process_exe`、`adapter_luid`、`size`、`port` 和 `transport`（默认 `auto`）均为可选字段。
 3. `game_targets` 始终只读，返回新旧两代 Yomori 能力探测（包括 `screenshot`、`window_input`、`move_relative`、`input_protocol`、`window_manage`、`scripts` 等）、通道状态及本地 `registered_targets`；传 `channel`/`process_exe` 可枚举可见窗口，传 `scope: "registered"` 可离线查看本地登记目标，传 `include_yomori_tools: true` 可附带 Yomori 工具清单。`game_connect` 支持传 `target`（兼容已登记别名或直接传实时通道名/ID）、`channel`（名称或 ID）或 `channel_id` 连接或（`full` 模式下）断开副会话。`game_target`（`action: "save"`）在 Yomori 在线时会自动把传入的通道名解析为真实通道 ID 后保存。
 4. **每日任务统一归口 Yomori**：用 `daily_update` 预览配置差异。用 `script_tasks` 核对已审阅任务，通过 `script_patrol` 或 `script_run` 交接。不能用原始透传替代配置检查、截图、控制或队列安全检查。
-5. `game_observe` 采双帧，默认只返回识别信息；OCR 查询可选 `include_image: true` 附带第二帧截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`；`standard` 模式需将包 ID 与摘要写入目标的 `approved`，`full` 模式可直接运行。
+5. 用 `game_observe` 核对双帧，用 `event_context` 审阅[活动图](design.md)和 `digest`。普通活动在 `standard` 下需要目标的 `approved` 和明确确认，在 `full` 下可免本机摘要批准。执行含 `sequence` 的图仍要传摘要和 `confirm_input:true`，并使用控制租约。实验版只能在已有 `full` 下按[试跑步骤](exploration.md#复用已经确认的片段)执行，另需同轮演练凭据。
 6. 普通活动用 `event_watch` 只读演练，用 `event_execute` 发送真实输入（兼容租约和无状态协议）。实验试跑和动作序列另有[权限要求](#sml-访问模式)。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。遇到意外请遵循[恢复步骤](evidence-memory.md)。
 
 ### 验证列表选择
@@ -154,7 +154,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 `game_input`、`game_align`、`game_navigate` 和 `event_execute` 都要求通道就绪、具备控制权，且没有同路任务占用。队列缺少运行或异常标志、归属冲突时，先只读检查，不要重放输入。
 
-- `allow_busy_queue: true` 只允许**另一条已知通道**运行，且当前通道必须单独报告空闲。只知道任务名不够。直接输入、对准和导航默认允许这种并行；活动执行默认不允许，只有 `full` 模式可显式开启。设为 `false` 时，要求全局队列空闲。
+- 普通活动默认要求全局队列空闲，仅 `full` 可显式开启 `allow_busy_queue:true`。直接输入、对准和导航默认允许这种并行。并行时必须确认**另一条已知通道**运行，且当前通道单独报告空闲。只知道任务名不够。使用 `experiment` 演练或试跑时不能传 `allow_busy_queue`，即使值是 `false` 也要省略；试跑要求全局队列空闲。
 - 登记目标后只按通道 ID 复核，不会改用同名通道。每日配置写入回执未确认时，先用 `daily_update status` 核对原操作；不要重发，也不要用 `force` 尝试输入。
 - 使用 v2 输入并指定进程时，先确认窗口引用、进程、客户区和身份一致。找不到唯一可见窗口、控制器不能提供窗口引用或激活调用失败时停止，不改用桌面坐标。
 - `STOP` 和每日任务未决标记仍会阻止输入。遇到旧回执不明，先按[证据与恢复](evidence-memory.md#队列状态与未决标记恢复)核对；清除标记不能证明输入已释放。
