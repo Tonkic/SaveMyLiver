@@ -39,7 +39,7 @@ pub(super) fn gauge(ui: &mut Ui, usage: [Option<u8>; 3]) {
         p.circle_stroke(
             center,
             radius,
-            Stroke::new(6., pal.card_bg.lerp_to_gamma(color, 0.16)),
+            Stroke::new(6_f32, pal.card_bg.lerp_to_gamma(color, 0.16)),
         );
         if let Some(value) = usage[i].filter(|v| *v > 0) {
             let point = |step: u8| {
@@ -47,7 +47,7 @@ pub(super) fn gauge(ui: &mut Ui, usage: [Option<u8>; 3]) {
             };
             p.add(egui::Shape::line(
                 (0..=value).map(point).collect(),
-                Stroke::new(6., color),
+                Stroke::new(6_f32, color),
             ));
             for step in [0, value] {
                 p.circle_filled(point(step), 3., color);
