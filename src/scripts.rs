@@ -1121,6 +1121,32 @@ fn match_watch_frame(
     Ok(None)
 }
 
+fn manual_stop(
+    api: &impl Backend,
+    channel_id: Option<&str>,
+    poll: Duration,
+    stop_script_only: bool,
+    supports_stop_script_only: bool,
+) -> Result<Value> {
+    let (idle, queue, applied) = request_stop(
+        api,
+        channel_id,
+        STOP_CONFIRM_WAIT,
+        poll,
+        stop_script_only,
+        supports_stop_script_only,
+        None,
+    )?;
+    Ok(json!({
+        "action": "stop",
+        "channel_id": channel_id,
+        "reason": if idle { "stopped" } else { "stop_requested" },
+        "stop_script_only_applied": applied,
+        "queue_idle": idle,
+        "queue": queue
+    }))
+}
+
 fn request_stop<B: Backend>(
     api: &B,
     channel_id: Option<&str>,
@@ -1515,23 +1541,13 @@ pub fn run(args: &Value) -> Result<Value> {
             );
             let status = api.call("yomori_status", json!({"log_lines":0}))?;
             let channel_id = resolve_optional_channel(&status, args)?;
-            let (idle, queue, applied) = request_stop(
+            let mut out = manual_stop(
                 &api,
                 channel_id.as_deref(),
-                STOP_CONFIRM_WAIT,
                 Duration::from_millis(poll_ms),
                 stop_script_only,
                 proto.tasks_stop_script_only,
-                None,
             )?;
-            let mut out = json!({
-                "action": "stop",
-                "channel_id": channel_id,
-                "reason": if idle { "stopped" } else { "stop_requested" },
-                "stop_script_only_applied": applied,
-                "queue_idle": idle,
-                "queue": queue
-            });
             if let Some(windows) =
                 summarize_channel_windows(&api, proto.window_v2, channel_id.as_deref())
             {
@@ -2606,22 +2622,23 @@ mod tests {
             let mut status = status_json(false);
             status["channels"][1]["queue"] = lane;
             let mock = MockYomori::new(vec![status]);
-            let (idle, summary, _) = request_stop(
-                &mock,
-                None,
-                Duration::ZERO,
-                Duration::ZERO,
-                false,
-                false,
-                None,
-            )?;
-            assert_eq!(idle, expected == "idle");
-            assert_eq!(summary["state"], expected);
-            assert_eq!(summary["is_running"], false);
-            assert_eq!(summary["has_abnormal"], false);
+            let reply = manual_stop(&mock, None, Duration::ZERO, false, false)?;
+            assert_eq!(reply["channel_id"], Value::Null);
+            assert_eq!(reply["queue_idle"], expected == "idle");
+            assert_eq!(
+                reply["reason"],
+                if expected == "idle" {
+                    "stopped"
+                } else {
+                    "stop_requested"
+                }
+            );
+            assert_eq!(reply["queue"]["state"], expected);
+            assert_eq!(reply["queue"]["is_running"], false);
+            assert_eq!(reply["queue"]["has_abnormal"], false);
             let readback = status_with_backend(&mock, tmp.path(), &json!({}), false)?;
-            assert_eq!(readback["queue_idle"], idle);
-            assert_eq!(readback["queue"], summary);
+            assert_eq!(readback["queue_idle"], reply["queue_idle"]);
+            assert_eq!(readback["queue"], reply["queue"]);
             let scoped =
                 status_with_backend(&mock, tmp.path(), &json!({"channel_id":"ch1"}), false)?;
             assert_eq!(scoped["queue_idle"], true);
@@ -2635,6 +2652,25 @@ mod tests {
                 1
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn manual_stop_preserves_the_explicit_channel_and_script_only_scope() -> Result<()> {
+        let mut status = status_json(false);
+        status["channels"][1]["queue"] = status_json(true)["queue"].clone();
+        let mock = MockYomori::new(vec![status]);
+        let reply = manual_stop(&mock, Some("ch1"), Duration::ZERO, true, true)?;
+        assert_eq!(reply["channel_id"], "ch1");
+        assert_eq!(reply["reason"], "stopped");
+        assert_eq!(reply["stop_script_only_applied"], true);
+        let calls = mock.calls.borrow();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[0].1,
+            json!({"action":"stop","channel":"ch1","stop_script_only":true})
+        );
+        assert_eq!(calls[1].0, "yomori_status");
         Ok(())
     }
 

@@ -609,18 +609,46 @@ mod tests {
         assert!(tx.send(Err(anyhow::anyhow!("网络不可用"))).is_ok());
         updates.receive(&ctx);
         assert!(updates.ready.is_none() && !updates.restart.preparing());
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| updates.show(ui, false));
-        });
-        for label in [notice, "网络不可用"] {
-            assert!(output.shapes.iter().any(|s| matches!(&s.shape,
-                egui::Shape::Text(t) if t.galley.text() == label)));
-        }
+        let visible = |updates: &mut Updates, pet: bool, label: &str| {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| updates.show(ui, pet));
+            });
+            output.shapes.iter().any(|s| {
+                matches!(&s.shape,
+                egui::Shape::Text(t) if t.galley.text() == label)
+            })
+        };
+        assert!(visible(&mut updates, false, notice));
+        assert!(visible(&mut updates, false, "网络不可用"));
+        assert!(!visible(&mut updates, true, notice));
+        let (tx, rx) = mpsc::channel();
+        updates.pending = Some(rx);
+        let ready = Ready {
+            package: tempfile::NamedTempFile::new_in(root)?.into_temp_path(),
+            digest: "a".repeat(64),
+            label: "测试包".into(),
+            checked: Instant::now(),
+            paused: switch::failed(root, &"a".repeat(64))?,
+        };
+        assert!(tx.send(Ok(Check::Staged(ready))).is_ok());
+        updates.receive(&ctx);
+        assert!(!visible(&mut updates, false, notice));
+        assert!(visible(
+            &mut updates,
+            false,
+            "测试包 上次未成功，已暂停自动重试。"
+        ));
         assert!(switch::failed(root, &"a".repeat(64))?);
         assert!(!switch::failed(root, &"b".repeat(64))?);
         fs::write(&marker, "z".repeat(64))?;
         assert!(switch::failed(root, &"a".repeat(64)).is_err());
-        assert!(initial(false).notice.unwrap().contains("无法读取"));
+        let mut invalid = initial(false);
+        assert!(visible(
+            &mut invalid,
+            false,
+            "无法读取上次更新状态，请核对当前版本。"
+        ));
+        assert!(!visible(&mut invalid, false, notice));
         Ok(())
     }
 
