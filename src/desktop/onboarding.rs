@@ -301,17 +301,34 @@ mod tests {
                 app.yomori_offline = true;
                 let ctx = egui::Context::default();
                 theme_mode(&ctx, dark);
-                let out = ctx.run(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                        ..Default::default()
-                    },
-                    |ctx| app.panel(ctx),
-                );
-                for label in ["首页", "监控", "社区", "设置", "一键配置每日任务"] {
-                    assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label && s.clip_rect.contains(t.pos + t.galley.size() * 0.5))), "missing or clipped: {label}");
+                for frame in 0..3 {
+                    let out = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                            time: Some(frame as f64 * 0.25),
+                            ..Default::default()
+                        },
+                        |ctx| app.panel(ctx),
+                    );
+                    for label in ["首页", "监控", "社区", "设置", "一键配置每日任务"]
+                    {
+                        let (center, clip) = out
+                            .shapes
+                            .iter()
+                            .find_map(|s| match &s.shape {
+                                egui::Shape::Text(t) if t.galley.text() == label => {
+                                    Some((t.pos + t.galley.size() * 0.5, s.clip_rect))
+                                }
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| panic!("missing {label} at {size:?} frame {frame}"));
+                        assert!(
+                            clip.contains(center),
+                            "{label}: {center:?} outside {clip:?} at {size:?} frame {frame}"
+                        );
+                    }
+                    assert!(app.job.is_none());
                 }
-                assert!(app.job.is_none());
             }
         }
     }

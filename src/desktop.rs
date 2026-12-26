@@ -1799,6 +1799,8 @@ impl Desktop {
         }
 
         egui::TopBottomPanel::bottom("nav")
+            // Reserve the 46-point controls and both margins before the first layout pass.
+            .exact_height(58.)
             .frame(
                 egui::Frame::new()
                     .fill(pal.nav_bg)
