@@ -11,13 +11,19 @@ const ACCENTS: [Color32; 5] = [
     Color32::from_rgb(136, 80, 155),
 ];
 
-pub(super) fn gauge(ui: &mut Ui, usage: [Option<u8>; 3]) {
+pub(super) fn gauge(ui: &mut Ui, monitor: &resources::Monitor) {
     let pal = controls::palette(ui);
-    let [cpu, memory, dedicated] = usage;
+    let [cpu, memory, dedicated] = monitor.usage;
+    let gpu = monitor.gpu_info.as_ref();
+    let gpu_label = if gpu.is_some_and(|info| info.partial) {
+        "显存 · 部分"
+    } else {
+        "显存"
+    };
     let metrics = [
         ("内存", memory, Color32::from_rgb(21, 177, 144)),
         ("CPU", cpu, Color32::from_rgb(39, 135, 239)),
-        ("显存", dedicated, Color32::from_rgb(151, 103, 230)),
+        (gpu_label, dedicated, Color32::from_rgb(151, 103, 230)),
     ];
     let compact = ui.ctx().screen_rect().height() < 540.;
     let height = if compact { 108. } else { 128. };
@@ -67,7 +73,18 @@ pub(super) fn gauge(ui: &mut Ui, usage: [Option<u8>; 3]) {
             pal.muted,
         );
     }
-    response.on_hover_text("整机占用 · 物理内存、CPU、专用显存。每 5 秒刷新，— 表示暂无读数。");
+    if response
+        .hover_pos()
+        .is_some_and(|pos| pos.x > rect.center().x + spacing * 0.5)
+    {
+        response.on_hover_text(
+            gpu.map_or("暂无可匹配的专用显存用量与容量。", |info| {
+                info.tooltip.as_str()
+            }),
+        );
+    } else {
+        response.on_hover_text("整机占用 · 物理内存、CPU、专用显存。每 5 秒刷新，— 表示暂无读数。");
+    }
 }
 
 fn header(ui: &mut Ui, index: usize, name: &str, task: Option<&Value>) {

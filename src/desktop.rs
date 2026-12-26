@@ -1404,7 +1404,7 @@ impl Desktop {
         }
         self.refresh_overview_if_due();
 
-        channel_card::gauge(ui, self.resources.usage);
+        channel_card::gauge(ui, &self.resources);
         self.yomori_card(ui);
         ui.add_space(8.);
 
