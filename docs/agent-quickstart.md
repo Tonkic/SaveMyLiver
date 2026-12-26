@@ -211,6 +211,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 - 使用 `script_run`（`standard` 模式需显式传 `confirm_input: true`，`full` 模式可直接调用）按任务 ID、名称或序号启动并监控 Yomori 任务；启动前按目标通道检查 `STOP`、未决输入标记与通道级独占派发锁 `dispatch.<channel_id>.lock`，确保同通道不与 SML 活动执行争抢窗口输入，同时允许独立副会话并发运行。
 - 主控拒绝启动（`start rejected`）或启动回执丢失（`dispatch unconfirmed`）时，不报告交接成功。即使传了 `wait: false`，也要先查原通道状态，不要重复启动。
 - **先核对队列，再判断结果。** `queue.state` 为 `running`、`idle`、`abnormal` 或 `unknown`。`is_running` 和 `has_abnormal` 是原始全局标志，缺失或类型错误时为 `null`。指定通道时，状态还会核对归属和通道证据。`queue_idle: false` 表示未确认可用，不一定正在运行。
+- `game_targets` 的通道概览优先保留主控给出的归属。遇到跨通道同名任务且没有可区分的通道或任务 ID 时，不按列表顺序、开关或最近日志猜测。此时请核对本批次回执和对应通道的窗口，不凭概览停止或重新启动。
 - `script_run` 的 `stop` 和 `status` 建议指定 `channel_id`。省略通道时，如果全局显示空闲，但已上报的通道队列仍在运行、异常或无法核验，`queue_idle` 为 `false`，手动停止返回 `stop_requested`，不会逐个通道补发停止请求。旧主控未提供通道队列时仍按全局标志判断。即使返回 `stopped`，也不能据此认定所有通道的输入都已释放。
 - 收到 `stop_requested` 后，如果已指定通道，用原 `channel_id` 调用 `script_run`，传入 `action: "status"`。如果停止时未指定通道，先用只读的 `script_tasks` 核对任务归属，再按已确认的通道查询。空闲不等于输入已释放。归属不明或释放未确认时，不要补发停止请求或接管输入。参见[队列状态与未决标记恢复](evidence-memory.md#队列状态与未决标记恢复)。
 - 如果 `script_run` 启动后还没观察到运行就遇到 `STOP`，一次空闲快照不能排除延迟启动。此时即使 `queue.state` 是 `idle`，`queue_idle` 仍为 `false`。先确认脚本状态和输入释放，再接管。

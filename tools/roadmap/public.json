@@ -70,6 +70,26 @@
   ],
   "prompts": [
     {
+      "id": "f4f99a895d4043d2a361e441a58bfea9",
+      "goal": "scripts",
+      "text": "几个通道里有同名的每日任务，概览有时会把正在跑的任务显示在另一个已断开的通道上。请优先核对主控给的归属，分不清就标明未确认，不要按列表顺序或旧日志猜。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T03:06:37+08:00",
+      "codeFiles": [
+        "src/yomori.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "session"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "fe42f8db53024485962edc4b20a49610",
       "goal": "frames",
       "text": "副会话显示已连接，有时却拿不到第一张画面。请让护肝酱遇到明确的显存未就绪提示时短暂等一等，仍然失败就说明该怎么处理。不要切换到普通截图，也不要重复发出游戏操作。",

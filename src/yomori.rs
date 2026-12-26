@@ -327,13 +327,14 @@ impl Local {
         Ok(r)
     }
     pub fn targets(&self) -> Result<Value> {
-        self.targets_with_logs(0).map(|(v, _, _)| v)
+        self.target_snapshot().map(|(v, _)| v)
     }
     pub fn targets_overview(&self) -> Result<Value> {
-        let (mut out, proto, recent_logs) = self.targets_with_logs(10)?;
+        let (mut out, proto) = self.target_snapshot()?;
         let tasks = if proto.scripts {
             self.call("yomori_scripts", json!({"action":"installed"}))
                 .ok()
+                .filter(|v| v["hasMore"] != true && v["nextCursor"].is_null())
                 .and_then(|v| v["tasks"].as_array().cloned())
                 .unwrap_or_default()
         } else {
@@ -354,10 +355,10 @@ impl Local {
                 }
             }
         }
-        enrich_overview(&mut out, &recent_logs, &tasks, &windows_by_channel);
+        enrich_overview(&mut out, &tasks, &windows_by_channel);
         Ok(out)
     }
-    fn targets_with_logs(&self, log_lines: u32) -> Result<(Value, Protocol, Vec<String>)> {
+    fn target_snapshot(&self) -> Result<(Value, Protocol)> {
         let list = self.rpc("tools/list", json!({}))?;
         let definitions = list["tools"].as_array().context("missing tools")?;
         let proto = Protocol::from_definitions(definitions);
@@ -369,16 +370,7 @@ impl Local {
                         .is_some_and(|items| items.iter().any(|v| v == key))
             })
         };
-        let status = self.call("yomori_status", json!({"log_lines": log_lines}))?;
-        let recent_logs = status["recentLogs"]
-            .as_array()
-            .map(|rows| {
-                rows.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let status = self.call("yomori_status", json!({"log_lines":0}))?;
         let channels: Vec<_> = status["channels"]
             .as_array()
             .context("missing channels")?
@@ -449,7 +441,7 @@ impl Local {
             },
             "login_verified": false
         });
-        Ok((out, proto, recent_logs))
+        Ok((out, proto))
     }
 }
 
@@ -511,7 +503,6 @@ fn summarize_windows(reply: &Value) -> (Vec<Value>, Vec<String>) {
 
 fn enrich_overview(
     out: &mut Value,
-    recent_logs: &[String],
     tasks: &[Value],
     windows_by_channel: &std::collections::HashMap<String, Value>,
 ) {
@@ -520,38 +511,41 @@ fn enrich_overview(
     let current_task = queue["currentTask"]
         .as_str()
         .map(str::trim)
-        .filter(|s| !s.is_empty());
+        .filter(|s| !matches!(*s, "" | "-" | "－"));
 
-    let matched_task = current_task.and_then(|name| {
-        tasks
-            .iter()
-            .find(|t| t["name"].as_str().is_some_and(|n| n.trim() == name))
+    // A selected task can be disabled in the saved list. Neither its order nor
+    // a recent channel log identifies the owner of an ambiguous global label.
+    let owner = &queue["channelId"];
+    let task_id = &queue["currentTaskId"];
+    let unscoped = owner.is_null() || owner == "";
+    let by_name = task_id.is_null() || task_id == "";
+    let mut candidates = tasks.iter().filter(|t| {
+        (unscoped || t["channelId"] == *owner)
+            && (if by_name {
+                current_task
+                    .is_some_and(|name| t["name"].as_str().is_some_and(|n| n.trim() == name))
+            } else {
+                task_id.is_string() && t["taskId"] == *task_id
+            })
     });
-    let mut running_channel_id = matched_task
-        .and_then(|t| t["channelId"].as_str())
-        .map(str::to_owned);
-
-    if queue_running
-        && running_channel_id.is_none()
-        && let Some(channels) = out["channels"].as_array()
-    {
-        for line in recent_logs.iter().rev() {
-            if let Some(ch) = channels.iter().find(|c| {
-                c["name"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .is_some_and(|name| line.contains(&format!("[通道：{name}]")))
-            }) {
-                running_channel_id = ch["id"].as_str().map(str::to_owned);
-                break;
-            }
-        }
+    let matched_task = candidates.next().filter(|_| candidates.next().is_none());
+    let running_channel_id = if unscoped {
+        matched_task.and_then(|t| t["channelId"].as_str())
+    } else {
+        owner.as_str()
     }
-
-    if let Some(ch_id) = running_channel_id.as_deref()
-        && let Some(q) = out["queue"].as_object_mut()
-    {
-        q.insert("channelId".into(), json!(ch_id));
+    .filter(|id| {
+        queue_running
+            && !id.is_empty()
+            && out["channels"].as_array().is_some_and(|rows| {
+                let mut channels = rows.iter().filter(|row| row["id"] == *id);
+                channels.next().is_some_and(|c| {
+                    c["state"] == "Connected" && c["ready"] == true && c["online"] == true
+                }) && channels.next().is_none()
+            })
+    });
+    if unscoped && let Some(id) = running_channel_id {
+        out["queue"]["channelId"] = json!(id);
     }
 
     let Some(channels) = out["channels"].as_array_mut() else {
@@ -581,10 +575,10 @@ fn enrich_overview(
             .collect();
         c["enabled_tasks"] = json!(enabled_tasks);
 
-        let running_here = queue_running && running_channel_id.as_deref() == Some(ch_id.as_str());
+        let running_here = running_channel_id == Some(ch_id.as_str());
         if running_here {
             c["running_task"] = json!({
-                "name": current_task.unwrap_or("队列任务"),
+                "name": matched_task.and_then(|t| t["name"].as_str()).or(current_task).unwrap_or("队列任务"),
                 "progress": queue["progress"],
                 "elapsed": queue["elapsed"],
                 "status": queue["statusText"],
@@ -617,6 +611,8 @@ fn enrich_overview(
             }
         } else if let Some(app) = active_apps.first() {
             format!("运行中窗口：{app}")
+        } else if queue_running && running_channel_id.is_none() {
+            "队列运行中（归属未确认）".to_owned()
         } else {
             "当前空闲（桌面）".to_owned()
         };
@@ -788,6 +784,47 @@ mod tests {
     }
 
     #[test]
+    fn overview_does_not_guess_a_lane_from_duplicate_names_or_idle_labels() {
+        let tasks = [
+            json!({"name":"daily", "taskId":"a", "channelId":"one", "enabled":false}),
+            json!({"name":"daily", "taskId":"b", "channelId":"two", "enabled":true}),
+        ];
+        let overview = |queue: Value| {
+            let mut out = json!({"queue":queue,"channels":[
+                {"id":"one","state":"Disconnected"},
+                {"id":"two","state":"Connected","online":true,"ready":true}]});
+            enrich_overview(&mut out, &tasks, &Default::default());
+            out
+        };
+        let running = json!({"isRunning":true,"currentTask":"daily"});
+        let mut out = overview(running.clone());
+        assert!(out["queue"].get("channelId").is_none());
+        assert!(
+            out["channels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c.get("running_task").is_none())
+        );
+        assert_eq!(
+            out["channels"][1]["activity_summary"],
+            "队列运行中（归属未确认）"
+        );
+        let mut explicit = running;
+        explicit["channelId"] = json!("two");
+        out = overview(explicit.clone());
+        assert_eq!(out["channels"][1]["running_task"]["task_id"], "b");
+        explicit["currentTaskId"] = json!("a");
+        out = overview(explicit);
+        assert_eq!(out["queue"]["channelId"], "two");
+        assert!(out["channels"][1]["running_task"]["task_id"].is_null());
+        out = overview(json!({"isRunning":true,"currentTaskId":"b","currentTask":"daily"}));
+        assert_eq!(out["queue"]["channelId"], "two");
+        out = overview(json!({"isRunning":false,"currentTaskId":"b","currentTask":"daily"}));
+        assert!(out["queue"].get("channelId").is_none());
+    }
+
+    #[test]
     fn enrich_overview_maps_running_task_enabled_tasks_and_windows() {
         let mut out = json!({
             "queue": {
@@ -823,7 +860,7 @@ mod tests {
             ]}),
         );
 
-        enrich_overview(&mut out, &[], &tasks, &windows);
+        enrich_overview(&mut out, &tasks, &windows);
 
         assert_eq!(out["queue"]["channelId"], "ch2");
         assert_eq!(out["channels"][0]["activity_summary"], "当前空闲（桌面）");
