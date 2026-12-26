@@ -481,7 +481,7 @@ impl Desktop {
             full_access: crate::repair::access_mode().unwrap_or("standard") == "full",
             compatibility: crate::repair::enabled().unwrap_or(false),
             dark_mode: false,
-            pet_enabled: true,
+            pet_enabled: false,
             standalone_pet: false,
             pet_overlay: None,
             brand_tex: None,
@@ -509,7 +509,7 @@ impl Desktop {
     }
     fn new() -> Self {
         let mut s = Self::initial();
-        s.pet_enabled = pet::enabled().unwrap_or(true);
+        s.pet_enabled = pet::enabled().unwrap_or(false);
         s.dark_mode = controls::dark_mode_enabled().unwrap_or(false);
         s.reload();
         if !s.feed.is_empty() && !s.feed.starts_with("https://") {
@@ -1736,13 +1736,11 @@ impl Desktop {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
-        controls::group_heading(ui, "常规与安全");
         controls::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.;
             if let Some(result) = controls::toggle(
                 ui,
                 "中断时交给 AI",
-                "修复副本，复验后启用",
                 &mut self.compatibility,
                 crate::repair::configure,
             ) {
@@ -1751,8 +1749,7 @@ impl Desktop {
             controls::hairline(ui);
             if let Some(result) = controls::toggle(
                 ui,
-                "完全访问模式",
-                "允许直控窗口，跳过本地审批",
+                "完全访问模式（免审批）",
                 &mut self.full_access,
                 |on| crate::repair::configure_access_mode(if on { "full" } else { "standard" }),
             ) {
@@ -1762,7 +1759,6 @@ impl Desktop {
             if let Some(result) = controls::toggle(
                 ui,
                 "桌面小人（2D 桌宠）",
-                "在屏幕右下角显示护肝酱，默认开启",
                 &mut self.pet_enabled,
                 pet::configure_enabled,
             ) {
@@ -1772,7 +1768,6 @@ impl Desktop {
             if let Some(result) = controls::toggle(
                 ui,
                 "深色外观",
-                "切换暗色主题（默认浅色）",
                 &mut self.dark_mode,
                 controls::configure_dark_mode,
             ) {

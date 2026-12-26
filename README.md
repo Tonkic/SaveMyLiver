@@ -34,7 +34,7 @@
 
 1. 前往 [Gitee 发行版](https://gitee.com/savemyliver/SaveMyLiver/releases)（国内直连）下载 `SaveMyLiver-Setup.exe` 并核对 SHA-256，双击按向导安装即可（内置自动测速可选安装 Yomori）。
 2. 安装结束会自动探测并注册本机已安装的 **Pi / Cursor / Claude Code / Antigravity** MCP 配置；其他客户端（Claude Desktop、Codex CLI、Windsurf、VS Code 等）运行 `.\savemyliver.exe mcp-config all` 复制对应片段，或参考 [安装指南](INSTALL.md)。
-3. 重启 AI 客户端，让它重新加载 SML MCP 服务。需要授权 Agent 直接发送键鼠输入时，在护肝酱的设置中开启 **完全访问模式**；此设置不替代下方验收。
+3. 重启 AI 客户端，让它重新加载 SML MCP 服务。需要授权 Agent 直接发送键鼠输入时，在护肝酱的设置中开启 **完全访问模式（免审批）**；此设置不替代下方验收。
 
 ### 确认真正收到游戏画面
 

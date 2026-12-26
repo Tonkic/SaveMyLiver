@@ -226,7 +226,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 ### SML 访问模式
 
-在“设置”中打开“完全访问模式”，或运行 `.\savemyliver.exe access-mode full`。查询使用 `access-mode`，恢复普通模式使用 `access-mode standard`。旧命令 `full-access on|off` 仍然兼容。此设置只影响 SML 本机。
+在“设置”中打开“完全访问模式（免审批）”，或运行 `.\savemyliver.exe access-mode full`。查询使用 `access-mode`，恢复普通模式使用 `access-mode standard`。旧命令 `full-access on|off` 仍然兼容。此设置只影响 SML 本机。
 
 - **`standard`（默认）**：要求活动包摘要批准与显式 `confirm_input: true` 确认参数；禁止通过 MCP 修改目标登记、安装/启用插件、清理标记或直调 Yomori。
 - **`full`（完全访问模式）**：向用户的 Agent 开放完整控制权限以实现一句话自动化：

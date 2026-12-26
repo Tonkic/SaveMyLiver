@@ -522,13 +522,12 @@ pub(super) fn nav_item(ui: &mut Ui, width: f32, symbol: &str, name: &str, active
 pub(super) fn toggle(
     ui: &mut Ui,
     title: &str,
-    hint: &str,
     value: &mut bool,
     save: impl FnOnce(bool) -> Result<Value>,
 ) -> Option<Result<Value>> {
     let pal = palette(ui);
     let id = ui.make_persistent_id(("settings-toggle", title));
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
     let changed = resp
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked();
@@ -537,15 +536,13 @@ pub(super) fn toggle(
         *value = !*value;
     }
     let p = ui.painter();
-    for (text, y, size, color) in [(title, -11., 16., pal.ink), (hint, 12., 14., pal.muted)] {
-        p.text(
-            rect.left_center() + vec2(0., y),
-            Align2::LEFT_CENTER,
-            text,
-            FontId::proportional(size),
-            color,
-        );
-    }
+    p.text(
+        rect.left_center(),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(16.),
+        pal.ink,
+    );
     let center = rect.right_center() - vec2(24., 0.);
     let t = ui.ctx().animate_bool_with_time(id, *value, 0.16);
     let t = t * t * (3. - 2. * t);
@@ -813,7 +810,7 @@ fn settings_switches_are_independent_and_commit_only_on_success() {
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 for (value, title) in values.iter_mut().zip(["AI", "Full"]) {
-                    let _ = toggle(ui, title, "", value, |v| {
+                    let _ = toggle(ui, title, value, |v| {
                         anyhow::ensure!(!fail, "write failed");
                         Ok(json!(v))
                     });
@@ -824,9 +821,9 @@ fn settings_switches_are_independent_and_commit_only_on_success() {
     };
     frame(vec![], false);
     for (y, fail, expected) in [
-        (105., false, [true, true]),
-        (40., true, [true, true]),
-        (40., false, [false, true]),
+        (77., false, [true, true]),
+        (30., true, [true, true]),
+        (30., false, [false, true]),
     ] {
         let pos = egui::pos2(300., y);
         let press = |pressed| egui::Event::PointerButton {

@@ -70,6 +70,25 @@
   ],
   "prompts": [
     {
+      "id": "b1957658b8fe4537bb12411a5f379d82",
+      "goal": "monitor",
+      "text": "设置页这四个开关只留一行标题和开关，去掉上面的灰色分组名和每项下面的灰色小字。桌宠默认关闭，已经手动选过的就按原来的设置。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T04:19:47+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/controls.rs",
+        "src/desktop/pet.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "f4f99a895d4043d2a361e441a58bfea9",
       "goal": "scripts",
       "text": "几个通道里有同名的每日任务，概览有时会把正在跑的任务显示在另一个已断开的通道上。请优先核对主控给的归属，分不清就标明未确认，不要按列表顺序或旧日志猜。",
