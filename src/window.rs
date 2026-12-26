@@ -312,6 +312,12 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
         arg["frame_seq"] = m["frameSeq"].clone();
     }
     let expected = arg["lease_id"].clone();
+    let released_control =
+        if crate::exploration_evidence::active() && matches!(action, "key_up" | "mouse_up") {
+            arg[if action == "key_up" { "key" } else { "button" }].clone()
+        } else {
+            Value::Null
+        };
     crate::exploration_evidence::request(&arg, false)?;
     let r = api.call("yomori_window_input", arg)?;
     ensure!(
@@ -332,7 +338,11 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
                 && r["dispatched"] != false,
             "unconfirmed input"
         );
-        crate::exploration_evidence::receipt(action, &r);
+        ensure!(
+            expected.is_null() || r["leaseId"] == expected,
+            "lease identity unconfirmed"
+        );
+        crate::exploration_evidence::lease_receipt(action, &released_control, &r)?;
     }
     Ok(r)
 }
@@ -443,10 +453,12 @@ impl<B: Backend> Input<'_, B> {
             return Err(e.into());
         }
         self.uncertain = true;
-        let res = self.api.call("yomori_input", payload);
+        let res = self
+            .api
+            .call("yomori_input", payload)
+            .and_then(stateless_receipt);
         match res {
             Ok(reply) => {
-                stateless_receipt(&reply);
                 self.uncertain = false;
                 let _ = fs::remove_file(self.guard);
                 Ok(reply)
@@ -1153,8 +1165,13 @@ pub(crate) fn exploration_target(args: &Value) -> Result<(Target, Value)> {
     );
     Ok((t, generation))
 }
-pub(crate) fn stateless_receipt(reply: &Value) {
-    crate::exploration_evidence::receipt("stateless", reply);
+pub(crate) fn stateless_receipt(reply: Value) -> Result<Value> {
+    if crate::exploration_evidence::active() {
+        crate::exploration_evidence::receipt("stateless", &reply);
+        crate::exploration_evidence::check()
+            .context("delivery or release unconfirmed; do not retry")?;
+    }
+    Ok(reply)
 }
 pub fn run(name: &str, args: &Value) -> Result<Value> {
     run_program(name, args, None)
@@ -1967,7 +1984,7 @@ pub(crate) fn run_program(
             "continuous mode requires a pinned standalone click graph, full access and explicit confirmation"
         );
     }
-    let mut cursor = crate::modules::Cursor::new(&program)?;
+    let mut cursor = crate::modules::Cursor::tracking(&program, experimental && live)?;
     if segments > 1 {
         ensure!(
             graph.nodes.iter().all(|n| {
@@ -2064,6 +2081,14 @@ pub(crate) fn run_program(
             loop {
                 check()?;
                 let step_area = cursor.step_area(previous)?;
+                let step_area = if experimental
+                    && live
+                    && let Some(authorized) = crate::exploration_evidence::area()
+                {
+                    crate::recognition::union_rect(step_area, authorized)
+                } else {
+                    step_area
+                };
                 source.set_area(step_area)?;
                 monitor.area(step_area);
                 monitor.position(cursor.position());
@@ -2138,6 +2163,7 @@ pub(crate) fn run_program(
                 check()?;
                 monitor.confirm_transition(cursor.label(node))?;
                 monitor.node(cursor.label(node));
+                cursor.visit(node);
                 if experimental
                     && live
                     && first_input
@@ -2158,7 +2184,7 @@ pub(crate) fn run_program(
                         continue;
                     }
                     return Ok(
-                        json!({"mode":mode,"transport":transport,"reason":"confirmed","graph_terminal":node.id,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"rewards_verified":false}),
+                        json!({"mode":mode,"transport":transport,"reason":"confirmed","graph_terminal":node.id,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"rewards_verified":false,"verified_edges":cursor.coverage()}),
                     );
                 }
                 monitor.timed("decision", || {

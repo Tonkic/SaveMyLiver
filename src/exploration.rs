@@ -1,6 +1,8 @@
 //! Opt-in local exploration. No model calls, installation, or automatic retries.
+pub(crate) mod candidate;
 mod compare;
 mod policy;
+mod rating;
 mod store;
 mod summary;
 #[cfg(test)]
@@ -57,6 +59,7 @@ const ACTIONS: &[&str] = &[
     "stage",
     "compare",
     "checkout",
+    "promote",
     "versions",
 ];
 pub fn properties() -> Value {
@@ -64,7 +67,7 @@ pub fn properties() -> Value {
     for (ty, keys) in [
         (
             "string",
-            "target channel_id process_exe exploration_id round_id filter purpose risk draft_digest version_digest parent_version pack reason base_pack base_digest left right",
+            "target channel_id process_exe exploration_id round_id filter purpose risk draft_digest version_digest parent_version pack reason base_pack base_digest left right version",
         ),
         ("boolean", "confirm_record confirm_delete"),
         ("object", "scope goal limits graphs"),
@@ -84,7 +87,7 @@ fn status(t: &Value, dir: &Path) -> Value {
     let rounds = t["rounds"].as_array().unwrap();
     let last = rounds.last().unwrap_or(&Value::Null);
     let orphan = last["state"] == "open" && store::lock(dir, "writer").is_ok();
-    json!({"exploration_id":t["exploration_id"],"scope":t["scope"],"created":t["created"],"goal":t["goal"],"limits":t["limits"],"spent":t["spent"],"expires":t["expires"],"revision":t["revision"],"rounds":rounds.len(),"round_id":last["round_id"],"activity_id":last["activity_id"],"state":if orphan {json!("incomplete")}else{last["state"].clone()},"steps":last["steps"],"dropped":last["dropped"],"pending":last["pending"],"stopped":t["stopped"]==true,"testing":t["testing"],"best_observed":t["best_observed"],"stable":t["stable"],"input_authorized":false})
+    json!({"exploration_id":t["exploration_id"],"scope":t["scope"],"created":t["created"],"goal":t["goal"],"limits":t["limits"],"spent":t["spent"],"expires":t["expires"],"revision":t["revision"],"rounds":rounds.len(),"round_id":last["round_id"],"activity_id":last["activity_id"],"state":if orphan {json!("incomplete")}else{last["state"].clone()},"steps":last["steps"],"dropped":last["dropped"],"pending":last["pending"],"stopped":t["stopped"]==true,"testing":t["testing"],"best_observed":t["best_observed"],"stable":t["stable"],"candidate":t["candidate"],"last_result":last["outcome"],"input_authorized":false})
 }
 fn begin(base: &Path, dir: PathBuf, mut t: Value, a: &Value, writer: File) -> Result<Value> {
     ensure!(
@@ -100,6 +103,21 @@ fn begin(base: &Path, dir: PathBuf, mut t: Value, a: &Value, writer: File) -> Re
         "round limit or unresolved round"
     );
     let (target, generation) = crate::window::exploration_target(a)?;
+    let game = target
+        .process_exe
+        .as_deref()
+        .context("game window required")?
+        .to_ascii_lowercase();
+    let scope_key =
+        ev::hash(format!("{}:{game}:{:?}", t["exploration_id"], target.size).as_bytes());
+    if rounds.is_empty() {
+        t["scope_key"] = json!(scope_key);
+    } else {
+        ensure!(
+            t["scope_key"] == scope_key,
+            "game or resolution changed; create a separate exploration"
+        );
+    }
     let lane = store::lock(base, &ev::hash(target.channel_id.as_bytes()))?;
     let regions: Vec<ev::Region> = serde_json::from_value(t["regions"].clone())?;
     ensure!(
@@ -176,6 +194,19 @@ pub fn run(a: &Value) -> Result<Value> {
     if action == "begin_round" {
         return begin(&base, dir, t, a, guard.context("round already active")?);
     }
+    if action == "promote" {
+        ensure!(!mine, "close the current round before promotion");
+        let candidate = candidate::create(
+            &dir,
+            &t,
+            &a["version_digest"],
+            a["version"].as_str().unwrap_or("0.1.0"),
+        )?;
+        t["candidate"] = candidate.clone();
+        bump(&mut t);
+        store::save(&dir, &t)?;
+        return Ok(candidate);
+    }
     if matches!(
         action,
         "draft" | "stage" | "versions" | "compare" | "checkout"
@@ -199,7 +230,21 @@ pub fn run(a: &Value) -> Result<Value> {
         r["state"] = json!(if incomplete { "incomplete" } else { "sealed" });
         r["end"] = json!(now()?);
         let progress = r["progress"] == true;
+        let progress = if r["trial_id"].is_string() {
+            let best = t["best_observed"]["value"].as_u64();
+            let result = &t["rounds"][index]["outcome"];
+            result["verified"] == true
+                && result["value"]
+                    .as_u64()
+                    .is_some_and(|v| best.is_none_or(|old| v < old))
+        } else {
+            progress
+        };
         compare::update(&mut t, index);
+        if !failed && action == "end_round" && t["rounds"][index]["goal_met"] == true {
+            let pin = t["best_observed"]["version"].clone();
+            t["candidate"]=candidate::create(&dir,&t,&pin,"0.1.0").unwrap_or_else(|_|json!({"review_required":true,"reason":"coverage_or_evidence_incomplete","installed":false}));
+        }
         if failed {
             increment(&mut t, "failures", 1);
         } else {
@@ -299,6 +344,25 @@ fn record_call(
         store::save(&s.dir, &t)?;
         bail!("outside authorized exploration scope; recording paused");
     }
+    if input && t["rounds"][i]["trial_id"].is_string() {
+        bail!("trial already attempted; verify release and end round");
+    }
+    if script {
+        // Never turn a recording subscription into a general queue dispatcher.
+        let is_status = matches!(args["action"].as_str(), Some("status" | "check"));
+        let reviewed = name == "script_run"
+            && queue::digest(&args["task_digest"])
+            && args["confirm_input"] == true
+            && args["pre_check"]["require"]["process_exe"].as_str()
+                == s.target.process_exe.as_deref()
+            && args["timeout_secs"]
+                .as_u64()
+                .is_some_and(|n| n > 0 && n <= left);
+        ensure!(
+            is_status || reviewed,
+            "only a reviewed, bounded helper may be linked to an exploration"
+        );
+    }
     let mut args = args;
     let program = trial::prepare(&s.dir, &mut t, i, name, &args, remaining)?;
     let experiment = program.is_some();
@@ -345,6 +409,8 @@ fn record_call(
         current: Value::Null,
         node: Value::Null,
         closed: json!("unknown"),
+        deferred: Default::default(),
+        context: json!({"round_id":t["rounds"][i]["round_id"],"trial_id":t["rounds"][i]["trial_id"],"version":t["rounds"][i]["parent_version"],"binding":t["rounds"][i]["binding"],"call":t["rounds"][i]["calls"].as_array().context("invalid calls")?.len()+1}),
     };
     t["rounds"][i]["pending"] = json!(true);
     store::save(&s.dir, &t)?;
@@ -383,7 +449,17 @@ fn record_call(
         .ok()
         .and_then(Result::ok);
     let out = result.as_ref().ok().unwrap_or(&Value::Null);
-    let reason = summary::reason(&result);
+    let reason = if c.failed {
+        "release_unknown"
+    } else if pin.is_none() {
+        "write_failure"
+    } else if c.dropped > 0 {
+        "evidence_gap"
+    } else if Instant::now() >= c.deadline {
+        "timeout"
+    } else {
+        summary::reason(&result)
+    };
     let failed = c.failed
         || result.is_err()
         || out["handoff"] == true
@@ -416,6 +492,12 @@ fn record_call(
             c.closed == true,
             &json!(c.frames),
         );
+    }
+    if experiment && name == "event_execute" && !failed {
+        let snapshot = trial::proof(&t["rounds"][i]);
+        let proof =
+            versions::put(&s.dir, &t, &snapshot).context("trial receipt write failed; no retry")?;
+        t["rounds"][i]["proof"] = json!(proof);
     }
     increment(&mut t, "spent", c.spent);
     bump(&mut t);

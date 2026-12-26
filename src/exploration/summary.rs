@@ -125,6 +125,15 @@ pub fn review(dir: &Path, t: &Value, index: usize, a: &Value) -> Result<Value> {
     }
     let previous = index.checked_sub(1).map(|i| &t["rounds"][i]);
     let mut v = page(items, a)?;
-    v["summary"] = json!({"round_id":r["round_id"],"state":r["state"],"goal":t["goal"],"goal_met":r["goal_met"],"reason":r["reason"],"pending":r["pending"],"lost":r["dropped"],"steps":count,"confirmed_transitions":confirmed,"issues":issues,"coverage":r["coverage"],"previous_steps":previous.map(|p|&p["steps"]),"next":if issues>0 || r["pending"]==true{"verify_release_and_state_no_retry"}else{"review_contiguous_steps"}});
+    let edges = r["coverage"]["edges"].as_array().map_or(0, Vec::len);
+    let nodes = r["coverage"]["trace"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let preview = nodes.iter().take(8).collect::<Vec<_>>();
+    let prev_count = previous.and_then(|p| p["steps"].as_u64());
+    v["summary"] = json!({"round_id":r["round_id"],"state":r["state"],"goal":t["goal"],"goal_met":r["goal_met"],"outcome":r["outcome"],"reason":r["reason"],"pending":r["pending"],"lost":r["dropped"],"steps":count,"confirmed_transitions":confirmed,"issues":issues,
+        "coverage":{"verified":r["coverage"]["verified"],"edge_count":edges,"nodes":preview,"truncated":nodes.len()>8,"terminal":r["coverage"]["terminal"]},
+        "previous_steps":prev_count,"step_delta":prev_count.map(|p|count as i64-p as i64),"previous_result":previous.map(|p|&p["outcome"]),"best_observed":t["best_observed"],"next":if issues>0 || r["pending"]==true || r["state"]=="incomplete" || r["state"]=="blocked"{"verify_release_and_state_no_retry"}else{"review_contiguous_steps"}});
     Ok(v)
 }

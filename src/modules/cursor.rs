@@ -26,13 +26,20 @@ pub struct Cursor<'a> {
     stack: Vec<Scope<'a>>,
     program: &'a Program,
     calls: usize,
+    coverage: Option<std::collections::BTreeSet<String>>,
+    previous: Vec<String>,
 }
 impl<'a> Cursor<'a> {
     pub fn new(program: &'a Program) -> Result<Self> {
+        Self::tracking(program, false)
+    }
+    pub fn tracking(program: &'a Program, track: bool) -> Result<Self> {
         let mut s = Self {
             stack: vec![Scope::new(&program.name, &program.graphs[&program.name])],
             program,
             calls: 0,
+            coverage: track.then(std::collections::BTreeSet::new),
+            previous: vec![String::new()],
         };
         s.enter()?;
         Ok(s)
@@ -51,6 +58,12 @@ impl<'a> Cursor<'a> {
                 .context("invalid transition")?;
             let Some(c) = &node.call else { return Ok(()) };
             self.calls += 1;
+            if let Some(seen) = &mut self.coverage {
+                let last = self.previous.last_mut().unwrap();
+                seen.insert(format!("{}:{last}:{}", scope.name, node.id));
+                last.clone_from(&node.id);
+                self.previous.push(String::new());
+            }
             ensure!(
                 self.calls <= MAX_CALLS && self.stack.len() < 8,
                 "module call limit"
@@ -89,6 +102,20 @@ impl<'a> Cursor<'a> {
     pub fn accepts(&self, id: &str) -> bool {
         self.stack.last().unwrap().expected.iter().any(|s| s == id)
     }
+    pub fn visit(&mut self, node: &Node) {
+        if let Some(seen) = &mut self.coverage {
+            let last = self.previous.last_mut().unwrap();
+            seen.insert(format!(
+                "{}:{last}:{}",
+                self.stack.last().unwrap().name,
+                node.id
+            ));
+            last.clone_from(&node.id);
+        }
+    }
+    pub fn coverage(&self) -> Value {
+        json!(self.coverage)
+    }
     pub fn label(&self, n: &Node) -> String {
         if self.stack.len() == 1 {
             n.id.clone()
@@ -125,6 +152,9 @@ impl<'a> Cursor<'a> {
             return Ok(true);
         }
         self.stack.pop();
+        if self.coverage.is_some() {
+            self.previous.pop();
+        }
         self.enter()?;
         Ok(false)
     }

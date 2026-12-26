@@ -187,7 +187,7 @@ impl Run {
         let reason = self.data["reason"].as_str().unwrap_or_default();
         let code = match reason {
             "confirmed" => "terminal_confirmed",
-            "before_click" | "before_key" => "preview",
+            "before_click" | "before_key" | "before_sequence" => "preview",
             "after_key_handoff" | "after_click_handoff" => {
                 if result.as_ref().is_ok_and(|v| v["screen_changed"] == true) {
                     "changed_unconfirmed"

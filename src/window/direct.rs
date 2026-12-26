@@ -664,9 +664,11 @@ pub(crate) fn run_actions_v2<B: Backend>(
             let _ = fs::remove_file(guard);
             return Err(e);
         }
-        match api.call("yomori_input", payload) {
+        match api
+            .call("yomori_input", payload)
+            .and_then(stateless_receipt)
+        {
             Ok(reply) => {
-                stateless_receipt(&reply);
                 let _ = fs::remove_file(guard);
                 Ok(reply)
             }

@@ -65,6 +65,8 @@ fn repeated_frames_and_unknown_release_never_confirm() -> Result<()> {
         current: Value::Null,
         node: Value::Null,
         closed: json!("unknown"),
+        context: Value::Null,
+        deferred: Default::default(),
     });
     assert!(ev::verify("b", Some("r"), [16, 16], [0, 0]).is_err());
     let image = image::RgbImage::new(8, 8);
@@ -75,6 +77,25 @@ fn repeated_frames_and_unknown_release_never_confirm() -> Result<()> {
             [0, 0, 8, 8],
         )
     };
+    f(1)?;
+    f(1)?;
+    for key in ["left", "space"] {
+        ev::request(&json!({"action":"key_down","key":key}), false)?;
+        ev::lease_receipt("key_down", &Value::Null, &json!({"dispatched":true}))?;
+    }
+    assert!(ev::lease_receipt("key_up", &json!("space"), &json!({"released":false})).is_err());
+    ev::lease_receipt("key_up", &json!("space"), &json!({"released":true}))?;
+    let mut c = ev::take();
+    assert_eq!(c.current["released"], true);
+    assert_eq!(c.deferred[0]["released"], "unknown");
+    ev::install(c);
+    ev::lease_receipt("key_up", &json!("left"), &json!({"released":true}))?;
+    c = ev::take();
+    assert_eq!(c.deferred[0]["released"], true);
+    c.deferred.clear();
+    c.current = Value::Null;
+    c.spent = 0;
+    ev::install(c);
     f(1)?;
     f(1)?;
     let action = json!({"action":"click","x":1,"y":1,"unexpected":"secret"});
@@ -109,6 +130,16 @@ fn continuous_segment_stops_at_the_first_gap() -> Result<()> {
         crate::modules::replay(json!({"graph":graph,"frames":frames}))?["reason"],
         "confirmed"
     );
+    let mut observed = [
+        rows[0].clone(),
+        json!({"issue":"","action":{"kind":"observe"},"after":pair(8,"b")}),
+        step(11, "b", "c"),
+    ];
+    assert!(draft(&observed)?["graph"].is_object());
+    observed[1]["after"] = pair(8, "d");
+    assert_eq!(draft(&observed)?["issues"][0]["reason"], "observation_gap");
+    observed[1]["after"] = Value::Null;
+    assert!(draft(&observed)?["graph"].is_null());
     rows[1]["before"] = pair(8, "d");
     assert!(draft(&rows)?["graph"].is_null());
     assert!(draft(&rows[..1])?["graph"].is_object());
@@ -141,6 +172,49 @@ fn isolation_stale_revisions_and_reverting_pointers() -> Result<()> {
     Ok(())
 }
 #[test]
+fn expiration_skips_locked_records_and_rejects_overquota_writes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut task = policy::new_task(&run(&json!({"action":"help"}))?["start"])?;
+    let dir = root.path().join(queue::id(&task["exploration_id"])?);
+    fs::create_dir(&dir)?;
+    task["expires"] = json!(1);
+    task["capacity_mib"] = json!(1);
+    let guard = store::lock(&dir, "writer")?;
+    store::save(&dir, &task)?;
+    assert!(store::list(root.path())?.is_empty());
+    assert!(dir.exists());
+    let full = File::create_new(dir.join("filled"))?;
+    full.set_len(1 << 20)?;
+    drop(full);
+    assert!(store::writer(&dir, &task).is_err());
+    assert!(store::save(&dir, &task).is_err());
+    assert_eq!(store::load(&dir)?, task);
+    drop(guard);
+    assert!(store::list(root.path())?.is_empty());
+    assert!(!dir.exists());
+    Ok(())
+}
+
+#[test]
+fn changing_the_testing_pointer_does_not_replenish_limits() -> Result<()> {
+    let task = policy::new_task(&run(&json!({"action":"help"}))?["start"])?;
+    for (field, limit) in [
+        ("spent", "actions"),
+        ("failures", "failures"),
+        ("stalled", "no_progress_rounds"),
+    ] {
+        let mut exhausted = task.clone();
+        exhausted[field] = task["limits"][limit].clone();
+        exhausted["testing"] = json!("b".repeat(64));
+        assert!(policy::remaining(&exhausted).is_err());
+    }
+    let mut expired = task;
+    expired["created"] = json!(now()?.saturating_sub(301));
+    assert!(policy::remaining(&expired).is_err());
+    Ok(())
+}
+
+#[test]
 fn single_peak_is_not_stability() {
     let mut t = json!({"versions":{"a":{},"b":{}},"rounds":[]});
     for (i, (pin, value)) in [("a", 12), ("b", 15), ("b", 14), ("b", 13), ("b", 0)]
@@ -152,4 +226,33 @@ fn single_peak_is_not_stability() {
         assert_eq!(t["best_observed"]["version"], "a");
         assert_eq!(t["stable"].is_object(), i == 3);
     }
+}
+
+#[test]
+fn rating_trials_do_not_treat_a_lower_grade_or_missing_evidence_as_progress() -> Result<()> {
+    let mut t = policy::new_task(&run(&json!({"action":"help"}))?["start"])?;
+    t["goal"] = json!({"metric":"rating","condition":"finish","threshold":1,"sha256":"a".repeat(64),"levels":[{"label":"S","sha256":"b".repeat(64)},{"label":"A","sha256":"c".repeat(64)},{"label":"B","sha256":"d".repeat(64)}]});
+    for (i, (version, letter, expected_best)) in [
+        ("v1", "c", "v1"),
+        ("v2", "d", "v1"),
+        ("v2", "e", "v1"),
+        ("v3", "b", "v3"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        t["versions"][version] = json!({});
+        t["rounds"].as_array_mut().unwrap().push(json!({"trial_id":format!("trial-{i}"),"parent_version":version,"state":"sealed","pending":false,"dropped":0,"goal_met":"unknown","calls":[{"spent":1,"reason":"graph_terminal"}]}));
+        let f = |n: u64| json!({"stream":"s","seq":n,"local_us":n,"samples":["a".repeat(64),letter.repeat(64)]});
+        let mut result = Ok(json!({"reason":"confirmed","graph_terminal":"finish"}));
+        trial::complete(&mut t, i, &mut result, false, true, &json!([f(1), f(2)]));
+        compare::update(&mut t, i);
+        assert_eq!(t["best_observed"]["version"], expected_best);
+        assert_eq!(t["stopped"] == true, i == 3);
+        if i == 2 {
+            assert!(t["rounds"][i]["outcome"]["value"].is_null());
+        }
+    }
+    assert!(policy::remaining(&t).is_err());
+    Ok(())
 }

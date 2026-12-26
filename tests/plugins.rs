@@ -24,6 +24,73 @@ fn run(home: &Path, args: &[&str], success: bool) -> Value {
 }
 
 #[test]
+fn experiment_reopens_without_installing_or_replaying_input() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let id = "00e23b4f-2b40-48ab-89a1-0579b15ed0be";
+    let dir = home.join("explorations").join(id);
+    fs::create_dir_all(&dir).unwrap();
+    let task = json!({"schema":1,"exploration_id":id,"revision":0,"expires":4102444800u64,"rounds":[{"round_id":"r1","state":"sealed","pending":false,"dropped":0,"size":[64,64]}]});
+    fs::write(dir.join("task.json"), task.to_string()).unwrap();
+    let call = |tool: &str, a: Value, ok| run(home, &["call", tool, &a.to_string()], ok);
+    let mut a = json!({"action":"stage","exploration_id":id,"round_id":"r1","expected_revision":0,"pack":"demo","reason":"manual","graphs":{"demo":{"size":[64,64],"entry":"open","budget":2,"nodes":[{"id":"open","skill":"click","click":[3,4],"region":[0,0,8,8],"sha256":"a".repeat(64),"next":["end"]},{"id":"end","region":[0,0,8,8],"sha256":"b".repeat(64),"next":[]}]}}});
+    let v1 = call("exploration", a.clone(), true);
+    let mut simulation = json!({"pack":"demo","experiment":{"exploration_id":id,"version_digest":v1["version_digest"]},"frames":[{"id":"f1","hits":["open"]},{"id":"f2","hits":["popup"]},{"id":"f3","hits":["end"]},{"id":"f4","hits":["end"]}]});
+    assert_eq!(
+        call("event_run", simulation.clone(), true)["reason"],
+        "unexpected_state"
+    );
+    a["parent_version"] = v1["version_digest"].clone();
+    a["reason"] = json!("branch");
+    a["expected_revision"] = json!(1);
+    let nodes = &mut a["graphs"]["demo"]["nodes"];
+    nodes[0]["next"] = json!(["popup", "end"]);
+    nodes.as_array_mut().unwrap().push(json!({"id":"popup","skill":"click","click":[3,4],"region":[0,0,8,8],"sha256":"c".repeat(64),"next":["end"]}));
+    let v2 = call("exploration", a, true);
+    simulation["experiment"]["version_digest"] = v2["version_digest"].clone();
+    assert_eq!(
+        call("event_run", simulation.clone(), true)["reason"],
+        "confirmed"
+    );
+    call(
+        "exploration",
+        json!({"action":"promote","exploration_id":id,"version_digest":v2["version_digest"]}),
+        false,
+    );
+    call(
+        "plugin_manage",
+        json!({"action":"install_experiment","exploration_id":id,"candidate":"a".repeat(64),"expected_base":"absent","confirm_install":true,"pack":"demo"}),
+        false,
+    );
+    assert_eq!(call("event_catalog", json!({}), true)["packs"], json!([]));
+    let mut t: Value = serde_json::from_slice(&fs::read(dir.join("task.json")).unwrap()).unwrap();
+    let trial = "76477e16-5ca9-40e9-a0eb-c4619497d281";
+    t["rounds"].as_array_mut().unwrap().push(json!({"round_id":"r2","trial_id":trial,"parent_version":v2["version_digest"],"pending":true,"state":"open"}));
+    fs::write(dir.join("task.json"), t.to_string()).unwrap();
+    let duplicate = call(
+        "event_execute",
+        json!({"experiment":{"exploration_id":id,"round_id":"r2","version_digest":v2["version_digest"]},"pack":"demo","digest":v2["digest"],"trial_id":trial,"activity_id":"smlx-r2"}),
+        true,
+    );
+    assert_eq!(duplicate["duplicate"], true);
+    assert_eq!(duplicate["pending"], true);
+    assert_eq!(
+        call(
+            "exploration",
+            json!({"action":"status","exploration_id":id}),
+            true
+        )["state"],
+        "incomplete"
+    );
+    call(
+        "exploration",
+        json!({"action":"delete","exploration_id":id,"confirm_delete":true}),
+        true,
+    );
+    assert!(!dir.exists());
+}
+
+#[test]
 fn repair_is_bound_to_original_and_can_roll_back() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();

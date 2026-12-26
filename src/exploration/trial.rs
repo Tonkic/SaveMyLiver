@@ -179,6 +179,10 @@ pub fn prepare(
     }
     Ok(Some(p))
 }
+pub(super) fn proof(r: &Value) -> Value {
+    json!({"round_id":r["round_id"],"trial_id":r["trial_id"],"version":r["parent_version"],"binding":r["binding"],"coverage":r["coverage"],"outcome":r["outcome"]})
+}
+
 pub fn complete(
     t: &mut Value,
     i: usize,
@@ -217,6 +221,7 @@ pub fn complete(
         match goal["metric"].as_str() {
             Some("elapsed_ms") => out["elapsed_us"].as_u64().map(|v| v.div_ceil(1000)),
             Some("actions") => call["spent"].as_u64(),
+            Some("rating") => rating::rank(&goal, frames),
             Some("stage_reached") => Some(1),
             _ => None,
         }
@@ -224,12 +229,17 @@ pub fn complete(
         None
     };
     let achieved = value.is_some_and(|v| {
-        goal["threshold"].as_u64().is_some_and(|max| v <= max) || goal["metric"] == "stage_reached"
+        goal["threshold"].as_u64().is_some_and(|max| v <= max)
+            || goal["metric"] == "stage_reached"
+            || (goal["metric"] == "rating" && v == 1)
     });
-    let outcome = json!({"trial_id":r["trial_id"],"version":r["parent_version"],"verified":verified,"value":value,"achieved":achieved,"terminal":out["graph_terminal"],"segment":call["segment"],"reason":call["reason"],"spent":call["spent"],"elapsed_us":out["elapsed_us"].as_u64()});
+    let label = value
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|n| goal["levels"].as_array()?.get(n as usize))
+        .and_then(|v| v["label"].as_str());
+    let outcome = json!({"trial_id":r["trial_id"],"version":r["parent_version"],"verified":verified,"value":value,"rating":label,"achieved":achieved,"terminal":out["graph_terminal"],"segment":call["segment"],"reason":call["reason"],"spent":call["spent"],"elapsed_us":out["elapsed_us"].as_u64()});
     r["outcome"] = outcome;
-    r["coverage"] =
-        json!({"trace":out["trace"],"terminal":out["graph_terminal"],"verified":verified});
+    r["coverage"] = json!({"trace":out["trace"],"edges":out["verified_edges"],"terminal":out["graph_terminal"],"verified":verified});
     r["progress"] = json!(verified);
     if value.is_some() {
         r["goal_met"] = json!(achieved);

@@ -26,6 +26,21 @@ pub(crate) fn draft(size: &Value, regions: &[Region], rows: &[Value]) -> Result<
             return fail(v["issue"].as_str().unwrap_or("gap"));
         }
         if v["action"]["kind"] == "observe" {
+            // An intervening observation is not a license to splice two paths.
+            // A caller can always pick a shorter range ending before the gap.
+            if let Some(expected) = prior {
+                let pair = &v["after"];
+                if stable(pair, 0) != Some(expected)
+                    || pair[0]["local_us"]
+                        .as_u64()
+                        .is_none_or(|us| us <= last_time)
+                {
+                    return fail("observation_gap");
+                }
+                last_time = pair[1]["local_us"]
+                    .as_u64()
+                    .context("missing observation time")?;
+            }
             continue;
         }
         if nodes.len() >= 32

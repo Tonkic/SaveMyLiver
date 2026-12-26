@@ -2,7 +2,7 @@ use super::*;
 use crate::bundle::{Bundle, Manifest};
 use std::io::Write;
 
-fn put(dir: &Path, t: &Value, v: &Value) -> Result<String> {
+pub(super) fn put(dir: &Path, t: &Value, v: &Value) -> Result<String> {
     let bytes = serde_json::to_vec(v)?;
     let hash = ev::hash(&bytes);
     if dir.join(&hash).try_exists()? {

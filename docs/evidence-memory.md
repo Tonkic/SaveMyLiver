@@ -85,7 +85,9 @@ Windows 启动代码会取消宿主标准输入、输出和错误句柄的继承
 
 ## 区分操作示教和运行日志
 
-[本机自示教](exploration.md)需要独立授权。`pending`、`incomplete`、缺失回执或证据丢失都不能作为续发依据。只对照 `summary` 与指定 `step`，先复核输入释放和新画面；不要补录或补点。
+[本机自示教](exploration.md)需要独立授权。开启记录时，租约按下和移动须有明确的 `dispatched:true`，按键和鼠标抬起须有对应的 `released:true`，关闭须有 `closed:true`，以上回执须与租约匹配。原子点击按独立的时序与落点规则核验。无状态按放需要派发、释放两项证明，不能代替实验试跑要求的控制租约。没有这些证据时停止，不因记录失败重放。
+
+`pending`、`incomplete`、缺失回执或证据丢失都不能作为续发依据。只对照 `summary` 与指定 `step`，先复核输入释放和新画面；不要补录或补点。
 
 `runs/journal/` 用来解释停止原因，不是操作轨迹。只有用户明确授权且来源按[示教格式](agent-quickstart.md#从操作记录生成活动图)导出时，才使用 `demonstration`。本机用户目录下的 `demonstrations/inbox/` 保存来源交付的文件，`demonstrations/records/` 保存通过校验的记录。两者都不随诊断日志轮转；不再需要时按文件摘要和 `record_id` 分别删除。不要把记录上传或放进活动包。
 

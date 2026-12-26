@@ -9,6 +9,7 @@ const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP�
 经授权的离线操作记录用 demonstration 导入和整理，草稿须复核，不授予输入权。\n\
 新活动先查包、攻略、exploration list/status 和已授权辅助。明确授权后才 exploration start；同轮沿用返回的 activity_id，敏感画面停止，end_round 后查 summary，保留失败经验。记录不是输入许可。\n\
 已知片段尽早 exploration draft/stage；第二次优先复用实验版，先 event_run、event_watch，再按摘要显式确认单次试跑。每轮 compare，失败或成功都可局部派生，录像和脚本分别交付。\n\
+exploration promote 仅整理已验证范围，另获安装许可才用 plugin_manage install_experiment；绝不自动上传。\n\
 每轮游戏主动查一次 script_tasks(skills:true,game_name,channel_id)，不等用户点名。优先复用已授权且审阅过的对应任务；预设或名称不是授权。交接前查 script_patrol status，再用 script_patrol 或 script_run；不逐帧硬打，不用日常代替战斗，核实释放后再接管。配置用 daily_update，从 status 开始。";
 
 pub fn tools() -> Vec<Value> {
@@ -170,8 +171,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "plugin_manage",
-        "管理本机与社区声明式活动包插件。community_list（standard/full 均可只读浏览官方或指定社区目录，支持 query/game_name 筛选）；以下操作需 full 模式：community_install（从社区校验 SHA-256 下载并安装/更新）、save（从 graph/graphs 安装或自动递增版本更新）、promote（启用 event_repair 修复候选）、rollback（回滚）和 uninstall（卸载）。",
-        json!({"action":{"type":"string","enum":["save","promote","rollback","uninstall","community_list","community_install"]},"pack":text,"id":text,"version":text,"graph":{"type":"object"},"graphs":{"type":"object"},"update":flag,"candidate":text,"feed":text,"query":text,"game_name":text,"sha256":text}),
+        "管理声明式插件。community_list 只读；full 下 community_install、save、promote（旧修复）、install_experiment（另审探索候选，需 exploration_id、candidate、pack、expected_base、confirm_install:true）、rollback、uninstall。",
+        json!({"action":{"type":"string","enum":["save","promote","install_experiment","rollback","uninstall","community_list","community_install"]},"pack":text,"id":text,"version":text,"graph":{"type":"object"},"graphs":{"type":"object"},"update":flag,"candidate":text,"feed":text,"query":text,"game_name":text,"sha256":text,"exploration_id":text,"expected_base":text,"confirm_install":yes}),
         &["action"],
         false,
     );
@@ -433,7 +434,16 @@ fn invoke(name: &str, args: Value) -> Result<Value> {
     if name == "game_target" {
         return admin::target_manage(&args);
     }
+    if name == "plugin_manage" && args["action"] == "install_experiment" {
+        return crate::exploration::candidate::install(&args);
+    }
     if name == "plugin_manage" {
+        ensure!(
+            ["exploration_id", "expected_base", "confirm_install"]
+                .iter()
+                .all(|k| args.get(*k).is_none()),
+            "unexpected exploration installation options"
+        );
         return admin::plugin_manage(&args);
     }
     if name == "game_guide" {

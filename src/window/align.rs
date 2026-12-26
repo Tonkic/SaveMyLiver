@@ -671,9 +671,11 @@ pub(super) fn dispatch_relative_v2(
         let _ = fs::remove_file(guard);
         return Err(e.into());
     }
-    match api.call("yomori_input", payload) {
-        Ok(reply) => {
-            stateless_receipt(&reply);
+    match api
+        .call("yomori_input", payload)
+        .and_then(stateless_receipt)
+    {
+        Ok(_) => {
             let _ = fs::remove_file(guard);
             if opts.settle_ms > 0 {
                 std::thread::sleep(Duration::from_millis(opts.settle_ms));

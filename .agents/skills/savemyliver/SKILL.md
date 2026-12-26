@@ -35,6 +35,10 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 形成可复用片段就整理；第二次优先运行已审阅、获授权的版本。不能脚本化时说明所缺证据或能力，不从头无休止地点。测试和拍摄也须交付完整或阶段待审包、实验版，或明确缺口和下次计划。留图另行授权，清理低分录像不删除已授权的结构化失败记录，除非用户要求一起删。
 
+### 将已验证的阶段整理为候选
+
+目标达到或到达约定停止点就收轮。用 `status` 查看候选，必要时 `exploration promote` 整理已验证阶段。缺少覆盖时先缩小图再复验；未复验的分支不要当作通过。候选不代表授权，不自动安装或上传。只有用户另行确认且核对包名、原摘要和候选后才用 `plugin_manage install_experiment`。
+
 ### 离线整理操作示教
 
 只在用户授权并提供已去隐私的示教 v1 收件文件时调用 `demonstration(action:"import",id:文件SHA256,confirm_import:true)`。后续用返回的 `record_id` 作 `id`，按需查 `timeline`、`step`，用 `draft` 生成待审图。缺口用 `issues` 定位，不跳步、不从诊断日志或录像补造输入。先用 `event_run` 离线推演；记录、草稿和推演都不授权实机操作，不自动安装或执行。

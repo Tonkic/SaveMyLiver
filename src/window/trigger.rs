@@ -181,6 +181,9 @@ fn synthetic_press_and_release_use_feedback_not_a_schedule() -> Result<()> {
     for line in [18, 24] {
         let mut hits = 0;
         let mut errors = vec![];
+        let mut injected_drops = 0;
+        let mut timing_errors = vec![];
+        let mut holds = vec![];
         for (step, end) in [(2, 28), (3, 48), (4, 48)] {
             let mut d = Detector::default();
             let mut release = Detector::default();
@@ -198,13 +201,21 @@ fn synthetic_press_and_release_use_feedback_not_a_schedule() -> Result<()> {
             let meta = json!({"channelId":"c","sessionGeneration":"g","capturedAtMs":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()});
             with_input(&api, &marker, |input| {
                 input.acquire(&meta)?;
-                for x in (6..55).step_by(step) {
+                // The fixture clock advances 12 ms per generated frame, including lost frames.
+                for (tick, x) in (6..55).step_by(step).enumerate() {
+                    if tick == 1 && step == 2 {
+                        injected_drops += 1;
+                        continue;
+                    }
                     if d.observe(&press, &picture(x), u64::from(x), 1)? {
                         hits += usize::from(x.abs_diff(24) <= 4);
                         errors.push(x.abs_diff(24));
+                        let expected_ms = 18 * 12 / step as i64;
+                        timing_errors.push(tick as i64 * 12 - expected_ms);
                         return sequence::keys(input, &meta, &["space".into()], &|| Ok(()), |_| {
-                            for y in (x..61).step_by(step) {
+                            for (held, y) in (x..61).step_by(step).enumerate() {
                                 if release.observe(&up, &picture(y), u64::from(y), 1)? {
+                                    holds.push(held * 12);
                                     return Ok(());
                                 }
                             }
@@ -216,10 +227,25 @@ fn synthetic_press_and_release_use_feedback_not_a_schedule() -> Result<()> {
             })?;
             assert!(!marker.exists());
         }
-        results.push(json!({"hits":hits,"attempts":3,"offset_px":errors,"injected_drops":0}));
+        assert_eq!(injected_drops, 1);
+        assert!(holds[0] < holds[1]);
+        results.push(json!({"hits":hits,"attempts":3,"offset_px":errors,"simulated_error_ms":timing_errors,"simulated_hold_ms":holds,"injected_drops":injected_drops}));
     }
     assert_eq!(api.0.get(), 6);
     assert_eq!(results[1]["hits"], 3);
+    assert_eq!(results[1]["simulated_error_ms"], json!([0, 0, 6]));
+    let meta = json!({"channelId":"c","sessionGeneration":"g","capturedAtMs":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()});
+    for reason in ["timeout", "target lost", "cancelled"] {
+        let result = with_input(&api, &marker, |input| {
+            input.acquire(&meta)?;
+            sequence::keys(input, &meta, &["space".into()], &|| Ok(()), |_| {
+                anyhow::bail!("{reason}")
+            })
+        });
+        assert!(result.is_err());
+        assert!(!marker.exists());
+    }
+    assert_eq!(api.0.get(), 9);
     assert!(results[0]["hits"].as_u64() < results[1]["hits"].as_u64());
     Ok(())
 }

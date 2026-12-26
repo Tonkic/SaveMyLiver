@@ -16,6 +16,7 @@ pub fn validate(args: &Value) -> Result<&str> {
         "stage" => {
             "exploration_id round_id draft_digest graphs pack parent_version base_pack base_digest expected_revision reason"
         }
+        "promote" => "exploration_id version_digest version",
         "versions" => "exploration_id offset limit",
         "compare" => "exploration_id left right",
         "checkout" => "exploration_id version_digest expected_revision",
@@ -83,13 +84,13 @@ pub fn new_task(a: &Value) -> Result<Value> {
     );
     let goal = &a["goal"];
     ensure!(
-        goal.as_object().is_some_and(|o| o
-            .keys()
-            .all(|k| matches!(k.as_str(), "metric" | "condition" | "sha256" | "threshold")))
-            && crate::queue::id(&goal["condition"]).is_ok()
+        goal.as_object().is_some_and(|o| o.keys().all(|k| matches!(
+            k.as_str(),
+            "metric" | "condition" | "sha256" | "threshold" | "levels"
+        ))) && crate::queue::id(&goal["condition"]).is_ok()
             && matches!(
                 goal["metric"].as_str(),
-                Some("stage_reached" | "elapsed_ms" | "actions")
+                Some("stage_reached" | "elapsed_ms" | "actions" | "rating")
             )
             && goal.get("sha256").is_none_or(crate::queue::digest)
             && goal.get("threshold").is_none_or(Value::is_u64),
@@ -122,6 +123,7 @@ pub fn new_task(a: &Value) -> Result<Value> {
                 && (8..=512).contains(&h)),
         "invalid regions"
     );
+    rating::validate(goal, &regions)?;
     let risk = a.get("risk").and_then(Value::as_str).unwrap_or("unknown");
     ensure!(
         matches!(risk, "unknown" | "no_cost"),

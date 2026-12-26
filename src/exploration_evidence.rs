@@ -29,6 +29,8 @@ pub struct Capture {
     pub current: Value,
     pub node: Value,
     pub closed: Value,
+    pub context: Value,
+    pub deferred: VecDeque<Value>,
 }
 pub fn active() -> bool {
     CAPTURE.with_borrow(|c| c.is_some())
@@ -127,8 +129,26 @@ pub fn stable(pair: &Value, index: usize) -> Option<&str> {
         && b["samples"][index] == h)
         .then_some(h)
 }
+fn held(row: &Value) -> bool {
+    matches!(
+        row["action"]["kind"].as_str(),
+        Some("key_down" | "mouse_down")
+    ) && row["released"] != true
+}
 impl Capture {
     pub fn flush(&mut self) {
+        self.collect_row();
+        self.failed |= self.deferred.iter().any(held);
+        self.drain();
+    }
+    fn drain(&mut self) {
+        while let Some(row) = self.deferred.pop_front() {
+            if self.tx.try_send(row).is_err() {
+                self.dropped += 1;
+            }
+        }
+    }
+    fn collect_row(&mut self) {
         if self.current.is_null() {
             return;
         }
@@ -139,12 +159,14 @@ impl Capture {
         }
         self.count += 1;
         row["substep"] = json!(self.count);
-        if self.tx.try_send(row).is_err() {
-            self.dropped += 1;
-        }
+        row["context"] = self.context.clone();
+        self.deferred.push_back(row);
     }
     pub fn begin(&mut self, action: Value) {
-        self.flush();
+        self.collect_row();
+        if !self.deferred.iter().any(held) {
+            self.drain();
+        }
         self.current = json!({"action":action,"source":self.source,"node":self.node,"accepted":true,"request_us":self.start.elapsed().as_micros(),"before":self.frames,"dispatched":"unknown","released":"unknown","pressed_us":"unknown","released_us":"unknown","dispatch_us":"unknown","clock":"unknown","screen_changed":"unknown","goal_met":"unknown"});
         self.frames.clear();
     }
@@ -169,6 +191,7 @@ pub fn request(v: &Value, stateless: bool) -> Result<()> {
     check()?;
     CAPTURE.with_borrow_mut(|s| {
         let Some(c) = s else { return Ok(()) };
+        ensure!(c.deferred.len() < 32, "too many unresolved actions");
         let cost = if kind == "double_click" { 2 } else { 1 };
         ensure!(c.spent + cost <= c.remaining, "exploration action budget");
         let mut action = json!({"kind":kind,"hold_ms":v["hold_ms"].as_u64()});
@@ -217,6 +240,53 @@ pub fn request(v: &Value, stateless: bool) -> Result<()> {
         Ok(())
     })
 }
+pub fn lease_receipt(kind: &str, requested: &Value, reply: &Value) -> Result<()> {
+    ensure!(
+        reply["ok"] != false
+            && reply["success"] != false
+            && reply["error"].is_null()
+            && reply["interrupted"] != true
+            && reply["dispatched"] != false,
+        "negative input receipt"
+    );
+    match kind {
+        "key_up" | "mouse_up" => {
+            let (down, field) = if kind == "key_up" {
+                ("key_down", "key")
+            } else {
+                ("mouse_down", "button")
+            };
+            ensure!(
+                reply["released"] == true && reply.get(field).is_none_or(|v| v == requested),
+                "release unconfirmed"
+            );
+            CAPTURE.with_borrow_mut(|s| -> Result<()> {
+                let Some(c) = s else { return Ok(()) };
+                let row = std::iter::once(&mut c.current)
+                    .chain(c.deferred.iter_mut().rev())
+                    .find(|row| {
+                        held(row)
+                            && row["action"]["kind"] == down
+                            && row["action"][field] == *requested
+                    })
+                    .context("unmatched release")?;
+                row["released"] = json!(true);
+                row["response_us"] = json!(c.start.elapsed().as_micros());
+                Ok(())
+            })?;
+        }
+        "close" => {
+            ensure!(reply["closed"] == true, "lease close unconfirmed");
+            receipt(kind, reply);
+        }
+        "mouse_down" | "key_down" | "move" => {
+            ensure!(reply["dispatched"] == true, "dispatch unconfirmed");
+            receipt(kind, reply);
+        }
+        _ => (),
+    }
+    Ok(())
+}
 pub fn receipt(kind: &str, reply: &Value) {
     CAPTURE.with_borrow_mut(|s| {
         let Some(c) = s else { return };
@@ -228,17 +298,6 @@ pub fn receipt(kind: &str, reply: &Value) {
             return;
         }
         match kind {
-            "mouse_up" | "key_up" => {
-                if c.current["action"]["kind"]
-                    == if kind == "mouse_up" {
-                        "mouse_down"
-                    } else {
-                        "key_down"
-                    }
-                {
-                    c.current["released"] = json!(true);
-                }
-            }
             "mouse_down" | "key_down" | "move" => c.current["dispatched"] = json!(true),
             "atomic" => {
                 c.current["dispatched"] = json!(true);
@@ -253,12 +312,19 @@ pub fn receipt(kind: &str, reply: &Value) {
                 }
             }
             "stateless" => {
-                c.failed = reply["dispatched"] != true
-                    || !matches!(
-                        c.current["action"]["kind"].as_str(),
-                        Some("move" | "move_relative" | "wheel")
-                    )
-                    || c.current["action"]["button"].is_string();
+                let needs_release = !matches!(
+                    c.current["action"]["kind"].as_str(),
+                    Some("move" | "move_relative" | "wheel")
+                ) || c.current["action"]["button"].is_string();
+                c.failed |= reply["dispatched"] != true
+                    || reply["interrupted"] == true
+                    || reply["ok"] == false
+                    || reply["success"] == false
+                    || !reply["error"].is_null()
+                    || (needs_release && reply["released"] != true);
+                if needs_release && let Some(b) = reply["released"].as_bool() {
+                    c.current["released"] = json!(b);
+                }
                 if let Some(b) = reply["dispatched"].as_bool() {
                     c.current["dispatched"] = json!(b);
                 }

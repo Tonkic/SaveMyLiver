@@ -156,6 +156,13 @@ fn transaction(change: impl FnOnce(&Path, &mut State) -> Result<Value>) -> Resul
 pub fn install(b: Bundle, update: bool) -> Result<Value> {
     install_checked(b, update, None)
 }
+pub(crate) fn install_reviewed(b: Bundle, expected: &str) -> Result<Value> {
+    ensure!(
+        expected == "absent" || crate::queue::digest(&json!(expected)),
+        "expected base digest or absent"
+    );
+    install_checked(b, expected != "absent", Some(expected))
+}
 fn install_checked(b: Bundle, update: bool, base: Option<&str>) -> Result<Value> {
     let info = b.info()?;
     let bytes = b.encode()?;
@@ -179,6 +186,12 @@ fn install_checked(b: Bundle, update: bool, base: Option<&str>) -> Result<Value>
             }
         } else {
             ensure!(!s.contains_key(id), "already installed; use update");
+            if base == Some("absent") {
+                ensure!(
+                    !packs::directory().join(id).try_exists()?,
+                    "bundled pack exists; review its digest"
+                );
+            }
         }
         atomic(&dir.join(format!("{h}.smlpack")), &bytes)?;
         read(dir, id, &h)?;
