@@ -2043,8 +2043,16 @@ pub(crate) fn run_program(
         let mut trace = vec![];
         let mut segment = 1;
         let mut first_input = true;
+        let mut needs_hold_capability = live
+            && program
+                .graphs
+                .values()
+                .flat_map(|g| &g.nodes)
+                .flat_map(|n| &n.sequence)
+                .any(|a| a.release_when.is_some());
         let start = Instant::now();
         let check = || -> Result<()> {
+            crate::exploration_evidence::check()?;
             ensure!(!cancel.try_exists()?, "cancelled by user");
             ensure!(
                 start.elapsed() < Duration::from_secs(timeout_secs) && !stop.try_exists()?,
@@ -2061,6 +2069,18 @@ pub(crate) fn run_program(
                 monitor.position(cursor.position());
                 monitor.check_transition()?;
                 let a = monitor.timed("capture", || input.frame(source))?;
+                if needs_hold_capability {
+                    let caps = send(&api, &a.meta, "capabilities", json!({}))?;
+                    ensure!(
+                        caps["observe_while_held"] == true
+                            && caps["release_on_disconnect"] == true
+                            && caps["hold_watchdog_ms"]
+                                .as_u64()
+                                .is_some_and(|n| (1..=1200).contains(&n)),
+                        "conditional release unavailable: need bounded held-frame observation and automatic release"
+                    );
+                    needs_hold_capability = false;
+                }
                 frames += 1;
                 monitor.frame_image(frames, &a.pixels)?;
                 check()?;
@@ -2595,6 +2615,7 @@ mod navigate;
 mod recognition_tests;
 mod recording;
 mod sequence;
+mod trigger;
 mod wait;
 
 #[test]

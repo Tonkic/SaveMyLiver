@@ -39,7 +39,22 @@ pub fn install(c: Capture) {
 pub fn take() -> Capture {
     CAPTURE.with_borrow_mut(|s| s.take().expect("scoped evidence"))
 }
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+thread_local! {static CANCEL:RefCell<Option<Arc<AtomicBool>>>=const {RefCell::new(None)};}
+pub fn cancellable<T>(flag: Arc<AtomicBool>, run: impl FnOnce() -> T) -> T {
+    CANCEL.with_borrow_mut(|v| *v = Some(flag));
+    let result = run();
+    CANCEL.with_borrow_mut(|v| *v = None);
+    result
+}
 pub fn check() -> Result<()> {
+    ensure!(
+        !CANCEL.with_borrow(|s| s.as_ref().is_some_and(|flag| flag.load(Ordering::Acquire))),
+        "host cancelled or disconnected"
+    );
     CAPTURE.with_borrow(|s| {
         if let Some(c) = s {
             ensure!(
@@ -274,4 +289,14 @@ pub fn verify(
         }
         Ok(())
     })
+}
+#[test]
+fn cancellation_only_interrupts_new_work() {
+    cancellable(Arc::new(AtomicBool::new(true)), || {
+        assert!(request(&json!({"action":"key_down"}), false).is_err());
+        for kind in ["key_up", "mouse_up", "close"] {
+            assert!(request(&json!({"action":kind}), false).is_ok());
+        }
+    });
+    assert!(check().is_ok());
 }

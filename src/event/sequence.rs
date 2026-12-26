@@ -7,6 +7,8 @@ pub struct Action {
     #[serde(default)]
     pub late_ms: Option<u64>,
     pub command: Command,
+    pub when: Option<Gate>,
+    pub release_when: Option<Gate>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -73,6 +75,17 @@ impl Node {
         };
         let mut end = 0;
         for a in &self.sequence {
+            for gate in a.when.iter().chain(&a.release_when) {
+                gate.validate(graph.size.unwrap())?;
+            }
+            ensure!(
+                a.release_when.is_none() || matches!(a.command, Command::Keys { .. }),
+                "conditional release requires keys"
+            );
+            ensure!(
+                a.when.is_none() || matches!(a.command, Command::Keys { .. }),
+                "gated action requires keys"
+            );
             ensure!(
                 (1..=500).contains(&a.tolerance()) && (end..=10000).contains(&a.at_ms),
                 "overlap or invalid timing"
@@ -146,4 +159,85 @@ fn schema_and_budget_are_not_optional() -> Result<()> {
         assert!(validate(&graph).is_err());
     }
     Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gate {
+    pub region: [u32; 4],
+    pub timeout_ms: u64,
+    pub max_age_ms: u64,
+    pub test: Test,
+}
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Test {
+    Anchor {
+        sha256: String,
+        absent: bool,
+    },
+    Stable {
+        changed: bool,
+    },
+    Template {
+        sha256: String,
+        template: crate::recognition::Template,
+    },
+    Text {
+        label: String,
+    },
+    Crossing {
+        color: Box<crate::recognition::ColorBlobSpec>,
+        axis: usize,
+        increasing: bool,
+        line: u32,
+        band: u32,
+    },
+}
+impl Gate {
+    fn validate(&self, size: [u32; 2]) -> Result<()> {
+        let [x, y, w, h] = self.region;
+        ensure!(
+            (8..=512).contains(&w)
+                && (8..=512).contains(&h)
+                && x.saturating_add(w) <= size[0]
+                && y.saturating_add(h) <= size[1]
+                && (1..=5000).contains(&self.timeout_ms)
+                && (1..=500).contains(&self.max_age_ms),
+            "invalid gate bounds"
+        );
+        match &self.test {
+            Test::Crossing {
+                color,
+                axis,
+                line,
+                band,
+                ..
+            } => {
+                ensure!(
+                    *axis < 2
+                        && color.select == "unique"
+                        && color.search_region.is_none()
+                        && color.min_fill_ratio.is_some_and(|f| f >= 0.25)
+                        && color.max_drift_px > 0.0
+                        && *band > 0
+                        && *line > *band
+                        && line.saturating_add(*band) < [w, h][*axis],
+                    "invalid trajectory gate"
+                );
+                color.validate([w, h])?;
+            }
+            Test::Template { template, sha256 } => template.validate(self.region, sha256)?,
+            Test::Anchor { sha256, .. } => validate_anchor(self.region, sha256, false, size)?,
+            Test::Text { label } => ensure!(
+                matches!(
+                    label.as_str(),
+                    "ready" | "start" | "finish" | "准备" | "开始" | "结束"
+                ),
+                "text outside allowlist"
+            ),
+            Test::Stable { .. } => (),
+        }
+        Ok(())
+    }
 }

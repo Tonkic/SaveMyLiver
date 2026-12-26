@@ -44,3 +44,9 @@
 新图显式设置 `schema:2`。在带精确 RGB 主锚点和非空 `next` 的节点使用 `skill:"sequence"`，例如 `sequence:[{"at_ms":0,"late_ms":150,"command":{"kind":"keys","keys":["left","space"],"hold_ms":80}}]`。最多 16 项，按节点内相对毫秒调度，不重叠，合计不超过 10 秒。保持 1–1200 毫秒，迟到容差 1–500 毫秒（默认 150）；超时停止，不补按。`keys` 接受 1–4 个不重复的方向键、空格或 Esc（小写）；每键扣一次预算。
 
 `drag` 的 `from` 和 `to` 必须在主框内，`steps` 为 1–16，`hold_ms` 至少每步 8 毫秒；扣除定位、按下及每次移动的预算。`move_relative` 只接受非零、每轴绝对值最多 2000 的 `dx/dy`；当前只有无状态相对移动，缺少控制帧绑定，因此含此指令的整包仅能离线推演或预览。真实序列要求 D3D11 控制租约、显式摘要及 `confirm_input:true`，每项前重新双帧确认。`before_sequence` 不表示动作已执行。实际时序和游戏效果尚待授权实测。
+
+### 按视觉条件触发和松开
+
+`keys` 可增加同级 `when` 或 `release_when`。例：`{"region":[40,40,120,32],"timeout_ms":300,"max_age_ms":80,"test":{"kind":"stable","changed":true}}`。按下前持续检查节点的静态锚点。超时、过期或歧义都不补按。松开条件的期限不超过 `hold_ms`，失败也会尝试释放。必须由同代次租约端明确提供 `observe_while_held`、`release_on_disconnect` 和有效 `hold_watchdog_ms` 才尝试条件松开；这些是需要协商的接口，尚未核实上游支持。
+
+`test.kind` 可选 `anchor`（`sha256` 和 `absent`）、`stable`（`changed`）、`template`（特征与摘要）、`text`（固定 `label`：准备、开始、结束或对应小写英文 ready、start、finish）或 `crossing`。静态条件需要连续两次命中；穿越条件用 `color` 的唯一连通域、`min_fill_ratio` 和 `max_drift_px`，沿 `axis`（0 横向、1 纵向）按 `increasing` 指定方向跨过局部 `line` 并落入 `band`。每次需从线前重新跟踪；失焦、反向、重复帧或过龄即停。`local_late_us` 是本地调度偏差，不是物理按键时刻。无后端计数时丢帧未知。收到 MCP 取消或可观察的断连后在安全检查点停止；同步调用不会被强制打断。

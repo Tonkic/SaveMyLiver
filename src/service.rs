@@ -675,12 +675,34 @@ pub fn serve() -> Result<()> {
     // Keep the blocking stdin read separate so an idle server can retire between calls.
     // Only this thread dispatches requests and writes replies. Never replay a line.
     let (tx, rx) = std::sync::mpsc::sync_channel(0);
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
     std::thread::spawn(move || {
         let mut src = io::stdin().lock();
+        let mut previous: Option<(Value, Arc<AtomicBool>)> = None;
         loop {
             let request = read_request(&mut src);
             let finished = !matches!(&request, Ok(Some(_)));
-            if tx.send(request).is_err() || finished {
+            let parsed = request
+                .as_ref()
+                .ok()
+                .and_then(|v| v.as_ref())
+                .and_then(|line| serde_json::from_slice::<Value>(line).ok());
+            if let Some((id, flag)) = &previous
+                && (finished
+                    || parsed.as_ref().is_some_and(|v| {
+                        v["method"] == "notifications/cancelled" && v["params"]["requestId"] == *id
+                    }))
+            {
+                flag.store(true, Ordering::Release);
+            }
+            let cancel = Arc::new(AtomicBool::new(false));
+            if let Some(id) = parsed.as_ref().and_then(|v| v.get("id")) {
+                previous = Some((id.clone(), cancel.clone()));
+            }
+            if tx.send((request, cancel)).is_err() || finished {
                 break;
             }
         }
@@ -688,9 +710,9 @@ pub fn serve() -> Result<()> {
     let mut notifier = crate::scripts::patrol::Notifier::default();
     loop {
         use std::sync::mpsc::RecvTimeoutError;
-        let line = match rx.recv_timeout(std::time::Duration::from_secs(1)) {
-            Ok(value) => match value? {
-                Some(line) => line,
+        let (line, cancel) = match rx.recv_timeout(std::time::Duration::from_secs(1)) {
+            Ok((value, flag)) => match value? {
+                Some(line) => (line, flag),
                 None => break,
             },
             Err(RecvTimeoutError::Disconnected) => break,
@@ -722,7 +744,7 @@ pub fn serve() -> Result<()> {
         }
         let reply = match serde_json::from_slice(&line) {
             Ok(v) => {
-                let response = handle(&v);
+                let response = crate::exploration_evidence::cancellable(cancel, || handle(&v));
                 if v["method"] == "logging/setLevel"
                     && response.as_ref().is_some_and(|r| r.get("result").is_some())
                 {

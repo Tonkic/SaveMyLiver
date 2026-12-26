@@ -30,7 +30,7 @@ fn until(end: Instant, check: &impl Fn() -> Result<()>) -> Result<()> {
     }
 }
 // Attempt every release even when the corresponding down receipt was lost.
-fn keys<B: Backend>(
+pub(super) fn keys<B: Backend>(
     input: &mut Input<B>,
     meta: &Value,
     keys: &[String],
@@ -115,17 +115,29 @@ impl Sequence<'_> {
             let target = start + Duration::from_millis(a.at_ms);
             until(target, &check)?;
             let mut meta = self.confirm(input, source, &check)?;
+            let mut scheduled = target;
+            if let Some(gate) = &a.when {
+                meta = self.gate(input, source, gate, start + Duration::from_secs(10), &check)?;
+                scheduled = Instant::now();
+            }
             input.acquire(&meta)?;
             input.fence = None;
             if let Command::Drag { from, .. } = &a.command {
                 ready()?;
                 check()?;
+                ensure!(
+                    target.elapsed() <= Duration::from_millis(a.tolerance()),
+                    "late preposition"
+                );
                 input.position(&meta, *from, false)?;
                 meta = self.confirm(input, source, &check)?;
             }
             ready()?;
             check()?;
-            let late = target.elapsed();
+            if let Some(gate) = &a.when {
+                ensure!(trigger::age(&meta)? <= gate.max_age_ms, "expired trigger");
+            }
+            let late = scheduled.elapsed();
             ensure!(
                 late <= Duration::from_millis(a.tolerance()),
                 "sequence deadline missed; do not replay"
@@ -134,8 +146,14 @@ impl Sequence<'_> {
                 Command::Keys {
                     keys: chord,
                     hold_ms,
-                } => keys(input, &meta, chord, &check, |_| {
-                    until(Instant::now() + Duration::from_millis(*hold_ms), &check)
+                } => keys(input, &meta, chord, &check, |input| {
+                    let end = Instant::now() + Duration::from_millis(*hold_ms);
+                    if let Some(gate) = &a.release_when {
+                        self.gate(input, source, gate, end, &check)?;
+                        Ok(())
+                    } else {
+                        until(end, &check)
+                    }
                 })?,
                 Command::Drag {
                     from,
@@ -181,7 +199,7 @@ impl Sequence<'_> {
                 }
                 Command::MoveRelative { .. } => anyhow::bail!("relative motion unavailable"),
             }
-            samples.push(json!({"planned_ms":a.at_ms,"local_late_us":late.as_micros(),"release_ack":true,"cost":a.cost()}));
+            samples.push(json!({"planned_ms":a.at_ms,"local_late_us":late.as_micros(),"release_ack":true,"cost":a.cost(),"visual_trigger":a.when.is_some(),"conditional_release":a.release_when.is_some(),"dropped_frames":"unknown"}));
         }
         Ok(json!({"sequence":samples,"backend_timing":"unknown"}))
     }
