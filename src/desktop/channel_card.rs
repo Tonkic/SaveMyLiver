@@ -1,4 +1,4 @@
-//! A single machine gauge followed by compact, task-first channel cards.
+//! Three machine-wide resource rings followed by compact, task-first channel cards.
 use super::*;
 use egui::{Align2, FontId, Sense, Stroke};
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -13,35 +13,31 @@ const ACCENTS: [Color32; 5] = [
 
 pub(super) fn gauge(ui: &mut Ui, usage: [Option<u8>; 3]) {
     let pal = controls::palette(ui);
-    let colors = [
-        Color32::from_rgb(39, 135, 239),
-        Color32::from_rgb(21, 177, 144),
-        Color32::from_rgb(151, 103, 230),
+    let [cpu, memory, dedicated] = usage;
+    let metrics = [
+        ("内存", memory, Color32::from_rgb(21, 177, 144)),
+        ("CPU", cpu, Color32::from_rgb(39, 135, 239)),
+        ("显存", dedicated, Color32::from_rgb(151, 103, 230)),
     ];
     let compact = ui.ctx().screen_rect().height() < 540.;
     let height = if compact { 108. } else { 128. };
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let center = rect.center();
-    let offset = (rect.width() * 0.34).min(152.);
+    let spacing = (rect.width() / 3.).min(152.);
+    let radius = ((height - 40.) * 0.5).min(spacing * 0.5 - 9.);
     let p = ui.painter();
     p.rect_filled(rect, 16., pal.card_bg);
-    for (i, (label, dx)) in [("CPU", 0.), ("内存", -offset), ("显存", offset)]
-        .into_iter()
-        .enumerate()
-    {
-        let radius = if compact {
-            47. - i as f32 * 8.
-        } else {
-            54. - i as f32 * 9.
-        };
-        let color = colors[i];
+    for (i, (label, reading, color)) in metrics.into_iter().enumerate() {
+        let center = egui::pos2(
+            rect.center().x + (i as f32 - 1.) * spacing,
+            rect.top() + 10. + radius,
+        );
         p.circle_stroke(
             center,
             radius,
             Stroke::new(6_f32, pal.card_bg.lerp_to_gamma(color, 0.16)),
         );
-        if let Some(value) = usage[i].filter(|v| *v > 0) {
+        if let Some(value) = reading.filter(|v| *v > 0) {
             let point = |step: u8| {
                 center + egui::Vec2::angled(TAU * f32::from(step) / 100. - FRAC_PI_2) * radius
             };
@@ -53,35 +49,25 @@ pub(super) fn gauge(ui: &mut Ui, usage: [Option<u8>; 3]) {
                 p.circle_filled(point(step), 3., color);
             }
         }
-        let pos = center + vec2(dx, 0.);
-        let value = usage[i].map_or_else(|| "—".into(), |v| format!("{v}%"));
-        let size = match (i, compact) {
-            (0, true) => 17.,
-            (0, false) => 20.,
-            _ => 26.,
-        };
+        let value = reading.map_or_else(|| "—".into(), |v| format!("{v}%"));
+        let size = if radius < 39. { 19. } else { 23. };
         p.text(
-            pos + vec2(0., -9.),
+            center,
             Align2::CENTER_CENTER,
             value,
             FontId::proportional(size),
             pal.ink,
         );
-        let label_pos = pos + vec2(0., 14.);
-        if i != 0 {
-            p.circle_filled(label_pos - vec2(21., 0.), 4., color);
-        }
+        let label_pos = egui::pos2(center.x, rect.bottom() - 15.);
         p.text(
             label_pos,
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(14.),
-            if i == 0 { pal.link_blue } else { pal.muted },
+            pal.muted,
         );
     }
-    response.on_hover_text(
-        "整机占用 · 从外到内：CPU、物理内存、专用显存。每 5 秒刷新，— 表示暂无读数。",
-    );
+    response.on_hover_text("整机占用 · 物理内存、CPU、专用显存。每 5 秒刷新，— 表示暂无读数。");
 }
 
 fn header(ui: &mut Ui, index: usize, name: &str, task: Option<&Value>) {

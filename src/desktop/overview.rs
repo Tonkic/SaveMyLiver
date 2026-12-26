@@ -100,7 +100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_machine_gauge_above_tasks_in_both_themes() {
+    fn three_separate_resource_rings_above_tasks_in_both_themes() {
         for size in [vec2(340., 460.), vec2(420., 680.)] {
             for dark in [false, true] {
                 let mut app = Desktop::initial();
@@ -138,6 +138,32 @@ mod tests {
                 assert!(ram.left() >= 0. && ram.right() < cpu.left());
                 assert!(cpu.right() < gpu.left() && gpu.right() <= size.x);
                 assert!(gpu.bottom() < bounds("示例任务").top());
+                let rings: Vec<_> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Circle(c) if c.radius > 30. && c.stroke.width > 0. => Some(c),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(rings.len(), 3);
+                for (ring, (value, label)) in
+                    rings
+                        .iter()
+                        .zip([(ram, "内存"), (cpu, "CPU"), (gpu, "显存")])
+                {
+                    assert!(ring.center.distance(value.center()) < 1.5);
+                    assert!((ring.center.x - bounds(label).center().x).abs() < 1.5);
+                    assert!(ring.center.y + ring.radius < bounds(label).top());
+                }
+                for pair in rings.windows(2) {
+                    assert_eq!(pair[0].radius, pair[1].radius);
+                    assert_eq!(pair[0].center.y, pair[1].center.y);
+                    assert!(
+                        pair[1].center.x - pair[0].center.x
+                            > 2. * pair[0].radius + pair[0].stroke.width
+                    );
+                }
                 let labels: Vec<_> = out
                     .shapes
                     .iter()

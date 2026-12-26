@@ -70,6 +70,24 @@
   ],
   "prompts": [
     {
+      "id": "046736b9b19c4322ba4c4ca3725cc3c3",
+      "goal": "monitor",
+      "text": "监控页顶部的内存、CPU、显存各用一个独立圆环，按这个顺序横向放在一起，每个圈里显示自己的百分比。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T04:56:03+08:00",
+      "codeFiles": [
+        "src/desktop/channel_card.rs",
+        "src/desktop/overview.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "285fd7d591ac45a8837c191ed2789291",
       "goal": "monitor",
       "text": "监控页不用给每个通道重复显示资源。把整机 CPU、内存、显存的百分比集中到顶部一个圆形仪表里，下面每个通道直接显示正在运行的任务。",
