@@ -210,6 +210,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 - 主控拒绝启动（`start rejected`）或启动回执丢失（`dispatch unconfirmed`）时，不报告交接成功。即使传了 `wait: false`，也要先查原通道状态，不要重复启动。
 - **先核对队列，再判断结果。** `queue.state` 为 `running`、`idle`、`abnormal` 或 `unknown`。`is_running` 和 `has_abnormal` 是原始全局标志，缺失或类型错误时为 `null`。指定通道时，状态还会核对归属和通道证据。`queue_idle: false` 表示未确认可用，不一定正在运行。
 - `script_run` 的 `stop` 和 `status` 建议指定 `channel_id`。省略通道时，如果全局显示空闲，但已上报的通道队列仍在运行、异常或无法核验，`queue_idle` 为 `false`，手动停止返回 `stop_requested`，不会逐个通道补发停止请求。旧主控未提供通道队列时仍按全局标志判断。即使返回 `stopped`，也不能据此认定所有通道的输入都已释放。
+- 收到 `stop_requested` 后，按[队列状态与未决标记恢复](evidence-memory.md#队列状态与未决标记恢复)先用 `script_tasks` 核对任务归属，再按已确认的 `channel_id` 查询 `status`。归属不明或输入释放未确认时，不要补发停止请求或接管输入。
 - 如果 `script_run` 启动后还没观察到运行就遇到 `STOP`，一次空闲快照不能排除延迟启动。此时即使 `queue.state` 是 `idle`，`queue_idle` 仍为 `false`。先确认脚本状态和输入释放，再接管。
 - `wait` 固定起始通道和首次确认的运行任务 ID，拿到通道锁后重新查询。若此时换了任务、从空闲变为运行或归属不明，返回 `queue_unknown`，不接管新任务。若锁内首次只见空闲，返回 `idle`，不当作完成。多通道环境下，如果主控未报告队列归属，请传入 `channel_id`。
 - `start` 按本次派发的任务清单和顺序核对运行任务。运行中已知的 ID 消失、变为无关任务或与通道信息冲突时，停止监控，不自动停止新任务。旧版主控始终不提供任务 ID 时，只能核对通道和队列状态。
