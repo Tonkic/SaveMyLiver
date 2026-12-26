@@ -142,6 +142,67 @@ mod tests {
     }
 
     #[test]
+    fn queue_banner_during_press_keeps_the_original_channel_details_click() {
+        for size in [vec2(340., 460.), vec2(420., 680.)] {
+            let mut app = Desktop::initial();
+            app.full_access = false;
+            let mut state = json!({"channels":[{"id":"demo-id","name":"Demo","state":"Connected","ready":true,"online":true}],"queue_running":false});
+            app.apply_overview(Ok(state.clone()), true);
+            let ctx = egui::Context::default();
+            let render = |app: &mut Desktop, events| {
+                app.last = Instant::now();
+                app.last_overview = Instant::now();
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                };
+                ctx.run(raw, |ctx| {
+                    app.poll();
+                    app.panel(ctx);
+                })
+            };
+            let details_center = |output: egui::FullOutput| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| {
+                        if let egui::Shape::Text(text) = &clipped.shape
+                            && text.galley.text() == icon::DOTS_THREE
+                        {
+                            return Some(text.pos + text.galley.size() * 0.5);
+                        }
+                        None
+                    })
+                    .expect("channel details icon")
+            };
+            let _ = render(&mut app, vec![]);
+            let pos = details_center(render(&mut app, vec![]));
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let _ = render(&mut app, vec![egui::Event::PointerMoved(pos), button(true)]);
+            assert!(app.detail.is_none());
+            state["queue_running"] = json!(true);
+            let (tx, rx) = mpsc::channel();
+            app.overview = Some(rx);
+            tx.send(Ok(state)).unwrap();
+            let moved = details_center(render(&mut app, vec![]));
+            assert!(moved.y > pos.y + 32.);
+            let _ = render(&mut app, vec![button(false)]);
+            assert!(
+                app.detail
+                    .as_deref()
+                    .is_some_and(|text| text.lines().any(|line| line == "demo-id"))
+            );
+            assert!(app.confirm.is_none() && app.job.is_none());
+        }
+    }
+
+    #[test]
     fn foreground_job_discards_late_snapshot() {
         let mut app = Desktop::initial();
         let (tx, rx) = mpsc::channel();

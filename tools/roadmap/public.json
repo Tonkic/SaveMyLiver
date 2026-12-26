@@ -70,6 +70,33 @@
   ],
   "prompts": [
     {
+      "id": "4f43ff279dc74b4a91eca2bf023757ae",
+      "goal": "session",
+      "text": "再核实四个场景：连接前通道状态变了，会不会重复连接或误报已就绪？全局空闲和通道状态冲突时，能否确认停止？按住通道详情时出现队列横幅，会不会丢掉点击？更新失败后断网，还能看到上次更新的提示吗？只修证据充分的问题，保留原有分工，不扩大停止范围。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-26",
+      "capturedAt": "2026-12-26T20:18:51+08:00",
+      "codeFiles": [
+        "src/channel.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/update.rs",
+        "src/desktop/update/switch.rs",
+        "src/scripts.rs",
+        "src/service.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts",
+        "monitor",
+        "c0332b4f86084bb79af6a2a83dd958c3"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "3b312b8b97ae40e9a537e521da12fc75",
       "goal": "6e986e3b6de24954afd819f2f18cb7f8",
       "text": "创建发布草稿前，请确认同名标签指向这次构建的提交。对不上或查不清就停下，不要移动标签。检查投稿邮箱时，别把读取失败当作没收到邮件。部分失败时提醒我，只处理成功读取的邮件，不要泄露投稿信息。端口留空时，连接检查和收件都用默认值。",

@@ -18,13 +18,31 @@ pub(crate) fn is_trial() -> bool {
 }
 
 pub(super) fn failed(root: &Path, digest: &str) -> Result<bool> {
+    Ok(failed_digest(root)?.as_deref() == Some(digest))
+}
+
+pub(super) fn failed_digest(root: &Path) -> Result<Option<String>> {
+    let dir = root.join("updates");
+    if !dir.try_exists()? {
+        return Ok(None);
+    }
+    ensure!(packs::plain(&dir)?.is_dir(), "更新目录无效");
     let path = root.join(FAILED);
     if !path.try_exists()? {
-        return Ok(false);
+        return Ok(None);
     }
     let meta = packs::plain(&path)?;
     ensure!(meta.is_file() && meta.len() == 64, "更新状态无效");
-    Ok(fs::read_to_string(path)? == digest)
+    let mut digest = String::new();
+    fs::File::open(path)?.take(65).read_to_string(&mut digest)?;
+    ensure!(
+        digest.len() == 64
+            && digest
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "更新状态无效"
+    );
+    Ok(Some(digest))
 }
 
 fn verified(path: &Path, digest: &str) -> Result<fs::File> {

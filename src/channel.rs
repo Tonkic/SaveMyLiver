@@ -98,6 +98,22 @@ pub(crate) fn prepare_mode(api: &Local, channel_id: &str, full: bool) -> Result<
 }
 
 pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
+    connect_in(
+        &packs::home()?,
+        api.port,
+        args,
+        || api.targets(),
+        |request| api.call("yomori_connect", request),
+    )
+}
+
+fn connect_in(
+    root: &std::path::Path,
+    port: u16,
+    args: &Value,
+    mut snapshot: impl FnMut() -> Result<Value>,
+    request: impl FnOnce(Value) -> Result<Value>,
+) -> Result<Value> {
     let target = args.get("target").and_then(Value::as_str);
     let channel_id = args
         .get("channel_id")
@@ -109,18 +125,14 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
         "target and channel_id are mutually exclusive"
     );
 
-    let root = packs::home()?;
-    let full = repair::is_full_access_in(&root)?;
+    let full = repair::is_full_access_in(root)?;
     if disconnect {
         ensure!(full, "full access mode required to disconnect a channel");
     }
-    let initial = api.targets()?;
-    ensure!(
-        initial["capabilities"]["connect"] == true,
-        "Yomori connect is unavailable"
-    );
+    // The first snapshot only selects the ID whose dispatch lock we need.
+    let initial = snapshot()?;
     let selected = if let Some(alias) = target {
-        if let Some(registered) = targets::registered(&root, api.port, alias)? {
+        if let Some(registered) = targets::registered(root, port, alias)? {
             bound_channel(&initial, &registered.channel_id)?;
             registered.channel_id
         } else {
@@ -130,17 +142,29 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
         choose(&initial, channel_id)?
     };
     let _lock = if full {
-        dispatch::dispatch_lock_for(&root, Some(&selected))?
+        dispatch::dispatch_lock_for(root, Some(&selected))?
     } else {
-        dispatch::dispatch_guard_for(&root, Some(&selected))?.0
+        dispatch::dispatch_guard_for(root, Some(&selected))?.0
     };
 
+    let current = snapshot()?;
+    let before = bound_channel(&current, &selected)?;
+    ensure!(
+        current["capabilities"]["connect"] == true,
+        "Yomori connect is unavailable"
+    );
+    if !disconnect {
+        if ready(before) {
+            return result(current, &selected, true);
+        }
+        ensure!(
+            full || before["state"] == "Disconnected",
+            "channel is not ready; connect state is not safe to retry"
+        );
+    }
+    request(json!({"channel":selected,"disconnect":disconnect}))?;
+    let after = snapshot()?;
     if disconnect {
-        api.call(
-            "yomori_connect",
-            json!({"channel":selected,"disconnect":true}),
-        )?;
-        let after = api.targets()?;
         let row = bound_channel(&after, &selected)?;
         return Ok(json!({
             "channel_id": selected,
@@ -153,26 +177,127 @@ pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
             "queue_running": after["queue_running"]
         }));
     }
-
-    let before = bound_channel(&initial, &selected)?;
-    if ready(before) {
-        return result(initial, &selected, true);
-    }
-    ensure!(
-        full || before["state"] == "Disconnected",
-        "channel is not ready; connect state is not safe to retry"
-    );
-    api.call(
-        "yomori_connect",
-        json!({"channel":selected,"disconnect":false}),
-    )?;
-    let after = api.targets()?;
     result(after, &selected, false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn snapshot(connected: bool) -> Value {
+        json!({"capabilities":{"connect":true},"channels":[{
+            "id":"a", "name":"demo", "ready":connected, "online":connected,
+            "state":if connected {"Connected"} else {"Disconnected"}
+        }]})
+    }
+
+    #[test]
+    fn connect_does_not_use_the_initial_state_after_guard_or_refresh_failure() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let pending = dispatch::input_pending_path(root, Some("a"));
+        std::fs::create_dir_all(pending.parent().unwrap())?;
+        for blocked in [true, false] {
+            if blocked {
+                std::fs::write(&pending, b"pending")?;
+            }
+            let mut reads = 0;
+            let error = connect_in(
+                root,
+                1,
+                &json!({}),
+                || {
+                    reads += 1;
+                    ensure!(reads == 1, "snapshot unavailable");
+                    Ok(snapshot(true))
+                },
+                |_| panic!("unexpected dispatch"),
+            )
+            .unwrap_err();
+            if blocked {
+                assert_eq!(reads, 1);
+                assert_eq!(error.to_string(), "unresolved operation");
+                assert_eq!(std::fs::read(&pending)?, b"pending");
+                std::fs::remove_file(&pending)?;
+            } else {
+                assert_eq!(reads, 2);
+                assert_eq!(error.to_string(), "snapshot unavailable");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn connect_uses_the_locked_snapshot_for_reuse_and_dispatch() -> Result<()> {
+        for already_ready in [true, false] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path();
+            let mut reads = 0;
+            let mut calls = 0;
+            let value = connect_in(
+                root,
+                1,
+                &json!({"channel":"demo"}),
+                || {
+                    reads += 1;
+                    assert_eq!(
+                        dispatch::dispatch_lock_for(root, Some("a")).is_err(),
+                        reads > 1
+                    );
+                    Ok(match reads {
+                        1 => snapshot(!already_ready),
+                        2 => snapshot(already_ready),
+                        3 => snapshot(true),
+                        _ => panic!("unexpected read"),
+                    })
+                },
+                |args| {
+                    assert!(dispatch::dispatch_lock_for(root, Some("a")).is_err());
+                    assert_eq!(args, json!({"channel":"a","disconnect":false}));
+                    calls += 1;
+                    Ok(Value::Null)
+                },
+            )?;
+            assert_eq!(value["reused"], already_ready);
+            assert_eq!((reads, calls), if already_ready { (2, 0) } else { (3, 1) });
+            assert!(dispatch::dispatch_lock_for(root, Some("a")).is_ok());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn locked_channel_cannot_follow_a_name_or_lost_capability() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut replaced = snapshot(false);
+        replaced["channels"][0]["id"] = json!("b");
+        replaced["channels"][0]["name"] = json!("a");
+        let mut unavailable = snapshot(false);
+        unavailable["capabilities"]["connect"] = json!(false);
+        let mut connecting = snapshot(false);
+        connecting["channels"][0]["state"] = json!("Connecting");
+        for disconnect in [false, true] {
+            repair::configure_access_mode_in(
+                dir.path(),
+                if disconnect { "full" } else { "standard" },
+            )?;
+            let mut cases = vec![replaced.clone(), unavailable.clone()];
+            if !disconnect {
+                cases.push(connecting.clone());
+            }
+            for changed in cases {
+                let mut states = [snapshot(false), changed].into_iter();
+                let result = connect_in(
+                    dir.path(),
+                    1,
+                    &json!({"channel_id":"a","disconnect":disconnect}),
+                    || Ok(states.next().unwrap()),
+                    |_| panic!("unexpected dispatch"),
+                );
+                assert!(result.is_err() && states.next().is_none());
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn multiple_channels_require_explicit_selection() {

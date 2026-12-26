@@ -371,12 +371,24 @@ pub(super) struct Updates {
     pending: Option<Receiver<Result<Check>>>,
     ready: Option<Arc<Ready>>,
     restart: Restart,
+    notice: Option<&'static str>,
     status: String,
 }
 
 impl Updates {
     pub(super) fn new() -> Self {
-        let choice = load();
+        Self::initial(load(), install_dir().ok().as_deref(), is_trial())
+    }
+
+    fn initial(choice: Result<Channel>, root: Option<&Path>, trial: bool) -> Self {
+        // The marker also exists during a healthy trial, before the supervisor accepts it.
+        let notice = root
+            .filter(|_| !trial)
+            .and_then(|root| match switch::failed_digest(root) {
+                Ok(Some(_)) => Some("上次更新未确认完成。请核对当前版本。"),
+                Ok(None) => None,
+                Err(_) => Some("无法读取上次更新状态，请核对当前版本。"),
+            });
         let valid = choice.is_ok();
         Self {
             restart: Restart::new(),
@@ -384,6 +396,7 @@ impl Updates {
             next: valid.then(Instant::now),
             pending: None,
             ready: None,
+            notice,
             status: if valid {
                 String::new()
             } else {
@@ -541,6 +554,12 @@ impl Updates {
                     "跟随正式发布。空闲时自动更新并重启护肝酱。"
                 },
             );
+            if !standalone_pet
+                && self.ready.is_none()
+                && let Some(notice) = self.notice
+            {
+                ui.label(notice);
+            }
             ui.label(&self.status);
             if self.channel == Channel::Stable && KIND == Some("beta") {
                 ui.hyperlink_to(
@@ -572,6 +591,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn offline_check_preserves_local_notice_without_authorizing_a_retry() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let initial = |trial| Updates::initial(Ok(Channel::Stable), Some(root), trial);
+        assert!(initial(false).notice.is_none());
+        fs::create_dir(root.join("updates"))?;
+        let marker = root.join("updates/failed.sha256");
+        fs::write(&marker, "a".repeat(64))?;
+        assert!(initial(true).notice.is_none());
+        let mut updates = initial(false);
+        let notice = updates.notice.unwrap();
+        assert!(notice.contains("未确认完成"));
+        let ctx = egui::Context::default();
+        let (tx, rx) = mpsc::channel();
+        updates.pending = Some(rx);
+        assert!(tx.send(Err(anyhow::anyhow!("网络不可用"))).is_ok());
+        updates.receive(&ctx);
+        assert!(updates.ready.is_none() && !updates.restart.preparing());
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| updates.show(ui, false));
+        });
+        for label in [notice, "网络不可用"] {
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::Text(t) if t.galley.text() == label)));
+        }
+        assert!(switch::failed(root, &"a".repeat(64))?);
+        assert!(!switch::failed(root, &"b".repeat(64))?);
+        fs::write(&marker, "z".repeat(64))?;
+        assert!(switch::failed(root, &"a".repeat(64)).is_err());
+        assert!(initial(false).notice.unwrap().contains("无法读取"));
+        Ok(())
+    }
+
+    #[test]
     fn pet_receives_manual_checks_without_scheduling_or_restarting() {
         let ctx = egui::Context::default();
         let mut updates = Updates {
@@ -580,6 +633,7 @@ mod tests {
             pending: None,
             ready: None,
             restart: Restart::new(),
+            notice: None,
             status: String::new(),
         };
         updates.receive(&ctx);
@@ -717,6 +771,7 @@ mod tests {
                     paused: false,
                 })),
                 restart: Restart::new(),
+                notice: None,
                 status: "正在检查并下载可用更新…".into(),
             };
             let _ = ctx.run(

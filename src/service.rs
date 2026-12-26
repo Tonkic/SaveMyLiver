@@ -65,7 +65,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "script_run",
-        "交接已审阅任务。默认 start 等待 300 秒，超时尝试停止；查进度用 status，长任务用 script_patrol。独立辅助传 task_digest、task ID、channel_id、confirm_input、同进程 pre_check.require 和 stop_watch、stop_script_only:true。",
+        "交接已审阅任务。默认 start 等待 300 秒，超时尝试停止；查进度用 status，长任务用 script_patrol。stop 建议指定 channel_id；stop_requested 不代表输入已释放。独立辅助传 task_digest、task ID、channel_id、confirm_input、同进程 pre_check.require 和 stop_watch、stop_script_only:true。",
         json!({"action":{"type":"string","enum":["start","status","wait","stop"]},"channel":text,"channel_id":text,"process_exe":text,"task":text,"tasks":{"type":"array","items":text,"minItems":1,"maxItems":16},"confirm_input":yes,"auto_connect":flag,"wait":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":3600},"poll_ms":{"type":"integer","minimum":200,"maximum":5000},"stop_on_timeout":flag,"stop_script_only":flag,"stall_timeout_secs":{"type":"integer","minimum":10,"maximum":1800},"stop_on_stall":flag,"stall_threshold":{"type":"number","minimum":0.0005,"maximum":0.05},"pre_check":{"type":"object"},"post_check":{"type":"object"},"stop_watch":{"type":"object"},"include_image":flag,"full_resolution":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840},"regions":{"type":"array","minItems":1,"maxItems":8,"items":region},"exclude_cursor":flag}),
         &[],
         false,
@@ -86,7 +86,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_connect",
-        "连接或（full 模式下）断开已有副会话。可传 target、channel（名称或 ID）或 channel_id，单通道可省略。已就绪时直接复用。",
+        "连接或（full 模式下）断开已有副会话。可传 target、channel（名称或 ID）或 channel_id，单通道可省略。锁内复核原通道 ID 和状态，已就绪时复用。",
         json!({"target":text,"channel":text,"channel_id":text,"disconnect":flag}),
         &[],
         false,

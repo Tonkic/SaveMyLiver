@@ -63,6 +63,8 @@
 
 脚本启动回执未确认时，用 `script_run` 的 `action: "status"` 核对原通道；巡检任务还要查 `script_patrol` 的 `status`。一次空闲快照不能排除延迟启动，也不能证明输入已释放。如果还未观察到运行就遇到 `STOP`，仅见 `idle` 时仍返回 `queue_idle: false`。核实脚本状态和输入释放前，不要重复启动或接管输入。
 
+未指定通道调用 `script_run` 的 `stop` 或 `status` 时，`queue.is_running: false` 只表示全局标志为闲。若通道队列与之冲突，`queue_idle` 仍为 `false`。看到 `stop_requested` 时，先指定原 `channel_id` 查询 `status`，核对任务和输入释放，不要向其他通道补发停止请求。
+
 在 `standard` 模式下，活动执行出现未决回执、输入释放存疑或存在旧版残留 `pending.json` 标记时均停止并要求人工核对。在 `full`（完全访问）模式下，Agent 可使用 `admin_state` 检查并清理本地 `STOP` / `input.pending` / 历史残留 `daily_pending` 标记；无论哪种模式，`rewards_verified` 均不自动置为 `true`，须由画面或回执核对。详见[访问模式](agent-quickstart.md#sml-访问模式)。
 
 ### 排查 Windows 巡检启动迟迟不返回

@@ -115,6 +115,8 @@ Agent 负责理解目标、规划流程、观察画面和修复活动。实机�
 
 新管理器显示启动页后，通过父子进程的标准流报告构建身份；确认前不接受界面任务。测试版匹配完整主线提交，正式版匹配发布版本。安装或启动验证失败时，仅恢复 `updates/previous` 中经校验的程序和 DirectML 运行库，并按包摘要暂停自动重试。此机制不覆盖断电、磁盘损坏或确认成功后的运行期故障。
 
+更新进程在启动安装器前写入 `updates/failed.sha256`，试启动成功后才尝试删除。默认安装版的普通管理器启动时读取该标记，即使联网检查失败，也能提示上次更新未确认完成。试启动期间不把本次标记当作历史失败。标记不能证明回滚成功；更新包就绪后，以校验过的包摘要判断是否暂停该包的自动重试。
+
 ## 可移植活动包
 
 共享源码使用目录图，分发使用可编辑的 [.smlpack 插件](plugins.md)。[插件仓库](../src/plugins.rs)写入用户目录并原子切换索引；[解包器](../src/bundle.rs)只在内存中解析白名单成员。管理器与 MCP 复用同一个执行器。[运行监控](../src/monitor.rs)记录最近五步和阶段时间线；只有显式传 `cache_frames:true` 才在进程内缓存最近 8 张识别区图像，不写入磁盘。[兼容模式](../src/repair.rs)把可恢复的识别异常交给调用方，修复候选隔离存放。
@@ -179,9 +181,10 @@ SML 通过实时探测运行中 Yomori 主控的 `tools/list`，同时兼容**�
 - **双协议输入与安全释放**：v1 `yomori_window_input` 使用独占租约和控制帧绑定。直接原子点击与活动点击共用回执校验，逐次核对租约、落点、中断标志、时序和递增序号。v2 `yomori_input` 按通道派发，按需置前窗口并换算客户区坐标。输入会推进主控输入代次；活动执行器在成功后释放旧 DXGI 共享纹理句柄，复用 D3D11 设备重开帧流。直接输入的 v2 调用失败时保留未决标记，主控支持时请求 `yomori_stop`，不停止队列。
 - **职责边界、脚本交接与主控拉起**：副会话通道、每日脚本安装与任务队列配置全部归口 Yomori 主控；未启动主控时可通过 `yomori_launch` 自动从标准安装路径拉起。SML 专注声明式活动自动化与活动包社区，不维护第二套每日配置或脚本预设；除 `game_targets(include_yomori_tools:true)` / `yomori_call` 透传外，提供 [脚本交接](../src/scripts.rs)（`script_tasks` 只读枚举并隐藏本机路径，`script_run` 仅允许按任务 ID/名称/序号调用 Yomori 中已配置的任务），在移交输入前按 `channel_id` 核查 `STOP`、`input.<channel_id>.pending`（兼容旧版全局 `input.pending`）与通道级独占 `dispatch.<channel_id>.lock`，支持启动前显存双帧 `pre_check`、结束后 `post_check`（核验假完成）、超时自动停止、`stop_script_only`（向支持的主控透传以尽量保留游戏窗口）、画面静默卡死检测（`stall_timeout_secs` / `stop_on_stall` / `stall_threshold`）、可组合多规则只读 D3D11 显存双帧 `stop_watch`（支持 `stop_on_match: false` 仅返回 `stop_watch_alert` 不杀脚本，OCR 支持 `ocr_scale`），在结束/停止时附带 `remaining_windows`，并在 `status` 中附带 `active_windows`、`input_locked`、脱敏 `recent_logs` 及可选 `include_image: true` 一次取图。
 - **启动与运行证据**：普通启动和巡检共用主控拒绝回执判断，巡检单独持久化交接记录。启动回执不证明任务已运行。[队列策略](../src/scripts/queue_policy.rs)按监控阶段解释空闲快照：等待启动时，常规监控和 `STOP` 分支都不能仅凭空闲确认释放。停止前若复核到目标任务运行，仍按停止回执和后续队列状态判断是否已空闲。
+- **停止范围与结果**：`script_run` 未指定通道的 `stop` 只发送一次未指定通道的请求，不推断主控会停止所有通道。该请求的停止确认和未指定通道的 `status` 共用判断：全局空闲与已报告的通道运行状态冲突时返回 `unknown`，发现通道异常时返回 `abnormal`。保留原始全局标志，不据此扩大停止范围或授予输入权。
 - **通用 MCP 接入**：[MCP 配置模块](../src/connect.rs) 以标准 stdio `savemyliver mcp` 为核心，通过 `mcp-config` 输出通用 `mcpServers` JSON / Claude / Codex / PI 片段，`install` 仅合并已探测到的宿主或显式指定配置文件，`setup` 默认生成项目级通用 `.mcp.json`。
 
-`game_targets` 是只读能力探测；`game_connect` 支持传 `target`、`channel`（名称或 ID）或 `channel_id`，单通道可省略。已就绪只复用，断开只发一次连接请求，随后重新读取状态确认 `Connected`、`mcpReady` 和 `agentOnline`。
+`game_targets` 是只读能力探测。`game_connect` 首次查询按 `target`、`channel`（名称或 ID）或 `channel_id` 选定通道 ID，单通道可省略选择参数。拿到该通道的派发锁后，重新核对原 ID 和连接能力，不按名称改选通道。连接时只复用此时已就绪的通道；需要连接时只发一次请求，再读取状态确认 `Connected`、`mcpReady` 和 `agentOnline`。`full` 模式的断开请求也要先在锁内核对原 ID 和能力。锁只协调遵守同一协议的本机客户端。
 
 SML 默认使用 `standard` 模式，活动执行前核对目标批准的摘要与确认参数，并拒绝通过 MCP 修改目标登记、插件安装、阻塞标记或直调 Yomori。
 

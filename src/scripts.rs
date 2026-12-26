@@ -352,6 +352,30 @@ fn monitored_state(status: &Value, channel: Option<&str>) -> QueueState {
     state
 }
 
+// An unscoped status/stop cannot confirm idle against explicit lane evidence.
+// This is a reporting rule, not permission to stop additional channels.
+fn reported_state(status: &Value, channel: Option<&str>) -> QueueState {
+    let state = monitored_state(status, channel);
+    if channel.is_some() || state != QueueState::Idle || status["channels"].is_null() {
+        return state;
+    }
+    let Some(rows) = status["channels"].as_array() else {
+        return QueueState::Unknown;
+    };
+    let mut confirmed = QueueState::Idle;
+    for row in rows.iter().filter(|row| !row["queue"].is_null()) {
+        let lane = queue::id(&row["id"])
+            .ok()
+            .and_then(|id| channel_queue(status, id));
+        match lane {
+            Some(QueueState::Abnormal) => return QueueState::Abnormal,
+            Some(QueueState::Idle) => (),
+            _ => confirmed = QueueState::Unknown,
+        }
+    }
+    confirmed
+}
+
 // Freeze the lane once, before taking its lock. Never follow a later queue owner.
 fn wait_channel(status: &Value, args: &Value) -> Result<String> {
     let id = if let Some(requested) = resolve_optional_channel(status, args)? {
@@ -1131,7 +1155,7 @@ fn request_stop<B: Backend>(
         let status = api.call("yomori_status", json!({"log_lines":0}))?;
         let state = match (channel_id, tasks.as_deref_mut()) {
             (Some(ch), Some(scope)) => tracked_state(&status, ch, scope),
-            _ => monitored_state(&status, channel_id),
+            _ => reported_state(&status, channel_id),
         };
         if state != QueueState::Running || start.elapsed() >= wait_limit {
             return Ok((
@@ -1809,12 +1833,13 @@ fn status_with_backend<B: Backend>(
         }
         None => dispatch::has_any_input_pending(root)?,
     };
+    let state = reported_state(&status, channel_id.as_deref());
     let mut out = json!({
         "action": "status",
         "channel_id": channel_id,
         "control_allowed": status["controlAllowed"] == true,
-        "queue_idle": monitored_state(&status, channel_id.as_deref()) == QueueState::Idle,
-        "queue": queue_summary(&status, channel_id.as_deref()),
+        "queue_idle": state == QueueState::Idle,
+        "queue": state_summary(&status, state),
         "markers": {
             "stop": stop_exists,
             "input_pending": input_pending
@@ -2559,6 +2584,55 @@ mod tests {
                     None,
                 )?
                 .0
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unscoped_stop_and_status_reject_conflicting_idle_without_extra_stops() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        for (lane, expected) in [
+            (Value::Null, "idle"),
+            (json!({"isRunning":false,"hasAbnormal":false}), "idle"),
+            (json!({"isRunning":true,"hasAbnormal":false}), "unknown"),
+            (json!({"isRunning":false,"hasAbnormal":true}), "abnormal"),
+            (json!({"isRunning":false}), "unknown"),
+            (
+                json!({"isRunning":false,"hasAbnormal":false,"channelId":"ch1"}),
+                "unknown",
+            ),
+        ] {
+            let mut status = status_json(false);
+            status["channels"][1]["queue"] = lane;
+            let mock = MockYomori::new(vec![status]);
+            let (idle, summary, _) = request_stop(
+                &mock,
+                None,
+                Duration::ZERO,
+                Duration::ZERO,
+                false,
+                false,
+                None,
+            )?;
+            assert_eq!(idle, expected == "idle");
+            assert_eq!(summary["state"], expected);
+            assert_eq!(summary["is_running"], false);
+            assert_eq!(summary["has_abnormal"], false);
+            let readback = status_with_backend(&mock, tmp.path(), &json!({}), false)?;
+            assert_eq!(readback["queue_idle"], idle);
+            assert_eq!(readback["queue"], summary);
+            let scoped =
+                status_with_backend(&mock, tmp.path(), &json!({"channel_id":"ch1"}), false)?;
+            assert_eq!(scoped["queue_idle"], true);
+            let calls = mock.calls.borrow();
+            assert_eq!(calls[0].1, json!({"action":"stop"}));
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|(name, _)| name == "yomori_tasks")
+                    .count(),
+                1
             );
         }
         Ok(())
