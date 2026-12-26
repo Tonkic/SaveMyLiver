@@ -93,3 +93,63 @@ fn repeated_frames_and_unknown_release_never_confirm() -> Result<()> {
     assert_eq!(row["screen_changed"], "unknown");
     Ok(())
 }
+
+#[test]
+fn continuous_segment_stops_at_the_first_gap() -> Result<()> {
+    let pair = |i: u64, h: &str| json!([{"seq":i,"local_us":i,"stream":"s","samples":[h.repeat(64)]},{"seq":i+1,"local_us":i+1,"stream":"s","samples":[h.repeat(64)]}]);
+    let step = |i: u64, a: &str, b: &str| json!({"source":"game_input","step_id":i,"issue":"","request_us":i+2,"response_us":i+3,"action":{"kind":"mouse_down","button":"left","point":[3,4]},"dispatched":true,"released":true,"call":{"failed":false,"closed":true,"count":1},"before":pair(i,a),"after":pair(i+4,b)});
+    let mut rows = [step(1, "a", "b"), step(8, "b", "c")];
+    let draft = |rows: &[Value]| {
+        crate::demonstration::segment::draft(&json!([32, 32]), &[[0, 0, 8, 8]], rows)
+    };
+    let graph = draft(&rows)?["graph"].clone();
+    assert_eq!(graph["nodes"][2]["next"], json!([]));
+    let frames = json!([{"id":"a","hits":["s0"]},{"id":"b","hits":["s1"]},{"id":"c","hits":["s2"]},{"id":"d","hits":["s2"]}]);
+    assert_eq!(
+        crate::modules::replay(json!({"graph":graph,"frames":frames}))?["reason"],
+        "confirmed"
+    );
+    rows[1]["before"] = pair(8, "d");
+    assert!(draft(&rows)?["graph"].is_null());
+    assert!(draft(&rows[..1])?["graph"].is_object());
+    Ok(())
+}
+#[test]
+fn isolation_stale_revisions_and_reverting_pointers() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut t = policy::new_task(&run(&json!({"action":"help"}))?["start"])?;
+    let dir = tmp.path().join(queue::id(&t["exploration_id"])?);
+    fs::create_dir(&dir)?;
+    t["rounds"] =
+        json!([{"round_id":"r","state":"sealed","pending":false,"dropped":0,"size":[32,32]}]);
+    let mut a = json!({"action":"stage","round_id":"r","reason":"manual","expected_revision":0,"pack":"demo","graphs":{"demo":{"budget":1,"size":[32,32],"entry":"end","nodes":[{"id":"end","region":[0,0,8,8],"sha256":"a".repeat(64),"next":[]}]}}});
+    let v = versions::run(&dir, &mut t, &a)?;
+    assert_eq!(versions::run(&dir, &mut t, &a)?, v);
+    a["parent_version"] = v["version_digest"].clone();
+    a["graphs"]["demo"]["nodes"][0]["sha256"] = json!("b".repeat(64));
+    assert!(versions::run(&dir, &mut t, &a).is_err());
+    a["expected_revision"] = json!(1);
+    let v2 = versions::run(&dir, &mut t, &a)?;
+    assert_ne!(v2["digest"], v["digest"]);
+    versions::run(
+        &dir,
+        &mut t,
+        &json!({"action":"checkout","version_digest":v["version_digest"],"expected_revision":2}),
+    )?;
+    assert_eq!(store::load(&dir)?["testing"], v["version_digest"]);
+    assert!(!dir.join("active.json").exists());
+    Ok(())
+}
+#[test]
+fn single_peak_is_not_stability() {
+    let mut t = json!({"versions":{"a":{},"b":{}},"rounds":[]});
+    for (i, (pin, value)) in [("a", 12), ("b", 15), ("b", 14), ("b", 13), ("b", 0)]
+        .into_iter()
+        .enumerate()
+    {
+        t["rounds"].as_array_mut().unwrap().push(json!({"trial_id":i,"parent_version":pin,"state":"sealed","pending":false,"dropped":0,"outcome":{"version":pin,"verified":value>0,"value":value}}));
+        compare::update(&mut t, i);
+        assert_eq!(t["best_observed"]["version"], "a");
+        assert_eq!(t["stable"].is_object(), i == 3);
+    }
+}

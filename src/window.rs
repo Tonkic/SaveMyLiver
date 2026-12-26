@@ -1157,6 +1157,14 @@ pub(crate) fn stateless_receipt(reply: &Value) {
     crate::exploration_evidence::receipt("stateless", reply);
 }
 pub fn run(name: &str, args: &Value) -> Result<Value> {
+    run_program(name, args, None)
+}
+pub(crate) fn run_program(
+    name: &str,
+    args: &Value,
+    trial: Option<crate::modules::Program>,
+) -> Result<Value> {
+    let experimental = trial.is_some();
     let live = name == "event_execute";
     let root = packs::home()?;
     let full = crate::repair::is_full_access_in(&root)?;
@@ -1887,7 +1895,15 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
         });
     }
     let key = queue::id(&args["pack"])?;
-    let program = if let Some(pin) = args.get("candidate") {
+    let program = if let Some(p) = trial {
+        ensure!(
+            crate::exploration_evidence::active()
+                && key == p.name
+                && (!live || (full && args["confirm_input"] == true)),
+            "unbound trial"
+        );
+        p
+    } else if let Some(pin) = args.get("candidate") {
         ensure!(!live || full, "candidates are read-only");
         let b = crate::repair::candidate(pin)?;
         ensure!(b.meta.id == key, "candidate id mismatch");
@@ -1969,12 +1985,18 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     let area = cursor.step_area(None)?;
     let stop = root.join("STOP");
     ensure!(!stop.try_exists()?, "stopped");
-    let fallback = args.get("candidate").is_none() && crate::repair::enabled()?;
+    let fallback = !experimental && args.get("candidate").is_none() && crate::repair::enabled()?;
     if live {
         crate::channel::prepare_mode(&api, &t.channel_id, full)?;
         channel_ready(&api, &t.channel_id, input_access)?;
     }
     let proto = api.protocol()?;
+    if experimental && live {
+        ensure!(
+            proto.window_input_v1,
+            "trial requires control binding and separate release receipts"
+        );
+    }
     let v2_target = if live && !proto.window_input_v1 && proto.input_v2 {
         verify_input_target(&api, &t, &proto)?;
         Some(V2InputTarget {
@@ -1989,7 +2011,17 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     } else {
         None
     };
-    let mut monitor = crate::monitor::Run::begin(&t.alias, name, key, &program.digest)?;
+    let monitor_key = if experimental {
+        format!(
+            "trial-{}",
+            crate::exploration_evidence::hash(
+                format!("{}:{}", t.channel_id, program.digest).as_bytes()
+            )
+        )
+    } else {
+        t.alias.clone()
+    };
+    let mut monitor = crate::monitor::Run::begin(&monitor_key, name, key, &program.digest)?;
     monitor.set_cache_frames(args["cache_frames"] == true);
     monitor.area(area);
     let cancel = monitor.cancel_path()?;
@@ -2075,6 +2107,16 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                 check()?;
                 monitor.confirm_transition(cursor.label(node))?;
                 monitor.node(cursor.label(node));
+                if experimental
+                    && live
+                    && trace.is_empty()
+                    && (node.click.is_some() || node.key.is_some())
+                {
+                    ensure!(
+                        args["reviewed_entry"] == cursor.label(node),
+                        "entry changed after preview"
+                    );
+                }
                 monitor.event(
                     "recognition",
                     json!({"node":cursor.label(node),"frame":frames}),

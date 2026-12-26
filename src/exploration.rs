@@ -1,9 +1,12 @@
 //! Opt-in local exploration. No model calls, installation, or automatic retries.
+mod compare;
 mod policy;
 mod store;
 mod summary;
 #[cfg(test)]
 mod tests;
+pub(crate) mod trial;
+mod versions;
 use crate::{exploration_evidence as ev, frames::Target, queue};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -50,20 +53,25 @@ const ACTIONS: &[&str] = &[
     "step",
     "annotate",
     "delete",
+    "draft",
+    "stage",
+    "compare",
+    "checkout",
+    "versions",
 ];
 pub fn properties() -> Value {
     let mut v = json!({"action":{"type":"string","enum":ACTIONS}});
     for (ty, keys) in [
         (
             "string",
-            "target channel_id process_exe exploration_id round_id filter purpose risk",
+            "target channel_id process_exe exploration_id round_id filter purpose risk draft_digest version_digest parent_version pack reason base_pack base_digest left right",
         ),
         ("boolean", "confirm_record confirm_delete"),
-        ("object", "scope goal limits"),
-        ("array", "regions"),
+        ("object", "scope goal limits graphs"),
+        ("array", "regions range"),
         (
             "integer",
-            "step_id radius offset limit related_step retention_days capacity_mib",
+            "step_id radius offset limit related_step retention_days capacity_mib expected_revision",
         ),
     ] {
         for key in keys.split_whitespace() {
@@ -104,7 +112,11 @@ fn begin(base: &Path, dir: PathBuf, mut t: Value, a: &Value, writer: File) -> Re
     let round = uuid::Uuid::new_v4().to_string();
     let activity = format!("smlx-{round}");
     let binding = ev::hash(format!("{round}:{}:{generation}", target.channel_id).as_bytes());
-    let r = json!({"round_id":round,"activity_id":activity,"size":target.size,"binding":binding,"start":now()?,"state":"open","calls":[],"steps":0,"dropped":0,"pending":false,"goal_met":"unknown"});
+    if let Some(pin) = a.get("parent_version") {
+        versions::bundle(&dir, &t, pin)?;
+        t["testing"] = pin.clone();
+    }
+    let r = json!({"round_id":round,"parent_version":a["parent_version"],"activity_id":activity,"size":target.size,"binding":binding,"start":now()?,"state":"open","calls":[],"steps":0,"dropped":0,"pending":false,"goal_met":"unknown"});
     t["rounds"].as_array_mut().unwrap().push(r);
     bump(&mut t);
     store::save(&dir, &t)?;
@@ -164,6 +176,12 @@ pub fn run(a: &Value) -> Result<Value> {
     if action == "begin_round" {
         return begin(&base, dir, t, a, guard.context("round already active")?);
     }
+    if matches!(
+        action,
+        "draft" | "stage" | "versions" | "compare" | "checkout"
+    ) {
+        return versions::run(&dir, &mut t, a);
+    }
     let index = t["rounds"]
         .as_array()
         .unwrap()
@@ -181,6 +199,7 @@ pub fn run(a: &Value) -> Result<Value> {
         r["state"] = json!(if incomplete { "incomplete" } else { "sealed" });
         r["end"] = json!(now()?);
         let progress = r["progress"] == true;
+        compare::update(&mut t, index);
         if failed {
             increment(&mut t, "failures", 1);
         } else {
@@ -281,6 +300,11 @@ fn record_call(
         bail!("outside authorized exploration scope; recording paused");
     }
     let mut args = args;
+    let program = trial::prepare(&s.dir, &mut t, i, name, &args, remaining)?;
+    let experiment = program.is_some();
+    if experiment {
+        args["reviewed_entry"] = t["rounds"][i]["entry"].clone();
+    }
     if !script {
         args["auto_connect"] = json!(false);
         let verified =
@@ -325,7 +349,15 @@ fn record_call(
     t["rounds"][i]["pending"] = json!(true);
     store::save(&s.dir, &t)?;
     let before = s.start.elapsed().as_micros();
-    let result = if script {
+    let mut result = if let Some(program) = program {
+        ev::install(c);
+        let mut reply = crate::window::run_program(name, &args, Some(program));
+        c = ev::take();
+        if let Ok(v) = &mut reply {
+            v["experiment_digest"] = args["digest"].clone();
+        }
+        reply
+    } else if script {
         c.begin(json!({"kind":"script_boundary"}));
         c.spent = 1;
         run(args)
@@ -374,6 +406,16 @@ fn record_call(
         r["reason"] = json!(if c.failed { "release_unknown" } else { reason });
     } else if progress && c.closed == true {
         r["progress"] = json!(true);
+    }
+    if experiment {
+        trial::complete(
+            &mut t,
+            i,
+            &mut result,
+            failed,
+            c.closed == true,
+            &json!(c.frames),
+        );
     }
     increment(&mut t, "spent", c.spent);
     bump(&mut t);

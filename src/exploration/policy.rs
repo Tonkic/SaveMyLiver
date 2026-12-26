@@ -9,7 +9,16 @@ pub fn validate(args: &Value) -> Result<&str> {
         "start" => {
             "target channel_id process_exe confirm_record scope goal limits regions retention_days capacity_mib risk"
         }
-        "begin_round" => "exploration_id target channel_id process_exe confirm_record",
+        "begin_round" => {
+            "exploration_id target channel_id process_exe confirm_record parent_version"
+        }
+        "draft" => "exploration_id round_id range",
+        "stage" => {
+            "exploration_id round_id draft_digest graphs pack parent_version base_pack base_digest expected_revision reason"
+        }
+        "versions" => "exploration_id offset limit",
+        "compare" => "exploration_id left right",
+        "checkout" => "exploration_id version_digest expected_revision",
         "end_round" | "stop" => "exploration_id round_id",
         "summary" => "exploration_id round_id filter offset limit",
         "step" => "exploration_id round_id step_id radius",

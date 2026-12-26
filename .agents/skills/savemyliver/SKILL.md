@@ -31,6 +31,8 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 在已核实的副会话先查 `event_catalog`、`game_guide`、`exploration(action:"list")` 和本轮脚本能力。优先复用范围匹配的已审阅成果。首次只手动处理未知部分；明确获得用户的记录许可后才用 `exploration start`，核实安全区域、风险与预算，沿用返回的 `activity_id`，不要逐步补记。遇敏感画面、未知状态或资源消耗先停，释放未确认不得接管。`end_round` 后用 `summary` 和失败附近的 `step` 复盘，核对 `activity_metrics`。不要根据未知值推断成绩。核实的机制写入 `game_guide_save`。
 
+先 `exploration draft` 提取连续片段，`stage` 保存隔离实验版。用 `event_context` 核对版本，`event_run` 推演后 `begin_round` 绑定父版。`event_watch` 复核入口；只在已有 full、有效租约能力与试跑授权下，用同轮返回的 `watch_id`、`trial_id`、图和版本摘要、`confirm_input:true` 试跑一次。停下先核实释放，不重发。每轮 `compare` 核对最佳与稳定结果，失败或成功优化都从选定父版局部派生。
+
 形成可复用片段就整理；第二次优先运行已审阅、获授权的版本。不能脚本化时说明所缺证据或能力，不从头无休止地点。测试和拍摄也须交付完整或阶段待审包、实验版，或明确缺口和下次计划。留图另行授权，清理低分录像不删除已授权的结构化失败记录，除非用户要求一起删。
 
 ### 离线整理操作示教

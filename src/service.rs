@@ -8,6 +8,7 @@ const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP�
 活动用 event_catalog → event_context → event_watch，双帧唯一匹配且获授权才 event_execute。每个活动一个主包；社区用 plugin_manage 的 community_list / community_install。\n\
 经授权的离线操作记录用 demonstration 导入和整理，草稿须复核，不授予输入权。\n\
 新活动先查包、攻略、exploration list/status 和已授权辅助。明确授权后才 exploration start；同轮沿用返回的 activity_id，敏感画面停止，end_round 后查 summary，保留失败经验。记录不是输入许可。\n\
+已知片段尽早 exploration draft/stage；第二次优先复用实验版，先 event_run、event_watch，再按摘要显式确认单次试跑。每轮 compare，失败或成功都可局部派生，录像和脚本分别交付。\n\
 每轮游戏主动查一次 script_tasks(skills:true,game_name,channel_id)，不等用户点名。优先复用已授权且审阅过的对应任务；预设或名称不是授权。交接前查 script_patrol status，再用 script_patrol 或 script_run；不逐帧硬打，不用日常代替战斗，核实释放后再接管。配置用 daily_update，从 status 开始。";
 
 pub fn tools() -> Vec<Value> {
@@ -317,6 +318,16 @@ pub fn tools() -> Vec<Value> {
     for tool in &mut list {
         let name = tool["name"].as_str().unwrap().to_owned();
         let fields = &mut tool["inputSchema"]["properties"];
+        if matches!(
+            name.as_str(),
+            "event_run" | "event_context" | "event_watch" | "event_execute"
+        ) {
+            fields["experiment"] = json!({"type":"object","description":"隔离实验版：exploration_id、version_digest；演练与试跑另传 round_id"});
+        }
+        if name == "event_execute" {
+            fields["watch_id"] = text.clone();
+            fields["trial_id"] = text.clone();
+        }
         if name != "activity_metrics" {
             fields["activity_id"] =
                 json!({"type":"string","description":"本地活动分组 ID，建议每次探索使用新 ID"});
@@ -408,10 +419,14 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     if name == "exploration" {
         return crate::exploration::run(&args);
     }
+    if let Some(reply) = crate::exploration::trial::route(name, &args)? {
+        return Ok(reply);
+    }
     usage::measure(name, args, |args| invoke(name, args))
 }
 
 fn invoke(name: &str, args: Value) -> Result<Value> {
+    ensure!(args.get("experiment").is_none(), "unbound trial");
     if name == "admin_state" {
         return admin::state(&args);
     }

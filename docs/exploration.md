@@ -27,6 +27,14 @@
 
 请求、实际派发、释放、画面变化和目标完成分别判断。订阅时只取许可区域特征；直接输入额外取批次前后双帧，不能证明批次中间状态。按键只记录方向键、Esc 和空格，不接受文本和原始透传。普通 RPC 返回、配置保持时间、源帧序号和队列空闲都不能证明实际按放时间或目标完成。`unknown` 表示缺证，`blocked` 需停下核查。丢失、超时或写入失败不补发输入。
 
+## 复用已经确认的片段
+
+1. 收轮后用 `{"action":"draft","exploration_id":"E","round_id":"R1","range":[1,2]}` 选一段连续记录。自动提炼目前只接受独立、短时、确认按放和关闭租约的左键操作。前后各有两张稳定新帧，落点有锚点，前一步后态与下一步前态连续。空等不重放，失败和缺证不能跳过。返回 `issues` 时缩短到缺口之前，或重新核实后手工编写新图。
+2. 用 `stage` 提交 `exploration_id`、`draft_digest`、`pack`、`reason:"verified_prefix"` 和当前 `expected_revision`。手工建版则用 `round_id` 和 `graphs`（包名到完整图的映射）代替草稿摘要。用 `parent_version` 从任一历史版派生，或用 `base_pack` 和 `base_digest` 复制正式包。可只提交发生变更的模块，保留其余模块，改子图须更新父图引用。修改原因可用 `manual`、`repair`、`extend`、`branch`、`anchor`、`timing` 或 `optimize`。实验版不安装，不出现在正式目录。
+3. 用 `versions` 分页查版本。向 `event_context` 和 `event_run` 传 `pack` 与 `experiment:{"exploration_id":"E","version_digest":"V"}`；按原规则传入模拟 `frames`。先审阅图、依赖和警告，推演不代表真实输入已成功。
+4. `begin_round` 指定 `parent_version:"V"`。用同一 `experiment` 加上 `round_id`，并传本轮 `activity_id`、窗口、`pack` 和图 `digest` 给 `event_watch`。核实入口后，另获试跑许可才能在已有 `full` 下给 `event_execute` 追加返回的 `watch_id`、`trial_id` 和 `confirm_input:true`。演练限 60 秒、同一轮一次；重复编号只查结果。需要有独立释放回执的控制租约，不降级到无状态输入。未知画面停下，释放存疑只核查。
+5. 每次 `end_round` 后用 `compare` 传 `exploration_id` 和 `left`、`right` 两个版本摘要。`checkout` 加 `version_digest` 和 `expected_revision` 只移动试验指针。要自动比较，创建时在 `goal.sha256` 预先指定第一块安全区域的结算摘要。仅可靠终点、匹配结算双帧和确认释放的试跑可计分。`stage_reached` 命中即停，`elapsed_ms` 和 `actions` 取较小值，指定 `threshold` 时达到上限以内即停。`best_observed` 为单次最佳，`stable` 要求同版最近三次均有可核实结果，`testing` 不影响二者。未识别的评级不会代填。
+
 ## 本机保留与删除
 
 每项探索在用户数据目录的 `explorations/` 下独立保存，默认 `retention_days:14`（1–90）、`capacity_mib:64`（1–128）。`list` 清理到期且未占用的任务。收轮后用 `delete` 传 `exploration_id` 和 `confirm_delete:true` 删除整个任务，不能恢复。不联删独立计量和素材；清理素材也不会删除探索证据。不要上传探索目录。

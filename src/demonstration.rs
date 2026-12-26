@@ -1,5 +1,6 @@
 //! Offline demonstrations. Neither the exporter nor its receipts confer input authority.
 mod draft;
+pub(crate) mod segment;
 mod store;
 #[cfg(test)]
 mod tests;
