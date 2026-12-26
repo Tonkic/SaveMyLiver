@@ -30,7 +30,11 @@
 
 查看最近一次切换时，核对监控或 `event_handoff` 中的 `transition`。`from` 是源节点，`target.expected` 列出最多 8 个预期后继，`to` 只在双帧确认后出现。`old_frames` 是仍唯一匹配旧节点的帧数，`elapsed_ms` 和 `limit_ms` 分别表示观察耗时和期限。`waiting` 表示仍在等待，`matched` 表示已确认这次切换，`timeout` 和 `stopped` 表示超时或中止。最近 5 个动作也保留各自的切换记录。切换成功不等于活动结算或领奖成功。
 
-在用户目录创建 `STOP` 文件可阻止后续活动点击、按键和 `game_input`，不中断已经发出的输入，也不取消队列。只读观察工具（`game_view`、`game_observe`、`event_handoff`）不占用通道派发锁，也不受 `input.pending`、`pending.json` 或队列运行中状态阻塞，便于随时检查现场。执行器在动作前建立按通道隔离的 `runs/rust-daily/input.<channel_id>.pending`（并继续识别旧版全局 `runs/rust-daily/input.pending`）；正常结束或租约确认释放后自动移除。若动作或释放存疑，先查看画面和主控状态；在 `standard` 模式下由本人手动移除标记，在 `full` 模式下 Agent 可用 `admin_state` 检查并清理全部通道及旧版未决标记（或向 `game_input` 传 `force: true`）。不要把未知结果直接当作领奖成功。
+在用户目录创建 `STOP` 文件可阻止后续活动点击、按键和 `game_input` 的新动作。它不能撤回已发出的请求，也不等于队列已经停止。直接输入会中断本地等待，仍会尝试松开按键和鼠标并关闭租约。只读观察工具（`game_view`、`game_observe`、`event_handoff`）不占用通道派发锁，也不受未决标记或队列运行状态阻塞。
+
+执行器按通道建立 `runs/rust-daily/input.<channel_id>.pending`，也识别旧版全局 `runs/rust-daily/input.pending`。仅本地等待中断且派发和释放均已确认时，直接输入会移除本次标记。若按下、移动或原子点击的回执存疑，即使租约已关闭，仍保留标记。先核对画面、主控状态和输入释放，再按访问模式处理标记。
+
+`game_input` 报错时，`completed=N` 只说明前 N 个动作完整结束，不证明当前动作没有派发。比如拖拽中断后，鼠标可能已松开，但物品已移动。不要自动重发。
 
 直接输入、对准和导航在取得通道锁后再核对控制权、队列和 v2 进程窗口。`force` 只处理旧版全局及本通道的输入未决标记，不能跳过队列、窗口、`STOP` 或每日任务未决检查。不要用它试探能否恢复。`allow_busy_queue` 也不能接管同一路正在运行的任务。
 
@@ -43,6 +47,8 @@
 ## 队列状态与未决标记恢复
 
 每日任务队列的持久化状态、恢复与取消由 Yomori 主控管理。Agent 只通过宿主提供的 SML MCP 工具核对和交接任务，不直接连接 Yomori。
+
+脚本启动回执未确认时，用 `script_run` 的 `action: "status"` 核对原通道；巡检任务还要查 `script_patrol` 的 `status`。如果启动后还未观察到运行就遇到 `STOP`，仅见 `idle` 不足以证明启动已取消。`queue_idle: false` 时不要接管输入。
 
 在 `standard` 模式下，活动执行出现未决回执、输入释放存疑或存在旧版残留 `pending.json` 标记时均停止并要求人工核对。在 `full`（完全访问）模式下，Agent 可使用 `admin_state` 检查并清理本地 `STOP` / `input.pending` / 历史残留 `daily_pending` 标记；无论哪种模式，`rewards_verified` 均不自动置为 `true`，须由画面或回执核对。详见[访问模式](agent-quickstart.md#sml-访问模式)。
 

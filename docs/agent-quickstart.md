@@ -140,6 +140,10 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 - 使用 v2 输入并指定进程时，先确认窗口引用、进程、客户区和身份一致。找不到唯一可见窗口、控制器不能提供窗口引用或激活调用失败时停止，不改用桌面坐标。
 - `STOP` 和每日任务未决标记仍会阻止输入。遇到旧回执不明，先按[证据与恢复](evidence-memory.md#队列状态与未决标记恢复)核对；清除标记不能证明输入已释放。
 
+`game_input` 在发送第一个动作前检查整批动作的协议要求。v1 不支持 `wheel`、`type` 和 `move_relative`。v2 需要主控声明支持 `move_relative`，`raw.params.channel` 如有指定，必须与目标通道 ID 一致。绑定进程时，v2 在每次发送前复核前台窗口、原引用、身份和客户区。即使悬停已经成功，窗口变化也会阻止随后的点击。
+
+批次不是事务。`STOP` 会中断本地等待并阻止后续输入，但不会撤回已发出的动作，也不会阻止释放。错误中的 `completed=N` 只计算完整完成的动作。例如，双击的第一下可能已经生效，整个双击却没有计入。先[核对现场和未决标记](evidence-memory.md#队列状态与未决标记恢复)，不要重放整批或从第 N+1 项续发。
+
 ## 搭建或更新每日任务
 
 首次配置、换机、修改预设和中断后继续都使用 `daily_update`。它只处理 Yomori 的旧版脚本任务，不读取或改写新版日历任务库。旧队列为空不代表没有日历任务。若已启用日历调度，请先核实不会重复配置或在更新期间启动。此功能需要包含该工具的 SML 和提供脚本管理接口的 Yomori，尚待安装版联调。
@@ -191,7 +195,9 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 - 使用 `script_tasks` 只读查看 Yomori 中已配置的任务与通道就绪状态（自动隐藏本机路径）。
 - 使用 `script_run`（`standard` 模式需显式传 `confirm_input: true`，`full` 模式可直接调用）按任务 ID、名称或序号启动并监控 Yomori 任务；启动前按目标通道检查 `STOP`、未决输入标记与通道级独占派发锁 `dispatch.<channel_id>.lock`，确保同通道不与 SML 活动执行争抢窗口输入，同时允许独立副会话并发运行。
+- 主控拒绝启动（`start rejected`）或启动回执丢失（`dispatch unconfirmed`）时，不报告交接成功。即使传了 `wait: false`，也要先查原通道状态，不要重复启动。
 - **先核对队列，再判断结果。** `queue.state` 为 `running`、`idle`、`abnormal` 或 `unknown`。`is_running` 和 `has_abnormal` 是原始全局标志，缺失或类型错误时为 `null`。指定通道时，状态还会核对归属和通道证据。`queue_idle: false` 表示未确认可用，不一定正在运行。
+- 如果 `script_run` 启动后还没观察到运行就遇到 `STOP`，一次空闲快照不能排除延迟启动。此时即使 `queue.state` 是 `idle`，`queue_idle` 仍为 `false`。先确认脚本状态和输入释放，再接管。
 - `wait` 固定起始通道和首次确认的运行任务 ID，拿到通道锁后重新查询。若此时换了任务、从空闲变为运行或归属不明，返回 `queue_unknown`，不接管新任务。若锁内首次只见空闲，返回 `idle`，不当作完成。多通道环境下，如果主控未报告队列归属，请传入 `channel_id`。
 - `start` 按本次派发的任务清单和顺序核对运行任务。运行中已知的 ID 消失、变为无关任务或与通道信息冲突时，停止监控，不自动停止新任务。旧版主控始终不提供任务 ID 时，只能核对通道和队列状态。
 - 其他通道的空闲不能确认本通道已停止。非空但格式非法的通道或任务 ID 不能作为派发、完成或恢复的依据。自动停止前会再次核对任务；状态复核与发送停止请求是两次操作，无法排除两者之间发生切换。

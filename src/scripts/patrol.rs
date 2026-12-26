@@ -568,6 +568,22 @@ fn candidate(root: &Path, ch: &str, task: &str, args: &Value) -> Result<Run> {
     Ok(run)
 }
 
+// Submission is not proof of execution. Keep patrol persistence and ordinary
+// queue monitoring separate, but interpret explicit controller refusals alike.
+fn submit_start(api: &impl Backend, req: Value) -> Result<Value> {
+    let reply = api
+        .call("yomori_tasks", req)
+        .context("dispatch unconfirmed; do not retry")?;
+    ensure!(
+        reply["started"] != false
+            && reply["ok"] != false
+            && reply["success"] != false
+            && reply["error"].is_null(),
+        "start rejected; verify queue and release, do not retry"
+    );
+    Ok(reply)
+}
+
 // Called under the channel dispatch lock, after the real two-frame pre_check.
 pub(super) fn dispatch(
     api: &impl Backend,
@@ -590,7 +606,7 @@ pub(super) fn dispatch(
             Some(ch),
         )?;
         ensure!(!root.join("STOP").try_exists()?, "stopped");
-        return api.call("yomori_tasks", req);
+        return submit_start(api, req);
     }
     ensure!(
         tasks.len() == 1 && args["task"] == tasks[0].task_id && args["channel_id"] == ch,
@@ -606,16 +622,7 @@ pub(super) fn dispatch(
     ensure!(!root.join("STOP").try_exists()?, "stopped");
     run.reason = Some("dispatch_unconfirmed".into());
     save(root, &run)?;
-    let reply = api
-        .call("yomori_tasks", req)
-        .context("dispatch unconfirmed; do not retry")?;
-    ensure!(
-        reply["started"] != false
-            && reply["ok"] != false
-            && reply["success"] != false
-            && reply["error"].is_null(),
-        "start rejected; inspect patrol before retrying"
-    );
+    submit_start(api, req)?;
     run.reason = None;
     save(root, &run).context("dispatched; patrol write failed, do not retry")?;
     drop(_guard);

@@ -1189,42 +1189,52 @@ where
 
     // Screen checks may take time. Revalidate the same queue immediately before
     // issuing a channel-scoped stop, then check the identity on its receipt too.
-    let stop =
-        |tasks: &mut TaskScope, reason: &str, script_only: bool, checks: u32| -> Result<Value> {
-            let fresh = api.call("yomori_status", json!({"log_lines":0}))?;
-            let state = tracked_state(&fresh, channel, tasks);
-            let (idle, queue, applied) = if state == QueueState::Running {
-                request_stop(
-                    api,
-                    channel_id,
-                    cfg.stop_wait,
-                    cfg.poll,
-                    script_only,
-                    cfg.supports_stop_script_only,
-                    Some(tasks),
-                )?
-            } else {
-                (
-                    state == QueueState::Idle,
-                    state_summary(&fresh, state),
-                    false,
-                )
-            };
-            let reason = match queue["state"].as_str() {
-                Some("unknown") => "queue_unknown",
-                Some("abnormal") => "queue_abnormal",
-                _ => reason,
-            };
-            Ok(
-                json!({"reason":reason, "stopped":state == QueueState::Running && idle,
-            "stop_script_only_applied":applied, "queue_idle":idle,
-            "elapsed_ms":start.elapsed().as_millis(), "checks":checks, "queue":queue}),
+    let stop = |tasks: &mut TaskScope,
+                phase: Phase,
+                reason: &str,
+                script_only: bool,
+                checks: u32|
+     -> Result<Value> {
+        let fresh = api.call("yomori_status", json!({"log_lines":0}))?;
+        let state = tracked_state(&fresh, channel, tasks);
+        let (idle, queue, applied) = if state == QueueState::Running {
+            request_stop(
+                api,
+                channel_id,
+                cfg.stop_wait,
+                cfg.poll,
+                script_only,
+                cfg.supports_stop_script_only,
+                Some(tasks),
+            )?
+        } else {
+            (
+                phase.confirms_idle(state),
+                state_summary(&fresh, state),
+                false,
             )
         };
+        let reason = match queue["state"].as_str() {
+            Some("unknown") => "queue_unknown",
+            Some("abnormal") => "queue_abnormal",
+            _ => reason,
+        };
+        Ok(
+            json!({"reason":reason, "stopped":state == QueueState::Running && idle,
+            "stop_script_only_applied":applied, "queue_idle":idle,
+            "elapsed_ms":start.elapsed().as_millis(), "checks":checks, "queue":queue}),
+        )
+    };
 
     loop {
         if stop_file.try_exists()? {
-            return stop(&mut tasks, "stopped_by_user", cfg.stop_script_only, checks);
+            return stop(
+                &mut tasks,
+                phase,
+                "stopped_by_user",
+                cfg.stop_script_only,
+                checks,
+            );
         }
 
         let status = api.call("yomori_status", json!({"log_lines":0}))?;
@@ -1236,7 +1246,7 @@ where
         if let Some(reason) = phase.observe_queue(state, grace_left.is_zero()) {
             return Ok(json!({
                 "reason": reason,
-                "queue_idle": state == QueueState::Idle && phase != Phase::Starting,
+                "queue_idle": phase.confirms_idle(state),
                 "has_abnormal": status["queue"]["hasAbnormal"].as_bool(),
                 "elapsed_ms": start.elapsed().as_millis(),
                 "checks": checks,
@@ -1257,6 +1267,7 @@ where
                 if cfg.stop_on_watch_match {
                     let mut out = stop(
                         &mut tasks,
+                        phase,
                         "stop_watch_matched",
                         cfg.watch_stop_script_only || cfg.stop_script_only,
                         checks,
@@ -1279,7 +1290,7 @@ where
             Ok(None) => {}
             Err(err) => {
                 if cfg.stop_on_watch_error {
-                    return stop(&mut tasks, "watch_unavailable", true, checks);
+                    return stop(&mut tasks, phase, "watch_unavailable", true, checks);
                 }
                 last_watch_error = Some(err.to_string());
             }
@@ -1304,6 +1315,7 @@ where
                             if cfg.stop_on_stall {
                                 let mut out = stop(
                                     &mut tasks,
+                                    phase,
                                     "screen_stalled",
                                     cfg.stop_script_only,
                                     checks,
@@ -1339,7 +1351,7 @@ where
 
         if start.elapsed() >= cfg.timeout {
             if cfg.stop_on_timeout {
-                let mut out = stop(&mut tasks, "timeout", cfg.stop_script_only, checks)?;
+                let mut out = stop(&mut tasks, phase, "timeout", cfg.stop_script_only, checks)?;
                 out["last_watch_error"] = json!(last_watch_error);
                 return Ok(out);
             }
@@ -1932,6 +1944,7 @@ mod tests {
     struct MockYomori {
         status_seq: RefCell<Vec<Value>>,
         tasks_reply: Value,
+        start_reply: Option<Value>,
         scripts_reply: Value,
         calls: RefCell<Vec<(String, Value)>>,
     }
@@ -1940,6 +1953,7 @@ mod tests {
         fn new(statuses: Vec<Value>) -> Self {
             Self {
                 status_seq: RefCell::new(statuses),
+                start_reply: Some(json!({"started": true})),
                 tasks_reply: json!({
                     "isRunning": false,
                     "tasks": [
@@ -2026,7 +2040,7 @@ mod tests {
                 }
                 "yomori_tasks" => match args["action"].as_str() {
                     Some("list") => Ok(self.tasks_reply.clone()),
-                    Some("start") => Ok(json!({"started": true})),
+                    Some("start") => self.start_reply.clone().context("missing receipt"),
                     Some("stop") => Ok(json!({"stopped": true})),
                     _ => bail!("unexpected action"),
                 },
@@ -2158,6 +2172,49 @@ mod tests {
             *requests[2],
             json!({"action":"start","channel":"ch2","tasks":["t_auto_battle"]})
         );
+        Ok(())
+    }
+
+    #[test]
+    fn ordinary_start_never_hands_off_a_refusal_or_retries_a_lost_reply() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        for wait in [true, false] {
+            for reply in [
+                Some(json!({"started":false})),
+                Some(json!({"started":true,"ok":false})),
+                Some(json!({"success":false})),
+                Some(json!({"error":"refused"})),
+                None,
+            ] {
+                let mut mock = MockYomori::new(vec![status_json(false)]);
+                let expected = if reply.is_some() {
+                    "start rejected"
+                } else {
+                    "dispatch unconfirmed"
+                };
+                mock.start_reply = reply;
+                let result = start_checked(
+                    &mock,
+                    tmp.path(),
+                    &json!({"task":"t_daily","wait":wait}),
+                    true,
+                    |_| Ok(()),
+                    |_| Ok(PreStartResult::Proceed(())),
+                );
+                let Err(error) = result else {
+                    panic!("unexpected handoff")
+                };
+                assert!(error.to_string().contains(expected), "{error}");
+                assert_eq!(
+                    mock.calls
+                        .borrow()
+                        .iter()
+                        .filter(|(_, a)| a["action"] == "start")
+                        .count(),
+                    1
+                );
+            }
+        }
         Ok(())
     }
 
@@ -2580,6 +2637,45 @@ mod tests {
                 Phase::Starting
             },
         }
+    }
+
+    #[test]
+    fn stop_during_start_requires_evidence_of_our_task() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        std::fs::write(tmp.path().join("STOP"), b"1")?;
+        let mut running = status_json(true);
+        running["queue"]["currentTaskId"] = json!("ours");
+        let mut other = running.clone();
+        other["queue"]["currentTaskId"] = json!("other");
+        for (snapshot, reason, stopped) in [
+            (status_json(false), "stopped_by_user", false),
+            (other, "queue_unknown", false),
+            (running, "stopped_by_user", true),
+        ] {
+            let mock = MockYomori::new(vec![snapshot, status_json(false)]);
+            let mut cfg = monitor_config(Duration::from_secs(1), false);
+            cfg.tasks = TaskScope::pinned("ours".into());
+            let out = monitor_queue(
+                &mock,
+                tmp.path(),
+                "ch2",
+                cfg,
+                || panic!("unexpected watch"),
+                || panic!("unexpected capture"),
+            )?;
+            assert_eq!(out["reason"], reason);
+            assert_eq!(out["stopped"], stopped);
+            assert_eq!(out["queue_idle"], stopped);
+            assert_eq!(
+                mock.calls
+                    .borrow()
+                    .iter()
+                    .filter(|(_, a)| a["action"] == "stop")
+                    .count(),
+                usize::from(stopped)
+            );
+        }
+        Ok(())
     }
 
     #[test]

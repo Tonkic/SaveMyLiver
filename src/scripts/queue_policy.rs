@@ -9,6 +9,11 @@ pub(super) enum Phase {
 }
 
 impl Phase {
+    // An idle snapshot can precede a delayed start, even when STOP was requested.
+    pub(super) fn confirms_idle(self, state: QueueState) -> bool {
+        state == QueueState::Idle && self != Self::Starting
+    }
+
     /// Only an observed running -> idle transition can trigger a completion check.
     pub(super) fn observe_queue(
         &mut self,
@@ -135,14 +140,18 @@ mod tests {
     #[test]
     fn only_observed_running_then_idle_completes() {
         let mut phase = Phase::Starting;
+        assert!(!phase.confirms_idle(QueueState::Idle));
         assert_eq!(phase.observe_queue(QueueState::Idle, false), None);
         assert_eq!(
             phase.observe_queue(QueueState::Idle, true),
             Some("start_unconfirmed")
         );
         let mut phase = Phase::Waiting;
+        assert!(phase.confirms_idle(QueueState::Idle));
         assert_eq!(phase.observe_queue(QueueState::Idle, true), Some("idle"));
         assert_eq!(phase.observe_queue(QueueState::Running, true), None);
+        assert!(!phase.confirms_idle(QueueState::Running));
+        assert!(phase.confirms_idle(QueueState::Idle));
         assert_eq!(
             phase.observe_queue(QueueState::Idle, true),
             Some("completed")

@@ -339,49 +339,91 @@ pub(crate) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAc
     Ok(out)
 }
 
+fn check_stop(stop: &Path) -> Result<()> {
+    ensure!(!stop.try_exists()?, "stopped");
+    Ok(())
+}
+
+// A stop interrupts local delays, never a release or lease close.
+fn pause(stop: &Path, ms: u64) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        check_stop(stop)?;
+        let left = Duration::from_millis(ms).saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
+}
+
+fn batch_error(error: anyhow::Error, completed: usize) -> anyhow::Error {
+    anyhow::anyhow!(
+        "direct input interrupted; completed={completed}; verify delivery and release, do not retry: {error}"
+    )
+}
+
+fn preflight_v1(actions: &[DirectAction]) -> Result<()> {
+    for action in actions {
+        match action {
+            DirectAction::MoveRelative { .. } => bail!(
+                "move_relative action requires Yomori v2 yomori_input protocol (Yomori 3.2.20+)"
+            ),
+            DirectAction::Wheel { .. } | DirectAction::Type { .. } => {
+                bail!("wheel and type actions require Yomori v2 yomori_input protocol")
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
 fn press_button(
-    api: &impl Backend,
+    input: &mut Input<'_, impl Backend>,
     meta: &Value,
     lease_id: &str,
     button: &str,
     point: [u32; 2],
     hold_ms: u64,
-    uncertain: &mut bool,
+    stop: &Path,
 ) -> Result<()> {
-    *uncertain = true;
+    check_stop(stop)?;
+    input.uncertain = true;
     let down = send(
-        api,
+        input.api,
         meta,
         "mouse_down",
         json!({"lease_id":lease_id,"button":button,"x":point[0],"y":point[1]}),
     );
-    if down.is_ok() {
-        std::thread::sleep(Duration::from_millis(hold_ms));
-    }
+    let held = down.as_ref().ok().map(|_| pause(stop, hold_ms));
     let up = send(
-        api,
+        input.api,
         meta,
         "mouse_up",
         json!({"lease_id":lease_id,"button":button}),
     );
     down?;
     up?;
-    *uncertain = false;
+    input.uncertain = false;
+    held.transpose()?;
     Ok(())
 }
 
 pub(crate) fn run_actions<B: Backend, F>(
     api: &B,
     guard: &Path,
+    stop: &Path,
     actions: &[DirectAction],
     mut next_meta: F,
 ) -> Result<Vec<Value>>
 where
     F: FnMut(Option<&str>) -> Result<Value>,
 {
+    preflight_v1(actions)?;
     let mut results = Vec::with_capacity(actions.len());
     with_input(api, guard, |input| {
         let mut meta = next_meta(None)?;
+        check_stop(stop)?;
         input.acquire(&meta)?;
         let lease_id = input.lease.as_ref().context("missing lease")?.0.clone();
 
@@ -394,6 +436,7 @@ where
                 send(api, &meta, "renew", json!({"lease_id": lease_id}))?;
                 *since = now;
             }
+            check_stop(stop)?;
             match action {
                 DirectAction::Click {
                     point,
@@ -407,11 +450,10 @@ where
                     let count = if *double { 2 } else { 1 };
                     let mut receipts = vec![];
                     for i in 0..count {
+                        check_stop(stop)?;
                         if *preposition || *atomic || *pre_hover_ms > 0 {
                             input.position(&meta, *point, *atomic)?;
-                            if *pre_hover_ms > 0 {
-                                std::thread::sleep(Duration::from_millis(*pre_hover_ms));
-                            }
+                            pause(stop, *pre_hover_ms)?;
                         }
                         if *atomic {
                             input.uncertain = true;
@@ -421,21 +463,23 @@ where
                                 "click",
                                 json!({"lease_id":lease_id,"button":"left","x":point[0],"y":point[1],"hold_ms":hold_ms}),
                             )?;
+                            let seq = click_receipt(&r, &lease_id, *point, input.last_click.unwrap_or(0))?;
+                            input.last_click = Some(seq);
                             input.uncertain = false;
                             receipts.push(r);
                         } else {
                             press_button(
-                                api,
+                                input,
                                 &meta,
                                 &lease_id,
                                 button,
                                 *point,
                                 *hold_ms,
-                                &mut input.uncertain,
+                                stop,
                             )?;
                         }
                         if i + 1 < count {
-                            std::thread::sleep(Duration::from_millis(60));
+                            pause(stop, 60)?;
                             meta = next_meta(Some(&lease_id))?;
                         }
                     }
@@ -453,10 +497,8 @@ where
                     input.position(&meta, *point, false)?;
                     results.push(json!({"type":"move","point":point,"ok":true}));
                 }
-                DirectAction::MoveRelative { .. } => {
-                    bail!(
-                        "move_relative action requires Yomori v2 yomori_input protocol (Yomori 3.2.20+)"
-                    );
+                DirectAction::MoveRelative { .. } | DirectAction::Wheel { .. } | DirectAction::Type { .. } => {
+                    bail!("unsupported v1 action");
                 }
                 DirectAction::Drag {
                     from,
@@ -466,6 +508,7 @@ where
                     steps,
                 } => {
                     input.position(&meta, *from, false)?;
+                    check_stop(stop)?;
                     input.uncertain = true;
                     let down = send(
                         api,
@@ -473,42 +516,29 @@ where
                         "mouse_down",
                         json!({"lease_id":lease_id,"button":button,"x":from[0],"y":from[1]}),
                     );
-                    let mut move_err = None;
-                    if down.is_ok() {
-                        std::thread::sleep(Duration::from_millis((*hold_ms).min(200)));
+                    let movement = down.and_then(|_| -> Result<()> {
+                        // A local stop is not a lost receipt. Each move tracks its own delivery.
+                        input.uncertain = false;
+                        pause(stop, (*hold_ms).min(200))?;
                         for step in 1..=*steps {
                             let x = from[0] as i64
                                 + ((to[0] as i64 - from[0] as i64) * step as i64) / *steps as i64;
                             let y = from[1] as i64
                                 + ((to[1] as i64 - from[1] as i64) * step as i64) / *steps as i64;
-                            if let Err(err) = send(
-                                api,
-                                &meta,
-                                "move",
-                                json!({"lease_id":lease_id,"x":x as u32,"y":y as u32}),
-                            ) {
-                                move_err = Some(err);
-                                break;
-                            }
-                            std::thread::sleep(Duration::from_millis(16));
+                            input.position(&meta, [x as u32, y as u32], false)?;
+                            pause(stop, 16)?;
                         }
-                        if move_err.is_none() && *hold_ms > 0 {
-                            std::thread::sleep(Duration::from_millis((*hold_ms).min(500)));
-                        }
-                    }
+                        pause(stop, (*hold_ms).min(500))
+                    });
                     let up = send(
                         api,
                         &meta,
                         "mouse_up",
                         json!({"lease_id":lease_id,"button":button}),
                     );
-                    down?;
-                    if let Some(err) = move_err {
-                        let _ = up;
-                        return Err(err);
-                    }
+                    input.uncertain |= up.is_err();
                     up?;
-                    input.uncertain = false;
+                    movement?;
                     results.push(json!({
                         "type": "drag",
                         "from": from,
@@ -518,39 +548,32 @@ where
                         "ok": true
                     }));
                 }
-                DirectAction::Wheel { .. } | DirectAction::Type { .. } => {
-                    bail!("wheel and type actions require Yomori v2 yomori_input protocol");
-                }
                 DirectAction::Key { key, hold_ms } => {
                     let payload = json!({"lease_id":lease_id,"key":key});
                     input.uncertain = true;
                     let down = send(api, &meta, "key_down", payload.clone());
-                    if down.is_ok() {
-                        std::thread::sleep(Duration::from_millis(*hold_ms));
-                    }
+                    let held = down.as_ref().ok().map(|_| pause(stop, *hold_ms));
                     let up = send(api, &meta, "key_up", payload);
                     down?;
                     up?;
                     input.uncertain = false;
+                    held.transpose()?;
                     results.push(json!({"type":"key","key":key,"hold_ms":hold_ms,"ok":true}));
                 }
                 DirectAction::Chord { keys, hold_ms } => {
-                    input.uncertain = true;
                     let mut pressed: Vec<&str> = Vec::with_capacity(keys.len());
-                    let mut down_err = None;
-                    for key in keys {
-                        let payload = json!({"lease_id": lease_id, "key": key});
-                        match send(api, &meta, "key_down", payload) {
-                            Ok(_) => pressed.push(key.as_str()),
-                            Err(e) => {
-                                down_err = Some(e);
-                                break;
-                            }
+                    let held = (|| -> Result<()> {
+                        for key in keys {
+                            check_stop(stop)?;
+                            input.uncertain = true;
+                            let payload = json!({"lease_id": lease_id, "key": key});
+                            // A missing down receipt does not mean the key stayed up.
+                            pressed.push(key);
+                            send(api, &meta, "key_down", payload)?;
+                            input.uncertain = false;
                         }
-                    }
-                    if down_err.is_none() {
-                        std::thread::sleep(Duration::from_millis(*hold_ms));
-                    }
+                        pause(stop, *hold_ms)
+                    })();
                     let mut up_err = None;
                     for key in pressed.into_iter().rev() {
                         let payload = json!({"lease_id": lease_id, "key": key});
@@ -560,20 +583,18 @@ where
                             up_err = Some(e);
                         }
                     }
-                    if let Some(e) = down_err {
-                        return Err(e);
-                    }
                     if let Some(e) = up_err {
+                        input.uncertain = true;
                         return Err(e);
                     }
-                    input.uncertain = false;
+                    held?;
                     results.push(json!({"type":"chord","keys":keys,"hold_ms":hold_ms,"ok":true}));
                 }
                 DirectAction::Wait { ms } => {
                     let mut remaining = *ms;
                     while remaining > 0 {
                         let chunk = remaining.min(1500);
-                        std::thread::sleep(Duration::from_millis(chunk));
+                        pause(stop, chunk)?;
                         remaining -= chunk;
                         if remaining > 0
                             && let Some((_, _, since)) = &mut input.lease
@@ -602,27 +623,40 @@ where
                 }
             }
         }
-        Ok(results)
-    })
+        Ok(())
+    }).map_err(|err| batch_error(err, results.len()))?;
+    Ok(results)
 }
 
 pub(crate) fn run_actions_v2<B: Backend>(
     api: &B,
     guard: &Path,
-    channel_id: &str,
-    origin: [u32; 2],
-    has_stop: bool,
-    native_keys_chord: bool,
+    stop: &Path,
+    t: &Target,
+    proto: &crate::yomori::Protocol,
     actions: &[DirectAction],
+    windows: impl Fn() -> Result<Value>,
 ) -> Result<Vec<Value>> {
-    let mut results = Vec::with_capacity(actions.len());
+    let channel_id = t.channel_id.as_str();
     let dispatch = |payload: Value| -> Result<Value> {
+        check_stop(stop)?;
+        if t.process_exe.is_some() {
+            let current = checked_window_ref(t, &windows()?, true)?;
+            ensure!(
+                t.window_ref.as_deref() == Some(current.as_str()),
+                "window reference changed during batch"
+            );
+        }
+        // Recheck after the potentially slow window query and durable marker write.
         let marker = File::create_new(guard)?;
         let sync = marker.sync_all();
         drop(marker);
-        if let Err(e) = sync {
+        if let Err(e) = sync
+            .map_err(anyhow::Error::from)
+            .and_then(|_| check_stop(stop))
+        {
             let _ = fs::remove_file(guard);
-            return Err(e.into());
+            return Err(e);
         }
         match api.call("yomori_input", payload) {
             Ok(reply) => {
@@ -630,7 +664,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
                 Ok(reply)
             }
             Err(err) => {
-                if has_stop {
+                if proto.stop_v2 {
                     let _ = api.call(
                         "yomori_stop",
                         json!({"channel":channel_id,"stop_queue":false}),
@@ -640,7 +674,29 @@ pub(crate) fn run_actions_v2<B: Backend>(
             }
         }
     };
+    let mut results = Vec::with_capacity(actions.len());
+    dispatch_v2_actions(
+        t,
+        proto.input_keys_v2,
+        actions,
+        stop,
+        dispatch,
+        &mut results,
+    )
+    .map_err(|err| batch_error(err, results.len()))?;
+    Ok(results)
+}
 
+fn dispatch_v2_actions(
+    t: &Target,
+    native_keys_chord: bool,
+    actions: &[DirectAction],
+    stop: &Path,
+    dispatch: impl Fn(Value) -> Result<Value>,
+    results: &mut Vec<Value>,
+) -> Result<()> {
+    let channel_id = t.channel_id.as_str();
+    let origin = t.client_origin;
     for action in actions {
         match action {
             DirectAction::Click {
@@ -664,7 +720,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
                     }))?;
                     receipts.push(r);
                     if *pre_hover_ms > 0 {
-                        std::thread::sleep(Duration::from_millis(*pre_hover_ms));
+                        pause(stop, *pre_hover_ms)?;
                     }
                 }
                 let kind = if *double { "double_click" } else { "click" };
@@ -836,7 +892,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
                 );
             }
             DirectAction::Wait { ms } => {
-                std::thread::sleep(Duration::from_millis(*ms));
+                pause(stop, *ms)?;
                 results.push(json!({"type":"wait","ms":ms,"ok":true}));
             }
             DirectAction::Raw { action, params } => {
@@ -855,7 +911,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
             }
         }
     }
-    Ok(results)
+    Ok(())
 }
 
 fn parse_activate_settle_ms(args: &Value) -> Result<u64> {
@@ -893,6 +949,30 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         crate::channel::prepare_mode(api, &t.channel_id, true)?;
     }
     let proto = api.protocol()?;
+    if proto.window_input_v1 {
+        // Reject before force can clear an earlier unresolved marker.
+        preflight_v1(&actions)?;
+    } else {
+        ensure!(
+            proto.input_v2,
+            "Yomori controller exposes neither yomori_window_input nor yomori_input"
+        );
+        for action in &actions {
+            match action {
+                DirectAction::MoveRelative { .. } => ensure!(
+                    proto.move_relative_v2,
+                    "Yomori controller does not expose yomori_input(action=\"move_relative\"); update Yomori to 3.2.20+"
+                ),
+                DirectAction::Raw { params, .. } => ensure!(
+                    params
+                        .get("channel")
+                        .is_none_or(|v| v.as_str() == Some(t.channel_id.as_str())),
+                    "raw channel does not match target"
+                ),
+                _ => (),
+            }
+        }
+    }
     let (_lock, guard) = direct_access(
         root,
         api,
@@ -904,43 +984,27 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     let (protocol_name, results) = if proto.window_input_v1 {
         let area = [0, 0, t.size[0].min(16), t.size[1].min(16)];
         let executed = frames::with_source(api, t, true, area, |source| {
-            let out = run_actions(api, &guard, &actions, |lease| {
+            let out = run_actions(api, &guard, &stop, &actions, |lease| {
                 Ok(source.next_with_lease(lease, None)?.meta)
             })?;
             Ok(json!(out))
         })?;
         ("v1_lease", executed)
-    } else if proto.input_v2 {
-        if actions
-            .iter()
-            .any(|a| matches!(a, DirectAction::MoveRelative { .. }))
-        {
-            ensure!(
-                proto.move_relative_v2,
-                "Yomori controller does not expose yomori_input(action=\"move_relative\"); update Yomori to 3.2.20+"
-            );
-        }
+    } else {
+        check_stop(&stop)?;
         if proto.window_v2
             && let Some(exe) = t.process_exe.as_deref()
         {
             let reply = api.activate_window(&t.channel_id, exe, t.window_ref.as_deref());
             if activate_settle_ms > 0 && should_settle_after_activate(&reply) {
-                std::thread::sleep(Duration::from_millis(activate_settle_ms));
+                pause(&stop, activate_settle_ms)?;
             }
             check_activation(&reply?)?;
         }
-        let executed = run_actions_v2(
-            api,
-            &guard,
-            &t.channel_id,
-            t.client_origin,
-            proto.stop_v2,
-            proto.input_keys_v2,
-            &actions,
-        )?;
+        let executed = run_actions_v2(api, &guard, &stop, t, &proto, &actions, || {
+            api.windows(&t.channel_id, t.process_exe.as_deref())
+        })?;
         ("v2_stateless", json!(executed))
-    } else {
-        bail!("Yomori controller exposes neither yomori_window_input nor yomori_input");
     };
 
     let mut out = json!({
@@ -1096,7 +1160,12 @@ mod tests {
             [100, 100],
         )
         .unwrap();
-        assert!(run_actions(&mock, &guard, &atomic, |_| Ok(fresh_meta())).is_err());
+        assert!(
+            run_actions(&mock, &guard, &dir.path().join("STOP"), &atomic, |_| Ok(
+                fresh_meta()
+            ))
+            .is_err()
+        );
         assert!(
             mock.calls.borrow().iter().any(|c| c["action"] == "click"),
             "test must reach click RPC"
@@ -1116,7 +1185,12 @@ mod tests {
             [100, 100],
         )
         .unwrap();
-        assert!(run_actions(&raw_mock, &guard, &raw, |_| Ok(fresh_meta())).is_err());
+        assert!(
+            run_actions(&raw_mock, &guard, &dir.path().join("STOP"), &raw, |_| Ok(
+                fresh_meta()
+            ))
+            .is_err()
+        );
         assert!(
             guard.exists(),
             "raw input failure must preserve input.pending"
@@ -1140,7 +1214,10 @@ mod tests {
             [100, 100],
         )
         .unwrap();
-        let out = run_actions(&mock, &guard, &actions, |_| Ok(fresh_meta())).unwrap();
+        let out = run_actions(&mock, &guard, &dir.path().join("STOP"), &actions, |_| {
+            Ok(fresh_meta())
+        })
+        .unwrap();
         assert_eq!(out.len(), 3);
         assert!(!guard.exists());
         let names: Vec<_> = mock
@@ -1180,7 +1257,12 @@ mod tests {
             [100, 100],
         )
         .unwrap();
-        assert!(run_actions(&mock, &guard, &actions, |_| Ok(fresh_meta())).is_err());
+        assert!(
+            run_actions(&mock, &guard, &dir.path().join("STOP"), &actions, |_| Ok(
+                fresh_meta()
+            ))
+            .is_err()
+        );
         assert!(guard.exists());
         let names: Vec<_> = mock
             .calls
@@ -1224,7 +1306,7 @@ mod tests {
             [200, 200],
         )
         .unwrap();
-        let out = run_actions_v2(&mock, &guard, "ch1", [100, 50], true, false, &actions).unwrap();
+        let out = channel_batch(&mock, &guard, [100, 50], false, &actions).unwrap();
         assert_eq!(out.len(), 4);
         assert!(!guard.exists());
         let calls = mock.calls.borrow();
@@ -1243,9 +1325,7 @@ mod tests {
         };
         let err_actions =
             parse_actions(&json!({"action":{"type":"click","x":1,"y":1}}), [50, 50]).unwrap();
-        assert!(
-            run_actions_v2(&failing, &guard, "ch1", [0, 0], true, false, &err_actions).is_err()
-        );
+        assert!(channel_batch(&failing, &guard, [0, 0], false, &err_actions).is_err());
         assert!(guard.exists());
         let fcalls = failing.calls.borrow();
         assert_eq!(fcalls.len(), 2);
@@ -1299,7 +1379,7 @@ mod tests {
         let mock = V2Mock {
             calls: RefCell::new(vec![]),
         };
-        let out = run_actions_v2(&mock, &guard, "ch1", [100, 50], true, false, &parsed).unwrap();
+        let out = channel_batch(&mock, &guard, [100, 50], false, &parsed).unwrap();
         assert_eq!(out.len(), 2);
         assert!(!guard.exists());
         let calls = mock.calls.borrow();
@@ -1323,7 +1403,14 @@ mod tests {
             calls: RefCell::new(vec![]),
             fail_action: None,
         };
-        let err = run_actions(&v1_mock, &guard, &parsed[..1], |_| Ok(fresh_meta())).unwrap_err();
+        let err = run_actions(
+            &v1_mock,
+            &guard,
+            &dir.path().join("STOP"),
+            &parsed[..1],
+            |_| Ok(fresh_meta()),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("move_relative"));
     }
 
@@ -1375,7 +1462,7 @@ mod tests {
         let v2 = V2Mock {
             calls: RefCell::new(vec![]),
         };
-        let out_v2 = run_actions_v2(&v2, &guard, "ch1", [0, 0], true, false, &actions).unwrap();
+        let out_v2 = channel_batch(&v2, &guard, [0, 0], false, &actions).unwrap();
         assert_eq!(out_v2.len(), 2);
         let calls_v2 = v2.calls.borrow();
         assert_eq!(calls_v2[0].1["action"], "move");
@@ -1387,8 +1474,7 @@ mod tests {
         let v2_native = V2Mock {
             calls: RefCell::new(vec![]),
         };
-        let out_native =
-            run_actions_v2(&v2_native, &guard, "ch1", [0, 0], true, true, &actions).unwrap();
+        let out_native = channel_batch(&v2_native, &guard, [0, 0], true, &actions).unwrap();
         assert_eq!(out_native.len(), 2);
         let calls_native = v2_native.calls.borrow();
         assert_eq!(calls_native[2].1["action"], "key");
@@ -1426,7 +1512,10 @@ mod tests {
             calls: RefCell::new(vec![]),
             fail_action: None,
         };
-        let out_v1 = run_actions(&v1, &guard, &actions, |_| Ok(fresh_meta())).unwrap();
+        let out_v1 = run_actions(&v1, &guard, &dir.path().join("STOP"), &actions, |_| {
+            Ok(fresh_meta())
+        })
+        .unwrap();
         assert_eq!(out_v1.len(), 2);
         let seq: Vec<String> = v1
             .calls
@@ -1446,5 +1535,390 @@ mod tests {
         let idx_up_d = seq.iter().position(|s| s == "key_up:D").unwrap();
         let idx_up_w = seq.iter().position(|s| s == "key_up:W").unwrap();
         assert!(idx_down_w < idx_down_d && idx_down_d < idx_up_d && idx_up_d < idx_up_w);
+    }
+
+    fn channel_target(origin: [u32; 2]) -> Target {
+        Target {
+            alias: "test".into(),
+            channel_id: "ch1".into(),
+            process_exe: None,
+            adapter_luid: None,
+            size: [1920, 1080],
+            client_origin: origin,
+            transport: Transport::D3d11,
+            approved: Default::default(),
+            window_ref: None,
+            window_identity: None,
+        }
+    }
+
+    fn channel_batch(
+        api: &impl Backend,
+        guard: &Path,
+        origin: [u32; 2],
+        native: bool,
+        actions: &[DirectAction],
+    ) -> Result<Vec<Value>> {
+        let proto = crate::yomori::Protocol {
+            stop_v2: true,
+            input_keys_v2: native,
+            ..Default::default()
+        };
+        run_actions_v2(
+            api,
+            guard,
+            &guard.with_file_name("STOP"),
+            &channel_target(origin),
+            &proto,
+            actions,
+            || panic!("channel-only input must not choose a window"),
+        )
+    }
+
+    #[test]
+    fn v1_preflights_the_whole_batch_before_acquiring() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let guard = dir.path().join("input.pending");
+        let api = MockBackend {
+            calls: RefCell::default(),
+            fail_action: None,
+        };
+        for tail in [
+            json!({"type":"wheel","x":1,"y":1,"delta":1}),
+            json!({"type":"type","text":"demo"}),
+            json!({"type":"move_relative","dx":1}),
+        ] {
+            let actions = parse_actions(
+                &json!({"actions":[{"type":"key","key":"enter"},tail]}),
+                [100, 100],
+            )?;
+            assert!(
+                run_actions(
+                    &api,
+                    &guard,
+                    &dir.path().join("STOP"),
+                    &actions,
+                    |_| panic!("must reject before capture")
+                )
+                .is_err()
+            );
+            assert!(api.calls.borrow().is_empty() && !guard.exists());
+        }
+        Ok(())
+    }
+
+    struct Hook<'a> {
+        api: &'a MockBackend,
+        on_reply: &'a dyn Fn(&str, &mut Value),
+    }
+
+    impl Backend for Hook<'_> {
+        fn call(&self, name: &str, args: Value) -> Result<Value> {
+            let mut reply = self.api.call(name, args)?;
+            let action = reply["action"].as_str().unwrap().to_owned();
+            (self.on_reply)(&action, &mut reply);
+            Ok(reply)
+        }
+    }
+
+    #[test]
+    fn v1_atomic_double_click_requires_two_verified_receipts() -> Result<()> {
+        let actions = parse_actions(
+            &json!({"action":{"type":"click","x":4,"y":5,"atomic":true,"double":true}}),
+            [100, 100],
+        )?;
+        for (fault, clicks) in [
+            ("interrupted", 1),
+            ("position", 1),
+            ("timing", 1),
+            ("repeated", 2),
+            ("none", 2),
+        ] {
+            let dir = tempfile::tempdir()?;
+            let guard = dir.path().join("input.pending");
+            let api = MockBackend {
+                calls: RefCell::default(),
+                fail_action: None,
+            };
+            let count = std::cell::Cell::new(0);
+            let hook = Hook {
+                api: &api,
+                on_reply: &|action, reply| {
+                    if action == "click" {
+                        count.set(count.get() + 1);
+                        reply["input_sequence"] =
+                            json!(if fault == "repeated" { 1 } else { count.get() });
+                        reply["position_verified"] = json!(true);
+                        reply["requested_position"] = json!([4, 5]);
+                        reply["actual_position"] =
+                            json!([4, if fault == "position" { 6 } else { 5 }]);
+                        reply["interrupted"] = json!(fault == "interrupted");
+                        reply["clock"] = json!("qpc_100ns");
+                        reply["pressed_at_us"] = json!(100);
+                        reply["released_at_us"] = json!(60100);
+                        reply["hold_us"] = json!(60000);
+                        if fault != "timing" {
+                            reply["released_at_100ns"] = json!(601000);
+                        }
+                    }
+                },
+            };
+            let result = run_actions(&hook, &guard, &dir.path().join("STOP"), &actions, |_| {
+                Ok(fresh_meta())
+            });
+            assert_eq!(count.get(), clicks);
+            assert_eq!(result.is_ok(), fault == "none");
+            assert_eq!(guard.exists(), fault != "none");
+            assert_eq!(api.calls.borrow().last().unwrap()["action"], "close");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stop_blocks_new_presses_but_not_release_or_close() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let guard = dir.path().join("input.pending");
+        let stop = dir.path().join("STOP");
+        let api = MockBackend {
+            calls: RefCell::default(),
+            fail_action: None,
+        };
+        let hook = Hook {
+            api: &api,
+            on_reply: &|action, _| {
+                if action == "key_down" {
+                    fs::write(&stop, b"STOP").unwrap();
+                }
+            },
+        };
+        let actions = parse_actions(
+            &json!({"actions":[{"type":"chord","keys":["W","D"]},{"type":"key","key":"enter"}]}),
+            [100, 100],
+        )?;
+        assert!(run_actions(&hook, &guard, &stop, &actions, |_| Ok(fresh_meta())).is_err());
+        let calls = api.calls.borrow();
+        let names: Vec<_> = calls
+            .iter()
+            .map(|c| c["action"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["acquire", "key_down", "key_up", "close"]);
+        assert_eq!(calls[2]["key"], "W");
+        assert!(!guard.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn v2_stops_after_a_completed_prefix_and_before_clicking_after_hover() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let guard = dir.path().join("input.pending");
+        let stop = dir.path().join("STOP");
+        let api = MockBackend {
+            calls: RefCell::default(),
+            fail_action: None,
+        };
+        let hook = Hook {
+            api: &api,
+            on_reply: &|action, _| {
+                if action == "move" {
+                    fs::write(&stop, b"STOP").unwrap();
+                }
+            },
+        };
+        let actions = parse_actions(
+            &json!({"actions":[{"type":"key","key":"esc"},{"type":"click","x":4,"y":5,"pre_hover_ms":10}]}),
+            [100, 100],
+        )?;
+        let err = channel_batch(&hook, &guard, [0, 0], false, &actions)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("completed=1") && err.contains("do not retry"));
+        assert_eq!(api.calls.borrow().len(), 2);
+        assert!(!guard.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn v2_checks_bound_foreground_before_each_dispatch() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let guard = dir.path().join("input.pending");
+        let row = json!({"window_ref":"w","process_exe":"demo.exe","pid":42,"visible":true,"foreground":true,"client_bounds":[10,20,1930,1100]});
+        let mut t = channel_target([10, 20]);
+        t.process_exe = Some("demo.exe".into());
+        t.window_ref = Some("w".into());
+        t.window_identity = Some(identity(&row)?);
+        let actions = parse_actions(
+            &json!({"actions":[{"type":"key","key":"esc"},{"type":"wait","ms":1},{"type":"click","x":4,"y":5,"preposition":true}]}),
+            t.size,
+        )?;
+        for (key, value) in [
+            ("foreground", json!(false)),
+            ("client_bounds", json!([11, 20, 1931, 1100])),
+            ("pid", json!(43)),
+            ("window_ref", json!("other")),
+        ] {
+            let api = MockBackend {
+                calls: RefCell::default(),
+                fail_action: None,
+            };
+            let out = run_actions_v2(
+                &api,
+                &guard,
+                &dir.path().join("STOP"),
+                &t,
+                &Default::default(),
+                &actions,
+                || {
+                    let mut current = row.clone();
+                    if api.calls.borrow().len() == 2 {
+                        current[key] = value.clone();
+                    }
+                    Ok(json!({"windows":[current]}))
+                },
+            );
+            assert!(out.is_err());
+            assert_eq!(api.calls.borrow().len(), 2);
+            assert_eq!(api.calls.borrow()[1]["action"], "move");
+            assert!(!guard.exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lost_chord_down_still_releases_the_attempted_key() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let guard = dir.path().join("input.pending");
+        let api = MockBackend {
+            calls: RefCell::default(),
+            fail_action: None,
+        };
+        let hook = Hook {
+            api: &api,
+            on_reply: &|action, reply| {
+                if action == "key_down" && api.calls.borrow().len() == 3 {
+                    reply["sessionGeneration"] = json!("unknown");
+                }
+            },
+        };
+        let actions = parse_actions(
+            &json!({"action":{"type":"chord","keys":["W","D"]}}),
+            [100, 100],
+        )?;
+        assert!(
+            run_actions(&hook, &guard, &dir.path().join("STOP"), &actions, |_| Ok(
+                fresh_meta()
+            ))
+            .is_err()
+        );
+        let calls = api.calls.borrow();
+        let released: Vec<_> = calls
+            .iter()
+            .filter(|c| c["action"] == "key_up")
+            .map(|c| c["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(released, ["D", "W"]);
+        assert_eq!(calls.last().unwrap()["action"], "close");
+        assert!(guard.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn lost_drag_move_receipt_survives_confirmed_release() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let guard = dir.path().join("input.pending");
+        let api = MockBackend {
+            calls: RefCell::default(),
+            fail_action: None,
+        };
+        let hook = Hook {
+            api: &api,
+            on_reply: &|action, reply| {
+                if action == "move" && api.calls.borrow().len() > 2 {
+                    reply["leaseId"] = json!("other");
+                }
+            },
+        };
+        let actions = parse_actions(
+            &json!({"action":{"type":"drag","from":[1,1],"to":[9,9],"hold_ms":1}}),
+            [100, 100],
+        )?;
+        assert!(
+            run_actions(&hook, &guard, &dir.path().join("STOP"), &actions, |_| Ok(
+                fresh_meta()
+            ))
+            .is_err()
+        );
+        let calls = api.calls.borrow();
+        let names: Vec<_> = calls
+            .iter()
+            .map(|c| c["action"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["acquire", "move", "mouse_down", "move", "mouse_up", "close"]
+        );
+        assert!(guard.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn stop_during_drag_releases_mouse_and_preserves_only_uncertain_delivery() -> Result<()> {
+        for fail_action in [None, Some("mouse_up")] {
+            let dir = tempfile::tempdir()?;
+            let guard = dir.path().join("input.pending");
+            let stop = dir.path().join("STOP");
+            let api = MockBackend {
+                calls: RefCell::default(),
+                fail_action,
+            };
+            let hook = Hook {
+                api: &api,
+                on_reply: &|action, _| {
+                    if action == "mouse_down" {
+                        fs::write(&stop, b"STOP").unwrap();
+                    }
+                },
+            };
+            let actions = parse_actions(
+                &json!({"action":{"type":"drag","from":[1,1],"to":[9,9]}}),
+                [100, 100],
+            )?;
+            assert!(run_actions(&hook, &guard, &stop, &actions, |_| Ok(fresh_meta())).is_err());
+            let calls = api.calls.borrow();
+            let names: Vec<_> = calls
+                .iter()
+                .map(|c| c["action"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                names,
+                ["acquire", "move", "mouse_down", "mouse_up", "close"]
+            );
+            assert_eq!(guard.exists(), fail_action.is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn v2_wait_stops_before_the_next_action() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let guard = dir.path().join("input.pending");
+        let api = MockBackend {
+            calls: RefCell::default(),
+            fail_action: None,
+        };
+        let hook = Hook {
+            api: &api,
+            on_reply: &|_, _| {
+                fs::write(dir.path().join("STOP"), b"STOP").unwrap();
+            },
+        };
+        let actions = parse_actions(
+            &json!({"actions":[{"type":"key","key":"esc"},{"type":"wait","ms":20},{"type":"key","key":"enter"}]}),
+            [100, 100],
+        )?;
+        let err = channel_batch(&hook, &guard, [0, 0], false, &actions).unwrap_err();
+        assert!(err.to_string().contains("completed=1"));
+        assert_eq!(api.calls.borrow().len(), 1);
+        assert!(!guard.exists());
+        Ok(())
     }
 }
