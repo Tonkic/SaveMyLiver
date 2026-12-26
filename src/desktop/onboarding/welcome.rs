@@ -1,6 +1,97 @@
 //! Goal-first landing page. The illustration scales with the viewport, not the DPI.
 use super::*;
 use egui::{Rect, Shape, Stroke};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+pub(super) struct Directory {
+    names: BTreeSet<String>,
+    loading: Option<Receiver<Result<BTreeSet<String>>>>,
+    attempted: bool,
+    live: bool,
+}
+
+fn game_names(projects: Vec<String>) -> BTreeSet<String> {
+    projects
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| valid_game(s))
+        .map(str::to_owned)
+        .collect()
+}
+
+impl Directory {
+    pub(super) fn restore(&mut self) {
+        let read = || -> Result<BTreeSet<String>> {
+            let dir = packs::home()?.join("local");
+            let path = dir.join("desktop_game_names.json");
+            anyhow::ensure!(packs::plain(&dir)?.is_dir(), "invalid cache folder");
+            let meta = packs::plain(&path)?;
+            anyhow::ensure!(
+                meta.is_file() && meta.len() <= 256 * 1024,
+                "invalid cache size"
+            );
+            let names: BTreeSet<String> = serde_json::from_slice(&fs::read(path)?)?;
+            Ok(names.into_iter().filter(|n| valid_game(n)).collect())
+        };
+        self.names = read().unwrap_or_default();
+    }
+
+    #[cfg(test)]
+    pub(super) fn example(&mut self) {
+        self.attempted = true;
+        self.live = true;
+        self.names = (1..=25).map(|i| format!("示例游戏 {i:02}")).collect();
+        self.names.insert("示例游戏".to_owned());
+    }
+
+    fn refresh(&mut self) {
+        if self.loading.is_some() {
+            return;
+        }
+        self.attempted = true;
+        let (tx, rx) = mpsc::channel();
+        self.loading = Some(rx);
+        std::thread::spawn(move || {
+            let result = crate::scripts::daily_update::catalog_names().map(game_names);
+            if let Ok(names) = &result
+                && !names.is_empty()
+            {
+                let save = || -> Result<()> {
+                    let dir = packs::home()?.join("local");
+                    fs::create_dir_all(&dir)?;
+                    anyhow::ensure!(packs::plain(&dir)?.is_dir(), "invalid cache folder");
+                    plugins::atomic(
+                        &dir.join("desktop_game_names.json"),
+                        &serde_json::to_vec(names)?,
+                    )
+                };
+                let _ = save();
+            }
+            let _ = tx.send(result);
+        });
+    }
+
+    fn tick(&mut self, online: bool) {
+        if !online {
+            self.live = false;
+            self.attempted = false;
+            self.loading = None;
+        } else if let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Ok(Ok(names)) => {
+                    self.names = names;
+                    self.live = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                _ => self.live = false,
+            }
+            self.loading = None;
+        } else if !self.attempted {
+            self.refresh();
+        }
+    }
+}
 
 fn handheld(ui: &mut Ui, height: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(height * 1.42, height), egui::Sense::hover());
@@ -178,17 +269,42 @@ impl Desktop {
 
     pub(super) fn pick_games(&mut self, ui: &mut Ui) {
         ui.heading("想自动化哪些游戏？");
-        caption(ui, "可多选，按顺序配置。实际方案以分身中的脚本为准。");
-        ui.add_space(8.);
-        let mut names = std::collections::BTreeSet::new();
-        for row in self.guides.iter().chain(&self.rows).chain(&self.online) {
-            if let Some(name) = row["game_name"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| valid_game(s))
-            {
-                names.insert(name.to_owned());
+        let online = self.connection_state.is_some();
+        let directory = &mut self.home.directory;
+        directory.tick(online);
+        let mut names = directory.names.clone();
+        let using_suggestions = names.is_empty();
+        if using_suggestions && !directory.live {
+            for row in self.guides.iter().chain(&self.rows).chain(&self.online) {
+                if let Some(name) = row["game_name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| valid_game(s))
+                {
+                    names.insert(name.to_owned());
+                }
             }
+        }
+        ui.horizontal_wrapped(|ui| {
+            let hint = if directory.loading.is_some() {
+                "正在读取脚本目录…".into()
+            } else if directory.live {
+                format!("脚本目录 · {} 款游戏", directory.names.len())
+            } else if using_suggestions {
+                "本地建议 · 未核实日常支持".into()
+            } else {
+                format!("上次目录 · {} 款游戏", names.len())
+            };
+            caption(ui, hint);
+            if online && directory.loading.is_none() && link(ui, "刷新目录") {
+                directory.refresh();
+            }
+            if !online && link(ui, "连接 Yomori") {
+                self.home.step = Step::Environment;
+            }
+        });
+        if online && !directory.live && directory.loading.is_none() {
+            caption(ui, "脚本目录暂不可用，可先输入游戏名。");
         }
         let mut games = self.home.games.clone();
         let query = &mut self.home.query;
@@ -201,7 +317,10 @@ impl Desktop {
         );
         let entered = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let text = query.trim().to_owned();
+        let lower = text.to_lowercase();
+        let listed = names.iter().any(|n| n.to_lowercase() == lower);
         if valid_game(&text)
+            && !listed
             && !games.contains(&text)
             && games.len() < 16
             && (entered || link(ui, "添加输入的游戏"))
@@ -210,38 +329,67 @@ impl Desktop {
             query.clear();
         }
         let filter = query.trim().to_lowercase();
-        let mut options = games.clone();
-        options.extend(
-            names
-                .into_iter()
-                .filter(|n| !games.contains(n) && n.to_lowercase().contains(&filter))
-                .take(12),
-        );
-        ui.add_space(6.);
-        for name in options {
-            let mut selected = games.contains(&name);
-            let before = selected;
-            ui.add_enabled_ui(selected || games.len() < 16, |ui| {
-                ui.spacing_mut().interact_size.y = 36.;
-                ui.checkbox(&mut selected, RichText::new(&name).size(16.));
-            });
-            if selected != before {
-                if selected {
-                    games.push(name);
-                } else {
-                    games.retain(|s| s != &name);
+        let options: BTreeSet<_> = names
+            .into_iter()
+            .chain(games.iter().cloned())
+            .filter(|n| n.to_lowercase().contains(&filter))
+            .collect();
+        let height = (ui.available_height() - 80.).max(92.);
+        egui::ScrollArea::vertical()
+            .id_salt("game-directory")
+            .max_height(height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if options.is_empty() {
+                    caption(ui, "没有匹配项，可输入完整名称添加。");
                 }
-            }
-        }
+                for name in options {
+                    ui.push_id(&name, |ui| {
+                        let mut selected = games.contains(&name);
+                        let before = selected;
+                        ui.add_enabled_ui(selected || games.len() < 16, |ui| {
+                            ui.spacing_mut().interact_size.y = 36.;
+                            ui.checkbox(&mut selected, RichText::new(&name).size(16.));
+                        });
+                        if selected != before {
+                            if selected {
+                                games.push(name.clone());
+                            } else {
+                                games.retain(|s| s != &name);
+                            }
+                        }
+                    });
+                }
+            });
         if self.home.games != games {
             self.home.games = games;
             self.home.save();
         }
-        ui.add_space(12.);
+        ui.add_space(4.);
         ui.add_enabled_ui(!self.home.games.is_empty(), |ui| {
-            if primary_action(ui, "下一步 · 准备分身") {
+            let label = if self.home.games.is_empty() {
+                "请选择游戏，可多选".into()
+            } else {
+                format!("下一步 · 准备分身（已选 {}）", self.home.games.len())
+            };
+            if primary_action(ui, &label) {
                 self.home.step = Step::Environment;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complete_directory_keeps_more_than_twelve_distinct_games() {
+        let mut projects: Vec<_> = (0..35).map(|i| format!("示例 {i}")).collect();
+        projects.push(" 示例 0 ".into());
+        projects.push(String::new());
+        let names = game_names(projects);
+        assert_eq!(names.len(), 35);
+        assert!(names.contains("示例 34"));
     }
 }

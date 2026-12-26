@@ -32,6 +32,38 @@ fn inspect(channel: &str) -> Result<Value> {
     Ok(catalog)
 }
 
+fn detail<'a>(row: &'a Value, preset: &Value) -> Option<&'a Value> {
+    let mut items = rows(&row["preset_details"])
+        .iter()
+        .filter(|d| d["preset_id"] == *preset);
+    items.next().filter(|_| items.next().is_none())
+}
+
+fn description(choice: &Value) -> &str {
+    choice["label"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("此方案没有说明，请先在 Yomori 核对用途")
+}
+
+fn source_name(choice: &Value) -> &str {
+    choice["name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| text(&choice["request"]["recipe"]["project_id"]))
+}
+
+fn badge(choice: &Value) -> &'static str {
+    if choice["request"]["task_id"].is_string() {
+        "已有任务"
+    } else if choice["primary"] == true {
+        "脚本默认"
+    } else if choice["installed"] == true {
+        "已安装"
+    } else {
+        "需下载"
+    }
+}
 fn candidates(catalog: &Value, game: &str, channel: &str) -> Vec<Value> {
     let mut choices = Vec::new();
     let query = game.trim().to_lowercase();
@@ -61,6 +93,12 @@ fn candidates(catalog: &Value, game: &str, channel: &str) -> Vec<Value> {
                 continue;
             }
             let recipe = json!({"format":1,"project_id":id,"preset_id":preset});
+            let metadata = detail(source, preset);
+            let label = metadata
+                .and_then(|d| d["label"].as_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| detail(project, preset).and_then(|d| d["label"].as_str()));
+            let primary = metadata.is_some_and(|d| d["primary"] == true);
             let tasks: Vec<_> = rows(&catalog["tasks"])
                 .iter()
                 .filter(|t| t["channel_id"] == channel && t["recipe"] == recipe)
@@ -71,7 +109,7 @@ fn candidates(catalog: &Value, game: &str, channel: &str) -> Vec<Value> {
                     request["task_id"] = t["task_id"].clone();
                 }
                 choices.push(
-                    json!({"request":request,"game":project["game"],"installed":installed.is_some(),
+                    json!({"request":request,"game":project["game"],"name":project["name"],"label":label,"primary":primary,"installed":installed.is_some(),
                     "manual":installed.is_some() && source["needs_manual_setup"] != false}),
                 );
             };
@@ -84,7 +122,13 @@ fn candidates(catalog: &Value, game: &str, channel: &str) -> Vec<Value> {
             }
         }
     }
-    choices.sort_by_key(|c| (c["request"]["task_id"].is_null(), c["installed"] != true));
+    choices.sort_by_key(|c| {
+        (
+            c["request"]["task_id"].is_null(),
+            c["primary"] != true,
+            c["installed"] != true,
+        )
+    });
     choices
 }
 
@@ -180,13 +224,22 @@ fn perform(action: Action, channel: &str, request: Value, view: Value) -> Result
         }
         Action::Resolve => {
             ensure!(
-                view["channel_id"] == channel && view["state"] == "completed",
+                view["channel_id"] == channel
+                    && matches!(view["state"].as_str(), Some("completed" | "failed")),
                 "请核对原下载"
+            );
+            let current = update(json!({"action":"status"}))?;
+            ensure!(
+                progress::same_operation(&view, &current) && current["state"] == view["state"],
+                "原操作状态已变化，请刷新后核对"
             );
             update(
                 json!({"action":"resolve","digest":view["digest"],"confirm_update":true,"confirm_resolved":true}),
             )?;
-            if request.is_object() && request["recipe"] == view["recipe"] {
+            if view["state"] == "completed"
+                && request.is_object()
+                && request["recipe"] == view["recipe"]
+            {
                 preview(request)
             } else {
                 inspect(channel)
@@ -286,6 +339,7 @@ impl Desktop {
             Action::Finish if v["resolved"] == true => self.home.step = Step::Schedule,
             Action::Close if v["resolved"] == true => self.home.reset(Step::Environment),
             _ if v["pending"] == true => {
+                self.home.progress = progress::Transfer::default();
                 self.home.review = v;
                 self.home.step = Step::Pending;
             }
@@ -334,32 +388,7 @@ impl Desktop {
         match step {
             Step::Plans => self.plans(ui),
             Step::Review => self.review_daily(ui),
-            Step::Pending => {
-                ui.heading("先核对上次变更");
-                let v = &self.home.review;
-                caption(
-                    ui,
-                    format!(
-                        "分身 {} · {} · {}",
-                        text(&v["channel_id"]),
-                        text(&v["recipe"]["project_id"]),
-                        text(&v["change"])
-                    ),
-                );
-                if v["state"] == "completed" && v["channel_id"] == self.home.channel {
-                    ui.label("下载已结束。核对项目后验证安装并关闭本次下载记录，不会重复下载。");
-                    if self.can_manage_daily(ui) && primary_action(ui, "核对安装并继续") {
-                        self.daily_job(Action::Resolve);
-                    }
-                } else if v["state"] == "running" {
-                    ui.label("仍在下载，请稍后刷新。无需再次提交。");
-                } else {
-                    ui.label("请在 Yomori 核对原分身和操作结果，再按每日任务恢复说明处理。不要重新提交。");
-                }
-                if link(ui, "刷新状态") {
-                    self.daily_job(Action::Discover);
-                }
-            }
+            Step::Pending => self.pending_page(ui),
             Step::Run => {
                 let v = &self.home.review;
                 ui.heading("核对首跑结果");
@@ -440,40 +469,39 @@ impl Desktop {
     }
 
     fn plans(&mut self, ui: &mut Ui) {
-        ui.heading("选择日常方案");
-        let game = self.home.games.first().map_or("", String::as_str);
-        let choices = candidates(&self.home.catalog, game, &self.home.channel);
+        ui.heading("希望脚本做什么？");
+        let game = self.home.games.first().cloned().unwrap_or_default();
+        let choices = candidates(&self.home.catalog, &game, &self.home.channel);
         if self.home.catalog["catalog_available"] != true {
             ui.label("没有读到脚本目录。请检查 Yomori 的网络和版本，再刷新。");
         } else if choices.is_empty() {
-            ui.label("没有匹配的方案。请检查游戏名，或在 Yomori 核对脚本和预设。");
+            ui.label("没有找到可用预设。检查游戏名，或在 Yomori 查看该游戏是否需要手动配置。");
+            if link(ui, "重新选择游戏") {
+                self.home.reset(Step::Games);
+            }
         } else {
-            caption(ui, "已有任务优先。请选完整日常，不要选战斗或跑图辅助。");
-        }
-        for choice in choices {
-            let req = &choice["request"];
-            let recipe = &req["recipe"];
-            controls::card(ui, |ui| {
-                ui.strong(format!(
-                    "{} · {}",
-                    text(&choice["game"]),
-                    text(&recipe["preset_id"])
-                ));
-                let hint = if let Some(id) = req["task_id"].as_str() {
-                    format!("复用任务 {id}")
-                } else if choice["installed"] == true {
-                    "已安装".to_owned()
-                } else {
-                    "需要下载".to_owned()
-                };
-                caption(ui, format!("{} · {hint}", text(&recipe["project_id"])));
-                if choice["manual"] == true {
-                    ui.label("请先在 Yomori 完成脚本设置，再刷新方案。");
-                } else if link(ui, "查看方案") {
-                    self.home.request = req.clone();
-                    self.daily_job(Action::Preview);
-                }
-            });
+            caption(ui, "先看执行范围，再预览配置。现在不会运行游戏。");
+            let shown = choices
+                .iter()
+                .take_while(|c| c["primary"] == true || c["request"]["task_id"].is_string())
+                .count();
+            let shown = if shown == 0 { choices.len() } else { shown };
+            for choice in &choices[..shown] {
+                self.plan_card(ui, choice, shown == 1);
+            }
+            if shown < choices.len() {
+                controls::disclosure(
+                    ui,
+                    ("alternatives", self.home.channel.clone(), game),
+                    &format!("其他方案（{}）", choices.len() - shown),
+                    None,
+                    |ui| {
+                        for choice in &choices[shown..] {
+                            self.plan_card(ui, choice, false);
+                        }
+                    },
+                );
+            }
         }
         if link(ui, "刷新方案") {
             self.daily_job(Action::Discover);
@@ -483,7 +511,47 @@ impl Desktop {
         }
     }
 
-    fn can_manage_daily(&mut self, ui: &mut Ui) -> bool {
+    fn plan_card(&mut self, ui: &mut Ui, choice: &Value, prominent: bool) {
+        let req = &choice["request"];
+        let recipe = &req["recipe"];
+        controls::card(ui, |ui| {
+            let pal = controls::palette(ui);
+            ui.horizontal_wrapped(|ui| {
+                controls::status_chip(ui, pal.active_tint, pal.link_blue, badge(choice));
+                ui.strong(source_name(choice));
+            });
+            ui.label(RichText::new(description(choice)).size(16.).color(pal.ink));
+            if let Some(task) = req["task_id"].as_str() {
+                caption(ui, format!("任务 {task}"));
+            }
+            if choice["manual"] == true {
+                ui.label("先在 Yomori 完成脚本设置，再刷新方案。");
+            } else {
+                let action = if req["task_id"].is_string() {
+                    "核对已有任务"
+                } else if choice["installed"] == true {
+                    "预览任务配置"
+                } else {
+                    "查看下载内容"
+                };
+                let selected = if prominent {
+                    primary_action(ui, action)
+                } else {
+                    link(ui, action)
+                };
+                if selected {
+                    self.home.request = req.clone();
+                    self.daily_job(Action::Preview);
+                }
+            }
+            let id = text(&recipe["preset_id"]);
+            if choice["label"].as_str().is_none_or(str::is_empty) {
+                caption(ui, format!("预设编号：{id}"));
+            }
+        });
+    }
+
+    pub(super) fn can_manage_daily(&mut self, ui: &mut Ui) -> bool {
         if self.full_access {
             return true;
         }
@@ -508,12 +576,25 @@ impl Desktop {
         };
         ui.heading(title);
         controls::card(ui, |ui| {
-            ui.strong(format!(
-                "{} · {}",
-                text(&view["recipe"]["project_id"]),
-                text(&view["recipe"]["preset_id"])
-            ));
-            caption(ui, format!("分身 {}", self.home.channel));
+            if let Some(choice) = candidates(
+                &self.home.catalog,
+                self.home.games.first().map_or("", String::as_str),
+                &self.home.channel,
+            )
+            .iter()
+            .find(|c| c["request"] == self.home.request)
+            {
+                ui.strong(source_name(choice));
+                ui.label(description(choice));
+            }
+            caption(
+                ui,
+                format!(
+                    "分身 {} · 预设 {}",
+                    self.home.channel,
+                    text(&view["recipe"]["preset_id"])
+                ),
+            );
             if let Some(id) = view["task_id"].as_str() {
                 caption(
                     ui,
@@ -570,6 +651,19 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn primary_and_labels_are_display_hints_not_authorization() {
+        let catalog = json!({"projects":[{"game":"示例","name":"示例助手","project_id":"demo","presets":["demo:a","demo:b"],"preset_details":[{"preset_id":"demo:a","label":"只做一项"}]}],
+            "installed":[{"project_id":"demo","needs_manual_setup":false,"presets":["demo:a","demo:b"],"preset_details":[{"preset_id":"demo:b","label":"按设置运行整套任务","primary":true}]}]});
+        let choices = candidates(&catalog, "示例", "a");
+        assert_eq!(choices[0]["label"], "按设置运行整套任务");
+        assert_eq!(choices[1]["label"], "只做一项");
+        assert_eq!(
+            choices[0]["request"],
+            json!({"action":"preview","channel_id":"a","recipe":{"format":1,"project_id":"demo","preset_id":"demo:b"}})
+        );
+    }
+
     #[test]
     fn unresolved_run_is_not_a_new_start_or_a_success() {
         let mut app = Desktop::initial();

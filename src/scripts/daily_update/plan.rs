@@ -73,6 +73,33 @@ fn presets(row: &Value) -> Vec<&str> {
         .collect()
 }
 
+// Keep display hints separate from the portable IDs used to plan and approve changes.
+fn display(value: &Value) -> String {
+    value
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(512)
+        .collect()
+}
+
+fn preset_details(row: &Value) -> Vec<Value> {
+    row["presets"].as_array().into_iter().flatten()
+        .filter(|item|item["presetId"].as_str().is_some_and(preset))
+        .map(|item| json!({"preset_id":item["presetId"],"label":display(&item["label"]),"primary":item["primary"] == true}))
+        .collect()
+}
+
+#[cfg(windows)]
+pub(super) fn catalog_names(catalog: &Value) -> Result<Vec<String>> {
+    Ok(rows(catalog, "projects")?
+        .iter()
+        .filter_map(|p| p["game"].as_str().map(str::to_owned))
+        .collect())
+}
+
 fn check_preset(row: &Value, id: &Value) -> Result<()> {
     ensure!(
         presets(row)
@@ -108,7 +135,7 @@ pub(in crate::scripts) fn binding(inventory: &Value, task: &Value) -> Option<Val
     same_entry(installed, task).then_some(recipe)
 }
 
-// Export only portable identifiers. Neither a display name nor a projectHint is a binding.
+// Only identifiers are portable. Neither a display name nor a projectHint is a binding.
 pub(super) fn discover(
     status: &Value,
     inventory: &Value,
@@ -126,14 +153,14 @@ pub(super) fn discover(
         .transpose()?
         .into_iter()
         .flatten()
-        .map(|p| json!({"project_id":p["projectId"],"game":p["game"],"presets":presets(p)}))
+        .map(|p| json!({"project_id":p["projectId"],"name":display(&p["name"]),"game":p["game"],"presets":presets(p),"preset_details":preset_details(p)}))
         .collect();
     let installed: Vec<_> = rows(inventory, "entries")?
         .iter()
         .map(|e| {
             let item = &e["entry"];
             json!({"project_id":e["projectId"],"version":item["version"],"managed":item["managed"],
-            "needs_manual_setup":item["needsManualSetup"],"presets":presets(item)})
+            "needs_manual_setup":item["needsManualSetup"],"presets":presets(item),"preset_details":preset_details(item)})
         })
         .collect();
     let bindings: Vec<_> = tasks(inventory)?

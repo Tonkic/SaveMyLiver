@@ -70,6 +70,34 @@
   ],
   "prompts": [
     {
+      "id": "ddd370c0c9d3437f9637ea3befe2d802",
+      "goal": "monitor",
+      "text": "配置日常时，选游戏的列表不全，选方案又全是看不懂的编号。请把能选的游戏列全，说清每个方案会做什么、下一步点哪里。下载等了很久，怎么刷新都没变化，帮我查查原因，让我能看见真实进度，知道什么时候该处理。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T07:06:35+08:00",
+      "codeFiles": [
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/daily.rs",
+        "src/desktop/onboarding/progress.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/scripts/daily_update.rs",
+        "src/scripts/daily_update/plan.rs",
+        "src/scripts/daily_update/tests.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "babcbfe4d43e4ff18ec831c2ea270f9f",
       "goal": "monitor",
       "text": "监控页有时明明能读到显存，却只显示一条横线。能读到哪几项就按那几项计算，不要把缺数据的显卡算成零。只统计到一部分时标出来，鼠标移上去能看到显卡名称和显存用量。",

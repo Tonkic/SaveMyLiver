@@ -632,6 +632,16 @@ mod tests {
             true,
             &mut home,
         );
+        home.connection_state = Some(live_state.clone());
+        for screen in ["games", "plans", "transfer"] {
+            home.home.example(screen);
+            capture(
+                &format!("monitor_channels_{screen}"),
+                vec2(440., 680.),
+                false,
+                &mut home,
+            );
+        }
 
         let mut app = Desktop::initial();
         app.full_access = true;

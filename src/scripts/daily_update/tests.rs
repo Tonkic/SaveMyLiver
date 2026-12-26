@@ -45,8 +45,13 @@ impl Backend for Fake {
             "installed" => Ok(self.inventory.borrow().clone()),
             "inspect" => {
                 assert_eq!(args["operationId"], "OP");
+                if let Some(reply) = self.status.borrow().get("inspect_reply") {
+                    return Ok(reply.clone());
+                }
                 let done = self.status.borrow()["download_done"] == true;
-                Ok(json!({"status":if done {"completed"} else {"running"},"details":"PRIVATE"}))
+                Ok(
+                    json!({"status":if done {"installed"} else {"running"},"downloadPercent":if done {100} else {42},"details":"PRIVATE"}),
+                )
             }
             action => {
                 self.writes.borrow_mut().push(args.clone());
@@ -54,7 +59,9 @@ impl Backend for Fake {
                     anyhow::bail!("PRIVATE");
                 }
                 match action {
-                    "download" | "update" => Ok(json!({"operationId":"OP"})),
+                    "download" | "update" => Ok(
+                        json!({"operationId":"OP","status":self.status.borrow()["initial_status"]}),
+                    ),
                     "task_create" => {
                         assert_eq!(args["enabled"], false);
                         self.inventory.borrow_mut()["tasks"] = json!([task()]);
@@ -130,6 +137,8 @@ fn cold_start_resumes_download_then_creates_once() -> Result<()> {
     assert!(call(apply).is_err());
     let waiting = call(json!({"action":"status"}))?;
     assert_eq!(waiting["state"], "running");
+    assert_eq!(waiting["download_percent"], 42);
+    assert_eq!(waiting["operation_status"], "running");
     assert_eq!(waiting["next"], "status");
     assert!(!waiting.to_string().contains("PRIVATE"));
     assert_eq!(api.writes.borrow().len(), 1);
@@ -140,6 +149,8 @@ fn cold_start_resumes_download_then_creates_once() -> Result<()> {
     assert!(resolved.is_err(), "still running");
     api.status.borrow_mut()["download_done"] = json!(true);
     let finished = contract::guide(call(json!({"action":"status"}))?);
+    assert_eq!(finished["state"], "completed");
+    assert_eq!(finished["download_percent"], 100);
     assert_eq!(finished["next"], "resolve");
     assert!(
         finished["hint"]
@@ -301,5 +312,68 @@ fn channel_scope_and_manual_setup_are_not_inferred() -> Result<()> {
     let guide = call(json!({"action":"discover"}))?;
     assert_eq!(guide["next"], "create_channel_in_yomori");
     assert!(api.writes.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn display_metadata_does_not_replace_ids_or_expose_args() -> Result<()> {
+    let mut item = entry();
+    item["entry"]["presets"][0] =
+        json!({"presetId":"demo:daily","label":"执行每日任务","primary":true,"args":"PRIVATE"});
+    let catalog = json!({"projects":[{"projectId":"demo","name":"示例助手","game":"示例","presets":[{"presetId":"demo:daily","label":"目录说明"}]}]});
+    let data = plan::discover(
+        &json!({"channels":[]}),
+        &json!({"entries":[item],"tasks":[]}),
+        Some(&catalog),
+    )?;
+    assert_eq!(data["projects"][0]["name"], "示例助手");
+    assert_eq!(data["projects"][0]["presets"][0], "demo:daily");
+    assert_eq!(
+        data["projects"][0]["preset_details"][0]["label"],
+        "目录说明"
+    );
+    assert_eq!(data["installed"][0]["preset_details"][0]["primary"], true);
+    assert!(!data.to_string().contains("PRIVATE"));
+    Ok(())
+}
+
+#[test]
+fn controller_progress_never_implies_an_outcome() {
+    for status in ["running", "installing", "cancelling"] {
+        assert_eq!(
+            operation_state(&json!({"status":status,"downloadPercent":100})),
+            "running"
+        );
+    }
+    for status in [
+        "download_failed",
+        "hash_mismatch",
+        "cancelled",
+        "manual_required",
+        "rollback_failed",
+    ] {
+        assert_eq!(operation_state(&json!({"status":status})), "failed");
+    }
+    assert_eq!(operation_state(&json!({"state":"updated"})), "completed");
+    assert_eq!(operation_state(&json!({"status":"PRIVATE"})), "unconfirmed");
+}
+
+#[test]
+fn early_failure_keeps_the_receipt_and_never_retries() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    repair::configure_access_mode_in(dir.path(), "full")?;
+    let api = Fake::new();
+    api.status.borrow_mut()["initial_status"] = json!("download_failed");
+    api.status.borrow_mut()["inspect_reply"] =
+        json!({"status":"download_failed","downloadPercent":114,"next":"PRIVATE"});
+    let call = |args: Value| execute(&api, dir.path(), 23100, &args);
+    let request = approve(preview(), &call(preview())?);
+    let sent = call(request.clone())?;
+    assert_eq!(sent["operation_id"], "OP");
+    let status = call(json!({"action":"status"}))?;
+    assert_eq!(status["operation_status"], "download_failed");
+    assert!(status["download_percent"].is_null() && !status.to_string().contains("PRIVATE"));
+    assert!(call(request).is_err());
+    assert_eq!(api.writes.borrow().len(), 1);
     Ok(())
 }

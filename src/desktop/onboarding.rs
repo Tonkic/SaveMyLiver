@@ -3,6 +3,7 @@ use super::*;
 use welcome::{link, primary_action};
 mod daily;
 mod install;
+mod progress;
 mod welcome;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
@@ -36,6 +37,8 @@ pub(super) struct Guide {
     step: Step,
     games: Vec<String>,
     query: String,
+    directory: welcome::Directory,
+    progress: progress::Transfer,
     channel: String,
     catalog: Value,
     request: Value,
@@ -71,6 +74,7 @@ fn read_games(root: &std::path::Path) -> Result<Vec<String>> {
 
 impl Guide {
     pub(super) fn restore(&mut self) {
+        self.directory.restore();
         match packs::home().and_then(|root| read_games(&root)) {
             Ok(games) => self.games = games,
             Err(e) => self.error = e.to_string(),
@@ -97,6 +101,7 @@ impl Guide {
         *self = Self {
             step,
             games: std::mem::take(&mut self.games),
+            directory: std::mem::take(&mut self.directory),
             ..Default::default()
         };
     }
@@ -143,13 +148,21 @@ impl Desktop {
         let step = self.home.step;
         let previous = match step {
             Step::Environment if !self.home.games.is_empty() => Step::Games,
-            Step::Plans | Step::Review => Step::Environment,
+            Step::Review => Step::Plans,
+            Step::Plans => Step::Environment,
             _ => Step::Welcome,
         };
         if step != Step::Run {
             ui.horizontal(|ui| {
                 if link(ui, "返回") {
-                    self.home.reset(previous);
+                    if previous == Step::Plans {
+                        self.home.checked = false;
+                        self.home.request = Value::Null;
+                        self.home.review = Value::Null;
+                        self.home.step = Step::Plans;
+                    } else {
+                        self.home.reset(previous);
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if link(ui, "回首页") {
@@ -185,6 +198,7 @@ impl Desktop {
             }
             ui.add_space(10.);
             if stage > 1
+                && self.home.step != Step::Pending
                 && !(self.home.step == Step::Run && self.home.request.is_null())
                 && let Some(game) = self.home.games.first()
             {
@@ -358,5 +372,24 @@ mod tests {
         fs::write(&path, r#"{"confirm_input":true}"#)?;
         assert!(read_games(dir.path()).is_err());
         Ok(())
+    }
+    impl Guide {
+        pub(in crate::desktop) fn example(&mut self, screen: &str) {
+            self.channel = "ch1".into();
+            self.games = vec!["示例游戏".into()];
+            self.catalog = json!({"catalog_available":true,"projects":[{"game":"示例游戏","name":"日常小助手","project_id":"demo","presets":["demo:main","demo:power"]}],"installed":[{"project_id":"demo","needs_manual_setup":false,"presets":["demo:main","demo:power"],"preset_details":[{"preset_id":"demo:main","label":"按脚本设置完成已开启的日常和周常，结束后退出游戏。","primary":true},{"preset_id":"demo:power","label":"只消耗体力"}]}]});
+            self.step = match screen {
+                "games" => {
+                    self.directory.example();
+                    Step::Games
+                }
+                "plans" => Step::Plans,
+                "transfer" => {
+                    self.review = json!({"state":"running","pending":true,"channel_id":"ch1","recipe":{"project_id":"demo"},"download_percent":47});
+                    Step::Pending
+                }
+                _ => unreachable!(),
+            };
+        }
     }
 }

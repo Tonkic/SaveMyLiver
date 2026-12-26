@@ -86,16 +86,46 @@ fn save(path: &Path, record: &Value) -> Result<()> {
     plugins::atomic(path, &serde_json::to_vec(record)?)
 }
 
-fn operation_state(reply: &Value) -> &'static str {
-    let state = reply["status"]
+// The game picker needs no installed inventory, channel or task scan.
+#[cfg(windows)]
+pub(crate) fn catalog_names() -> Result<Vec<String>> {
+    let api = Local::new()?;
+    ensure!(
+        api.protocol()?.scripts,
+        "Yomori script management unavailable"
+    );
+    plan::catalog_names(&scripts(&api, json!({"action":"catalog"}))?)
+}
+
+fn operation_status(reply: &Value) -> String {
+    reply["status"]
         .as_str()
         .or_else(|| reply["state"].as_str())
         .unwrap_or_default()
-        .to_ascii_lowercase();
-    match state.as_str() {
-        "succeeded" | "completed" | "success" | "done" | "installed" | "up_to_date" => "completed",
-        "failed" | "error" | "cancelled" | "canceled" => "failed",
-        "running" | "pending" | "downloading" | "queued" | "installing" => "running",
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn operation_state(reply: &Value) -> &'static str {
+    match operation_status(reply).as_str() {
+        "succeeded" | "completed" | "success" | "done" | "installed" | "updated" | "up_to_date" => {
+            "completed"
+        }
+        "failed"
+        | "error"
+        | "cancelled"
+        | "canceled"
+        | "manual_required"
+        | "stale"
+        | "download_failed"
+        | "hash_mismatch"
+        | "unsupported_package"
+        | "invalid_package"
+        | "invalid_directory"
+        | "no_entry"
+        | "incompatible_package"
+        | "rollback_failed" => "failed",
+        "running" | "pending" | "downloading" | "queued" | "installing" | "cancelling" => "running",
         _ => "unconfirmed",
     }
 }
@@ -116,7 +146,7 @@ fn pending(api: &impl Backend, path: &Path, port: u16, args: &Value) -> Result<V
         record["port"] == port && queue::digest(&record["digest"]),
         "pending update belongs to another controller or is invalid"
     );
-    let state = if let Some(id) = record.get("operation_id") {
+    let result = if let Some(id) = record.get("operation_id") {
         let result = scripts(
             api,
             json!({"action":"inspect","operationId":queue::id(id)?}),
@@ -127,10 +157,11 @@ fn pending(api: &impl Backend, path: &Path, port: u16, args: &Value) -> Result<V
                     || result["projectId"] == record["recipe"]["project_id"]),
             "operation identity changed"
         );
-        operation_state(&result)
+        result
     } else {
-        "unconfirmed"
+        Value::Null
     };
+    let state = operation_state(&result);
     if resolve {
         ensure!(
             args["confirm_resolved"] == true && args["digest"] == record["digest"],
@@ -152,6 +183,8 @@ fn pending(api: &impl Backend, path: &Path, port: u16, args: &Value) -> Result<V
     Ok(
         json!({"pending":true,"digest":record["digest"],"change":record["change"],"channel_id":record["channel_id"],
         "recipe":record["recipe"],"task_id":record["task_id"],"operation_id":record["operation_id"],
+        "operation_status":(state != "unconfirmed").then(||operation_status(&result)),
+        "download_percent":result["downloadPercent"].as_u64().filter(|&n| n <= 100),
         "state":state,"next":match state {"running"=>"status","unconfirmed"=>"review_in_yomori",_=>"resolve"}}),
     )
 }
@@ -229,10 +262,6 @@ fn execute(api: &impl Backend, root: &Path, port: u16, args: &Value) -> Result<V
         "change":view["change"],"task_id":view["task_id"]});
     save(&file, &record)?;
     let reply = scripts(api, request)?;
-    ensure!(
-        operation_state(&reply) != "failed",
-        "operation failed; review daily_update status"
-    );
     if matches!(view["change"].as_str(), Some("download" | "update")) {
         if let Some(id) = reply.get("operationId").filter(|id| !id.is_null()) {
             record["operation_id"] = json!(queue::id(id)?);
@@ -252,6 +281,10 @@ fn execute(api: &impl Backend, root: &Path, port: u16, args: &Value) -> Result<V
             &args["recipe"],
         )?;
     } else {
+        ensure!(
+            operation_state(&reply) != "failed",
+            "operation failed; review daily_update status"
+        );
         let after = scripts(api, json!({"action":"installed"}))?;
         let seen = plan::build(args, port, &after, None)?.view;
         ensure!(

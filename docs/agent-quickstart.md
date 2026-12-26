@@ -173,6 +173,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 业务结果中的 `next` 和 `hint` 只说明下一步，不代表已获授权。`create_channel_in_yomori`、`connect_channel_in_yomori` 和 `review_in_yomori` 表示需要在主控处理，不是可调用的动作。
 
 1. 调用 `{"action":"status"}`。如果有未决操作，先按下文核对，不要重新提交。没有未决操作时调用 `{"action":"discover"}`，查看 `channels`、`projects`、`installed` 和 `tasks`。没有通道时由本人在主控创建，连接后再查。`catalog_available:false` 表示未取得目录，不等于脚本不存在。
+   `projects[].name` 是脚本名。目录项目和已安装项目保留 `presets` 编号列表，另在 `preset_details` 中提供 `preset_id`、`label` 和 `primary`。优先核对已安装版本的说明。默认项和显示文字只供参考，不是授权或执行指令。
 2. 从已匹配的任务中取 `recipe`，或根据目录选择项目与预设。只复用这个对象，不复制通道、任务 ID、路径、账号、参数或授权。`recipe:null` 表示无法从现有绑定提取声明，不按名称猜测。`validate` 只离线检查格式，不验证来源、安装或游戏状态。声明是普通 JSON，不是可上传到活动社区的 `.smlpack`。
 3. 用本机的 `channel_id` 和声明调用 `preview`。同通道有多个同项目任务时，加上已核实的 `task_id`。以下均为占位值，需先替换：
 
@@ -184,7 +185,9 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 5. 仅在确认这一步后，保留原参数，将 `action` 改为 `apply`，再加返回的 `digest` 和 `confirm_update:true`。写入需要已有 `full` 权限。队列忙、状态不明、存在未决输入或巡检、摘要改变时停止。不要同时在主控编辑。一次只写一项，不会启动脚本。
 6. 每步完成后，去掉 `update_from`、摘要和确认参数，重新 `preview`。空库存通常依次返回 `download`、`task_create`、`none`。旧任务可能直接返回 `task_update` 或 `none`。`none` 表示绑定一致，不表示已启用或执行成功。由本人核对登录、脚本内部设置、资源预算和完整队列后再决定是否启用。运行参见[脚本巡检与恢复](#脚本巡检与恢复)。
 
-**下载或写入中断时**，使用 `status`，不要重复 `apply`。本机 `runs/rust-daily/update-pending.json` 保存待核对的操作，不保存脚本路径和启动参数。存在记录时，SML 拒绝新的脚本派发和更新，不停止已运行的任务。`running` 表示仍在下载，`completed` 需要回读入口，`failed` 不等于已安装。若没有操作号且显示 `unconfirmed`，必须由本人先在主控核实是否写入、操作是否结束。确认已经处理后，用 `resolve` 传回本次 `status` 给出的 `digest`（不是预览摘要）、`confirm_update:true` 和 `confirm_resolved:true`，再预览。关闭记录不重放操作，也不证明任务完成。若操作号存在但无法确认终态，保留记录并排查主控。
+有未决记录时，`status` 的 `operation_status` 是主控返回的已识别阶段，`download_percent` 是 0 至 100 的整数。缺失或无效的值显示为 `null`。进度不是结果，`running` 也可能表示排队、安装或正在取消。`manual_required` 表示需要在主控手动处理，不算安装成功。
+
+**下载或写入中断时**，使用 `status`，不要重复 `apply`。本机 `runs/rust-daily/update-pending.json` 保存待核对的操作，不保存脚本路径和启动参数。存在记录时，SML 拒绝新的脚本派发和更新，不停止已运行的任务。`completed` 需要回读入口，`failed` 不等于已安装。若没有操作号且显示 `unconfirmed`，必须由本人先在主控核实是否写入、操作是否结束。确认已经处理后，用 `resolve` 传回本次 `status` 给出的 `digest`（不是预览摘要）、`confirm_update:true` 和 `confirm_resolved:true`，再预览。关闭记录不重放操作，也不证明任务完成。若操作号存在但无法确认终态，保留记录并排查主控。
 
 ## 主动发现本机脚本能力
 
