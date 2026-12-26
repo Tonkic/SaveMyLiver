@@ -46,6 +46,7 @@ try {
     # 2. Verify installed binary serves MCP tools cleanly.
     $reply='{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & $exe mcp | ConvertFrom-Json
     Assert ('event_record' -in $reply.result.tools.name -and 'game_observe' -in $reply.result.tools.name -and 'game_wait' -in $reply.result.tools.name) 'MCP discovery failed'
+    Assert ('demonstration' -in $reply.result.tools.name) 'Offline demonstration MCP tool missing'
     Assert ('daily_update' -in $reply.result.tools.name) 'daily_update MCP tool missing'
     $helpReply='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"daily_update","arguments":{"action":"help","topic":"apply"}}}' | & $exe mcp | ConvertFrom-Json
     $detail=$helpReply.result.structuredContent

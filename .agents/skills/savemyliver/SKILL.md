@@ -27,6 +27,10 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 - **中档（确定性 UI 与 3D 跑图）**：固定多步 UI 用 `event_execute`（可用 `any_anchors` 覆盖同位置多文案，留意 `event_context` 返回的光标遮挡 `warnings`）；3D 视角对准与相机灵敏度标定用 `game_align`；小地图朝向转向/路标逼近（可选 `unstuck_keys` 侧移脱困）/屏幕 3D 信标逼近用 `game_navigate`。
 - **快档（实时战斗）**：从本轮目录选独立辅助，不逐帧硬打，不代跑整套日常。先查 `script_patrol status`，核实范围、入口与退出行为。仅交接已授权且审阅过的单任务：`script_run` 传 `channel_id`、`task` ID、`task_digest`、`confirm_input:true`、同一 `process_exe` 的 `pre_check.require` 和 `stop_watch`、`stop_script_only:true`，保持等待和超时停止。无合适任务或缺少安全停止条件时交接。复核输入释放和结算后再接管。日志由本机写，勿逐步总结；卡点才用 `activity_metrics(history:"pack"|"task",activity_id:对应ID)` 查摘要。
 
+### 离线整理操作示教
+
+只在用户授权并提供已去隐私的示教 v1 收件文件时调用 `demonstration(action:"import",id:文件SHA256,confirm_import:true)`。后续用返回的 `record_id` 作 `id`，按需查 `timeline`、`step`，用 `draft` 生成待审图。缺口用 `issues` 定位，不跳步、不从诊断日志或录像补造输入。先用 `event_run` 离线推演；记录、草稿和推演都不授权实机操作，不自动安装或执行。
+
 ### 剧情跳过：按游戏和当前画面选择已有包
 
 1. 用户要求跳过剧情时，先核实副会话、游戏窗口和最新帧。用 `event_catalog` 按 `game_name` 精确筛选已安装的辅助包，再用 `event_context` 审阅当前摘要、节点与依赖。游戏不明、版本不符或缺包时停止，不跨游戏试点。

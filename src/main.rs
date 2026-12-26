@@ -5,6 +5,7 @@ mod bundle;
 mod channel;
 mod community;
 mod connect;
+mod demonstration;
 #[cfg(windows)]
 mod desktop;
 mod dispatch;

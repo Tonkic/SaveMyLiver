@@ -513,6 +513,7 @@ fn full_access_tools_are_registered() {
         "game_wait",
         "game_view",
         "game_keyframe",
+        "demonstration",
         "event_record",
         "event_handoff",
         "event_watch",
@@ -556,6 +557,25 @@ fn full_access_tools_are_registered() {
             !names.iter().any(|n| n == removed),
             "consolidated or removed tool should not be exposed: {removed}"
         );
+    }
+}
+
+#[test]
+fn demonstration_never_accepts_inline_input_or_unconfirmed_writes() {
+    let spec = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "demonstration")
+        .unwrap();
+    assert_eq!(spec["annotations"]["readOnlyHint"], false);
+    let id = "a".repeat(64);
+    for args in [
+        json!({"action":"import","id":id}),
+        json!({"action":"import","id":id,"confirm_import":false}),
+        json!({"action":"import","id":id,"confirm_import":true,"path":"ignored"}),
+        json!({"action":"draft","id":id,"confirm_input":true}),
+        json!({"action":"execute","id":id}),
+    ] {
+        assert!(service::dispatch("demonstration", args).is_err());
     }
 }
 

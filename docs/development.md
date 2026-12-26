@@ -12,6 +12,7 @@
 | --- | --- | --- |
 | CLI、MCP、工具参数 | [入口](../src/main.rs) → [分派](../src/service.rs) `dispatch`、`invoke` | 校验失败不派发；回执未写完不能切换版本。 |
 | 活动包与执行 | [目录](../src/packs.rs)或[归档](../src/bundle.rs)提供图数据 → [模块解析器](../src/modules.rs)和[单图校验](../src/event.rs) → [执行游标](../src/modules/cursor.rs)，供[离线回放](../src/modules/simulation.rs)与[窗口执行](../src/window.rs)使用 | 解析器自己计算摘要，拒绝冲突的依赖。同一子图重复调用仍受上层预算限制。已派发但结果未知时保留证据，不补点。 |
+| 操作示教 | [记录契约](../src/demonstration.rs) → [本机存储](../src/demonstration/store.rs)、[证据转换](../src/demonstration/draft.rs)和[合成用例](../src/demonstration/tests.rs) | 不接管输入，不从诊断日志反推操作；无法核对的步骤阻断整条草稿。 |
 | 窗口输入与交接 | [登记检查](../src/targets.rs) → [派发锁](../src/dispatch.rs) → [输入权规则](../src/queue/state.rs) `permits` → [窗口执行](../src/window.rs) `checked_window_ref`、[身份规则](../src/window_identity.rs) `same_window` | 拿锁后再核对状态。窗口输入不能借用巡检预检，引用变化不能只凭类名重新绑定，释放不明不重试。 |
 | 观察、识别与导航 | [帧契约](../src/frames/contract.rs)、[帧源](../src/frames.rs) `retire_stream`、`accept_reopen`、[窗口执行](../src/window.rs) `restart_capture`、[识别](../src/recognition.rs)、[导航](../src/window/navigate.rs) | 观察不授权输入。帧源不选窗口。用 `RetiredCapture` 替身检查关闭、复核、重开顺序；任一步失败都要停止，不重放输入。 |
 | 锚点与 OCR | [像素锚点](../src/anchors.rs) `validate_mask`、`anchor`， [文字行](../src/ocr_text.rs) `OcrLine::new`， [引擎选择](../src/recognition.rs) `recognize_ocr_with_engine` | 保留旧摘要、遮罩边界和文字坐标。离线分析不调用窗口执行器，ONNX 引擎不依赖上层识别代码。 |

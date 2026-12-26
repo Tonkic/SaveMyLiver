@@ -118,7 +118,7 @@ def violations(edges, existing=EXISTING):
                 or a in LEAVES):
             yield f'{where}: forbidden dependency {a} -> {b}'
     graph = _graph(edges)
-    for owner in sorted(NO_WINDOW | {'event', 'modules'}):
+    for owner in sorted(NO_WINDOW | {'event', 'modules', 'demonstration'}):
         blocked = {'window'} if owner in NO_WINDOW else MODEL_BOUNDARY
         path = _path(graph, owner, blocked | ({'modules'} if owner == 'event' else set()))
         if path:

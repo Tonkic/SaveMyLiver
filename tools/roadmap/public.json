@@ -70,6 +70,33 @@
   ],
   "prompts": [
     {
+      "id": "0fc0afbf886b44df8942d3269fe30896",
+      "goal": "events",
+      "text": "游戏操作结束后，想把获准导出的操作记录保存在本机，按时间线检查，再转成能复用的活动脚本草稿。缺少画面或操作回执时请标出是哪一步，不要猜动作或自动执行。护肝酱只负责记录和转换，不接管底层键鼠，也别打断正在进行的游戏。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-26",
+      "capturedAt": "2026-12-26T16:00:33+08:00",
+      "codeFiles": [
+        "src/demonstration.rs",
+        "src/demonstration/draft.rs",
+        "src/demonstration/store.rs",
+        "src/demonstration/tests.rs",
+        "src/main.rs",
+        "src/service.rs",
+        "src/tests.rs",
+        "tools/check_architecture.py",
+        "tools/roadmap/seed.py",
+        "tools/test-installer.ps1",
+        "tools/test_architecture.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "8a00308916654cacac9f152e9a3634bb",
       "goal": "c0332b4f86084bb79af6a2a83dd958c3",
       "text": "明明没在操作，更新却提示正在使用。请查清哪些情况会误判，别让鼠标移开或切换窗口打断更新。确实需要等待时请告诉我原因，不要中断正在执行的任务。",

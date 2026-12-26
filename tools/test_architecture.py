@@ -43,12 +43,13 @@ crate::window::run();'''
             self.assertFalse(list(violations({edge: 'location'}, set())))
 
     def test_event_model_and_execution_do_not_choose_storage(self):
-        for owner in ('event', 'modules'):
+        for owner in ('event', 'modules', 'demonstration'):
             for target in ('packs', 'bundle', 'plugins', 'window', 'yomori'):
                 with self.subTest(owner=owner, target=target):
                     self.assertTrue(list(violations({(owner, target): 'location'}, set())))
         self.assertTrue(list(violations({('event', 'modules'): 'location'}, set())))
         allowed = {('packs', 'modules'), ('bundle', 'modules'), ('modules', 'event'),
+                   ('demonstration', 'local_paths'), ('demonstration', 'event'),
                    ('window', 'modules'), ('modules', 'queue')}
         self.assertFalse(list(violations(dict.fromkeys(allowed, 'location'), set())))
 

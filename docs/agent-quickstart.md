@@ -56,6 +56,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `game_wait` | 只读显存帧等待原语（零 Token 消耗，不发输入）：支持 `until: not_black \| stable \| changed \| anchor \| color_blob \| ocr_contains`（支持 `ocr_engine: "auto" \| "onnx" \| "winrt"` 与 `ocr_scale: 1 \| 2`，返回像素与 `[0..1]` 比例坐标），轮询间隔 `poll_ms` 支持 50–15000 毫秒、超时 `timeout_secs` 支持 1–600 秒（长等待期间按 ≤ 250 毫秒切片检查 `STOP`），按 `confirm_frames`（默认 2）双帧确认；传 `include_image: true` 可附带最终画面（支持 `format`/`quality`/`max_width`/`regions`/`exclude_cursor`） | 按需 |
 | `game_view` | 获取窗口或桌面画面（Windows 优先显存读回后本机缩放压缩）：默认最大 960 × 540 PNG，支持 `format: "jpeg"`（`quality` 30–95）与 `max_width`（160–3840）节省图像 Token；传 `full_resolution: true` 返回原图；传 `region: [x,y,w,h]`（每边 1–4096）返回原始分辨率裁剪，或传 `regions`（1–8 个 ROI）拼成单张拼图并附 `collage_layout`；支持 `exclude_cursor: true`（需 Yomori 支持）、`mean_luma`、`annotate`/`auto_annotate` 与 `filter` 变化过滤。队列运行中也可只读查看 | PNG / JPEG |
 | `game_keyframe` | 用户授权后，指定 `activity_id`、`channel`、`process_exe`、`region`、`kind` 和 `confirm_save:true`，按[留档规则](evidence-memory.md#保留活动关键帧)在本机保存一张游戏窗口裁剪图。不发送输入 | PNG 和 `saved_keyframe` |
+| `demonstration` | [从操作记录生成活动图](#从操作记录生成活动图)。离线导入 `import`、分页 `timeline`、单步 `step`、转换 `draft`。只在导入时写入本机示教库 | 无 |
 | `event_record` | 逐站采集 4 张观察帧，按调用方给出的 `action` 生成待审活动草稿（附光标遮挡静态审计 `warnings`）；不监听输入、不执行输入 | 无 |
 | `event_handoff` | `target` 返回最近一次运行和最多五步。传 `include_image: true` 获取当前画面，可加 `region` 或 `full_resolution: true`。读取同进程的 `cache_frames` 历史帧（最多 8 帧）时，传 `include_image: true`、`run_id`（最近的 `run.id`）和 `run.frame_ring` 中标为 `cached: true` 的 `frame`，不要传 `region` 或 `if_changed_since` | 按需 |
 | `yomori_launch` | 检查主控是否在线；未启动时从标准路径拉起 `Yomori.exe`（遇 `ERROR_ELEVATION_REQUIRED` 时通过系统 `ShellExecuteW("runas")` 弹出标准 UAC 授权）并等待回环 MCP 就绪 | 无 |
@@ -81,6 +82,44 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 传上次的 `image_digest` 或 `change_digest` 给 `if_changed_since` 可省略相同图片。使用 `game_view` 的 `filter:{}` 取得基线；后续将返回的 48 个值传给 `filter.baseline`。可设置 `threshold`（0–0.25，默认 0.01）和 `ignore`（最多 48 个窗口矩形）。更改排除区或窗口后重新取基线。三帧中最后两帧都超过阈值才返回变化图。此过滤不影响执行识别。
 
 录制示例：先调用 `event_record`，参数为 `{"target":"demo","region":[100,100,80,32],"action":"click","click":[140,116]}`。手动操作后，在新页面传回 `draft`、同一 `target`、新的 `region` 和 `action:"finish"`，核对返回的 `graph` 与 `digest`。中间步骤可用 `wait` 或 `click`；单步交接用 `click_handoff` 或 `key_handoff`（指定 `key`）。`base_size` 可将参考尺寸的框映射到当前窗口，点击仍用当前窗口坐标。
+
+### 从操作记录生成活动图
+
+如果你已经有获准导出的操作记录，用 `demonstration` 在游戏结束后整理。它不要求游戏在线，不接管操作，也不在导入时调用模型。**需要来源按下面的 SML v1 格式提供数据**。这不是 Yomori 或 Skydive 的官方导出协议，尚未验证真实联动。没有记录时，不要从录像、截图或诊断日志猜测动作。
+
+1. 确认用户允许记录及导入这段独立游戏窗口操作。来源须排除主桌面、登录、账号、聊天、剪贴板、支付、自由文本和隐私区域，不提供截图。核实来源后，把 UTF-8 JSON 文件放到用户数据目录的 `demonstrations/inbox/`（可自行创建）。Windows 默认为 `%LOCALAPPDATA%\SaveMyLiver`，设置了 `SML_HOME` 时以它为准。文件名为文件原始字节的 64 位小写 SHA-256 加 `.json`。不要使用链接、仓库或活动包目录。
+2. 调用 `demonstration`，传 `{"action":"import","id":"<文件摘要>","confirm_import":true}`。导入只返回摘要，包含 `total`、`blocked_steps` 和 `record_id`。程序只保存校验后的字段，重复导入相同内容不会覆盖记录。**后续的 `id` 一律用返回的 `record_id`**，它是规范化内容的摘要，可能与文件摘要不同。摘要只能核对内容，不能认证来源。
+3. 传 `{"action":"timeline","id":"<record_id>","offset":0,"limit":8}` 查看时间线。偏移从 0 开始，每页默认 8 步，最多 32 步；`next_offset` 为 `null` 表示已读完。传 `{"action":"step","id":"<record_id>","seq":1}` 查看第 1 步的前后证据。
+4. 传 `{"action":"draft","id":"<record_id>"}`。有缺口时不返回图，`issues` 最多列出 32 个受阻步骤；`issues_truncated:true` 时继续分页检查。没有缺口时，核对 `graph`、`digest` 和 `warnings`。只有 `graph` 是活动包的 `graph.json` 内容，工具不会安装、发布或执行它。
+
+以下是**合成数据**，只说明格式。两个 8 × 8 RGB 区域的每个字节分别为 1 和 2，不代表真实按钮。
+
+```json
+{
+  "schema": 1, "authorized": true, "scope": "isolated_game",
+  "size": [100, 80], "region": [0, 0, 8, 8],
+  "steps": [{
+    "seq": 1, "target": 1, "at_ms": 100, "hold_ms": 30,
+    "action": {"click": [3, 4]}, "dispatch": "confirmed", "release": "confirmed",
+    "before": {"frames": [1, 2], "ms": [60, 80], "sha256": [
+      "f612f8ec8c834489358aacb9f1771b9ee52f13679a98de0fed079fd6a5c94431",
+      "f612f8ec8c834489358aacb9f1771b9ee52f13679a98de0fed079fd6a5c94431"]},
+    "after": {"frames": [3, 4], "ms": [170, 190], "sha256": [
+      "ec6aff8917784acbd3c4ef01142505af3d219ac2cd975832a7b85188638a1b30",
+      "ec6aff8917784acbd3c4ef01142505af3d219ac2cd975832a7b85188638a1b30"]}
+  }]
+}
+```
+
+**导出约定和停止条件**
+
+- 单个文件最多 256 KiB，1–256 步，时间用 24 小时内的相对毫秒数。`seq` 从 1 连续递增，`at_ms` 严格递增。`target` 是本段内的匿名窗口编号（1–255，0 表示未知），不是通道 ID。窗口、尺寸或帧流变化时另起记录。未知字段、非法按键、越界坐标或无授权的文件不入库。
+- `size` 为窗口客户区宽高（各 8–8192 像素）。`region` 是贯穿本段、能区分状态的 `[左,上,宽,高]`，区域宽高各 8–512 像素。每帧按从上到下、从左到右的 RGB 字节计算小写 SHA-256，不加行填充、文件头或透明度。不要用图片文件摘要代替。
+- `before`、`after` 各记录两张新帧的序号、时刻和区域摘要。帧号和时间全程严格递增，前两帧在按下之前，后两帧在释放之后。每对摘要须一致，操作前后状态须不同，上一步后态须匹配下一步前态。缺整对证据时省略或填 `null`，不复制单帧。缺帧、状态重复、窗口未知或改变时只供复核。
+- `action` 支持左键单击 `{"click":[x,y]}`，落点在 `region` 外时还需同一步的 `button:{"region":[左,上,宽,高],"sha256":[摘要1,摘要2]}`。它使用同一对前帧，区域须区别于主区域、包含落点且摘要稳定。按键 `{"key":"esc"}` 仅支持 `esc`、`space`、`up`、`down`、`left`、`right`，只能作为末步 `key_handoff`。其他非敏感动作以字符串 `"unsupported"` 占位，不能删掉后连起前后步骤。
+- `dispatch` 和 `release` 分别填写 `unknown`、`received`、`failed` 或 `confirmed`。两项均为 `confirmed` 才能转换，查看器收到不等于已派发。`hold_ms` 是实际按住时长，未知填 0。仅转换 1–250 毫秒的短操作，整段最多 32 步，不按录制时间重放。
+
+用 `event_run` 离线检查图的分支和终点。例如将上例返回的 `graph` 与 `frames:[{"id":"a","hits":["s0"]},{"id":"b","hits":["s1"]},{"id":"c","hits":["s1"]}]` 一起传入。`confirmed` 仅表示给定识别结果能走到终点，不证明画面识别、胜负或奖励。根据 `warnings` 复核光标遮挡和动作意图。完成活动包审阅和安装后，另按用户授权进行 `event_watch` 演练；示教不是 `event_execute` 的输入许可。
 
 ### 核对视角对准与导航效果
 
