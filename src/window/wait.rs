@@ -564,32 +564,11 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         "input_authorized": false
     });
 
-    if args["include_image"] == true {
-        let has_collage = args.get("regions").is_some_and(|v| !v.is_null());
-        let is_full_capture = capture_area == [0, 0, t.size[0], t.size[1]];
-        let shot = if !has_collage
-            && is_full_capture
-            && let Some((pixels, meta)) = outcome.last_frame
-        {
-            crate::vision::encode_existing_frame(
-                pixels,
-                t,
-                &transport,
-                meta["capturedAtMs"].clone(),
-                capture_area,
-                args,
-            )?
-        } else {
-            // Timeout and STOP must not trigger a new capture just to produce an image.
-            if !outcome.matched {
-                return Ok(out);
-            }
-            // Do not forward the wait check's `region` ROI as the returned screenshot crop;
-            // callers passing `include_image: true` want the full view (or explicit `regions` collage).
-            let mut shot_args = crate::vision::forward_image_args(args);
-            shot_args.as_object_mut().unwrap().remove("region");
-            crate::vision::capture(api, t, &shot_args)?
-        };
+    if args["include_image"] == true
+        && let Some(shot) = wait_image(outcome, t, &transport, capture_area, args, |options| {
+            crate::vision::capture(api, t, options)
+        })?
+    {
         if let Some(img) = shot.get("image") {
             out["image"] = img.clone();
         }
@@ -606,10 +585,93 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     Ok(out)
 }
 
+fn wait_image(
+    outcome: WaitOutcome,
+    t: &Target,
+    transport: &str,
+    capture_area: [u32; 4],
+    args: &Value,
+    capture: impl FnOnce(&Value) -> Result<Value>,
+) -> Result<Option<Value>> {
+    let has_collage = !args["regions"].is_null();
+    if !has_collage
+        && capture_area == [0, 0, t.size[0], t.size[1]]
+        && let Some((pixels, meta)) = outcome.last_frame
+    {
+        return crate::vision::encode_existing_frame(
+            pixels,
+            t,
+            transport,
+            meta["capturedAtMs"].clone(),
+            capture_area,
+            args,
+        )
+        .map(Some);
+    }
+    // A timeout or STOP may reuse the last complete observation, never take a new one.
+    if !outcome.matched {
+        return Ok(None);
+    }
+    // The condition's ROI is not a crop request for the result image.
+    let mut options = crate::vision::forward_image_args(args);
+    options.as_object_mut().unwrap().remove("region");
+    capture(&options).map(Some)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use image::Rgb;
+
+    #[test]
+    fn interrupted_wait_reuses_only_an_existing_full_frame() -> Result<()> {
+        let target = Target {
+            alias: "test".into(),
+            channel_id: "test".into(),
+            process_exe: None,
+            adapter_luid: None,
+            size: [16, 16],
+            client_origin: [0, 0],
+            transport: Transport::D3d11,
+            approved: Default::default(),
+            window_ref: None,
+            window_identity: None,
+        };
+        let full = [0, 0, 16, 16];
+        let local = [2, 2, 8, 8];
+        let args = json!({"include_image":true});
+        let collage = json!({"include_image":true,"regions":[local]});
+        for reason in ["timeout", "stopped"] {
+            for (area, options, available, reuse) in [
+                (full, &args, true, true),
+                (local, &args, true, false),
+                (full, &collage, true, false),
+                (full, &args, false, false),
+            ] {
+                let outcome = WaitOutcome {
+                    matched: false,
+                    reason,
+                    frames: u32::from(available),
+                    elapsed_ms: 0,
+                    mean_luma: 0.0,
+                    change_digest: None,
+                    detail: Value::Null,
+                    last_frame: available
+                        .then(|| (RgbImage::new(area[2], area[3]), json!({"capturedAtMs":42}))),
+                };
+                let shot = wait_image(outcome, &target, "d3d11", area, options, |_| {
+                    panic!("unexpected recapture")
+                })?;
+                assert_eq!(shot.is_some(), reuse);
+                if let Some(image) = shot {
+                    assert_eq!(image["captured_at_ms"], 42);
+                    assert_eq!(image["image_size"], json!([16, 16]));
+                    assert_eq!(image["image"]["type"], "image");
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn deadline_prevents_an_extra_poll_and_preserves_the_last_observation() -> Result<()> {
