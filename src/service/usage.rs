@@ -55,7 +55,7 @@ pub(super) fn measure(
     let value = result.as_ref().ok().unwrap_or(&Value::Null);
     let failed = result.is_err() || value["reason"] == "post_input_capture_failed";
     let row = json!({"tool":name,"start_ms":start_ms,"elapsed_us":elapsed,"error":failed,"host_tokens":tokens,
-        "frames":value["frames"].as_u64(),"event_actions":value["trace"].as_array().map(Vec::len),
+        "frames":value["frames"].as_u64(),"event_actions":event_actions(name, value),
         "ocr_search":value.get("ocr_engine_used").is_some(),"handoff":value["handoff"] == true});
     if folder(id).and_then(|dir| save(&dir, &row)).is_err() {
         if let Ok(v) = &mut result
@@ -66,6 +66,17 @@ pub(super) fn measure(
         eprintln!("activity metrics unavailable; do not repeat input");
     }
     result
+}
+
+fn event_actions(name: &str, value: &Value) -> Option<u64> {
+    if let Some(trace) = value["trace"].as_array() {
+        return Some(trace.len() as u64);
+    }
+    // Slow handoffs may lack a trace. The actions array is only a diagnostic tail.
+    if matches!(name, "event_execute" | "event_watch") && value["route"] == "slow" {
+        return value["action_count"].as_u64();
+    }
+    None
 }
 
 fn save(dir: &Path, row: &Value) -> Result<()> {
@@ -140,4 +151,19 @@ fn usage_counts_partial_coverage_without_double_counting_time() -> Result<()> {
     assert_eq!(v["host_tokens"], 7);
     assert_eq!(v["tokens_complete"], false);
     Ok(())
+}
+
+#[test]
+fn counts_each_action_source_only_once() {
+    let mut v = json!({"route":"slow","action_count":7,"actions":[1,2,3,4,5]});
+    assert_eq!(event_actions("event_execute", &v), Some(7));
+    assert_eq!(event_actions("event_watch", &v), Some(7));
+    assert_eq!(event_actions("event_handoff", &json!({"run":v})), None);
+    assert_eq!(
+        event_actions("event_execute", &json!({"actions":[1]})),
+        None
+    );
+    v["trace"] = json!(["a", "b"]);
+    assert_eq!(event_actions("event_execute", &v), Some(2));
+    assert_eq!(event_actions("event_run", &v), Some(2));
 }

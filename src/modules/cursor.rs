@@ -4,6 +4,8 @@ use crate::event::{Graph, Node};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
+pub(super) const MAX_CALLS: usize = 256;
+
 struct Scope<'a> {
     name: &'a str,
     graph: &'a Graph,
@@ -50,7 +52,7 @@ impl<'a> Cursor<'a> {
             let Some(c) = &node.call else { return Ok(()) };
             self.calls += 1;
             ensure!(
-                self.calls <= 256 && self.stack.len() < 8,
+                self.calls <= MAX_CALLS && self.stack.len() < 8,
                 "module call limit"
             );
             self.stack.last_mut().unwrap().expected = &node.next;

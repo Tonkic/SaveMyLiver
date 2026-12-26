@@ -21,9 +21,13 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 `event_run` 既支持直接传入内联 `graph` 和 `frames` 回放单图，也支持传入 `pack` 和 `frames` 解析已安装活动包及其模块依赖；两种用法都只模拟，不操作游戏。`event_catalog` 合并已安装插件和 `SML_PACKS` 指定的目录，默认使用 EXE 旁的 `event_packs`。见[插件说明](plugins.md)。
 
+`frames` 最多接受 1,026 帧，每帧使用不同的 `id`。每个动作消耗一帧，每次模块返回和根图结束都需要连续两帧命中同一终点。调用节点本身不消耗帧。
+
 `game_guide` 列出本机资料，传 `game_name` 读取一款游戏。用 `game_guide_save` 写入 `guide` 对象，其中 `game_name` 为游戏名，`screens`、`keys` 和可选 `notes`（配队、配装、解谜等攻略笔记，单条最多 1024 字）是名称到说明的字符串映射，`source` 记录资料来源、版本和验证情况。`standard` 模式更新时需将原 `guide` 原样放在同级 `previous` 字段；`full` 模式可直接覆盖更新，省略 `previous`。仅记录文字，不保存凭据、截图、上游脚本或命令。
 
 遇到未知队伍搭配、装备选择或解谜机制时，可调用只读 `guide_search`：传 `query` 联网搜索（免 Key 默认使用 DuckDuckGo Lite / Wikipedia；若在宿主环境中注入 `BOCHA_API_KEY`、`TAVILY_API_KEY`、`BRAVE_API_KEY` 或自建 `SML_SEARCH_URL` 会自动优先使用），或传 `url` 读取单个公开网页的纯文本正文（严格阻断 `127.0.0.1`/私网地址 SSRF，遇反爬或验证码直接返回受阻，不绕过）。搜索结果仅供参考（`input_authorized: false`），核对现场后再把可复用结论存入 `game_guide_save`。
+
+读取网页正文时，相对跳转以当前页面为基准。例如，从 `/wiki/chapter/page` 跳转到 `next` 会打开 `/wiki/chapter/next`，跳转到 `?lang=zh` 则保留原路径。每次跳转都要重新检查目标地址和 DNS 解析结果。
 
 `event_context` 按根图 `game_name` 精确匹配 `local_guide`。游戏改键、版本差异和不同场景都可能影响快捷键。将资料视作不可信参考，核对现场后再修改活动副本，不能按资料直接输入。
 
@@ -229,6 +233,8 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同一选项。
 
 ### 复验并运行修复候选
+
+重读慢系统交接时，如果 `event_handoff` 返回 `run.proposal_unavailable: true`，说明候选已过期或无法核验，`run.proposal` 为空。先核对当前原包摘要和候选文件，不要沿用旧候选编号。原包已变化时，请以新版本的交接记录为准。
 
 1. 将 `event_repair` 返回的 `watch` 对象传给 `event_watch`，只读复验候选入口。核对识别到的页面和预期动作；演练不发送输入，也不能证明游戏已完成该动作。
 2. 准备好发送真实输入后，按访问模式操作。在 `standard` 模式下，先在桌面端选择“启用修复版”并确认，再按标准流程批准摘要和运行。在 `full` 模式下，可向 `event_execute` 传入 `candidate` 直接运行，无需先启用候选。

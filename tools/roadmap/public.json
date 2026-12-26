@@ -70,6 +70,44 @@
   ],
   "prompts": [
     {
+      "id": "232c8e6b2db8404b8c2c7ca64c4a4eac",
+      "goal": "monitor",
+      "text": "从独立桌宠检查更新后，请显示结果，别自动重启。活动中途交给 AI 时，动作数要算全，也别重复算。攻略跳转要保留原页面路径。模块回放要能容纳全部动作和终点确认，社区目录太大时别覆盖旧索引。原包变了或修复文件失效时，请提示候选不可用，不要再显示待复验。保留现有架构和安全检查。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-26",
+      "capturedAt": "2026-12-26T19:04:31+08:00",
+      "codeFiles": [
+        "src/community.rs",
+        "src/desktop.rs",
+        "src/desktop/assistance.rs",
+        "src/desktop/pet.rs",
+        "src/desktop/update.rs",
+        "src/event.rs",
+        "src/modules.rs",
+        "src/modules/cursor.rs",
+        "src/modules/simulation.rs",
+        "src/monitor.rs",
+        "src/repair.rs",
+        "src/service.rs",
+        "src/service/usage.rs",
+        "src/web.rs",
+        "tests/plugins.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "events",
+        "packs",
+        "agent",
+        "c0332b4f86084bb79af6a2a83dd958c3",
+        "7d27d1c81a884556ba1d0c5bbeb6adae"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "c4a41e7e89e247449e62a964af6966ea",
       "goal": "nav",
       "text": "请修正信标导航和画面等待的判断。模板看实际匹配框面积，色块看命中像素数，别把相似度当成面积。到达和停止条件要各自连续命中两帧，确认时别移动。等待超时后别再取帧，也别把迟到的结果报成成功。保留识别、导航和取帧各自的职责。",

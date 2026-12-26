@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, io::Read, path::Path, time::Duration};
 
 pub const OFFICIAL_FEED: &str = "https://tonkic.github.io/SaveMyLiver/community/index.json";
+const MAX_INDEX_BYTES: usize = 512 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
@@ -28,7 +29,7 @@ fn bytes(src: &str, file: Option<&str>) -> Result<Vec<u8>> {
     let max = if file.is_some() {
         bundle::MAX
     } else {
-        512 * 1024
+        MAX_INDEX_BYTES
     };
     let mut out = Vec::new();
     if src.starts_with("https://") {
@@ -110,10 +111,15 @@ pub fn index(dir: &Path) -> Result<Value> {
             });
         }
     }
-    validate(&rows)?;
-    rows.sort_by(|a, b| a.id.cmp(&b.id));
-    plugins::atomic(&dir.join("index.json"), &serde_json::to_vec_pretty(&rows)?)?;
+    write_index(dir, &mut rows)?;
     Ok(json!(rows))
+}
+fn write_index(dir: &Path, rows: &mut [Entry]) -> Result<()> {
+    validate(rows)?;
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    let data = serde_json::to_vec_pretty(rows)?;
+    ensure!(data.len() <= MAX_INDEX_BYTES, "catalog exceeds 512 KiB");
+    plugins::atomic(&dir.join("index.json"), &data)
 }
 pub fn list(src: &str) -> Result<Value> {
     let mut rows = vec![];
@@ -148,4 +154,39 @@ pub fn fetch(src: &str, id: &str, pin: &str) -> Result<Value> {
         "download manifest mismatch"
     );
     plugins::install(b, plugins::get(id).is_ok())
+}
+
+#[test]
+fn index_round_trips_or_preserves_the_previous_file_when_oversized() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("index.json");
+    let mut rows: Vec<_> = (0..1024)
+        .map(|i| {
+            let id = format!("p{i:04}");
+            Entry {
+                file: format!("{id}.smlpack"),
+                id,
+                version: Version::new(1, 0, 0),
+                sha256: "a".repeat(64),
+                activity_name: None,
+                game_name: None,
+                start_date: None,
+            }
+        })
+        .collect();
+    write_index(dir.path(), &mut rows)?;
+    assert_eq!(entries(path.to_str().unwrap())?.len(), 1024);
+    let previous = fs::read(&path)?;
+    for row in &mut rows {
+        row.id.push_str(&"x".repeat(123));
+        row.file = format!("{}.smlpack", row.id);
+        row.activity_name = Some("活".repeat(48));
+        row.game_name = Some("游".repeat(48));
+    }
+    validate(&rows)?;
+    assert!(write_index(dir.path(), &mut rows).is_err());
+    assert_eq!(fs::read(&path)?, previous);
+    fs::write(&path, serde_json::to_vec_pretty(&rows)?)?;
+    assert!(entries(path.to_str().unwrap()).is_err());
+    Ok(())
 }

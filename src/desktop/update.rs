@@ -347,19 +347,28 @@ fn queue_idle(reply: &Value) -> bool {
         })
 }
 
-fn check(channel: Channel) -> Result<Option<Ready>> {
+enum Check {
+    Current,
+    Available(String),
+    Staged(Ready),
+}
+
+fn check(channel: Channel, standalone_pet: bool) -> Result<Check> {
     let client = client()?;
     let Some(item) = latest(&client, channel).context("无法检查更新")? else {
-        return Ok(None);
+        return Ok(Check::Current);
     };
+    if standalone_pet {
+        return Ok(Check::Available(item.label));
+    }
     let root = install_dir().context("便携版或自定义目录请手动更新")?;
-    stage(&client, item, &root).map(Some)
+    stage(&client, item, &root).map(Check::Staged)
 }
 
 pub(super) struct Updates {
     channel: Channel,
     next: Option<Instant>,
-    pending: Option<Receiver<Result<Option<Ready>>>>,
+    pending: Option<Receiver<Result<Check>>>,
     ready: Option<Arc<Ready>>,
     restart: Restart,
     status: String,
@@ -383,15 +392,20 @@ impl Updates {
         }
     }
 
-    fn start(&mut self) {
+    fn start(&mut self, standalone_pet: bool) {
         self.restart.cancel();
         let channel = self.channel;
         let (tx, rx) = mpsc::channel();
         self.ready = None;
         self.pending = Some(rx);
-        self.status = "正在检查并下载可用更新…".into();
+        self.status = if standalone_pet {
+            "正在检查更新…"
+        } else {
+            "正在检查并下载可用更新…"
+        }
+        .into();
         std::thread::spawn(move || {
-            let _ = tx.send(check(channel));
+            let _ = tx.send(check(channel, standalone_pet));
         });
     }
 
@@ -405,19 +419,35 @@ impl Updates {
         ) {
             return true;
         }
+        self.receive(ctx);
+        if self.pending.is_none()
+            && let Some(next) = self.next
+        {
+            if next <= Instant::now() && !self.restart.preparing() {
+                self.start(false);
+                ctx.request_repaint();
+            } else {
+                ctx.request_repaint_after(next.saturating_duration_since(Instant::now()));
+            }
+        }
+        false
+    }
+
+    pub(super) fn receive(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.pending {
             let result = match rx.try_recv() {
                 Ok(result) => result,
                 Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("更新检查中断")),
                 Err(TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(500));
-                    return false;
+                    return;
                 }
             };
             self.pending = None;
             self.next = Some(Instant::now() + INTERVAL);
             self.status = match result {
-                Ok(Some(ready)) => {
+                Ok(Check::Available(label)) => format!("发现 {label}，请在普通管理器中更新。"),
+                Ok(Check::Staged(ready)) => {
                     let text = if ready.paused {
                         format!("{} 上次未成功，已暂停自动重试。", ready.label)
                     } else {
@@ -428,7 +458,7 @@ impl Updates {
                     ctx.request_repaint_after(Duration::from_secs(1));
                     text
                 }
-                Ok(None) => "已是所选通道的最新版本".into(),
+                Ok(Check::Current) => "已是所选通道的最新版本".into(),
                 Err(e) => e
                     .chain()
                     .find_map(|cause| cause.downcast_ref::<reqwest::Error>())
@@ -448,18 +478,9 @@ impl Updates {
                     ),
             };
         }
-        if let Some(next) = self.next {
-            if next <= Instant::now() && !self.restart.preparing() {
-                self.start();
-                ctx.request_repaint();
-            } else {
-                ctx.request_repaint_after(next.saturating_duration_since(Instant::now()));
-            }
-        }
-        false
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui) {
+    pub(super) fn show(&mut self, ui: &mut Ui, standalone_pet: bool) {
         controls::group_heading(ui, "软件更新");
         controls::card(ui, |ui| {
             let sha = BUILD.and_then(|s| s.get(..8)).unwrap_or("未知提交");
@@ -483,7 +504,7 @@ impl Updates {
                             Ok(()) => {
                                 self.channel = channel;
                                 self.next = Some(Instant::now() + INTERVAL);
-                                self.start();
+                                self.start(standalone_pet);
                             }
                             Err(_) => self.status = "无法保存版本选择".into(),
                         }
@@ -496,7 +517,7 @@ impl Updates {
                     )
                     .clicked()
                 {
-                    self.start();
+                    self.start(standalone_pet);
                 }
             });
             if self.ready.is_some()
@@ -512,7 +533,9 @@ impl Updates {
             }
             caption(
                 ui,
-                if self.channel == Channel::Beta {
+                if standalone_pet {
+                    "独立桌宠只手动检查，不会下载或重启。测试版可能不稳定。"
+                } else if self.channel == Channel::Beta {
                     "跟随主线，可能不稳定。空闲时自动更新并重启护肝酱。"
                 } else {
                     "跟随正式发布。空闲时自动更新并重启护肝酱。"
@@ -547,6 +570,40 @@ impl Updates {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pet_receives_manual_checks_without_scheduling_or_restarting() {
+        let ctx = egui::Context::default();
+        let mut updates = Updates {
+            channel: Channel::Stable,
+            next: Some(Instant::now()),
+            pending: None,
+            ready: None,
+            restart: Restart::new(),
+            status: String::new(),
+        };
+        updates.receive(&ctx);
+        assert!(updates.pending.is_none());
+        for (reply, expected) in [
+            (Some(Ok(Check::Current)), "最新版本"),
+            (Some(Err(anyhow::anyhow!("检查失败"))), "检查失败"),
+            (None, "检查中断"),
+            (Some(Ok(Check::Available("测试版".into()))), "普通管理器"),
+        ] {
+            let (tx, rx) = mpsc::channel();
+            updates.pending = Some(rx);
+            updates.receive(&ctx);
+            assert!(updates.pending.is_some());
+            if let Some(result) = reply {
+                assert!(tx.send(result).is_ok());
+            }
+            drop(tx);
+            updates.receive(&ctx);
+            assert!(updates.pending.is_none() && !updates.restart.preparing());
+            assert!(updates.status.contains(expected));
+            assert!(updates.ready.is_none());
+        }
+    }
 
     #[test]
     fn only_beta_download_not_found_means_missing_mirror() {
@@ -669,7 +726,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        updates.show(ui);
+                        updates.show(ui, false);
                         assert!(screen.contains_rect(ui.min_rect()));
                     });
                 },

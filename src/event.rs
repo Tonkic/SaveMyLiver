@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
+pub(crate) const MAX_ACTIONS: usize = 512;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Graph {
@@ -114,7 +116,7 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
         nodes.len() == graph.nodes.len()
             && nodes.len() <= 256
             && graph.entries.iter().all(|id| nodes.contains_key(id))
-            && graph.budget <= 512,
+            && graph.budget <= MAX_ACTIONS,
         "invalid graph limits or entry"
     );
     if graph.entries.len() > 1 {

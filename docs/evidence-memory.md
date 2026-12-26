@@ -113,5 +113,6 @@ Windows 启动代码会取消宿主标准输入、输出和错误句柄的继承
 
 - `calls` 和 `by_tool` 统计进入应用层执行的调用，包括执行错误。`wall_span_ms` 为首次开始至最后结束的跨度，包含间隔；`tool_us` 累加各次执行时间，重叠时不能作为墙钟时间。
 - `reported` 汇总结果中可见的帧数、活动动作数、OCR 查询、交接和错误。`post_input_capture_failed` 计为错误，即使工具返回了结构化交接结果；这不表示输入未派发。缺失的内部帧和动作不推算。游戏完成情况仍以独立进度证据为准。
+- `reported.event_actions` 按每次调用返回的 `trace` 长度计数，包含等待节点。`event_execute` 和 `event_watch` 转入慢系统交接且缺少轨迹时，改用本次运行的 `action_count`。最近五步 `actions` 仅用于诊断，重读 `event_handoff` 不重复计数。离线回放的轨迹也可计入分组，动作数不等于真实输入次数。
 - 宿主仅在有可靠、未重复归属的单次增量时传 `host_tokens`，不要传累计值。无上报时结果为 `null`；`token_calls` 表示覆盖调用数，`tokens_complete` 仅说明每次调用都有上报，不证明整段聊天的计费量。
 - 只有归入活动分组且已进入计量流程的调用，才会尝试在用户目录 `runs/usage` 下写一份独立记录。不保存参数、画面、识别文本或错误正文。`metrics_saved: false` 表示计量写入失败，不要因此重发输入。

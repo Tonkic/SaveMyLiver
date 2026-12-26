@@ -1787,7 +1787,7 @@ impl Desktop {
             }
         });
         ui.add_space(6.);
-        self.updates.show(ui);
+        self.updates.show(ui, self.standalone_pet);
         ui.add_space(6.);
         controls::group_heading(ui, "工具与接入");
         controls::card(ui, |ui| {

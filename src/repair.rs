@@ -208,14 +208,23 @@ fn reference(run: &Value) -> Result<PathBuf> {
     ))?);
     Ok(candidates()?.join(format!("run-{key}.txt")))
 }
-pub fn pending(run: &Value) -> Result<Option<String>> {
+pub fn attach_pending(run: &mut Value) -> Result<()> {
     let path = reference(run)?;
     if !path.try_exists()? {
-        return Ok(None);
+        run["proposal"] = Value::Null;
+        return Ok(());
     }
     let m = packs::plain(&path)?;
     ensure!(m.is_file() && m.len() == 64, "invalid repair reference");
-    let pin = fs::read_to_string(path)?;
-    ensure!(queue::digest(&json!(pin)), "invalid repair reference");
-    Ok(Some(pin))
+    let pin = json!(fs::read_to_string(path)?);
+    ensure!(queue::digest(&pin), "invalid repair reference");
+    if checked_candidate(&pin)
+        .is_ok_and(|(bundle, base)| run["pack"] == bundle.meta.id && run["digest"] == base)
+    {
+        run["proposal"] = pin;
+    } else {
+        run["proposal"] = Value::Null;
+        run["proposal_unavailable"] = json!(true);
+    }
+    Ok(())
 }

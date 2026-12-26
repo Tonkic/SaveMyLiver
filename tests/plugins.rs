@@ -57,15 +57,32 @@ fn repair_is_bound_to_original_and_can_roll_back() {
     fs::remove_file(home.join("STOP")).unwrap();
     let proposal = call(&stage);
     assert_eq!(proposal["input_authorized"], false);
-    let handoff = call(&["call", "event_handoff", r#"{"target":"mock"}"#]);
-    assert_eq!(handoff["run"]["proposal"], proposal["candidate"]);
+    let handoff = || call(&["call", "event_handoff", r#"{"target":"mock"}"#])["run"].clone();
+    assert_eq!(handoff()["proposal"], proposal["candidate"]);
+    let candidate = home.join("local/repairs").join(format!(
+        "{}.smlpack",
+        proposal["candidate"].as_str().unwrap()
+    ));
+    let bytes = fs::read(&candidate).unwrap();
+    fs::remove_file(&candidate).unwrap();
+    let unavailable = handoff();
+    assert!(unavailable["proposal"].is_null());
+    assert_eq!(unavailable["proposal_unavailable"], true);
+    fs::write(&candidate, b"invalid").unwrap();
+    assert_eq!(handoff()["proposal_unavailable"], true);
+    fs::write(candidate, bytes).unwrap();
     assert_eq!(context()["digest"], digest);
     let promote = ["plugin", "promote", proposal["candidate"].as_str().unwrap()];
     let saved = original.to_string();
     original["nodes"][0]["key"] = json!("f6");
     fs::write(&graph, original.to_string()).unwrap();
+    let stale = handoff();
+    assert!(stale["proposal"].is_null());
+    assert_eq!(stale["proposal_unavailable"], true);
+    assert_eq!(stale["digest"], digest);
     run(home, &promote, false);
     fs::write(graph, saved).unwrap();
+    assert_eq!(handoff()["proposal"], proposal["candidate"]);
     assert_eq!(call(&promote)["digest"], proposal["watch"]["digest"]);
     assert_eq!(call(&["plugin", "rollback", "example"])["digest"], digest);
 }

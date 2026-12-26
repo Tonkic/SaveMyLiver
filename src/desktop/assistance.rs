@@ -246,6 +246,10 @@ impl Desktop {
         ui.separator();
     }
     pub(super) fn repair_actions(&mut self, ui: &mut Ui, run: &Value) {
+        if run["proposal_unavailable"] == true {
+            caption(ui, "修复版已过期或不可用，请核对原包和候选文件。");
+            return;
+        }
         let r = run.clone();
         let pin = if r["candidate"].is_string() {
             &r["candidate"]

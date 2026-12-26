@@ -674,6 +674,7 @@ impl eframe::App for Companion {
             }
         }
         self.desktop.poll();
+        self.desktop.updates.receive(ctx);
         self.tray.set_busy(self.desktop.blocks_close());
         if !self.positioned
             && let Some(size) = ctx.input(|i| i.viewport().monitor_size)

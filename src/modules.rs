@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 pub use simulation::{replay, simulate};
 use std::collections::BTreeMap;
 
+// Each action consumes one frame; each module return and the root need two.
+pub(crate) const MAX_REPLAY_FRAMES: usize = event::MAX_ACTIONS + 2 * (cursor::MAX_CALLS + 1);
+
 pub struct Program {
     pub name: String,
     pub digest: String,

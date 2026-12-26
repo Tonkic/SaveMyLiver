@@ -719,7 +719,6 @@ pub(crate) fn parse_wikipedia_json(body: &Value, host: &str, limit: usize) -> Ve
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedUrl {
-    pub scheme: String,
     pub host: String,
     pub port: u16,
 }
@@ -733,10 +732,10 @@ pub(crate) fn parse_public_http_url(raw: &str) -> Result<ParsedUrl> {
             && !trimmed.chars().any(char::is_whitespace),
         "invalid URL"
     );
-    let (scheme, rest, default_port) = if let Some(r) = trimmed.strip_prefix("https://") {
-        ("https".to_owned(), r, 443u16)
+    let (rest, default_port) = if let Some(r) = trimmed.strip_prefix("https://") {
+        (r, 443u16)
     } else if let Some(r) = trimmed.strip_prefix("http://") {
-        ("http".to_owned(), r, 80u16)
+        (r, 80u16)
     } else {
         bail!("only http:// and https:// URLs are allowed");
     };
@@ -771,7 +770,7 @@ pub(crate) fn parse_public_http_url(raw: &str) -> Result<ParsedUrl> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         ensure!(is_public_ip(ip), "refused non-public IP address: {ip}");
     }
-    Ok(ParsedUrl { scheme, host, port })
+    Ok(ParsedUrl { host, port })
 }
 
 fn is_blocked_hostname(host: &str) -> bool {
@@ -852,30 +851,15 @@ fn verify_public_dns(parsed: &ParsedUrl) -> Result<()> {
 
 fn resolve_redirect(base: &str, location: &str) -> Result<String> {
     let loc = location.trim();
-    if loc.starts_with("https://") || loc.starts_with("http://") {
-        return Ok(loc.to_owned());
-    }
-    let parsed = parse_public_http_url(base)?;
-    if loc.starts_with("//") {
-        return Ok(format!("{}:{loc}", parsed.scheme));
-    }
-    let port_part = if (parsed.scheme == "https" && parsed.port == 443)
-        || (parsed.scheme == "http" && parsed.port == 80)
-    {
-        String::new()
-    } else {
-        format!(":{}", parsed.port)
-    };
-    let host_part = if parsed.host.contains(':') {
-        format!("[{}]", parsed.host)
-    } else {
-        parsed.host
-    };
-    if loc.starts_with('/') {
-        Ok(format!("{}://{host_part}{port_part}{loc}", parsed.scheme))
-    } else {
-        Ok(format!("{}://{host_part}{port_part}/{loc}", parsed.scheme))
-    }
+    ensure!(
+        !loc.is_empty()
+            && loc.len() <= 2048
+            && !loc.chars().any(|c| c.is_control() || c.is_whitespace()),
+        "invalid redirect location"
+    );
+    let next = reqwest::Url::parse(base)?.join(loc)?;
+    parse_public_http_url(next.as_str())?;
+    Ok(next.to_string())
 }
 
 fn fetch_page(raw_url: &str, max_chars: usize) -> Result<Value> {
@@ -1181,12 +1165,47 @@ mod tests {
             );
         }
         let ok = parse_public_http_url("https://wiki.example.com/guide?a=1").unwrap();
-        assert_eq!(ok.scheme, "https");
+        assert_eq!(
+            parse_public_http_url("http://wiki.example.com")
+                .unwrap()
+                .port,
+            80
+        );
         assert_eq!(ok.host, "wiki.example.com");
         assert_eq!(ok.port, 443);
         assert!(is_public_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
         assert!(!is_public_ip(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))));
         assert!(!is_public_ip(IpAddr::V6(Ipv6Addr::LOCALHOST)));
+    }
+
+    #[test]
+    fn redirects_use_current_page_and_recheck_public_destinations() {
+        let page = "https://wiki.example.com:8443/wiki/chapter/page?old=1";
+        for (location, path) in [
+            ("next", "/wiki/chapter/next"),
+            ("../index", "/wiki/index"),
+            ("?lang=zh", "/wiki/chapter/page?lang=zh"),
+            ("/root", "/root"),
+        ] {
+            assert_eq!(
+                resolve_redirect(page, location).unwrap(),
+                format!("https://wiki.example.com:8443{path}")
+            );
+        }
+        assert_eq!(
+            resolve_redirect(page, "//other.example.org/a").unwrap(),
+            "https://other.example.org/a"
+        );
+        for bad in [
+            "//localhost/a",
+            "http://127.0.0.1/",
+            "file:///tmp/a",
+            "https://user:pw@example.org/",
+            "bad path",
+            "",
+        ] {
+            assert!(resolve_redirect(page, bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

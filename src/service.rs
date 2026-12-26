@@ -224,7 +224,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "event_handoff",
-        "读取运行诊断。include_image:true 默认重新取图；指定 run_id 和 frame 读取同进程 cache_frames 缓存。支持直接传 channel/process_exe。",
+        "读取运行诊断。run.proposal_unavailable 为 true 时，修复候选已过期或无法核验，不要复用旧编号。include_image:true 默认重新取图；指定 run_id 和 frame 读取同进程 cache_frames 缓存。支持直接传 channel/process_exe。",
         json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"include_image":flag,"full_resolution":flag,"region":region,"if_changed_since":text,"run_id":text,"frame":{"type":"integer"},"auto_annotate":flag}),
         &[],
         true,
@@ -288,7 +288,7 @@ pub fn tools() -> Vec<Value> {
     add(
         "event_run",
         "离线推演/回放识别结果，不派发输入。传 pack 解析已安装活动包及其模块依赖，或直接传 graph 对象回放单图。",
-        json!({"pack":text,"graph":{"type":"object"},"frames":{"type":"array"}}),
+        json!({"pack":text,"graph":{"type":"object"},"frames":{"type":"array","maxItems":modules::MAX_REPLAY_FRAMES}}),
         &["frames"],
         true,
     );
