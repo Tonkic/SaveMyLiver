@@ -81,6 +81,10 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 传上次的 `image_digest` 或 `change_digest` 给 `if_changed_since` 可省略相同图片。使用 `game_view` 的 `filter:{}` 取得基线；后续将返回的 48 个值传给 `filter.baseline`。可设置 `threshold`（0–0.25，默认 0.01）和 `ignore`（最多 48 个窗口矩形）。更改排除区或窗口后重新取基线。三帧中最后两帧都超过阈值才返回变化图。此过滤不影响执行识别。
 
+`game_wait` 从进入等待循环开始计时。只有在 `timeout_secs` 截止前连续命中 `confirm_frames` 帧才返回 `matched: true`。例如，超时设为 1 秒、`poll_ms` 设为 1500 时，首帧未命中就没有第二次轮询。正在进行的取帧或识别可能稍后才返回，逾期结果不算命中。
+
+遇到 `reason: timeout` 或 `stopped` 时，`include_image: true` 只复用最后一张在期限内完成检查的完整画面。如果只采集了局部区域、请求了拼图或没有可用整帧，就不附图。附图不代表当前现场；需要确认时，用 `game_view` 重新观察。
+
 录制示例：先调用 `event_record`，参数为 `{"target":"demo","region":[100,100,80,32],"action":"click","click":[140,116]}`。手动操作后，在新页面传回 `draft`、同一 `target`、新的 `region` 和 `action:"finish"`，核对返回的 `graph` 与 `digest`。中间步骤可用 `wait` 或 `click`；单步交接用 `click_handoff` 或 `key_handoff`（指定 `key`）。`base_size` 可将参考尺寸的框映射到当前窗口，点击仍用当前窗口坐标。
 
 ### 从操作记录生成活动图
@@ -128,6 +132,10 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 1. 用 `game_targets` 确认目标窗口和 `move_relative` 能力。用 `game_observe` 只读检查目标是否能稳定识别。
 2. 调用所需工具并传 `include_image: true` 查看结果画面。如果要靠近屏幕尺寸不随距离变化的 HUD 标记，设置可从画面确认的 `stop_on`，不要仅依赖标记的尺寸判断是否到达。
 3. 在目标游戏场景中核对相机灵敏度、对准收敛和导航停止位置。若启用了侧移脱困，也要核对脱困后的画面。未达到预期时，先检查画面和停止原因，不要直接重试。只读识别不能验证这些实机效果。
+
+使用 `beacon_approach` 时，`arrive_min_area` 的单位是像素。色块按连通区域的实际命中像素数计算，模板按实际匹配框的宽乘高计算。例如，16 × 16 的模板放大到 32 × 32 后，面积是 1,024，不是相似度分数。面积、宽度、高度中任一已设阈值达标即为一帧到达。
+
+到达和 `stop_on` 分别需要连续两帧确认。第一帧只达到尺寸阈值、第二帧只命中 `stop_on` 时，导航会保持不动并再取一帧。连续两帧到达返回 `arrived`；连续两帧命中 `stop_on` 返回 `stop_condition_matched`，两者同时确认时优先返回后者。
 
 如果返回 `reason: post_input_capture_failed`，先核对 `dispatched_actions` 中已发送的位移和按键，再用 `game_view` 重新观察。校准中断时，视角可能尚未复位。不要补发反向位移或重复导航。参见[判断结果与恢复](evidence-memory.md#活动停止)。
 

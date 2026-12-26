@@ -88,7 +88,7 @@ where
     let needed = cfg.confirm_frames.max(1);
     let mut streak = 0u32;
     let mut frames = 0u32;
-    let mut prev_pixels: Option<RgbImage> = None;
+    let deadline = start + cfg.timeout;
     let mut baseline_pixels: Option<RgbImage> = None;
     let mut baseline_digest = cfg.since_digest.clone();
     let mut last_luma = 0.0f64;
@@ -96,26 +96,21 @@ where
     let mut last_detail = Value::Null;
     let mut last_frame: Option<(RgbImage, Value)> = None;
 
-    loop {
+    let reason = 'wait: loop {
         if check_stop()? {
-            return Ok(WaitOutcome {
-                matched: false,
-                reason: "stopped",
-                frames,
-                elapsed_ms: start.elapsed().as_millis(),
-                mean_luma: (last_luma * 100.0).round() / 100.0,
-                change_digest: last_digest,
-                detail: last_detail,
-                last_frame,
-            });
+            break "stopped";
         }
-
+        if Instant::now() >= deadline {
+            break "timeout";
+        }
         let (pixels, meta) = next_frame()?;
         frames += 1;
+        // A blocking read may return late. Count it, but do not start recognition.
+        if Instant::now() >= deadline {
+            break "timeout";
+        }
         let luma = crate::vision::mean_luma(&pixels);
         let digest = crate::analysis::digest(&pixels);
-        last_luma = luma;
-        last_digest = Some(digest.clone());
 
         let (hit, detail) = match cfg.mode {
             WaitMode::NotBlack => (
@@ -128,7 +123,7 @@ where
                         false,
                         json!({"mean_luma": (luma * 100.0).round() / 100.0, "waiting_not_black": true}),
                     )
-                } else if let Some(prev) = &prev_pixels {
+                } else if let Some((prev, _)) = &last_frame {
                     let diff = crate::vision::frame_diff(prev, &pixels);
                     (
                         diff <= cfg.threshold,
@@ -170,6 +165,9 @@ where
                 }
             }
             WaitMode::Anchor | WaitMode::ColorBlob | WaitMode::OcrContains => {
+                if Instant::now() >= deadline {
+                    break "timeout";
+                }
                 match eval_custom(&pixels)? {
                     Some(info) => (true, info),
                     None => (false, Value::Null),
@@ -177,66 +175,40 @@ where
             }
         };
 
+        // Commit evidence only for a check that finished inside the wait budget.
+        if check_stop()? {
+            break "stopped";
+        }
+        if Instant::now() >= deadline {
+            break "timeout";
+        }
+        last_luma = luma;
+        last_digest = Some(digest);
         last_detail = detail;
-        if hit {
-            streak += 1;
-            if streak >= needed {
-                return Ok(WaitOutcome {
-                    matched: true,
-                    reason: "matched",
-                    frames,
-                    elapsed_ms: start.elapsed().as_millis(),
-                    mean_luma: (last_luma * 100.0).round() / 100.0,
-                    change_digest: last_digest,
-                    detail: last_detail,
-                    last_frame: Some((pixels, meta)),
-                });
-            }
-        } else {
-            streak = 0;
-        }
-
-        prev_pixels = Some(pixels.clone());
         last_frame = Some((pixels, meta));
-
-        if start.elapsed() >= cfg.timeout {
-            return Ok(WaitOutcome {
-                matched: false,
-                reason: "timeout",
-                frames,
-                elapsed_ms: start.elapsed().as_millis(),
-                mean_luma: (last_luma * 100.0).round() / 100.0,
-                change_digest: last_digest,
-                detail: last_detail,
-                last_frame,
-            });
+        streak = if hit { streak + 1 } else { 0 };
+        if streak >= needed {
+            break "matched";
         }
 
-        if !cfg.poll.is_zero() {
-            let wake = Instant::now() + cfg.poll;
-            let deadline = start + cfg.timeout;
-            let target = wake.min(deadline);
-            loop {
-                let now = Instant::now();
-                if now >= target {
-                    break;
-                }
-                if check_stop()? {
-                    return Ok(WaitOutcome {
-                        matched: false,
-                        reason: "stopped",
-                        frames,
-                        elapsed_ms: start.elapsed().as_millis(),
-                        mean_luma: (last_luma * 100.0).round() / 100.0,
-                        change_digest: last_digest,
-                        detail: last_detail,
-                        last_frame,
-                    });
-                }
-                std::thread::sleep((target - now).min(Duration::from_millis(250)));
+        let wake = (Instant::now() + cfg.poll).min(deadline);
+        while let Some(left) = wake.checked_duration_since(Instant::now()) {
+            if check_stop()? {
+                break 'wait "stopped";
             }
+            std::thread::sleep(left.min(Duration::from_millis(250)));
         }
-    }
+    };
+    Ok(WaitOutcome {
+        matched: reason == "matched",
+        reason,
+        frames,
+        elapsed_ms: start.elapsed().as_millis(),
+        mean_luma: (last_luma * 100.0).round() / 100.0,
+        change_digest: last_digest,
+        detail: last_detail,
+        last_frame,
+    })
 }
 
 pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Result<Value> {
@@ -608,6 +580,10 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 args,
             )?
         } else {
+            // Timeout and STOP must not trigger a new capture just to produce an image.
+            if !outcome.matched {
+                return Ok(out);
+            }
             // Do not forward the wait check's `region` ROI as the returned screenshot crop;
             // callers passing `include_image: true` want the full view (or explicit `regions` collage).
             let mut shot_args = crate::vision::forward_image_args(args);
@@ -634,6 +610,80 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
 mod tests {
     use super::*;
     use image::Rgb;
+
+    #[test]
+    fn deadline_prevents_an_extra_poll_and_preserves_the_last_observation() -> Result<()> {
+        let cfg = WaitLoopConfig {
+            mode: WaitMode::NotBlack,
+            min_luma: 20.0,
+            allow_black: false,
+            threshold: 0.01,
+            confirm_frames: 1,
+            since_digest: None,
+            poll: Duration::from_millis(1500),
+            timeout: Duration::from_secs(1),
+        };
+        let mut calls = 0;
+        let result = run_wait_loop(
+            &cfg,
+            || {
+                calls += 1;
+                let level = if calls == 1 { 0 } else { 255 };
+                Ok((
+                    RgbImage::from_pixel(8, 8, Rgb([level; 3])),
+                    json!({"frame":calls}),
+                ))
+            },
+            |_| panic!("unexpected custom check"),
+            || Ok(false),
+        )?;
+        assert_eq!(calls, 1);
+        assert_eq!(result.frames, 1);
+        assert!(!result.matched);
+        assert_eq!(result.reason, "timeout");
+        assert_eq!(result.last_frame.unwrap().1["frame"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn late_capture_or_recognition_cannot_confirm_a_wait() -> Result<()> {
+        let cfg = WaitLoopConfig {
+            mode: WaitMode::Anchor,
+            min_luma: 20.0,
+            allow_black: false,
+            threshold: 0.01,
+            confirm_frames: 1,
+            since_digest: None,
+            poll: Duration::ZERO,
+            timeout: Duration::from_millis(100),
+        };
+        for slow_capture in [true, false] {
+            let mut checks = 0;
+            let result = run_wait_loop(
+                &cfg,
+                || {
+                    if slow_capture {
+                        std::thread::sleep(cfg.timeout);
+                    }
+                    Ok((RgbImage::new(8, 8), Value::Null))
+                },
+                |_| {
+                    checks += 1;
+                    if !slow_capture {
+                        std::thread::sleep(cfg.timeout);
+                    }
+                    Ok(Some(json!({"matched_anchor":"late"})))
+                },
+                || Ok(false),
+            )?;
+            assert_eq!(checks, usize::from(!slow_capture));
+            assert!(!result.matched);
+            assert_eq!(result.reason, "timeout");
+            assert_eq!(result.frames, 1);
+            assert!(result.detail.is_null());
+        }
+        Ok(())
+    }
 
     #[test]
     fn wait_loop_handles_not_black_stable_changed_custom_and_timeout() -> Result<()> {
@@ -769,6 +819,7 @@ mod tests {
         )?;
         assert!(!r5.matched);
         assert_eq!(r5.reason, "timeout");
+        assert_eq!(r5.frames, 0);
 
         // 6. long poll interval (10s) interrupts promptly on STOP without waiting full poll_ms
         let checks = std::cell::Cell::new(0u32);
@@ -788,12 +839,14 @@ mod tests {
             || {
                 let c = checks.get() + 1;
                 checks.set(c);
-                Ok(c >= 2)
+                // Pass the checks before capture, after evaluation and before the first sleep.
+                Ok(c >= 4)
             },
         )?;
         assert!(!r6.matched);
         assert_eq!(r6.reason, "stopped");
         assert_eq!(r6.frames, 1);
+        assert!(r6.last_frame.is_some());
         assert!(
             r6.elapsed_ms < 2000,
             "long poll did not stop promptly: {}ms",

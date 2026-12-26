@@ -59,6 +59,8 @@ pub(crate) enum Detection {
     Matched {
         centroid: [f64; 2],
         region: [u32; 4],
+        // Geometry for navigation, independent of the matcher-specific diagnostic metric.
+        area_px: u32,
         metric: f64,
     },
     Ambiguous {
@@ -235,6 +237,7 @@ where
                 centroid,
                 region,
                 metric,
+                ..
             } => {
                 let err = [
                     centroid[0] - cfg.reference_point[0],
@@ -268,11 +271,7 @@ where
                                     steps,
                                 });
                             }
-                            current = Detection::Matched {
-                                centroid: c2,
-                                region: r2,
-                                metric,
-                            };
+                            current = confirm;
                             continue;
                         }
                         other => {
@@ -477,6 +476,7 @@ impl Matcher {
                     Ok(Detection::Matched {
                         centroid: blob.centroid,
                         region: blob.region,
+                        area_px: blob.area,
                         metric: f64::from(blob.area),
                     })
                 } else {
@@ -520,6 +520,7 @@ impl Matcher {
                 Ok(Detection::Matched {
                     centroid,
                     region,
+                    area_px: region[2] * region[3],
                     metric: score,
                 })
             }
@@ -1087,6 +1088,7 @@ mod tests {
                 Ok(Detection::Matched {
                     centroid: p,
                     region: [p[0] as u32 - 5, p[1] as u32 - 5, 10, 10],
+                    area_px: 100,
                     metric: 100.0,
                 })
             },
@@ -1127,6 +1129,7 @@ mod tests {
                 Ok(Detection::Matched {
                     centroid: p,
                     region: [0, 0, 10, 10],
+                    area_px: 64,
                     metric: 64.0,
                 })
             },
@@ -1161,6 +1164,7 @@ mod tests {
                     Ok(Detection::Matched {
                         centroid: [1200.0, 540.0],
                         region: [1195, 535, 10, 10],
+                        area_px: 50,
                         metric: 50.0,
                     })
                 } else {
@@ -1181,6 +1185,7 @@ mod tests {
                 Ok(Detection::Matched {
                     centroid: [1200.0, 540.0],
                     region: [1195, 535, 10, 10],
+                    area_px: 50,
                     metric: 50.0,
                 })
             },
@@ -1202,6 +1207,7 @@ mod tests {
                 Ok(Detection::Matched {
                     centroid: [963.0, 538.0],
                     region: [958, 533, 10, 10],
+                    area_px: 80,
                     metric: 80.0,
                 })
             },
@@ -1250,6 +1256,7 @@ mod tests {
                 Ok(Detection::Matched {
                     centroid: [seq[i], 540.0],
                     region: [0, 0, 10, 10],
+                    area_px: 100,
                     metric: 100.0,
                 })
             },
@@ -1271,6 +1278,7 @@ mod tests {
                 Ok(Detection::Matched {
                     centroid: [1000.2, 540.0],
                     region: [0, 0, 10, 10],
+                    area_px: 100,
                     metric: 100.0,
                 })
             },

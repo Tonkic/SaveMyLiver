@@ -806,8 +806,14 @@ pub(crate) struct BeaconApproachConfig {
 }
 
 impl BeaconApproachConfig {
-    fn arrived(&self, region: [u32; 4], metric: f64) -> bool {
-        self.arrive_min_area.is_some_and(|a| metric >= f64::from(a))
+    fn arrived(&self, detection: &Detection) -> bool {
+        let Detection::Matched {
+            region, area_px, ..
+        } = detection
+        else {
+            return false;
+        };
+        self.arrive_min_area.is_some_and(|a| *area_px >= a)
             || self.arrive_min_width.is_some_and(|w| region[2] >= w)
             || self.arrive_min_height.is_some_and(|h| region[3] >= h)
     }
@@ -846,11 +852,13 @@ where
 
     loop {
         check_abort()?;
-        if cur.stop_matched {
-            check_abort()?;
+        let arrived = cfg.arrived(&cur.detection);
+        if cur.stop_matched || arrived {
             let confirm = observe()?;
             frames += 1;
-            if confirm.stop_matched {
+            // A different single-frame hit starts a new pair; never move to confirm it.
+            let stopped = cur.stop_matched && confirm.stop_matched;
+            if stopped || (arrived && cfg.arrived(&confirm.detection)) {
                 let (c, r) = match confirm.detection {
                     Detection::Matched {
                         centroid, region, ..
@@ -859,7 +867,11 @@ where
                 };
                 return Ok(ApproachReport {
                     reached: true,
-                    reason: "stop_condition_matched",
+                    reason: if stopped {
+                        "stop_condition_matched"
+                    } else {
+                        "arrived"
+                    },
                     iterations,
                     turn_steps,
                     walk_steps,
@@ -911,52 +923,9 @@ where
             Detection::Matched {
                 centroid,
                 region,
+                area_px,
                 metric,
             } => {
-                if cfg.arrived(region, metric) {
-                    check_abort()?;
-                    let confirm = observe()?;
-                    frames += 1;
-                    let confirmed_arrived = confirm.stop_matched
-                        || matches!(
-                            confirm.detection,
-                            Detection::Matched {
-                                region: r2,
-                                metric: m2,
-                                ..
-                            } if cfg.arrived(r2, m2)
-                        );
-                    if confirmed_arrived {
-                        let (c2, r2) = match confirm.detection {
-                            Detection::Matched {
-                                centroid: c,
-                                region: r,
-                                ..
-                            } => (Some(c), Some(r)),
-                            _ => (Some(centroid), Some(region)),
-                        };
-                        return Ok(ApproachReport {
-                            reached: true,
-                            reason: if confirm.stop_matched {
-                                "stop_condition_matched"
-                            } else {
-                                "arrived"
-                            },
-                            iterations,
-                            turn_steps,
-                            walk_steps,
-                            frames,
-                            final_heading_deg: None,
-                            final_distance_px: None,
-                            final_error_deg: None,
-                            final_centroid: c2,
-                            final_region: r2,
-                            steps,
-                        });
-                    }
-                    cur = confirm;
-                    continue;
-                }
                 if iterations >= cfg.servo.max_iterations {
                     return Ok(ApproachReport {
                         reached: false,
@@ -1047,14 +1016,14 @@ where
                         && let Detection::Matched {
                             centroid: next_c,
                             region: next_r,
-                            metric: next_m,
+                            area_px: next_area,
+                            ..
                         } = &next.detection
-                        && !cfg.arrived(*next_r, *next_m)
+                        && !cfg.arrived(&next.detection)
                     {
                         let moved_px = (next_c[0] - centroid[0]).hypot(next_c[1] - centroid[1]);
-                        let grew = (*next_m - metric) >= 1.0
-                            || next_r[2] > region[2]
-                            || next_r[3] > region[3];
+                        let grew =
+                            *next_area > area_px || next_r[2] > region[2] || next_r[3] > region[3];
                         let scene_delta = cur
                             .scene_signature
                             .as_ref()
@@ -2059,11 +2028,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn beacon_approach_centers_walks_and_stops_on_visual_trigger() -> Result<()> {
-        // Beacon starts off-center at x=1160 with area 40; walking grows area and triggers stop_on.
-        let state = Cell::new((1160.0f64, 40.0f64));
-        let cfg = BeaconApproachConfig {
+    fn beacon_cfg() -> BeaconApproachConfig {
+        BeaconApproachConfig {
             servo: ServoConfig {
                 reference_point: [960.0, 540.0],
                 axis: AxisMode::XOnly,
@@ -2084,7 +2050,129 @@ mod tests {
             min_progress_px: 1.5,
             min_scene_change: DEFAULT_MIN_SCENE_CHANGE,
             walk_stall_limit: 3,
-        };
+        }
+    }
+
+    #[test]
+    fn beacon_area_uses_scaled_template_bounds_and_actual_blob_pixels() -> Result<()> {
+        let patch = RgbImage::from_fn(16, 16, |x, y| {
+            image::Rgb([((x * 73 + y * 97 + x * y * 17) % 256) as u8; 3])
+        });
+        let reference = crate::recognition::observe(&patch, &patch, None)?;
+        for (side, threshold) in [(16, 128), (32, 1024)] {
+            let frame =
+                image::imageops::resize(&patch, side, side, image::imageops::FilterType::Nearest);
+            let center = [f64::from(side) / 2.0; 2];
+            let matcher = Matcher::parse(
+                &json!({"template":{
+                    "reference":reference["template"],"size":[16,16],
+                    "search_region":[0,0,side,side],"scales":[1.0,2.0]
+                }}),
+                [side, side],
+                center,
+            )?;
+            let mut cfg = beacon_cfg();
+            cfg.servo.reference_point = center;
+            cfg.arrive_min_area = Some(threshold);
+            let report = run_beacon_approach_loop(
+                cfg,
+                || {
+                    let detection = matcher.detect_in_frame(&frame, [0, 0])?;
+                    assert!(
+                        matches!(detection, Detection::Matched { metric, .. } if metric <= 1.001)
+                    );
+                    Ok(BeaconSample {
+                        detection,
+                        stop_matched: false,
+                        scene_signature: None,
+                    })
+                },
+                |_| panic!("already at the beacon"),
+                || Ok(()),
+            )?;
+            assert!(report.reached);
+            assert_eq!(report.reason, "arrived");
+            assert_eq!(report.frames, 2);
+            assert_eq!(report.final_region, Some([0, 0, side, side]));
+        }
+
+        // A 16x16 outline has only 60 matching pixels, not 256.
+        let outline = RgbImage::from_fn(16, 16, |x, y| {
+            image::Rgb(
+                [if x == 0 || y == 0 || x == 15 || y == 15 {
+                    255
+                } else {
+                    0
+                }; 3],
+            )
+        });
+        let matcher = Matcher::parse(
+            &json!({"color_blob":{
+                "rgb_min":[255,255,255],"rgb_max":[255,255,255],"min_area":4
+            }}),
+            [16, 16],
+            [8.0, 8.0],
+        )?;
+        let detection = matcher.detect(&outline)?;
+        let mut cfg = beacon_cfg();
+        cfg.arrive_min_area = Some(61);
+        assert!(!cfg.arrived(&detection));
+        cfg.arrive_min_area = Some(60);
+        assert!(cfg.arrived(&detection));
+        Ok(())
+    }
+
+    #[test]
+    fn beacon_needs_two_consecutive_hits_of_the_same_condition() -> Result<()> {
+        let arrival = (true, false);
+        let stop = (false, true);
+        let both = (true, true);
+        let lost = (false, false);
+        for (sequence, reason) in [
+            (vec![arrival, stop, lost], "target_lost"),
+            (vec![stop, arrival, lost], "target_lost"),
+            (vec![arrival, stop, stop], "stop_condition_matched"),
+            (vec![stop, arrival, arrival], "arrived"),
+            (vec![arrival, both], "arrived"),
+            (vec![both, arrival], "arrived"),
+            (vec![both, both], "stop_condition_matched"),
+        ] {
+            let mut frames = sequence.iter();
+            let report = run_beacon_approach_loop(
+                beacon_cfg(),
+                || {
+                    let &(arrived, stop_matched) = frames.next().expect("unexpected extra frame");
+                    let detection = if arrived {
+                        Detection::Matched {
+                            centroid: [960.0, 540.0],
+                            region: [952, 532, 16, 16],
+                            area_px: 256,
+                            metric: 0.99,
+                        }
+                    } else {
+                        Detection::Lost
+                    };
+                    Ok(BeaconSample {
+                        detection,
+                        stop_matched,
+                        scene_signature: None,
+                    })
+                },
+                |_| panic!("confirmation must not move"),
+                || Ok(()),
+            )?;
+            assert_eq!(report.reason, reason, "{sequence:?}");
+            assert_eq!(report.reached, reason != "target_lost");
+            assert_eq!(report.frames as usize, sequence.len());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn beacon_approach_centers_walks_and_stops_on_visual_trigger() -> Result<()> {
+        // Beacon starts off-center at x=1160 with area 40; walking grows area and triggers stop_on.
+        let state = Cell::new((1160.0f64, 40.0f64));
+        let cfg = beacon_cfg();
         let rep = run_beacon_approach_loop(
             cfg.clone(),
             || {
@@ -2093,6 +2181,7 @@ mod tests {
                     detection: Detection::Matched {
                         centroid: [x, 540.0],
                         region: [x as u32 - 5, 535, 10, 10],
+                        area_px: area as u32,
                         metric: area,
                     },
                     stop_matched: area >= 180.0,
@@ -2126,6 +2215,7 @@ mod tests {
                     detection: Detection::Matched {
                         centroid: [960.0, 250.0],
                         region: [930, 215, 60, 70],
+                        area_px: 915,
                         metric: 915.0,
                     },
                     stop_matched: false,
@@ -2150,6 +2240,7 @@ mod tests {
                     detection: Detection::Matched {
                         centroid: [960.0, 250.0],
                         region: [930, 215, 60, 70],
+                        area_px: 915,
                         metric: 915.0,
                     },
                     stop_matched: s >= 5,

@@ -70,6 +70,29 @@
   ],
   "prompts": [
     {
+      "id": "c4a41e7e89e247449e62a964af6966ea",
+      "goal": "nav",
+      "text": "请修正信标导航和画面等待的判断。模板看实际匹配框面积，色块看命中像素数，别把相似度当成面积。到达和停止条件要各自连续命中两帧，确认时别移动。等待超时后别再取帧，也别把迟到的结果报成成功。保留识别、导航和取帧各自的职责。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-26",
+      "capturedAt": "2026-12-26T18:29:29+08:00",
+      "codeFiles": [
+        "src/service.rs",
+        "src/window/align.rs",
+        "src/window/navigate.rs",
+        "src/window/wait.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "wait"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "f32491f0055d4e5c89d2321cb15edc0e",
       "goal": "session",
       "text": "请先处理批量输入和脚本交接的可靠性问题。操作前检查整批动作，窗口变化或收到停止指令时别再发新动作，但要松开按键和鼠标。回执不明时别重试，也别把启动被拒或暂时空闲当成交接成功。保留原有架构，不要把职责不同的层当成重复代码合并。",

@@ -161,7 +161,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_navigate",
-        "仅 full 模式可用：通用 3D 闭环导航工具（需 Yomori 3.2.20+ move_relative 与 key hold_ms）。支持三种纯数据驱动模式：turn_to_heading（按小地图朝向角转向指定罗盘角或路标方位，默认自动排除路标像素环带干扰 exclude_target_mask，传 calibrate:true 可自动标定 deg_gain）、minimap_approach（小地图对准路标并按距离比例前进，含障碍卡死检测、可选 unstuck_keys 侧移脱困与双帧到达确认）、beacon_approach（屏幕空间 3D 信标居中并前进至面积/尺寸阈值，亦含障碍卡死检测）；均支持可选视觉 stop_on 触发停止。目标/朝向丢失、无响应、卡死或 STOP 立即停止。",
+        "仅 full 模式可用：通用 3D 闭环导航工具（需 Yomori 3.2.20+ move_relative 与 key hold_ms）。支持三种纯数据驱动模式：turn_to_heading（按小地图朝向角转向指定罗盘角或路标方位，默认自动排除路标像素环带干扰 exclude_target_mask，传 calibrate:true 可自动标定 deg_gain）、minimap_approach（小地图对准路标并按距离比例前进，含障碍卡死检测、可选 unstuck_keys 侧移脱困与双帧到达确认）、beacon_approach（屏幕信标居中并前进，arrive_min_area 使用色块实际像素数或缩放后模板框面积，含障碍卡死检测）。均支持视觉 stop_on。信标到达和 stop_on 各自需要连续两帧命中。目标/朝向丢失、无响应、卡死或 STOP 立即停止。",
         nav_props,
         &["mode"],
         false,
@@ -182,7 +182,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_wait",
-        "只读显存帧等待原语（零 Token 消耗，不发输入）。在本地显存帧流中按条件轮询（poll_ms 支持 50–15000ms，低实时性场景可直接设 5000–10000ms；timeout_secs 支持 1–600s；长轮询期间按 ≤250ms 切片检查 STOP）并双帧确认（confirm_frames，默认 2）：not_black（等待黑屏过场结束）、stable（等待画面静止，默认跳过黑屏）、changed（等待相对基线或 since_digest 变化）、anchor（等待活动包 pack/packs 或 region+sha256 命中）、color_blob（等待色块出现）、ocr_contains（等待本地 OCR 出现 ocr_text/ocr_texts，支持 ocr_engine: \"auto\" | \"onnx\" | \"winrt\" 与 ocr_scale: 1|2 并返回像素与归一化比例坐标）。传 include_image:true 可在满足或超时后直接附带压缩画面（支持 format/quality/max_width/regions）。",
+        "只读显存帧等待原语（零 Token 消耗，不发输入）。在本地显存帧流中按条件轮询（poll_ms 支持 50–15000ms，低实时性场景可设 5000–10000ms；timeout_secs 支持 1–600s；长轮询期间按 ≤250ms 切片检查 STOP）。截止前须连续命中 confirm_frames 帧（默认 2），逾期结果不算成功。支持 not_black（等待黑屏过场结束）、stable（等待画面静止，默认跳过黑屏）、changed（等待相对基线或 since_digest 变化）、anchor（等待活动包 pack/packs 或 region+sha256 命中）、color_blob（等待色块出现）、ocr_contains（等待本地 OCR 出现 ocr_text/ocr_texts，支持 ocr_engine: \"auto\" | \"onnx\" | \"winrt\" 与 ocr_scale: 1|2 并返回像素与归一化比例坐标）。include_image:true 可附图（支持 format/quality/max_width/regions）；超时或停止时只复用已有整帧，不补拍，可能无图。",
         json!({"until":{"type":"string","enum":["not_black","stable","changed","anchor","color_blob","ocr_contains"]},"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"region":region,"base_size":{"type":"array","items":{"type":"integer","minimum":8},"minItems":2,"maxItems":2},"min_luma":{"type":"number","minimum":0,"maximum":255},"allow_black":flag,"threshold":{"type":"number","minimum":0.0005,"maximum":0.5},"since_digest":text,"pack":text,"packs":{"type":"array","items":text,"minItems":1,"maxItems":8},"sha256":text,"white_text":flag,"mask":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4},"color_blob":{"type":"object"},"ocr_language":text,"ocr_engine":{"type":"string","enum":["auto","onnx","winrt"]},"ocr_scale":{"type":"integer","minimum":1,"maximum":2},"ocr_text":text,"ocr_texts":{"type":"array","items":text,"minItems":1,"maxItems":16},"timeout_secs":{"type":"integer","minimum":1,"maximum":600},"poll_ms":{"type":"integer","minimum":50,"maximum":15000},"confirm_frames":{"type":"integer","minimum":1,"maximum":4},"include_image":flag,"full_resolution":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840},"regions":{"type":"array","minItems":1,"maxItems":8,"items":region},"exclude_cursor":flag}),
         &["until"],
         true,
