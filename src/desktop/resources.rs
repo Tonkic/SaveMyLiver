@@ -1,231 +1,152 @@
-//! Local read-only counters for the application processes in a channel's window summary.
-use super::{BTreeMap, Instant, Receiver, Value, assistance, mpsc};
+//! Host percentages are independent of Yomori and never attributed to a channel.
+use super::{BTreeMap, Duration, Instant, Receiver, mpsc};
 use windows::{
     Win32::{
         Foundation::FILETIME,
-        System::{Performance::*, ProcessStatus::*, Threading::*},
+        Graphics::Dxgi::{
+            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND, IDXGIFactory1,
+        },
+        System::{
+            Performance::*,
+            SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
+            Threading::{GetActiveProcessorGroupCount, GetSystemTimes},
+        },
     },
-    core::{Owned, PCWSTR, PWSTR, w},
+    core::{Owned, PCWSTR, w},
 };
-
-type Apps = BTreeMap<u32, String>;
-type Groups = BTreeMap<String, Apps>;
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct Usage {
-    pub cpu: Option<f64>,
-    pub memory: Option<u64>,
-    pub dedicated: Option<u64>,
-}
-
-#[derive(Clone)]
-struct Cpu {
-    at: Instant,
-    created: BTreeMap<u32, u64>,
-    ticks: u64,
-}
-
-impl Cpu {
-    fn percent(&self, prior: &Self, cores: u32) -> Option<f64> {
-        let elapsed = self.at.checked_duration_since(prior.at)?.as_secs_f64();
-        if self.created != prior.created || cores == 0 || !(0.1..=30.).contains(&elapsed) {
-            return None;
-        }
-        let seconds = self.ticks.checked_sub(prior.ticks)? as f64 / 10_000_000.;
-        Some((100. * seconds / (elapsed * f64::from(cores))).min(100.))
-    }
-}
 
 #[derive(Default)]
 struct Sample {
-    usage: BTreeMap<String, Usage>,
-    cpu: BTreeMap<String, Cpu>,
+    cpu: Option<(u64, u64)>,
+    memory: Option<u8>,
+    dedicated: Option<u8>,
 }
 
 #[derive(Default)]
 pub(super) struct Monitor {
-    groups: Groups,
-    sample: Sample,
+    pub usage: [Option<u8>; 3],
+    last: Option<Instant>,
+    prior: Option<(u64, u64)>,
     pending: Option<Receiver<Sample>>,
 }
 
 impl Monitor {
-    pub(super) fn get(&self, id: &str) -> Usage {
-        self.sample.usage.get(id).copied().unwrap_or_default()
-    }
-
-    #[cfg(test)]
-    pub(super) fn fixture(&mut self, id: &str, usage: Usage) {
-        self.sample.usage.insert(id.to_owned(), usage);
-    }
-
-    pub(super) fn cancel(&mut self) {
-        self.pending = None;
-    }
-
-    pub(super) fn refresh(&mut self, state: &Value) {
-        let groups = groups(state);
-        self.sample
-            .usage
-            .retain(|id, _| groups.contains_key(id) && groups.get(id) == self.groups.get(id));
-        self.sample
-            .cpu
-            .retain(|id, _| self.sample.usage.contains_key(id));
-        self.groups.clone_from(&groups);
-        self.cancel();
-        if groups.is_empty() {
-            return;
+    pub(super) fn tick(&mut self) {
+        if let Some(rx) = &self.pending {
+            let sample = match rx.try_recv() {
+                Ok(sample) => sample,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => Sample::default(),
+            };
+            self.pending = None;
+            let cpu = self
+                .prior
+                .zip(sample.cpu)
+                .and_then(|(old, new)| cpu_percent(old, new));
+            self.usage = [cpu, sample.memory, sample.dedicated];
+            self.prior = sample.cpu;
         }
-        let prior = self.sample.cpu.clone();
+        if let Some(last) = self.last {
+            let age = last.elapsed();
+            if age < Duration::from_secs(5) {
+                return;
+            }
+            if age > Duration::from_secs(15) {
+                self.prior = None;
+                self.usage = [None; 3];
+            }
+        }
+        self.last = Some(Instant::now());
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(collect(groups, prior));
+            let _ = tx.send(Sample {
+                cpu: cpu_times(),
+                memory: memory_percent(),
+                dedicated: gpu_percent(),
+            });
         });
     }
-
-    pub(super) fn poll(&mut self) {
-        let Some(rx) = &self.pending else { return };
-        self.sample = match rx.try_recv() {
-            Ok(sample) => sample,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Sample::default(),
-        };
-        self.cancel();
-    }
 }
 
-fn groups(state: &Value) -> Groups {
-    let mut result = Groups::new();
-    let mut owners = BTreeMap::new();
-    let mut invalid = std::collections::BTreeSet::new();
-    for c in state["channels"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|c| assistance::is_channel_ready(c))
-    {
-        let Some(id) = c["id"].as_str().filter(|id| !id.is_empty()) else {
-            continue;
-        };
-        if result.contains_key(id) {
-            invalid.insert(id);
-        }
-        let mut apps = Apps::new();
-        for w in c["windows"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|w| w["shell"] != true)
-        {
-            let pid = w["pid"]
-                .as_u64()
-                .and_then(|p| u32::try_from(p).ok())
-                .filter(|p| *p != 0);
-            let Some(pid) = pid else {
-                invalid.insert(id);
-                continue;
-            };
-            if let Some(other) = owners.insert(pid, id)
-                && other != id
-            {
-                invalid.extend([id, other]);
-            }
-            let exe = w["process_exe"]
-                .as_str()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            if exe.is_empty() || apps.get(&pid).is_some_and(|old| old != &exe) {
-                invalid.insert(id);
-            }
-            apps.insert(pid, exe);
-        }
-        result.insert(id.to_owned(), apps);
-    }
-    result.retain(|id, apps| !apps.is_empty() && !invalid.contains(id.as_str()));
-    result
+fn percent(used: u64, total: u64) -> Option<u8> {
+    (total != 0).then(|| (100. * used.min(total) as f64 / total as f64).round() as u8)
 }
 
-fn collect(groups: Groups, prior: BTreeMap<String, Cpu>) -> Sample {
-    let mut sample = Sample::default();
-    let gpu = dedicated_bytes().unwrap_or_default();
-    // SAFETY: the group selector is a constant, with no pointers or owned handles.
-    let cores = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
-    for (id, apps) in groups {
-        let mut cpu = Cpu {
-            at: Instant::now(),
-            created: BTreeMap::new(),
-            ticks: 0,
-        };
-        let mut memory = Some(0_u64);
-        let mut dedicated = None;
-        for (&pid, exe) in &apps {
-            let Some((start, ticks, working_set)) = process(pid, exe) else {
-                break;
-            };
-            cpu.created.insert(pid, start);
-            cpu.ticks += ticks;
-            memory = memory.and_then(|total| total.checked_add(working_set?));
-            if let Some(bytes) = gpu.get(&pid) {
-                dedicated = Some(dedicated.unwrap_or(0_u64).saturating_add(*bytes));
-            }
-        }
-        if cpu.created.len() == apps.len() {
-            let percent = prior.get(&id).and_then(|old| cpu.percent(old, cores));
-            sample.usage.insert(
-                id.clone(),
-                Usage {
-                    cpu: percent,
-                    memory,
-                    dedicated,
-                },
-            );
-            sample.cpu.insert(id, cpu);
-        }
-    }
-    sample
+fn cpu_percent((idle, total): (u64, u64), (now_idle, now_total): (u64, u64)) -> Option<u8> {
+    let elapsed = now_total.checked_sub(total)?;
+    percent(elapsed.checked_sub(now_idle.checked_sub(idle)?)?, elapsed)
 }
 
-fn process(pid: u32, exe: &str) -> Option<(u64, u64, Option<u64>)> {
-    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-    // SAFETY: own only the query handle returned by OpenProcess. All output buffers
-    // remain live through the calls. No VM read, input or process control rights.
+fn cpu_times() -> Option<(u64, u64)> {
+    let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
+    // SAFETY: all three outputs live through the call. GetSystemTimes covers only
+    // the calling group on multi-group systems, not a machine-wide sample.
     unsafe {
-        let handle = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
-        let mut path = [0_u16; 1024];
-        let mut len = path.len() as u32;
-        QueryFullProcessImageNameW(
-            *handle,
-            PROCESS_NAME_WIN32,
-            PWSTR(path.as_mut_ptr()),
-            &mut len,
-        )
-        .ok()?;
-        let path = String::from_utf16(&path[..len as usize]).ok()?;
-        if !path.rsplit('\\').next()?.eq_ignore_ascii_case(exe) {
+        if GetActiveProcessorGroupCount() != 1 {
             return None;
         }
-        let [mut created, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
-        GetProcessTimes(*handle, &mut created, &mut exit, &mut kernel, &mut user).ok()?;
-        let mut info = PROCESS_MEMORY_COUNTERS::default();
-        let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-        let memory = K32GetProcessMemoryInfo(*handle, &mut info, size)
-            .as_bool()
-            .then_some(info.WorkingSetSize as u64);
-        Some((ticks(created), ticks(kernel) + ticks(user), memory))
+        GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).ok()?;
     }
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    Some((ticks(idle), ticks(kernel).checked_add(ticks(user))?))
 }
 
-fn gpu_pid(instance: &str) -> Option<u32> {
-    instance
-        .strip_prefix("pid_")?
-        .split_once("_luid_")?
-        .0
-        .parse()
-        .ok()
+fn memory_percent() -> Option<u8> {
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: caller supplies the size and owns the entire output structure.
+    unsafe { GlobalMemoryStatusEx(&mut status).ok()? };
+    percent(
+        status.ullTotalPhys.checked_sub(status.ullAvailPhys)?,
+        status.ullTotalPhys,
+    )
 }
 
-fn dedicated_bytes() -> Option<BTreeMap<u32, u64>> {
+fn gpu_percent() -> Option<u8> {
+    let used = dedicated_bytes()?;
+    let mut capacities = BTreeMap::new();
+    // SAFETY: these owned DXGI interfaces stay on this sampling thread.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        for index in 0.. {
+            let adapter = match factory.EnumAdapters1(index) {
+                Ok(a) => a,
+                Err(e) if e.code() == DXGI_ERROR_NOT_FOUND => break,
+                Err(_) => return None,
+            };
+            let d = adapter.GetDesc1().ok()?;
+            if d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0 && d.DedicatedVideoMemory > 0 {
+                capacities.insert(
+                    (d.AdapterLuid.HighPart as u32, d.AdapterLuid.LowPart),
+                    d.DedicatedVideoMemory as u64,
+                );
+            }
+        }
+    }
+    combined_percent(&capacities, &used)
+}
+
+type Adapters = BTreeMap<(u32, u32), u64>;
+
+fn combined_percent(capacities: &Adapters, used: &Adapters) -> Option<u8> {
+    let (mut bytes, mut total) = (0_u64, 0_u64);
+    for (id, capacity) in capacities {
+        bytes = bytes.checked_add(*used.get(id)?)?;
+        total = total.checked_add(*capacity)?;
+    }
+    percent(bytes, total)
+}
+
+fn adapter_id(instance: &str) -> Option<(u32, u32)> {
+    let mut parts = instance.strip_prefix("luid_")?.split('_');
+    let hex = |s: &str| u32::from_str_radix(s.strip_prefix("0x")?, 16).ok();
+    Some((hex(parts.next()?)?, hex(parts.next()?)?))
+}
+
+fn dedicated_bytes() -> Option<Adapters> {
     // SAFETY: the query owns the wildcard counter. PDH writes aligned records
     // and their NUL-terminated names into the same byte-sized buffer; copy the
     // readings before releasing either the buffer or query.
@@ -238,7 +159,7 @@ fn dedicated_bytes() -> Option<BTreeMap<u32, u64>> {
         let mut counter = PDH_HCOUNTER::default();
         if PdhAddEnglishCounterW(
             *query,
-            w!(r"\GPU Process Memory(*)\Dedicated Usage"),
+            w!(r"\GPU Adapter Memory(*)\Dedicated Usage"),
             0,
             &mut counter,
         ) != 0
@@ -257,17 +178,17 @@ fn dedicated_bytes() -> Option<BTreeMap<u32, u64>> {
         if PdhGetRawCounterArrayW(counter, &mut bytes, &mut count, Some(rows.as_mut_ptr())) != 0 {
             return None;
         }
-        let mut totals = BTreeMap::<u32, u64>::new();
+        let mut totals = Adapters::new();
         for row in rows.get(..count as usize)? {
             if matches!(
                 row.RawValue.CStatus,
                 PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA
             ) && !row.szName.is_null()
                 && let Ok(name) = row.szName.to_string()
-                && let Some(pid) = gpu_pid(&name)
+                && let Some(id) = adapter_id(&name)
                 && let Ok(value) = u64::try_from(row.RawValue.FirstValue)
             {
-                let sum = totals.entry(pid).or_default();
+                let sum = totals.entry(id).or_default();
                 *sum = sum.checked_add(value)?;
             }
         }
@@ -278,42 +199,26 @@ fn dedicated_bytes() -> Option<BTreeMap<u32, u64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-    use std::time::Duration;
 
     #[test]
-    fn only_unique_ready_window_owners_count() {
-        let app = json!({"pid":12,"process_exe":"demo.exe"});
-        let mut state = json!({"channels":[
-            {"id":"a","state":"Connected","online":true,"ready":true,"windows":[app, app, {"shell":true}]},
-            {"id":"b","state":"Connected","online":true,"ready":false,"windows":[app]}
-        ]});
-        assert_eq!(groups(&state)["a"].len(), 1);
-        state["channels"][1]["ready"] = json!(true);
-        assert!(groups(&state).is_empty());
-        state["channels"][1]["windows"][0]["pid"] = json!(123);
-        assert_eq!(groups(&state).len(), 2);
-        state["channels"][0]["windows"][0]["pid"] = Value::Null;
-        assert!(!groups(&state).contains_key("a"));
-        assert_eq!(
-            gpu_pid("pid_123_luid_0x00000000_0x00000001_phys_0"),
-            Some(123)
-        );
-        assert_eq!(gpu_pid("_Total"), None);
+    fn cpu_counts_idle_once_and_rejects_bad_intervals() {
+        assert_eq!(cpu_percent((100, 200), (175, 300)), Some(25));
+        assert_eq!(cpu_percent((100, 200), (100, 200)), None);
+        assert_eq!(cpu_percent((100, 200), (99, 300)), None);
+        assert_eq!(cpu_percent((100, 200), (201, 300)), None);
     }
 
     #[test]
-    fn cpu_uses_machine_capacity_and_rejects_reused_pids() {
-        let old = Cpu {
-            at: Instant::now(),
-            created: BTreeMap::from([(42, 7)]),
-            ticks: 10,
-        };
-        let mut now = old.clone();
-        now.at += Duration::from_secs(5);
-        now.ticks += 50_000_000;
-        assert_eq!(now.percent(&old, 4), Some(25.));
-        now.created.insert(42, 8);
-        assert_eq!(now.percent(&old, 4), None);
+    fn gpu_matches_capacity_by_luid_not_by_order_or_average() {
+        let a = adapter_id("luid_0x00000000_0x0000000a_phys_0").unwrap();
+        assert_eq!(a, (0, 10));
+        assert_eq!(adapter_id("_Total"), None);
+        let capacities = Adapters::from([(a, 8), ((0, 2), 2)]);
+        let mut used = Adapters::from([(a, 4), ((0, 9), 1)]);
+        assert_eq!(combined_percent(&capacities, &used), None);
+        used.insert((0, 2), 2);
+        assert_eq!(combined_percent(&capacities, &used), Some(60));
+        assert_eq!(percent(0, 0), None);
+        assert_eq!(percent(0, 1), Some(0));
     }
 }

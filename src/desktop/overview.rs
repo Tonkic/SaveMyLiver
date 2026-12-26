@@ -31,7 +31,6 @@ impl Desktop {
         self.last_overview = Instant::now();
         match result {
             Ok(v) => {
-                self.resources.refresh(&v);
                 if background
                     && self.connection_state.as_ref() == Some(&v)
                     && self.connection == assistance::connection_summary(&v)
@@ -44,7 +43,6 @@ impl Desktop {
                 self.connection_state = Some(v);
             }
             Err(e) => {
-                self.resources = resources::Monitor::default();
                 self.yomori_offline = true;
                 self.connection_state = None;
                 self.connection_detail = Some(format!("{e:#}"));
@@ -57,15 +55,6 @@ impl Desktop {
             self.reload();
         }
     }
-}
-
-pub(super) fn foreground(channel: &Value) -> Option<&str> {
-    channel["windows"]
-        .as_array()?
-        .iter()
-        .find(|w| w["foreground"] == true && w["shell"] != true)?["process_exe"]
-        .as_str()
-        .filter(|exe| !exe.is_empty())
 }
 
 pub(super) fn details(
@@ -111,25 +100,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn channel_metrics_fit_in_one_row_in_both_themes() {
+    fn one_machine_gauge_above_tasks_in_both_themes() {
         for size in [vec2(340., 460.), vec2(420., 680.)] {
             for dark in [false, true] {
                 let mut app = Desktop::initial();
-                let state = json!({"channels":[{
+                let state = json!({"control_allowed":true,"channels":[{
                     "id":"test", "name":"很长的通道名字用于检查标题不会覆盖时间",
                     "state":"Connected", "online":true, "ready":true,
                     "running_task":{"name":"示例任务", "elapsed":"00:18:42"}
-                }]});
+                },{"id":"idle","state":"Connected","online":true,"ready":true,
+                    "windows":[{"process_exe":"not-a-task.exe","foreground":true}],
+                    "enabled_tasks":[{"name":"尚未执行的任务"}]}]});
                 app.connection = assistance::connection_summary(&state);
                 app.connection_state = Some(state);
-                app.resources.fixture(
-                    "test",
-                    resources::Usage {
-                        cpu: Some(100.),
-                        memory: Some(128 << 30),
-                        dedicated: Some(0),
-                    },
-                );
+                app.resources.usage = [Some(100), Some(54), Some(0)];
                 let ctx = egui::Context::default();
                 theme_mode(&ctx, dark);
                 let out = ctx.run(
@@ -150,10 +134,22 @@ mod tests {
                         })
                         .unwrap_or_else(|| panic!("missing {label}"))
                 };
-                let [cpu, ram, gpu] = ["100%", "128 GiB", "0 MiB"].map(bounds);
-                assert!(cpu.left() >= 0. && cpu.right() < ram.left());
-                assert!(ram.right() < gpu.left() && gpu.right() <= size.x);
-                assert!((cpu.center().y - gpu.center().y).abs() < 1.);
+                let [cpu, ram, gpu] = ["100%", "54%", "0%"].map(bounds);
+                assert!(ram.left() >= 0. && ram.right() < cpu.left());
+                assert!(cpu.right() < gpu.left() && gpu.right() <= size.x);
+                assert!(gpu.bottom() < bounds("示例任务").top());
+                let labels: Vec<_> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text()),
+                        _ => None,
+                    })
+                    .collect();
+                for label in ["CPU", "内存", "显存", "示例任务"] {
+                    assert_eq!(labels.iter().filter(|&&t| t == label).count(), 1);
+                }
+                assert!(!labels.contains(&"not-a-task.exe") && !labels.contains(&"尚未执行的任务"));
             }
         }
     }
@@ -628,50 +624,29 @@ mod tests {
                 "elapsed_ms": 14200
             }),
         );
-        app.resources.fixture(
-            "ch1",
-            resources::Usage {
-                cpu: Some(12.5),
-                memory: Some(3840 << 20),
-                dedicated: Some(2048 << 20),
-            },
-        );
+        app.resources.usage = [Some(24), Some(58), None];
         capture("01_monitor_live", vec2(440., 680.), false, &mut app);
         capture("06_monitor_dark", vec2(440., 680.), true, &mut app);
 
         let mut cards = Desktop::initial();
-        let mut channels = Vec::new();
-        for (id, name, exe, cpu, ram, gpu) in [
-            ("one", "星海一号", "StarRail.exe", 12.5, 3968_u64, 2280_u64),
-            ("two", "绿洲二号", "Game.exe", 7.3, 2640, 1350),
-            ("three", "远航三号", "Launcher.exe", 0.6, 380, 96),
-        ] {
-            channels.push(json!({
-                "id":id, "name":name, "state":"Connected", "ready":true, "online":true,
-                "windows":[{"foreground":true,"process_exe":exe}],
-                "enabled_tasks":[{"name":"每日任务"}]
-            }));
-            cards.resources.fixture(
-                id,
-                resources::Usage {
-                    cpu: Some(cpu),
-                    memory: Some(ram << 20),
-                    dedicated: Some(gpu << 20),
-                },
-            );
-        }
-        channels[0]["running_task"] = json!({"name":"每日任务", "elapsed":"00:18:42"});
-        let state = json!({"channels":channels,"control_allowed":true,"queue_running":true});
+        cards.resources.usage = [Some(36), Some(62), Some(48)];
+        let state = json!({"control_allowed":true, "queue_running":true, "channels":[
+            {"id":"one", "name":"星海一号", "state":"Connected", "ready":true, "online":true,
+                "running_task":{"name":"每日实训", "elapsed":"00:18:42", "progress":"2 / 4"}},
+            {"id":"two", "name":"绿洲二号", "state":"Connected", "ready":true, "online":true,
+                "running_task":{"name":"收取派遣奖励", "elapsed":"00:03:21", "progress":"1 / 3"}},
+            {"id":"three", "name":"远航三号", "state":"Connected", "ready":true, "online":true}
+        ]});
         cards.connection_detail = Some(state.to_string());
         cards.connection = assistance::connection_summary(&state);
         cards.connection_state = Some(state);
         capture(
             "monitor_channels_light",
-            vec2(420., 860.),
+            vec2(420., 715.),
             false,
             &mut cards,
         );
-        capture("monitor_channels_dark", vec2(420., 860.), true, &mut cards);
+        capture("monitor_channels_dark", vec2(420., 715.), true, &mut cards);
 
         let running_state = json!({
             "control_allowed": true,

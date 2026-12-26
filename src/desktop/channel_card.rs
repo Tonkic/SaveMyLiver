@@ -1,6 +1,7 @@
-//! One ready channel per card. Resource values never change the layout of the controls.
+//! A single machine gauge followed by compact, task-first channel cards.
 use super::*;
-use egui::{Align2, FontId, Sense};
+use egui::{Align2, FontId, Sense, Stroke};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 const ACCENTS: [Color32; 5] = [
     Color32::from_rgb(22, 131, 116),
@@ -10,163 +11,133 @@ const ACCENTS: [Color32; 5] = [
     Color32::from_rgb(136, 80, 155),
 ];
 
-fn capacity(bytes: u64) -> String {
-    let mib = bytes as f64 / 1_048_576.;
-    if bytes > 0 && mib < 1. {
-        "<1 MiB".into()
-    } else if mib < 1024. {
-        format!("{mib:.0} MiB")
-    } else if mib < 102_400. {
-        format!("{:.1} GiB", mib / 1024.)
-    } else {
-        format!("{:.0} GiB", mib / 1024.)
-    }
-}
-
-fn metrics(ui: &mut Ui, usage: resources::Usage) {
+pub(super) fn gauge(ui: &mut Ui, usage: [Option<u8>; 3]) {
     let pal = controls::palette(ui);
-    let cpu = usage.cpu.map(|v| {
-        if v >= 99.95 {
-            "100%".into()
-        } else {
-            format!("{v:.1}%")
-        }
-    });
-    let columns = [
-        ("CPU", cpu, "相邻两次采样间，占全机 CPU 的比例"),
-        (
-            "内存",
-            usage.memory.map(capacity),
-            "进程工作集之和，可能重复计入共享页",
-        ),
-        (
-            "显存",
-            usage.dedicated.map(capacity),
-            "各显卡的专用显存，不含共享内存",
-        ),
+    let colors = [
+        Color32::from_rgb(39, 135, 239),
+        Color32::from_rgb(21, 177, 144),
+        Color32::from_rgb(151, 103, 230),
     ];
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.), Sense::hover());
-    for (i, (label, value, tip)) in columns.into_iter().enumerate() {
-        let col = rect.width() / 3.;
-        let x = rect.left() + i as f32 * col;
-        let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), vec2(col, rect.height()));
-        let (x, anchor) = match i {
-            0 => (cell.left(), Align2::LEFT_CENTER),
-            1 => (cell.center().x, Align2::CENTER_CENTER),
-            _ => (cell.right(), Align2::RIGHT_CENTER),
+    let compact = ui.ctx().screen_rect().height() < 540.;
+    let height = if compact { 108. } else { 128. };
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let center = rect.center();
+    let offset = (rect.width() * 0.34).min(152.);
+    let p = ui.painter();
+    p.rect_filled(rect, 16., pal.card_bg);
+    for (i, (label, dx)) in [("CPU", 0.), ("内存", -offset), ("显存", offset)]
+        .into_iter()
+        .enumerate()
+    {
+        let radius = if compact {
+            47. - i as f32 * 8.
+        } else {
+            54. - i as f32 * 9.
         };
-        let p = ui.painter_at(cell);
+        let color = colors[i];
+        p.circle_stroke(
+            center,
+            radius,
+            Stroke::new(6., pal.card_bg.lerp_to_gamma(color, 0.16)),
+        );
+        if let Some(value) = usage[i].filter(|v| *v > 0) {
+            let point = |step: u8| {
+                center + egui::Vec2::angled(TAU * f32::from(step) / 100. - FRAC_PI_2) * radius
+            };
+            p.add(egui::Shape::line(
+                (0..=value).map(point).collect(),
+                Stroke::new(6., color),
+            ));
+            for step in [0, value] {
+                p.circle_filled(point(step), 3., color);
+            }
+        }
+        let pos = center + vec2(dx, 0.);
+        let value = usage[i].map_or_else(|| "—".into(), |v| format!("{v}%"));
+        let size = match (i, compact) {
+            (0, true) => 17.,
+            (0, false) => 20.,
+            _ => 26.,
+        };
         p.text(
-            egui::pos2(x, cell.top() + 11.),
-            anchor,
+            pos + vec2(0., -9.),
+            Align2::CENTER_CENTER,
+            value,
+            FontId::proportional(size),
+            pal.ink,
+        );
+        let label_pos = pos + vec2(0., 14.);
+        if i != 0 {
+            p.circle_filled(label_pos - vec2(21., 0.), 4., color);
+        }
+        p.text(
+            label_pos,
+            Align2::CENTER_CENTER,
             label,
             FontId::proportional(14.),
-            pal.muted,
+            if i == 0 { pal.link_blue } else { pal.muted },
         );
-        p.text(
-            egui::pos2(x, cell.top() + 37.),
-            anchor,
-            value.as_deref().unwrap_or("—"),
-            FontId::proportional(if col < 104. { 18. } else { 21. }),
-            if value.is_some() { pal.ink } else { pal.steel },
-        );
-        ui.interact(cell, ui.id().with(label), Sense::hover())
-            .on_hover_text(format!(
-                "{tip}。仅统计通道概览中的应用窗口进程（最多 8 个窗口）。— 表示暂无可靠读数。"
-            ));
     }
+    response.on_hover_text(
+        "整机占用 · 从外到内：CPU、物理内存、专用显存。每 5 秒刷新，— 表示暂无读数。",
+    );
 }
 
-fn header(ui: &mut Ui, index: usize, channel: &Value, task: Option<&Value>, name: &str) {
+fn header(ui: &mut Ui, index: usize, name: &str, task: Option<&Value>) {
     let accent = ACCENTS[index % ACCENTS.len()];
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
     let p = ui.painter();
     p.rect_filled(
         rect,
         egui::CornerRadius {
-            nw: 14,
-            ne: 14,
+            nw: 13,
+            ne: 13,
             sw: 0,
             se: 0,
         },
         accent,
     );
-    let badge = rect.left_center() + vec2(33., 0.);
-    p.circle_filled(badge, 20., Color32::from_white_alpha(38));
+    let white = Color32::WHITE;
     p.text(
-        badge,
+        rect.left_center() + vec2(24., 0.),
         Align2::CENTER_CENTER,
-        if task.is_some() {
-            icon::GAME_CONTROLLER
-        } else {
-            icon::MONITOR
-        },
-        FontId::proportional(27.),
-        Color32::WHITE,
+        icon::MONITOR,
+        FontId::proportional(21.),
+        white,
     );
-    let subtitle = task
-        .and_then(|t| t["name"].as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| overview::foreground(channel))
-        .unwrap_or("副会话已就绪");
-    let elapsed = task
-        .and_then(|t| t["elapsed"].as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let (number, unit) = if let Some(time) = elapsed {
-        (time.to_owned(), "已耗时")
-    } else {
-        let count = channel["windows"]
-            .as_array()
-            .map(|rows| rows.iter().filter(|w| w["shell"] != true).count());
-        (count.map_or_else(|| "—".into(), |n| n.to_string()), "窗口")
-    };
-    let reserve = if elapsed.is_some() { 98. } else { 58. };
-    let left = rect.left() + 64.;
-    let right = rect.right() - reserve - 14.;
-    for (text, y, size, color) in [
-        (name, 20., 19., Color32::WHITE),
-        (subtitle, 46., 14., Color32::from_white_alpha(224)),
-    ] {
+    let meta = ["progress", "elapsed"]
+        .into_iter()
+        .filter_map(|key| {
+            let text = task?[key].as_str()?.trim();
+            (!text.is_empty() && text != "-").then_some(text)
+        })
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    let fit = |text: &str, size, width| {
         let mut job = egui::text::LayoutJob::simple_singleline(
             text.to_owned(),
             FontId::proportional(size),
-            color,
+            white,
         );
-        job.wrap.max_width = right - left - 6.;
+        job.wrap.max_width = width;
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
-        let galley = p.layout_job(job);
-        p.galley(
-            egui::pos2(left, rect.top() + y - galley.size().y * 0.5),
-            galley,
-            color,
-        );
-    }
-    let info = egui::Rect::from_min_max(egui::pos2(right, rect.top()), rect.max);
-    let counter = ui.painter_at(info);
-    for (text, y, size) in [
-        (
-            number.as_str(),
-            21.,
-            if elapsed.is_some() { 18. } else { 25. },
-        ),
-        (unit, 47., 14.),
-    ] {
-        counter.text(
-            egui::pos2(info.right() - 14., rect.top() + y),
-            Align2::RIGHT_CENTER,
-            text,
-            FontId::proportional(size),
-            Color32::WHITE,
-        );
-    }
-    ui.interact(rect, ui.id().with("title"), Sense::hover())
-        .on_hover_text(format!(
-            "{name} · {}\n{subtitle}\n{unit} {number}",
-            channel["id"].as_str().unwrap_or_default()
-        ));
+        p.layout_job(job)
+    };
+    let info = fit(&meta, 14., rect.width() * 0.5);
+    let title = fit(name, 16., rect.width() - info.size().x - 65.);
+    p.galley(
+        rect.left_center() + vec2(43., -0.5 * title.size().y),
+        title,
+        white,
+    );
+    p.galley(
+        rect.right_center() - vec2(14. + info.size().x, 0.5 * info.size().y),
+        info,
+        white,
+    );
+    response.on_hover_text(format!("{name}  {meta}"));
 }
 
 impl Desktop {
@@ -178,10 +149,10 @@ impl Desktop {
         let pal = controls::palette(ui);
         let mut stop = false;
         egui::Frame::new()
-            .corner_radius(14)
+            .corner_radius(13)
             .fill(pal.card_bg)
             .shadow(egui::epaint::Shadow {
-                offset: [0, 3],
+                offset: [0, 2],
                 blur: 1,
                 spread: 0,
                 color: Color32::from_black_alpha(22),
@@ -189,44 +160,46 @@ impl Desktop {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 0.;
-                header(ui, index, channel, task, &name);
+                header(ui, index, &name, task);
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = 6.;
-                        metrics(ui, self.resources.get(id));
-                        controls::hairline(ui);
+                        ui.spacing_mut().item_spacing.y = 5.;
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 5.;
-                            let status = match run.as_ref() {
-                                _ if task.is_some() => "任务运行中",
-                                Some(r) if r["stopping"] == true => "停止中",
-                                Some(r)
-                                    if r["state"] == "running" && r["mode"] == "event_watch" =>
-                                {
-                                    "只读演练中"
-                                }
-                                Some(r) if r["state"] == "running" => "活动运行中",
-                                Some(r) if !activity::compact(r) => "需关注",
-                                _ => "已就绪",
-                            };
-                            if status == "需关注" {
+                            ui.spacing_mut().item_spacing.x = 6.;
+                            if let Some(task) = task {
+                                let title = task["name"]
+                                    .as_str()
+                                    .filter(|s| !s.trim().is_empty())
+                                    .unwrap_or("队列任务");
+                                let width = (ui.available_width() - 126.).max(60.);
+                                controls::left_label(
+                                    ui,
+                                    width,
+                                    34.,
+                                    RichText::new(title).size(17.).strong().color(pal.ink),
+                                )
+                                .on_hover_text(title);
+                            } else if channel["task_uncertain"] == true {
                                 controls::pill(
                                     ui,
-                                    Some(icon::SHIELD_WARNING),
-                                    status,
+                                    Some(icon::WARNING_CIRCLE),
+                                    "任务待确认",
                                     pal.orange_bg,
                                     pal.launch_orange,
                                 );
+                            } else if let Some(r) = run.as_ref().filter(|r| !activity::compact(r)) {
+                                let label = if r["state"] != "running" {
+                                    "活动需关注"
+                                } else if r["mode"] == "event_watch" {
+                                    "只读演练"
+                                } else {
+                                    "活动运行中"
+                                };
+                                caption(ui, label);
                             } else {
-                                controls::pill(
-                                    ui,
-                                    Some(icon::PULSE),
-                                    status,
-                                    pal.green_bg,
-                                    pal.green,
-                                );
+                                caption(ui, "暂无运行任务");
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -267,16 +240,6 @@ impl Desktop {
                                         )
                                         .on_hover_text("停止此通道的任务")
                                         .clicked();
-                                    } else {
-                                        let tasks = assistance::channel_enabled_task_names(channel);
-                                        if !tasks.is_empty() {
-                                            ui.label(
-                                                RichText::new(format!("日常 {} 项", tasks.len()))
-                                                    .size(14.)
-                                                    .color(pal.muted),
-                                            )
-                                            .on_hover_text(tasks.join("、"));
-                                        }
                                     }
                                 },
                             );

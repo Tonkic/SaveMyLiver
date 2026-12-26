@@ -327,10 +327,10 @@ impl Local {
         Ok(r)
     }
     pub fn targets(&self) -> Result<Value> {
-        self.target_snapshot().map(|(v, _)| v)
+        self.target_snapshot(false).map(|(v, _)| v)
     }
     pub fn targets_overview(&self) -> Result<Value> {
-        let (mut out, proto) = self.target_snapshot()?;
+        let (mut out, proto) = self.target_snapshot(true)?;
         let tasks = if proto.scripts {
             self.call("yomori_scripts", json!({"action":"installed"}))
                 .ok()
@@ -358,7 +358,7 @@ impl Local {
         enrich_overview(&mut out, &tasks, &windows_by_channel);
         Ok(out)
     }
-    fn target_snapshot(&self) -> Result<(Value, Protocol)> {
+    fn target_snapshot(&self, overview: bool) -> Result<(Value, Protocol)> {
         let list = self.rpc("tools/list", json!({}))?;
         let definitions = list["tools"].as_array().context("missing tools")?;
         let proto = Protocol::from_definitions(definitions);
@@ -392,6 +392,10 @@ impl Local {
                 }
                 if let Some(locked) = c.get("inputLocked").and_then(Value::as_bool) {
                     row["input_locked"] = json!(locked);
+                }
+                if overview && !c["queue"].is_null() {
+                    // Only the projected task is exposed by enrich_overview.
+                    row["queue"] = c["queue"].clone();
                 }
                 row
             })
@@ -528,6 +532,36 @@ fn summarize_windows(reply: &Value) -> (Vec<Value>, Vec<String>) {
     (windows, active_apps)
 }
 
+fn task_name(q: &Value) -> Option<&str> {
+    q["currentTask"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !matches!(*s, "" | "-" | "－"))
+}
+
+fn match_task<'a>(tasks: &'a [Value], q: &Value, owner: Option<&str>) -> Option<&'a Value> {
+    let id = &q["currentTaskId"];
+    let mut candidates = tasks.iter().filter(|t| {
+        owner.is_none_or(|ch| t["channelId"] == ch)
+            && if id.is_null() || id == "" {
+                task_name(q)
+                    .is_some_and(|name| t["name"].as_str().is_some_and(|n| n.trim() == name))
+            } else {
+                id.is_string() && t["taskId"] == *id
+            }
+    });
+    candidates.next().filter(|_| candidates.next().is_none())
+}
+
+fn task_view(q: &Value, matched: Option<&Value>) -> Value {
+    json!({
+        "name": matched.and_then(|t| t["name"].as_str()).filter(|s| !s.trim().is_empty()).or_else(|| task_name(q)).unwrap_or("队列任务"),
+        "progress": q["progress"], "elapsed": q["elapsed"], "status": q["statusText"],
+        "type": matched.and_then(|t| t["type"].as_str()),
+        "task_id": matched.and_then(|t| t["taskId"].as_str())
+    })
+}
+
 fn enrich_overview(
     out: &mut Value,
     tasks: &[Value],
@@ -535,27 +569,12 @@ fn enrich_overview(
 ) {
     let queue = out["queue"].clone();
     let queue_running = queue["isRunning"] == true;
-    let current_task = queue["currentTask"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !matches!(*s, "" | "-" | "－"));
 
     // A selected task can be disabled in the saved list. Neither its order nor
     // a recent channel log identifies the owner of an ambiguous global label.
     let owner = &queue["channelId"];
-    let task_id = &queue["currentTaskId"];
     let unscoped = owner.is_null() || owner == "";
-    let by_name = task_id.is_null() || task_id == "";
-    let mut candidates = tasks.iter().filter(|t| {
-        (unscoped || t["channelId"] == *owner)
-            && (if by_name {
-                current_task
-                    .is_some_and(|name| t["name"].as_str().is_some_and(|n| n.trim() == name))
-            } else {
-                task_id.is_string() && t["taskId"] == *task_id
-            })
-    });
-    let matched_task = candidates.next().filter(|_| candidates.next().is_none());
+    let matched_task = match_task(tasks, &queue, owner.as_str().filter(|s| !s.is_empty()));
     let running_channel_id = if unscoped {
         matched_task.and_then(|t| t["channelId"].as_str())
     } else {
@@ -578,6 +597,13 @@ fn enrich_overview(
     let Some(channels) = out["channels"].as_array_mut() else {
         return;
     };
+    let mut ids = std::collections::HashSet::new();
+    let mut duplicate = std::collections::HashSet::new();
+    for id in channels.iter().filter_map(|c| c["id"].as_str()) {
+        if !ids.insert(id.to_owned()) {
+            duplicate.insert(id.to_owned());
+        }
+    }
     for c in channels.iter_mut() {
         let ch_id = c["id"].as_str().unwrap_or_default().to_owned();
         let ready = c["state"] == "Connected" && c["ready"] == true && c["online"] == true;
@@ -602,16 +628,56 @@ fn enrich_overview(
             .collect();
         c["enabled_tasks"] = json!(enabled_tasks);
 
-        let running_here = running_channel_id == Some(ch_id.as_str());
-        if running_here {
-            c["running_task"] = json!({
-                "name": matched_task.and_then(|t| t["name"].as_str()).or(current_task).unwrap_or("队列任务"),
-                "progress": queue["progress"],
-                "elapsed": queue["elapsed"],
-                "status": queue["statusText"],
-                "type": matched_task.and_then(|t| t["type"].as_str()),
-                "task_id": matched_task.and_then(|t| t["taskId"].as_str())
-            });
+        let global_here = running_channel_id == Some(ch_id.as_str());
+        let local = c.as_object_mut().and_then(|row| row.remove("queue"));
+        if ready && let Some(mut q) = local {
+            let owner = &q["channelId"];
+            let id = &q["currentTaskId"];
+            let global_id = &queue["currentTaskId"];
+            let has_id = !id.is_null() && id != "";
+            let has_global_id = !global_id.is_null() && global_id != "";
+            let conflict = global_here
+                && if has_id && has_global_id {
+                    id != global_id
+                } else {
+                    task_name(&q)
+                        .zip(task_name(&queue))
+                        .is_some_and(|(a, b)| a != b)
+                };
+            if ch_id.is_empty()
+                || duplicate.contains(&ch_id)
+                || (!owner.is_null() && owner != "" && owner != ch_id.as_str())
+                || !q["isRunning"].is_boolean()
+                || q["hasAbnormal"] == true
+                || (!id.is_null() && !id.is_string())
+                || conflict
+                || (global_here && q["isRunning"] == false)
+            {
+                c["task_uncertain"] = json!(true);
+            } else if q["isRunning"] == true {
+                // Only fill missing fields from a compatible queue with a known owner.
+                let same_task = !has_id
+                    || id == global_id
+                    || (task_name(&q).is_some() && task_name(&q) == task_name(&queue));
+                if global_here && same_task {
+                    if task_name(&q).is_none() {
+                        q["currentTask"] = queue["currentTask"].clone();
+                    }
+                    if !has_id {
+                        q["currentTaskId"] = global_id.clone();
+                    }
+                    for key in ["progress", "elapsed", "statusText"] {
+                        if q[key].is_null() {
+                            q[key] = queue[key].clone();
+                        }
+                    }
+                }
+                c["running_task"] = task_view(&q, match_task(tasks, &q, Some(&ch_id)));
+            }
+        } else if global_here {
+            c["running_task"] = task_view(&queue, matched_task);
+        } else if ready && queue_running && running_channel_id.is_none() {
+            c["task_uncertain"] = json!(true);
         }
 
         let (windows, active_apps) = windows_by_channel
@@ -627,10 +693,17 @@ fn enrich_overview(
             } else {
                 "未连接".to_owned()
             }
-        } else if running_here {
-            let name = current_task.unwrap_or("队列任务");
-            let progress = queue["progress"].as_str().unwrap_or_default();
-            let elapsed = queue["elapsed"].as_str().unwrap_or_default();
+        } else if c["task_uncertain"] == true {
+            if queue_running {
+                "队列运行中（归属未确认）"
+            } else {
+                "任务待确认"
+            }
+            .to_owned()
+        } else if let Some(task) = c.get("running_task") {
+            let name = task["name"].as_str().unwrap_or("队列任务");
+            let progress = task["progress"].as_str().unwrap_or_default();
+            let elapsed = task["elapsed"].as_str().unwrap_or_default();
             match (progress.is_empty(), elapsed.is_empty()) {
                 (false, false) => format!("队列任务：{name}（{progress} · 已耗时 {elapsed}）"),
                 (true, false) => format!("队列任务：{name}（已耗时 {elapsed}）"),
@@ -638,8 +711,6 @@ fn enrich_overview(
             }
         } else if let Some(app) = active_apps.first() {
             format!("运行中窗口：{app}")
-        } else if queue_running && running_channel_id.is_none() {
-            "队列运行中（归属未确认）".to_owned()
         } else {
             "当前空闲（桌面）".to_owned()
         };
@@ -808,6 +879,34 @@ mod tests {
             &json!({"name":"yomori_input","arguments":{"action":"open"}}),
             &error
         ));
+    }
+
+    #[test]
+    fn channel_queues_show_independent_tasks_and_reject_conflicts() {
+        let mut state = json!({"queue":{"isRunning":true,"channelId":"a","currentTaskId":"x"},
+        "channels":[
+            {"id":"a","state":"Connected","online":true,"ready":true,
+             "queue":{"isRunning":true,"currentTaskId":"x","elapsed":"00:01:02"}},
+            {"id":"b","state":"Connected","online":true,"ready":true,
+             "queue":{"isRunning":true,"currentTask":"second","progress":"2/3"}},
+            {"id":"c","state":"Connected","online":true,"ready":true,
+             "queue":{"isRunning":true,"channelId":"b","currentTask":"wrong"}}
+        ]});
+        let mut conflict = state.clone();
+        let tasks = [json!({"taskId":"x","channelId":"a","name":"first"})];
+        enrich_overview(&mut state, &tasks, &Default::default());
+        let rows = &state["channels"];
+        assert_eq!(rows[0]["running_task"]["name"], "first");
+        assert_eq!(rows[0]["running_task"]["elapsed"], "00:01:02");
+        assert_eq!(rows[1]["running_task"]["name"], "second");
+        assert_eq!(rows[1]["running_task"]["progress"], "2/3");
+        assert!(rows[1]["running_task"]["elapsed"].is_null());
+        assert_eq!(rows[2]["task_uncertain"], true);
+        assert!(rows[2]["running_task"].is_null());
+        conflict["channels"][0]["queue"]["currentTaskId"] = json!("changed");
+        enrich_overview(&mut conflict, &tasks, &Default::default());
+        assert_eq!(conflict["channels"][0]["task_uncertain"], true);
+        assert!(conflict["channels"][0]["running_task"].is_null());
     }
 
     #[test]

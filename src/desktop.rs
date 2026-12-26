@@ -578,7 +578,6 @@ impl Desktop {
         }
         // A reply sampled before this command must not overwrite its result.
         self.overview = None;
-        self.resources.cancel();
         let (tx, rx) = mpsc::channel();
         self.job = Some(rx);
         self.job_kind = kind;
@@ -649,7 +648,6 @@ impl Desktop {
     }
     pub(super) fn poll(&mut self) {
         self.poll_overview();
-        self.resources.poll();
         let Some(rx) = &self.job else { return };
         let result = match rx.try_recv() {
             Ok(r) => r,
@@ -1406,6 +1404,7 @@ impl Desktop {
         }
         self.refresh_overview_if_due();
 
+        channel_card::gauge(ui, self.resources.usage);
         self.yomori_card(ui);
         ui.add_space(8.);
 
@@ -2179,6 +2178,9 @@ impl eframe::App for Desktop {
             }
         }
         self.poll();
+        if self.page == 0 {
+            self.resources.tick();
+        }
         let busy = self.blocks_close();
         if let Some(child) = &mut self.pet_overlay {
             child.set_busy(busy);
