@@ -26,6 +26,12 @@
 在监控中选择目标窗口，活动运行或演练时选择“停止本次”。看到“正在停止”后，等待执行器到达检查点并处理释放回执。请求只针对当前运行，不撤回已经发送的操作，也不会阻止下一次运行。如有释放错误，先核对主控，不要重试。
 在 `event_handoff` 的 `run` 中查看 `diagnosis.code`、`timeline` 和 `timings_us`。输入耗时含回执，切换耗时与采集、识别重叠，不能直接相加。`source_still_visible` 与 `changed_unconfirmed` 都不确认进度。`frame_ring` 只记录元数据；显式启用 `cache_frames:true` 后，原 MCP 进程可按运行号和帧号返回最近 8 帧的识别区缩略图（最大 960 × 540），不会从日志路径读取图片。历史帧不能授权输入。
 
+排查慢系统交接（`run.route: slow` 且 `run.state: handoff`）时，先看 `run.proposal`：
+
+- 值为 `null` 且没有 `run.proposal_unavailable` 标记：这次交接没有候选引用。
+- 值为 `null` 且 `run.proposal_unavailable: true`：已有候选无法核验。停止使用旧编号，核对候选文件、原包和运行摘要。原包已变化时，以当前版本的新交接为准；确需修复时，重新生成候选并用 `event_watch` 只读复验。
+- 如果读取时报 `invalid repair reference`，说明候选引用格式无效。先检查引用记录，不要按“没有候选”处理。
+
 执行器按目标、活动包和摘要保留最近 5 分钟内最多 16 个动作。连续两遍相同序列后再次进入该序列时，在动作前停止。`cross_run_loop` 表示证据跨越运行。只读演练不更新这份历史，确认图终点后清空。不要直接重放。
 
 查看最近一次切换时，核对监控或 `event_handoff` 中的 `transition`。`from` 是源节点，`target.expected` 列出最多 8 个预期后继，`to` 只在双帧确认后出现。`old_frames` 是仍唯一匹配旧节点的帧数，`elapsed_ms` 和 `limit_ms` 分别表示观察耗时和期限。`waiting` 表示仍在等待，`matched` 表示已确认这次切换，`timeout` 和 `stopped` 表示超时或中止。最近 5 个动作也保留各自的切换记录。切换成功不等于活动结算或领奖成功。
