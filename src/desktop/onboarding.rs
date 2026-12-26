@@ -1,0 +1,345 @@
+//! Daily onboarding owns only local game choices. Yomori owns accounts, tasks and schedules.
+use super::*;
+use welcome::{link, primary_action};
+mod daily;
+mod install;
+mod welcome;
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
+enum Step {
+    #[default]
+    Welcome,
+    Games,
+    Environment,
+    Plans,
+    Review,
+    Pending,
+    Run,
+    Schedule,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Action {
+    Install,
+    Discover,
+    Preview,
+    Apply,
+    Resolve,
+    Start,
+    Check,
+    Finish,
+    Close,
+}
+
+#[derive(Default)]
+pub(super) struct Guide {
+    step: Step,
+    games: Vec<String>,
+    query: String,
+    channel: String,
+    catalog: Value,
+    request: Value,
+    review: Value,
+    checked: bool,
+    error: String,
+}
+
+fn rows(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn valid_game(s: &str) -> bool {
+    !s.trim().is_empty() && s.chars().count() <= 64 && !s.chars().any(char::is_control)
+}
+
+fn read_games(root: &std::path::Path) -> Result<Vec<String>> {
+    let dir = root.join("local");
+    let path = dir.join("desktop_games.json");
+    if !path.try_exists()? {
+        return Ok(vec![]);
+    }
+    anyhow::ensure!(packs::plain(&dir)?.is_dir(), "游戏选择目录无效");
+    let meta = packs::plain(&path)?;
+    anyhow::ensure!(meta.is_file() && meta.len() <= 8192, "游戏选择记录无效");
+    let games: Vec<String> = serde_json::from_slice(&fs::read(path)?)?;
+    anyhow::ensure!(
+        games.len() <= 16 && games.iter().all(|s| valid_game(s)),
+        "请重新选择游戏"
+    );
+    Ok(games)
+}
+
+impl Guide {
+    pub(super) fn restore(&mut self) {
+        match packs::home().and_then(|root| read_games(&root)) {
+            Ok(games) => self.games = games,
+            Err(e) => self.error = e.to_string(),
+        }
+    }
+    fn save(&mut self) {
+        let write = || -> Result<()> {
+            let dir = packs::home()?.join("local");
+            fs::create_dir_all(&dir)?;
+            anyhow::ensure!(packs::plain(&dir)?.is_dir(), "游戏选择目录无效");
+            plugins::atomic(
+                &dir.join("desktop_games.json"),
+                &serde_json::to_vec(&self.games)?,
+            )
+        };
+        if let Err(e) = write() {
+            self.error = format!("无法保存游戏选择：{e}");
+        }
+    }
+    pub(super) fn scroll_id(&self) -> u8 {
+        self.step as u8
+    }
+    fn reset(&mut self, step: Step) {
+        *self = Self {
+            step,
+            games: std::mem::take(&mut self.games),
+            ..Default::default()
+        };
+    }
+    fn next_game(&mut self) {
+        if !self.games.is_empty() {
+            self.games.remove(0);
+        }
+        self.reset(if self.games.is_empty() {
+            Step::Welcome
+        } else {
+            Step::Environment
+        });
+        self.save();
+    }
+    fn selected_ready(&self, state: &Value) -> bool {
+        !self.channel.is_empty()
+            && rows(&state["channels"])
+                .iter()
+                .any(|c| c["id"] == self.channel && assistance::is_channel_ready(c))
+    }
+}
+
+impl Desktop {
+    pub(super) fn setup_run_link(&mut self, ui: &mut Ui) {
+        if self.home.step == Step::Run && link(ui, "核对首跑结果") {
+            self.page = HOME;
+            self.daily_job(Action::Check);
+        }
+    }
+
+    pub(super) fn home_page(&mut self, ui: &mut Ui) {
+        if self.home.step == Step::Welcome {
+            self.welcome(ui);
+            return;
+        }
+        let state = self.connection_state.as_ref().unwrap_or(&Value::Null);
+        if matches!(self.home.step, Step::Review | Step::Plans)
+            && !self.home.selected_ready(state)
+            && self.job.is_none()
+        {
+            self.home.reset(Step::Environment);
+            self.home.error = "原分身已断开，请重新选择。".into();
+        }
+        let step = self.home.step;
+        let previous = match step {
+            Step::Environment if !self.home.games.is_empty() => Step::Games,
+            Step::Plans | Step::Review => Step::Environment,
+            _ => Step::Welcome,
+        };
+        if step != Step::Run {
+            ui.horizontal(|ui| {
+                if link(ui, "返回") {
+                    self.home.reset(previous);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if link(ui, "回首页") {
+                        self.home.reset(Step::Welcome);
+                    }
+                });
+            });
+        }
+        let stage = match self.home.step {
+            Step::Games => 1,
+            Step::Environment => 2,
+            Step::Plans | Step::Pending | Step::Review => 3,
+            _ => 4,
+        };
+        if self.home.step != Step::Welcome {
+            let pal = controls::palette(ui);
+            let (r, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 4.), egui::Sense::hover());
+            for i in 0..4 {
+                let x = r.left() + i as f32 * (r.width() + 5.) / 4.;
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(
+                        egui::pos2(x, r.top()),
+                        vec2((r.width() - 15.) / 4., 4.),
+                    ),
+                    2.,
+                    if i < stage {
+                        pal.apple_blue
+                    } else {
+                        pal.control_gray
+                    },
+                );
+            }
+            ui.add_space(10.);
+            if stage > 1
+                && !(self.home.step == Step::Run && self.home.request.is_null())
+                && let Some(game) = self.home.games.first()
+            {
+                ui.label(RichText::new(game).size(16.).strong().color(pal.link_blue));
+            }
+            if !self.home.error.is_empty() {
+                ui.colored_label(pal.danger, &self.home.error);
+            }
+        }
+        match self.home.step {
+            Step::Welcome => (),
+            Step::Games => self.pick_games(ui),
+            Step::Environment => self.environment(ui),
+            _ => self.daily_page(ui),
+        }
+    }
+
+    fn environment(&mut self, ui: &mut Ui) {
+        ui.heading("准备游戏分身");
+        caption(ui, "Yomori 让游戏在独立桌面运行。");
+        ui.add_space(10.);
+        if self.checking || self.launching || self.connecting {
+            caption(ui, "正在检查分身和控制服务…");
+            return;
+        }
+        if let Some(state) = &self.connection_state {
+            let channels = rows(&state["channels"]);
+            if channels.is_empty() {
+                ui.strong("创建第一个分身");
+                ui.label("在 Yomori 中新建通道，按提示配置独立 Windows 账户和连接凭据。完成后这里会自动刷新。");
+            } else {
+                if state["control_allowed"] != true {
+                    ui.label("请在 Yomori 的设置中允许本机控制，再继续配置。");
+                }
+                let mut chosen = None;
+                for (i, c) in channels.iter().enumerate() {
+                    let Some(id) = c["id"].as_str().filter(|s| crate::queue::token(s)) else {
+                        continue;
+                    };
+                    let ready = assistance::is_channel_ready(c);
+                    let connect =
+                        c["state"] == "Disconnected" && state["capabilities"]["connect"] == true;
+                    let label = assistance::channel_label(c, i);
+                    let action = if ready {
+                        if self.home.games.is_empty() {
+                            "选择游戏"
+                        } else {
+                            "查找日常方案"
+                        }
+                    } else if connect {
+                        "连接分身"
+                    } else {
+                        "请在 Yomori 中检查连接"
+                    };
+                    controls::card(ui, |ui| {
+                        ui.strong(label);
+                        caption(
+                            ui,
+                            format!("{} · {id}", if ready { "已连接" } else { "待连接" }),
+                        );
+                        if ready || connect {
+                            if primary_action(ui, action) {
+                                chosen = Some((id.to_owned(), ready));
+                            }
+                        } else {
+                            ui.label(action);
+                        }
+                    });
+                }
+                if let Some((id, ready)) = chosen {
+                    if !ready {
+                        self.connect_channel(id);
+                    } else if self.home.games.is_empty() {
+                        self.home.step = Step::Games;
+                    } else {
+                        self.home.channel = id;
+                        self.daily_job(Action::Discover);
+                    }
+                    return;
+                }
+            }
+        } else if self.yomori_offline {
+            if crate::yomori::discover_yomori_exe().is_some() {
+                ui.strong("开启本机连接");
+                ui.label("如果 Yomori 已打开，请在「设置 → 开发者」开启本机 MCP 服务，检查控制授权和端口。无需重复启动。");
+                if primary_action(ui, "启动 Yomori") {
+                    self.launch_yomori();
+                }
+            } else {
+                ui.strong("未在常用位置找到 Yomori");
+                ui.label("从 Gitee 或 GitHub 下载并校验 2.6.5 绿色版。不覆盖已有目录。已装在其他位置？请手动启动并开启本机 MCP 服务。");
+                if primary_action(ui, "下载并安装 Yomori") {
+                    self.daily_job(Action::Install);
+                }
+                ui.hyperlink_to("手动下载安装", "https://gitee.com/AITNR/Yomori/releases");
+            }
+        }
+        if link(ui, "重新检测") {
+            self.check_yomori(false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn landing_action_fits_without_scrolling_and_never_starts_work() {
+        for size in [vec2(340., 460.), vec2(420., 680.)] {
+            for dark in [false, true] {
+                let mut app = Desktop::initial();
+                app.page = HOME;
+                app.yomori_offline = true;
+                let ctx = egui::Context::default();
+                theme_mode(&ctx, dark);
+                let out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    },
+                    |ctx| app.panel(ctx),
+                );
+                for label in ["首页", "监控", "社区", "设置", "一键配置每日任务"] {
+                    assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label && s.clip_rect.contains(t.pos + t.galley.size() * 0.5))), "missing or clipped: {label}");
+                }
+                assert!(app.job.is_none());
+            }
+        }
+    }
+    #[test]
+    fn changing_channels_drops_review_not_games() {
+        let mut guide = Guide {
+            step: Step::Review,
+            games: vec!["示例".into()],
+            channel: "a".into(),
+            checked: true,
+            review: json!({"digest":"stale"}),
+            ..Default::default()
+        };
+        let state = json!({"channels":[{"id":"b","ready":true,"state":"Connected","online":true}]});
+        assert!(!guide.selected_ready(&state));
+        guide.reset(Step::Environment);
+        assert_eq!(guide.games, ["示例"]);
+        assert!(guide.review.is_null() && !guide.checked && guide.channel.is_empty());
+    }
+    #[test]
+    fn restore_only_game_names() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::create_dir(dir.path().join("local"))?;
+        let path = dir.path().join("local/desktop_games.json");
+        fs::write(&path, r#"["示例"]"#)?;
+        assert_eq!(read_games(dir.path())?, ["示例"]);
+        fs::write(&path, r#"{"confirm_input":true}"#)?;
+        assert!(read_games(dir.path()).is_err());
+        Ok(())
+    }
+}

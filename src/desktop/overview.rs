@@ -623,6 +623,16 @@ mod tests {
             ]
         });
 
+        let mut home = Desktop::initial();
+        home.page = HOME;
+        capture("monitor_channels_home", vec2(420., 680.), false, &mut home);
+        capture(
+            "monitor_channels_home_dark",
+            vec2(340., 460.),
+            true,
+            &mut home,
+        );
+
         let mut app = Desktop::initial();
         app.full_access = true;
         app.compatibility = true;

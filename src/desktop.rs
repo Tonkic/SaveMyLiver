@@ -21,6 +21,7 @@ mod assistance;
 mod channel_card;
 mod controls;
 mod download;
+mod onboarding;
 mod overview;
 mod resources;
 use controls::{Palette, activities, empty, game, section};
@@ -30,6 +31,8 @@ pub(crate) mod update;
 const ICONS: [&str; 3] = [icon::PULSE, icon::COMPASS, icon::FADERS_HORIZONTAL];
 const SHORT: [&str; 3] = ["监控", "社区", "设置"];
 const TITLES: [&str; 3] = ["运行监控", "社区", "设置"];
+// Keep the existing page IDs used by tray and pet commands.
+const HOME: usize = 3;
 fn icon_rgba_64(png: &[u8]) -> egui::IconData {
     let decoded = image::load_from_memory(png)
         .expect("embedded SaveMyLiver PNG")
@@ -418,11 +421,13 @@ enum JobKind {
     StopQueue,
     CommunityFeed,
     McpRegister,
+    Setup(onboarding::Action),
 }
 
 struct Desktop {
     updates: update::Updates,
     page: usize,
+    home: onboarding::Guide,
     mine: bool,
     connection: String,
     connection_detail: Option<String>,
@@ -469,6 +474,7 @@ impl Desktop {
         Self {
             updates: update::Updates::new(),
             page: 0,
+            home: onboarding::Guide::default(),
             mine: false,
             connection: String::new(),
             connection_detail: None,
@@ -513,6 +519,8 @@ impl Desktop {
     }
     fn new() -> Self {
         let mut s = Self::initial();
+        s.page = HOME;
+        s.home.restore();
         s.pet_enabled = pet::enabled().unwrap_or(false);
         s.dark_mode = controls::dark_mode_enabled().unwrap_or(false);
         s.reload();
@@ -658,6 +666,7 @@ impl Desktop {
         self.job = None;
         self.job_kind = JobKind::General;
         match kind {
+            JobKind::Setup(action) => self.setup_reply(action, result),
             JobKind::CheckYomori => {
                 self.checking = false;
                 self.apply_overview(result, false);
@@ -665,6 +674,13 @@ impl Desktop {
             JobKind::LaunchYomori => {
                 self.launching = false;
                 match result {
+                    Ok(v) if v["running"] != true => {
+                        self.yomori_offline = true;
+                        self.connection_state = None;
+                        self.connection = "Yomori 未就绪，请在首页检查运行环境".into();
+                        self.message = self.connection.clone();
+                        self.result = serde_json::to_string_pretty(&v).ok();
+                    }
                     Ok(v) => {
                         self.yomori_offline = false;
                         self.connection_detail = serde_json::to_string_pretty(&v).ok();
@@ -1406,6 +1422,7 @@ impl Desktop {
 
         channel_card::gauge(ui, &self.resources);
         self.yomori_card(ui);
+        self.setup_run_link(ui);
         ui.add_space(8.);
 
         let busy = self.job.is_some();
@@ -1738,10 +1755,14 @@ impl Desktop {
                         );
                     } else {
                         ui.label(
-                            RichText::new(TITLES[self.page])
-                                .size(17.5)
-                                .strong()
-                                .color(pal.ink),
+                            RichText::new(if self.page == HOME {
+                                "护肝酱"
+                            } else {
+                                TITLES[self.page]
+                            })
+                            .size(17.5)
+                            .strong()
+                            .color(pal.ink),
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1790,9 +1811,14 @@ impl Desktop {
                     egui::Stroke::new(1_f32, pal.border),
                 );
                 ui.horizontal(|ui| {
-                    let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
-                    for (i, name) in SHORT.iter().enumerate() {
-                        if controls::nav_item(ui, width, ICONS[i], name, self.page == i) {
+                    let width = (ui.available_width() - 3. * ui.spacing().item_spacing.x) / 4.;
+                    for i in [HOME, 0, 1, 2] {
+                        let (symbol, name) = if i == HOME {
+                            (icon::HOUSE, "首页")
+                        } else {
+                            (ICONS[i], SHORT[i])
+                        };
+                        if controls::nav_item(ui, width, symbol, name, self.page == i) {
                             self.page = i;
                             if !busy {
                                 self.reload();
@@ -1805,7 +1831,11 @@ impl Desktop {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(pal.canvas)
+                    .fill(if self.page == HOME {
+                        pal.nav_bg
+                    } else {
+                        pal.canvas
+                    })
                     .inner_margin(egui::Margin::symmetric(if narrow { 12 } else { 14 }, 12)),
             )
             .show(ctx, |ui| {
@@ -1872,10 +1902,21 @@ impl Desktop {
                     ui.add_space(6.);
                 }
                 egui::ScrollArea::vertical()
-                    .id_salt((self.page, self.mine))
+                    .id_salt((
+                        self.page,
+                        self.mine,
+                        if self.page == HOME {
+                            self.home.scroll_id()
+                        } else {
+                            0
+                        },
+                    ))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.add_enabled_ui(!busy || self.page == 0, |ui| match self.page {
+                        let interactive =
+                            !busy || self.page == 0 || (self.page == HOME && self.checking);
+                        ui.add_enabled_ui(interactive, |ui| match self.page {
+                            HOME => self.home_page(ui),
                             0 => self.monitor(ui),
                             1 => self.community(ui),
                             _ => self.settings(ui),
@@ -2180,6 +2221,9 @@ impl eframe::App for Desktop {
         self.poll();
         if self.page == 0 {
             self.resources.tick();
+        } else if self.page == HOME {
+            self.refresh_overview_if_due();
+            ctx.request_repaint_after(Duration::from_secs(1));
         }
         let busy = self.blocks_close();
         if let Some(child) = &mut self.pet_overlay {
