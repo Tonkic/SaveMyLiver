@@ -20,6 +20,24 @@ pub fn directory(base: &Path, id: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 pub fn lock(dir: &Path, key: &str) -> Result<File> {
+    // The parent lock protects only opening a writer or detaching a task. It is
+    // never held across a round or an input/observation request.
+    let _namespace = if key == "writer"
+        && dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+    {
+        Some(lock_file(
+            dir.parent().context("missing exploration root")?,
+            "namespace",
+        )?)
+    } else {
+        None
+    };
+    lock_file(dir, key)
+}
+fn lock_file(dir: &Path, key: &str) -> Result<File> {
     let p = dir.join(format!("{key}.lock"));
     if fs::symlink_metadata(&p).is_ok() {
         ensure!(plain(&p)?.is_file(), "invalid lock");
@@ -126,16 +144,23 @@ pub fn writer(dir: &Path, task: &Value) -> Result<Writer> {
     Ok((tx, result))
 }
 pub fn delete(dir: &Path) -> Result<()> {
-    let guard = lock(dir, "writer")?;
+    let base = dir.parent().context("missing exploration root")?;
+    let namespace = lock_file(base, "namespace")?;
+    let guard = lock_file(dir, "writer")?;
+    load(dir)?;
     used(dir)?;
     let tomb = dir.with_file_name(format!(".delete-{}", uuid::Uuid::new_v4()));
-    fs::rename(dir, &tomb)?;
+    // Windows cannot rename a directory containing an open lock handle.
+    // The namespace lock keeps a new writer out until the old path is gone.
     drop(guard);
-    fs::remove_dir_all(tomb)?;
+    fs::rename(dir, &tomb).context("cannot detach exploration for deletion")?;
+    drop(namespace);
+    fs::remove_dir_all(tomb).context("cannot remove detached exploration")?;
     Ok(())
 }
 pub fn list(base: &Path) -> Result<Vec<Value>> {
     let mut items = Vec::new();
+    let now_secs = now()?;
     for e in fs::read_dir(base)? {
         let e = e?;
         let Some(id) = e.file_name().to_str().map(str::to_owned) else {
@@ -154,8 +179,18 @@ pub fn list(base: &Path) -> Result<Vec<Value>> {
         }
         let dir = directory(base, &id)?;
         let Ok(task) = load(&dir) else { continue };
-        if task["expires"].as_u64().unwrap_or_default() <= now()? {
-            let _ = delete(&dir);
+        if task["expires"]
+            .as_u64()
+            .is_some_and(|expiry| expiry <= now_secs)
+        {
+            if let Err(error) = delete(&dir)
+                && !matches!(
+                    error.downcast_ref::<std::fs::TryLockError>(),
+                    Some(std::fs::TryLockError::WouldBlock)
+                )
+            {
+                return Err(error.context("expired exploration cleanup failed"));
+            }
             continue;
         }
         items.push(status(&task, &dir));

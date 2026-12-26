@@ -41,7 +41,7 @@
 
 ## 本机保留与删除
 
-每项探索在用户数据目录的 `explorations/` 下独立保存，默认 `retention_days:14`（1–90）、`capacity_mib:64`（1–128）。`list` 清理到期且未占用的任务。收轮后用 `delete` 传 `exploration_id` 和 `confirm_delete:true` 删除整个任务，不能恢复。不联删独立计量和素材；清理素材也不会删除探索证据。不要上传探索目录。
+每项探索在用户数据目录的 `explorations/` 下独立保存，默认 `retention_days:14`（1–90）、`capacity_mib:64`（1–128）。`list` 清理到期且未占用的任务。正在写入的任务会跳过；其他清理错误会返回提示，不能据此认定记录已经删除。收轮后用 `delete` 传 `exploration_id` 和 `confirm_delete:true` 删除整个任务，不能恢复。不联删独立计量和素材；清理素材也不会删除探索证据。不要上传探索目录。
 
 ## 使用受限动作序列
 

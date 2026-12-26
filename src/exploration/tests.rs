@@ -183,6 +183,8 @@ fn expiration_skips_locked_records_and_rejects_overquota_writes() -> Result<()> 
     store::save(&dir, &task)?;
     assert!(store::list(root.path())?.is_empty());
     assert!(dir.exists());
+    assert!(store::delete(&dir).is_err());
+    assert_eq!(store::load(&dir)?, task);
     let full = File::create_new(dir.join("filled"))?;
     full.set_len(1 << 20)?;
     drop(full);
