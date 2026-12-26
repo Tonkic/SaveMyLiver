@@ -140,6 +140,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: tools/release/release_plan.py
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
           name: savemyliver-windows-x64-dist
@@ -174,6 +180,7 @@ jobs:
           \`\`\`
           EOF
           )
+          python3 -I tools/release/release_plan.py check-draft
           gh release create "$RELEASE_TAG" \
             --repo Tonkic/SaveMyLiver \
             "${FLAGS[@]}" \

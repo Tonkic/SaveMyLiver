@@ -51,6 +51,25 @@ def check_run(info, plan):
             and info['status'] == 'completed' and info['conclusion'] == 'success', 'Untrusted Windows build')
 
 
+def check_draft_tag(tag, commit):
+    require(STABLE_TAG.fullmatch(tag) or PREVIEW_TAG.fullmatch(tag), 'Invalid release tag format')
+    require(re.fullmatch('[a-f0-9]{40}', commit), 'Invalid release commit')
+    ref = f'refs/tags/{tag}'
+    peeled = ref + '^{}'
+    # Only a successful empty lookup means the draft can use a new tag.
+    output = run('git', 'ls-remote', '--tags', f'https://github.com/{REPO}.git', ref, peeled)
+    if not output:
+        return
+    refs = {}
+    for line in output.splitlines():
+        sha, name = line.split('\t')
+        require(name in (ref, peeled) and name not in refs and re.fullmatch('[a-f0-9]{40}', sha),
+                'Invalid remote tag response')
+        refs[name] = sha
+    require(ref in refs and refs.get(peeled, refs[ref]) == commit,
+            'Existing GitHub tag does not match the Windows build commit')
+
+
 def check_owner_release_metadata(release, tag):
     preview = '-preview.' in tag
     require(
@@ -178,6 +197,9 @@ def prepare_owner_github_release(tag, commit, stage):
 
 
 def main(mode):
+    if mode == 'check-draft':
+        check_draft_tag(os.environ['RELEASE_TAG'], os.environ['RELEASE_COMMIT'])
+        return
     if mode == 'owner':
         tag = os.environ.get('MIRROR_RELEASE_TAG', '')
         commit = os.environ.get('MIRROR_EVENT_COMMIT', '')

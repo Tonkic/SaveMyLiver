@@ -86,6 +86,46 @@ def build_offline_stage(
 
 
 class ReleasePipelineTests(unittest.TestCase):
+    def test_draft_tag_must_be_absent_or_resolve_to_the_build(self):
+        commit, other = "a" * 40, "b" * 40
+        for tag in ("v1.2.3", "v1.2.3-preview.1"):
+            ref = f"refs/tags/{tag}"
+            direct = f"{commit}\t{ref}"
+            different = f"{other}\t{ref}"
+            for output in ("", direct, f"{different}\n{commit}\t{ref}^{{}}"):
+                with self.subTest(tag=tag, output=output), mock.patch.object(
+                    release_plan, "run", return_value=output
+                ) as query:
+                    release_plan.check_draft_tag(tag, commit)
+                    query.assert_called_once_with(
+                        "git", "ls-remote", "--tags", "https://github.com/Tonkic/SaveMyLiver.git",
+                        ref, ref + "^{}",
+                    )
+            for output in (different, f"{direct}\n{other}\t{ref}^{{}}", "bad reply",
+                           direct + "0", f"{direct}\n{different}", f"{commit}\t{ref}^{{}}"):
+                with self.subTest(output=output), mock.patch.object(
+                    release_plan, "run", return_value=output
+                ), self.assertRaises(ValueError):
+                    release_plan.check_draft_tag(tag, commit)
+
+    def test_draft_query_failure_is_not_an_absent_tag(self):
+        with mock.patch.object(release_plan, "run", side_effect=subprocess.CalledProcessError(1, "git")) as query:
+            with mock.patch.dict(release_plan.os.environ, RELEASE_TAG="v1.2.3", RELEASE_COMMIT="a" * 40):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    release_plan.main("check-draft")
+            for tag, sha in [("v1.2.3*", "a" * 40), ("v1.2.3", "main")]:
+                with self.assertRaises(ValueError):
+                    release_plan.check_draft_tag(tag, sha)
+            self.assertEqual(query.call_count, 1)
+
+    def test_draft_guard_runs_before_creation_at_the_build_revision(self):
+        workflow = (ROOT / ".github/workflows/windows-product.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  draft-release:", 1)[1]
+        self.assertIn("ref: ${{ github.sha }}", job)
+        self.assertIn("RELEASE_COMMIT: ${{ github.sha }}", job)
+        self.assertIn('python3 -I tools/release/release_plan.py check-draft\n          gh release create', job)
+        self.assertIn('--draft --target "$RELEASE_COMMIT"', job)
+
     def test_embedded_project_version_reads_cargo_and_falls_back_to_pyproject(self):
         commit = "a" * 40
 

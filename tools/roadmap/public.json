@@ -70,6 +70,31 @@
   ],
   "prompts": [
     {
+      "id": "3b312b8b97ae40e9a537e521da12fc75",
+      "goal": "6e986e3b6de24954afd819f2f18cb7f8",
+      "text": "创建发布草稿前，请确认同名标签指向这次构建的提交。对不上或查不清就停下，不要移动标签。检查投稿邮箱时，别把读取失败当作没收到邮件。部分失败时提醒我，只处理成功读取的邮件，不要泄露投稿信息。端口留空时，连接检查和收件都用默认值。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-26",
+      "capturedAt": "2026-12-26T19:33:19+08:00",
+      "codeFiles": [
+        ".github/workflows/windows-product.yml",
+        "tools/mail_pack_intake.py",
+        "tools/release/release_plan.py",
+        "tools/release/test_release_pipeline.py",
+        "tools/test_mail_pack_intake.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "packs",
+        "c0332b4f86084bb79af6a2a83dd958c3"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "232c8e6b2db8404b8c2c7ca64c4a4eac",
       "goal": "monitor",
       "text": "从独立桌宠检查更新后，请显示结果，别自动重启。活动中途交给 AI 时，动作数要算全，也别重复算。攻略跳转要保留原页面路径。模块回放要能容纳全部动作和终点确认，社区目录太大时别覆盖旧索引。原包变了或修复文件失效时，请提示候选不可用，不要再显示待复验。保留现有架构和安全检查。",

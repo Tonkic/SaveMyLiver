@@ -97,6 +97,13 @@ def _send_imap_id(session: Any) -> None:
         pass
 
 
+def _imap_port(environment: Mapping[str, str]) -> int:
+    raw = environment.get("SML_MAIL_IMAP_PORT", "").strip() or "993"
+    if not re.fullmatch(r"[0-9]{1,5}", raw) or not 1 <= int(raw) <= 65535:
+        raise ValueError("invalid_mail_configuration")
+    return int(raw)
+
+
 def check_imap_connection(
     environment: Mapping[str, str],
     connector: Callable[..., imaplib.IMAP4_SSL] | None = None,
@@ -104,17 +111,14 @@ def check_imap_connection(
     """Verify TLS, login, RFC 2971 ID, read-only EXAMINE, and logout without logging PII."""
     address = environment.get("SML_MAIL_ADDRESS", "").strip()
     host = environment.get("SML_MAIL_IMAP_HOST", "").strip()
-    port_raw = environment.get("SML_MAIL_IMAP_PORT", "993").strip()
     folder = environment.get("SML_MAIL_FOLDER", "INBOX").strip() or "INBOX"
     auth_code = environment.get("SML_MAIL_AUTH_CODE", "")
 
     if not address or "@" not in address or not host or host.startswith("-"):
         return "invalid_configuration"
     try:
-        port = int(port_raw)
+        port = _imap_port(environment)
     except ValueError:
-        return "invalid_configuration"
-    if not (1 <= port <= 65535):
         return "invalid_configuration"
     if not _valid_auth_code(auth_code):
         return "missing_or_invalid_auth_code"
@@ -515,11 +519,11 @@ def fetch_recent_raw_messages(
     *,
     max_messages: int = 20,
     connector: Callable[..., imaplib.IMAP4_SSL] | None = None,
-) -> list[bytes]:
-    """Read up to `max_messages` recent messages via readonly EXAMINE + BODY.PEEK[]."""
+) -> tuple[list[bytes], int]:
+    """Return messages and the number of unsuccessful read-only FETCH requests."""
     address = environment.get("SML_MAIL_ADDRESS", "").strip()
     host = environment.get("SML_MAIL_IMAP_HOST", "").strip()
-    port = int(environment.get("SML_MAIL_IMAP_PORT", "993").strip())
+    port = _imap_port(environment)
     folder = environment.get("SML_MAIL_FOLDER", "INBOX").strip() or "INBOX"
     auth_code = environment.get("SML_MAIL_AUTH_CODE", "")
     if not address or not host or not _valid_auth_code(auth_code):
@@ -540,15 +544,18 @@ def fetch_recent_raw_messages(
         if status != "OK":
             raise RuntimeError("imap_examine_failed")
         status, data = session.uid("SEARCH", None, "ALL")
-        if status != "OK" or not data or not data[0]:
-            return []
-        uids = data[0].split()[-max_messages:]
+        if status != "OK" or not data or len(data) != 1 or not isinstance(data[0], bytes):
+            raise RuntimeError("imap_search_failed")
+        uids = data[0].split()
+        if any(not uid.isdigit() or uid.startswith(b"0") for uid in uids):
+            raise RuntimeError("imap_search_failed")
+        uids = uids[-max_messages:]
         for uid in uids:
             status, fetched = session.uid("FETCH", uid, "(BODY.PEEK[])")
             if status != "OK" or not fetched:
                 continue
             for item in fetched:
-                if isinstance(item, tuple) and len(item) >= 2 and isinstance(item[1], bytes):
+                if isinstance(item, tuple) and len(item) >= 2 and isinstance(item[1], bytes) and item[1]:
                     messages.append(item[1])
                     break
     finally:
@@ -556,7 +563,7 @@ def fetch_recent_raw_messages(
             session.logout()
         except Exception:
             pass
-    return messages
+    return messages, len(uids) - len(messages)
 
 
 def process_raw_messages(
@@ -766,14 +773,25 @@ def main(argv: list[str] | None = None) -> int:
                 for line in Path(args.known_digests_file).read_text(encoding="utf-8").splitlines()
                 if re.fullmatch(r"[0-9a-f]{64}", line.strip().lower())
             }
-        raw_messages = fetch_recent_raw_messages(os.environ, max_messages=max(1, args.max_messages))
+        try:
+            raw_messages, fetch_failed = fetch_recent_raw_messages(
+                os.environ, max_messages=max(1, args.max_messages)
+            )
+        except Exception:
+            # IMAP exceptions can contain server responses and private identifiers.
+            print("IMAP poll failed during connection, SEARCH or FETCH.", file=sys.stderr)
+            return 1
+        if fetch_failed:
+            level = "warning" if raw_messages else "error"
+            print(f"::{level}::IMAP FETCH failed for {fetch_failed} message(s).", file=sys.stderr)
         result = process_raw_messages(
             raw_messages,
             exe=exe,
             repo_root=repo_root,
             known_digests=known,
-            ai_reviewer=make_ai_reviewer(not args.skip_ai),
+            ai_reviewer=make_ai_reviewer(not args.skip_ai) if raw_messages else None,
         )
+        result["counts"]["fetch_failed"] = fetch_failed
         if args.report_json:
             Path(args.report_json).write_text(
                 json.dumps(result, ensure_ascii=False, indent=2),
@@ -781,7 +799,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         # Print aggregate counts only — zero PII.
         print(json.dumps(result["counts"], ensure_ascii=False, indent=2))
-        return 0
+        return 1 if fetch_failed and not raw_messages else 0
 
     return 2
 

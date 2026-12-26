@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from email.headerregistry import Address
 from email.message import EmailMessage
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -99,6 +103,95 @@ class FakeImap:
     def logout(self):
         self.commands.append(("logout",))
         return "BYE", [b"bye"]
+
+
+class ImapPollTests(unittest.TestCase):
+    env = {
+        "SML_MAIL_ADDRESS": str(Address(username="tester", domain="example.invalid")),
+        "SML_MAIL_IMAP_HOST": "imap.example.invalid",
+        "SML_MAIL_AUTH_CODE": "test-only",
+    }
+
+    def test_port_rules_match_for_check_and_poll(self):
+        for raw, expected in [(None, 993), ("", 993), (" \t", 993), ("993", 993), (" 1993 ", 1993)]:
+            with self.subTest(port=raw):
+                env = dict(self.env)
+                if raw is not None:
+                    env["SML_MAIL_IMAP_PORT"] = raw
+                session = FakeImap("fake", expected)
+                session.uid = mock.Mock(return_value=("OK", [b""]))
+                connect = mock.Mock(return_value=session)
+                self.assertEqual(mail_pack_intake.check_imap_connection(env, connect), "ok")
+                mail_pack_intake.fetch_recent_raw_messages(env, connector=connect)
+                self.assertEqual([call.args[1] for call in connect.call_args_list], [expected, expected])
+        for raw in ["0", "65536", "-1", "not-a-port", "9_93"]:
+            with self.subTest(port=raw):
+                env = {**self.env, "SML_MAIL_IMAP_PORT": raw}
+                connect = mock.Mock()
+                self.assertEqual(mail_pack_intake.check_imap_connection(env, connect), "invalid_configuration")
+                with self.assertRaisesRegex(ValueError, "invalid_mail_configuration"):
+                    mail_pack_intake.fetch_recent_raw_messages(env, connector=connect)
+                connect.assert_not_called()
+
+    def test_connection_loss_stops_even_after_one_successful_fetch(self):
+        code, report, err, calls = self.poll([
+            ("OK", [b"1234567 3"]), ("OK", [(b"header", b"PRIVATE")]), OSError("PRIVATE")
+        ])
+        self.assertNotEqual(code, 0)
+        self.assertFalse(report.get("approved"))
+        self.assertTrue(err)
+        self.assertEqual(len(calls), 3)
+
+    def poll(self, replies):
+        session = FakeImap("fake", 993)
+        session.uid = mock.Mock(side_effect=replies)
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(mail_pack_intake.os, "environ", self.env), \
+                mock.patch.object(mail_pack_intake.imaplib, "IMAP4_SSL", return_value=session), \
+                redirect_stdout(out), redirect_stderr(err):
+            path = Path(tmp) / "report.json"
+            code = mail_pack_intake.main(["poll", "--skip-ai", "--exe", "unused", "--max-messages", "2",
+                                          "--report-json", str(path)])
+            report = path.read_text(encoding="utf-8") if path.exists() else "{}"
+        self.assertEqual(session.commands[-1], ("logout",))
+        self.assertIn(("select", "INBOX", True), session.commands)
+        for private in ["1234567", "PRIVATE", self.env["SML_MAIL_ADDRESS"], self.env["SML_MAIL_AUTH_CODE"]]:
+            self.assertNotIn(private, out.getvalue() + err.getvalue() + report)
+        return code, json.loads(report), err.getvalue(), session.uid.call_args_list
+
+    def test_empty_search_is_success_but_failed_or_malformed_search_is_not(self):
+        code, report, err, calls = self.poll([("OK", [b""])])
+        self.assertEqual((code, report["counts"]["scanned"], err), (0, 0, ""))
+        self.assertEqual(calls, [mock.call("SEARCH", None, "ALL")])
+        for reply in [("NO", [b"PRIVATE"]), ("OK", [None]), ("OK", []), ("OK", [b"bad uid"]),
+                      OSError("PRIVATE")]:
+            with self.subTest(reply=reply):
+                code, report, err, calls = self.poll([reply])
+                self.assertNotEqual(code, 0)
+                self.assertTrue(err)
+                self.assertFalse(report.get("approved"))
+                self.assertEqual(len(calls), 1)
+
+    def test_failed_fetch_cannot_pass_as_an_empty_inbox(self):
+        for reply in [("NO", [b"PRIVATE"]), ("OK", []), ("OK", [b")"]), ("OK", [(b"", None)]),
+                      ("OK", [(b"", b"")])]:
+            with self.subTest(reply=reply):
+                code, report, err, _ = self.poll([("OK", [b"1234567"]), reply])
+                self.assertNotEqual(code, 0)
+                self.assertIn("FETCH", err)
+                self.assertEqual(report["counts"]["fetch_failed"], 1)
+                self.assertEqual(report["approved"], [])
+
+    def test_partial_fetch_warns_and_processes_only_successful_messages(self):
+        fetched = ("OK", [(b"header", b"PRIVATE"), b")"])
+        for first, failed in [(("NO", [b"PRIVATE"]), 1), (fetched, 0)]:
+            code, report, err, calls = self.poll([("OK", [b"1 1234567 3"]), first, fetched])
+            self.assertEqual(code, 0)
+            self.assertEqual(report["counts"]["fetch_failed"], failed)
+            self.assertEqual(report["counts"]["scanned"], 2 - failed)
+            self.assertEqual(report["counts"]["rejected_attachment"], 2 - failed)
+            self.assertEqual("::warning::" in err, bool(failed))
+            self.assertEqual(calls[1:], [mock.call("FETCH", uid, "(BODY.PEEK[])") for uid in (b"1234567", b"3")])
 
 
 class MailPackIntakeTests(unittest.TestCase):
