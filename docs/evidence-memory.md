@@ -63,7 +63,9 @@
 
 脚本启动回执未确认时，用 `script_run` 的 `action: "status"` 核对原通道；巡检任务还要查 `script_patrol` 的 `status`。一次空闲快照不能排除延迟启动，也不能证明输入已释放。如果还未观察到运行就遇到 `STOP`，仅见 `idle` 时仍返回 `queue_idle: false`。核实脚本状态和输入释放前，不要重复启动或接管输入。
 
-未指定通道调用 `script_run` 的 `stop` 或 `status` 时，`queue.is_running: false` 只表示全局标志为闲。若通道队列与之冲突，`queue_idle` 仍为 `false`。看到 `stop_requested` 时，先指定原 `channel_id` 查询 `status`，核对任务和输入释放，不要向其他通道补发停止请求。
+未指定通道调用 `script_run` 的 `stop` 或 `status` 时，`queue.is_running: false` 只表示全局标志为未运行，不等于已确认空闲。即使全局队列报告正常空闲，若已上报的通道仍在运行或其队列证据无法核验，`queue.state` 也会返回 `unknown`；确认通道异常时返回 `abnormal`。这两种情况下，`queue_idle` 都为 `false`。
+
+未指定通道的停止请求不会绑定具体通道。看到 `stop_requested` 后，先用只读的 `script_tasks` 核对任务与通道的对应关系。能确认目标时，再向 `script_run` 传入该 `channel_id` 和 `action: "status"`，核对任务状态和输入释放。归属不明或释放未确认时，不要补发停止请求或接管输入。
 
 在 `standard` 模式下，活动执行出现未决回执、输入释放存疑或存在旧版残留 `pending.json` 标记时均停止并要求人工核对。在 `full`（完全访问）模式下，Agent 可使用 `admin_state` 检查并清理本地 `STOP` / `input.pending` / 历史残留 `daily_pending` 标记；无论哪种模式，`rewards_verified` 均不自动置为 `true`，须由画面或回执核对。详见[访问模式](agent-quickstart.md#sml-访问模式)。
 
