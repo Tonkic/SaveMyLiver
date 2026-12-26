@@ -32,7 +32,7 @@
 1. 收轮后用 `{"action":"draft","exploration_id":"E","round_id":"R1","range":[1,2]}` 选一段连续记录。自动提炼目前只接受独立、短时、确认按放和关闭租约的左键操作。前后各有两张稳定新帧，落点有锚点，前一步后态与下一步前态连续。空等不重放；中间只读观察必须能核对同一状态。单帧、失配、失败和缺证不能跳过。返回 `issues` 时缩短到缺口之前，或重新核实后手工编写新图。
 2. 用 `stage` 提交 `exploration_id`、`draft_digest`、`pack`、`reason:"verified_prefix"` 和当前 `expected_revision`。手工建版则用 `round_id` 和 `graphs`（包名到完整图的映射）代替草稿摘要。用 `parent_version` 从任一历史版派生，或用 `base_pack` 和 `base_digest` 复制正式包。可只提交发生变更的模块，保留其余模块，改子图须更新父图引用。修改原因可用 `manual`、`repair`、`extend`、`branch`、`anchor`、`timing` 或 `optimize`。实验版不安装，不出现在正式目录。
 3. 用 `versions` 分页查版本。向 `event_context` 和 `event_run` 传 `pack` 与 `experiment:{"exploration_id":"E","version_digest":"V"}`；按原规则传入模拟 `frames`。先审阅图、依赖和警告，推演不代表真实输入已成功。
-4. `begin_round` 指定 `parent_version:"V"`。用同一 `experiment` 加上 `round_id`，并传本轮 `activity_id`、窗口、`pack` 和图 `digest` 给 `event_watch`。核实入口后，另获试跑许可才能在已有 `full` 下给 `event_execute` 追加返回的 `watch_id`、`trial_id` 和 `confirm_input:true`。演练限 60 秒、同一轮一次；重复编号只查结果。需要有独立释放回执的控制租约，不降级到无状态输入。未知画面停下，释放存疑只核查。
+4. `begin_round` 指定 `parent_version:"V"`。用同一 `experiment` 加上 `round_id`，并传本轮 `activity_id`、窗口、`pack` 和图 `digest` 给 `event_watch`。核实入口后，另获试跑许可才能在已有 `full` 下给 `event_execute` 追加返回的 `watch_id`、`trial_id` 和 `confirm_input:true`。演练凭据签发后 60 秒内提交试跑，每轮只试跑一次，重复编号只查结果。60 秒不是执行时限，运行仍受 `timeout_secs` 和探索剩余预算约束。需要独立释放回执的控制租约，不降级到无状态输入。未知画面停下，释放存疑只核查。
 5. 每次 `end_round` 后用 `compare` 传 `exploration_id` 和 `left`、`right` 两个版本摘要。`checkout` 加 `version_digest` 和 `expected_revision` 只移动试验指针。要自动比较，创建时在 `goal.sha256` 预先指定第一块安全区域的结算摘要。仅可靠终点、匹配结算双帧和确认释放的试跑可计分。`stage_reached` 命中即停，`elapsed_ms` 和 `actions` 取较小值，指定 `threshold` 时达到上限以内即停。`best_observed` 为单次最佳，`stable` 要求同版最近三次均有可核实结果，`testing` 不影响二者。未识别的评级不会代填。
 
 ### 用已核实的评级比较版本
@@ -41,7 +41,7 @@
 
 ## 本机保留与删除
 
-每项探索在用户数据目录的 `explorations/` 下独立保存，默认 `retention_days:14`（1–90）、`capacity_mib:64`（1–128）。`list` 清理到期且未占用的任务。正在写入的任务会跳过；其他清理错误会返回提示，不能据此认定记录已经删除。收轮后用 `delete` 传 `exploration_id` 和 `confirm_delete:true` 删除整个任务，不能恢复。不联删独立计量和素材；清理素材也不会删除探索证据。不要上传探索目录。
+每项探索在用户数据目录的 `explorations/` 下独立保存，默认 `retention_days:14`（1–90）、`capacity_mib:64`（1–128）。`list` 清理到期且未占用的任务。正在写入的过期任务会跳过，空列表不代表全部删除。其他删除错误会使 `list` 返回错误，先核实目标记录。收轮后用 `delete` 传 `exploration_id` 和 `confirm_delete:true` 删除整个任务，不能恢复。不联删独立计量和素材；清理素材也不会删除探索证据。不要上传探索目录。
 
 ## 使用受限动作序列
 
@@ -53,7 +53,9 @@
 
 `keys` 可增加同级 `when` 或 `release_when`。例：`{"region":[40,40,120,32],"timeout_ms":300,"max_age_ms":80,"test":{"kind":"stable","changed":true}}`。按下前持续检查节点的静态锚点。超时、过期或歧义都不补按。松开条件的期限不超过 `hold_ms`，失败也会尝试释放。必须由同代次租约端明确提供 `observe_while_held`、`release_on_disconnect` 和有效 `hold_watchdog_ms` 才尝试条件松开；这些是需要协商的接口，尚未核实上游支持。
 
-`test.kind` 可选 `anchor`（`sha256` 和 `absent`）、`stable`（`changed`）、`template`（特征与摘要）、`text`（固定 `label`：准备、开始、结束或对应小写英文 ready、start、finish）或 `crossing`。静态条件需要连续两次命中；穿越条件用 `color` 的唯一连通域、`min_fill_ratio` 和 `max_drift_px`，沿 `axis`（0 横向、1 纵向）按 `increasing` 指定方向跨过局部 `line` 并落入 `band`。每次需从线前重新跟踪；失焦、反向、重复帧或过龄即停。`local_late_us` 是本地调度偏差，不是物理按键时刻。无后端计数时丢帧未知。收到 MCP 取消或可观察的断连后在安全检查点停止；同步调用不会被强制打断。
+`test.kind` 可选 `anchor`（`sha256` 和 `absent`）、`stable`（`changed`）、`template`（特征与摘要）、`text`（固定 `label`：准备、开始、结束或对应小写英文 ready、start、finish）或 `crossing`。静态条件需要连续两次命中；穿越条件用 `color` 的唯一连通域、`min_fill_ratio` 和 `max_drift_px`，沿 `axis`（0 横向、1 纵向）按 `increasing` 指定方向跨过局部 `line` 并落入 `band`。每次需从线前重新跟踪；失去目标、反向、重复帧或过龄即停。
+
+`planned_ms` 是图中设置的相对时间。`local_late_us` 默认从计划时刻起算；使用 `when` 时从视觉条件命中后起算，不代表实际按键时刻。当前序列样本的 `dropped_frames` 为 `unknown`。服务读到对应请求的取消通知、标准输入结束或读取失败时，在安全检查点停止，不强制打断同步调用。
 
 ## 将已验证阶段整理为待审包
 

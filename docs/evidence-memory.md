@@ -3,7 +3,7 @@
 | 信号 | 能证明什么 | 下一步 |
 | --- | --- | --- |
 | `mode: simulation` | 给定输入的离线状态转移 | 检查轨迹和 `handoff`，不当作实机证据 |
-| `mode: watch`、`reason: before_click` 或 `before_key` | 在真实窗口识别到第一个候选输入，未派发输入 | 核对按钮坐标或功能键，不据此自动授权 |
+| `mode: watch`，`reason` 为 `before_click`、`before_key` 或 `before_sequence` | 识别到第一个候选输入，尚未派发 | 核对按钮、按键或序列的节点与预算 `cost`。只读演练不授予输入权 |
 | `mode: live`、`reason: after_key_handoff` 或 `after_click_handoff` | 输入已派发并交接；`source_matches` 只表示两张后续帧是否仍命中原区域，`screen_changed` 只表示是否至少有一张不再命中 | `progress_confirmed` 始终为 `false`；重新观察下一页，不把输入回执当作活动进度 |
 | `reason: post_input_capture_failed`、`input_dispatched: true` | 输入已派发，但后续画面未确认 | 保留 `trace` 或 `results`，重新观察，不重放输入 |
 | `graph_terminal` | 观察或执行中，图的终点连续两帧命中 | 核对 `mode`，另行核对游戏结算 |
@@ -12,6 +12,8 @@
 `rewards_verified` 始终为 `false`。全局空闲、日志、收尾和进程退出都不能单独证明奖励到账。
 
 ## 活动停止
+
+**序列中断时不要整段重放。** 预检拒绝表示这一轮尚未开始输入。执行中断时，即使没有完整 `sequence` 样本，部分动作也可能已经派发。先查同一运行和未决标记，核实逐键、鼠标和租约释放，再看新画面。`release_ack` 不是游戏命中或业务成功证明。参见[动作序列和视觉触发](exploration.md#使用受限动作序列)。
 
 `event_execute` 在新版输入成功后，若无法确认旧显存流已关闭、复核窗口或重开显存流，会返回 `handoff: true` 和 `reason: post_input_capture_failed`。`game_input` 在派发后无法提供请求的附图时也会这样交接。
 
@@ -87,7 +89,7 @@ Windows 启动代码会取消宿主标准输入、输出和错误句柄的继承
 
 [本机自示教](exploration.md)需要独立授权。开启记录时，租约按下和移动须有明确的 `dispatched:true`，按键和鼠标抬起须有对应的 `released:true`，关闭须有 `closed:true`，以上回执须与租约匹配。原子点击按独立的时序与落点规则核验。无状态按放需要派发、释放两项证明，不能代替实验试跑要求的控制租约。没有这些证据时停止，不因记录失败重放。
 
-`pending`、`incomplete`、缺失回执或证据丢失都不能作为续发依据。只对照 `summary` 与指定 `step`，先复核输入释放和新画面；不要补录或补点。
+用 `exploration` 的 `summary` 传 `exploration_id` 和 `round_id`，加 `filter:"issues"` 只查异常。用 `step` 传相同的两个 ID 和 `step_id` 展开前后证据。`pending:true` 表示调用还没有完整落盘，`incomplete` 表示轮次未完整封存，`summary.lost` 是记录丢失数，不是显存丢帧数。`confirmed_transitions` 不证明达成目标。遇到缺口先复核释放和现场，不能补录或补点。
 
 `runs/journal/` 用来解释停止原因，不是操作轨迹。只有用户明确授权且来源按[示教格式](agent-quickstart.md#从操作记录生成活动图)导出时，才使用 `demonstration`。本机用户目录下的 `demonstrations/inbox/` 保存来源交付的文件，`demonstrations/records/` 保存通过校验的记录。两者都不随诊断日志轮转；不再需要时按文件摘要和 `record_id` 分别删除。不要把记录上传或放进活动包。
 
@@ -98,7 +100,7 @@ Windows 启动代码会取消宿主标准输入、输出和错误句柄的继承
 先确认当前宿主能直接显示 `game_view` 的 D3D11 图片，且 SML 提供 `game_keyframe`。普通观察和性能计量不自动保存截图。用户授权后，在活动入口（`entry`）、关键识别（`recognition`）、操作前后（`before`、`after`）、结算成功（`success`）和领奖（`reward`）按需留图。节点名只是标签，不证明识别或领奖成功。
 
 1. 用现场画面选择裁剪区。`region` 使用游戏客户区像素 `[左,上,宽,高]`，宽和高各为 1–4096 像素，不能保存完整客户区。避开 UID、聊天、登录和支付信息；工具不会自动打码。
-2. 调用 `game_keyframe`，传 `confirm_save: true`。将下面的示例值替换为本轮统一的活动 ID、实际通道、游戏进程和安全裁剪区。工具会在取帧前后核对目标进程唯一可见的窗口、前台状态、客户区边界和窗口引用，不发送输入，也不接受自定义保存路径。
+2. 调用 `game_keyframe`，传 `confirm_save:true`。用独立的媒体活动 ID，不能使用自示教的 `smlx-` ID。将示例值替换为本轮媒体 ID、实际通道、游戏进程和安全裁剪区。工具会在取帧前后核对目标进程唯一可见的窗口、前台状态、客户区边界和窗口引用，不发送输入，也不接受自定义保存路径。
 
    ```json
    {"activity_id":"demo-01","channel":"demo-channel","process_exe":"demo.exe","region":[80,60,1280,720],"kind":"success","confirm_save":true}

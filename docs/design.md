@@ -171,7 +171,7 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 - 功能键与按键交接使用 `skill: "key_handoff"`、`key` 和 `next: []`，不带 `click`。支持 `f1` 至 `f12` 以及常见游戏按键（`esc`、`enter`、`space`、`tab`、`backspace`、`up`/`down`/`left`/`right`、`w`/`a`/`s`/`d`、`e`/`f`/`q`/`r`、`0`–`9`）。按下后保持 60 毫秒再松开，用于游戏轮询输入，不是双帧复核的等待时间。松开后的观察和停止规则与单击交接相同。
 - `budget` 为动作次数，离线最多 512，实机执行与 `event_repair` 候选校验统一在 `standard` 模式最多 32、`full` 模式最多 512。实机发起新点击前还检查运行超时（`standard` 默认 60 秒，`full` 默认 300 秒，可由 `timeout_secs` 在 1–600 秒间指定）。活动包摘要来自解析后重新序列化的图，不包含本机配置。`standard` 模式下变更规则、坐标或图像指纹需重新审阅。
 
-匹配不理解画面含义。避免可变数值、单色背景和账号信息。普通 `click` 从收到释放回执后计时，默认 2 秒；`wait` 从确认过场后计时，默认 15 秒。仅这两类实机节点可用 `transition_ms` 指定 100–15000 毫秒的切换期限。执行器持续获取新帧，不固定等待。旧节点仍唯一匹配、或处于切换期限内的过渡动画空窗帧（未命中任何已知节点）时只观察，不补点。允许的同一后继必须在期限内完成双帧确认，第二帧迟到也会停止。歧义、非预期已知状态、入口未知画面或旧页返回均立即停止。超时不强行中断正在进行的采集调用。
+匹配不理解画面含义。避免可变数值、单色背景和账号信息。`click` 从收到释放回执后计时，`sequence` 从序列完成后计时，默认均为 2 秒；`wait` 从确认过场后计时，默认 15 秒。这三类实机节点可用 `transition_ms` 指定 100–15000 毫秒的切换期限。执行器持续获取新帧，不固定等待。旧节点仍唯一匹配或切换期间暂未命中已知节点时只观察，不补点。同一允许后继必须在期限内完成双帧确认，第二帧迟到也会停止。歧义、非预期已知状态、入口未知画面或旧页返回均立即停止。超时不强行中断正在进行的采集调用。
 
 ### 将活动包用作模块
 
@@ -199,7 +199,7 @@ SML 默认使用 `standard` 模式，活动执行前核对目标批准的摘要�
 `daily_update` 分层提供调用说明。初始化只指明入口和安全边界；工具清单声明参数类型；[动作表](../src/scripts/daily_update/contract.rs)统一提供动作列表、离线 `help` 和连接前的参数检查。结果按 `next` 附一条 `hint`，不参与摘要计算，不传给主控，也不代替确认。查看帮助无需 `full`。
 
 用户开启 `full`（完全访问模式）后，SML 放权给用户和已接入的 Agent：
-- 跳过活动摘要批准与 `confirm_input` 确认开关，并允许 `event_execute` 省略 `digest`、直接运行修复候选、放宽至 512 步/最长 600 秒及按需关闭循环中止（`ignore_loop`）。
+- 普通活动可省略 `digest` 和 `confirm_input`、直接运行修复候选，最多 512 步、最长 600 秒。实验试跑和动作序列要求图摘要、显式确认和控制租约，不能关闭循环保护（`ignore_loop`）。实验试跑另须核对版本、演练凭据和一次性试跑编号。
 - `daily_update` 把可复用的项目与预设 ID 和本机通道分开。写入前获取全局与各通道派发锁，重新计算库存摘要，核对队列空闲和未决标记。目标通道沿用脚本派发的空闲判断。共享脚本可能影响其他通道，其他通道也须有自己的空闲证据或未指定归属的全局空闲报告。写入后回读；无回执时保留本机交接记录，禁止重复提交。锁只约束参与协议的 SML 客户端。Yomori 的脚本写入接口没有原子比较并交换保证，外部编辑、定时启动和检查后到写入前的竞态仍需避免。参见[首次搭建与增量更新](agent-quickstart.md#搭建或更新每日任务)。
 - `yomori_call` 是主控透传接口。Agent 不用它取图、发送输入或调度每日队列。通过 `script_tasks` 核对任务，用 `script_run` 或 `script_patrol` 受控交接。
 - [直接输入](../src/window/direct.rs)在派发前检查整批动作的协议要求。v1 分步按下和逆序释放组合键；v2 优先发送原生 `keys` 数组，不支持时使用 `+` 组合键。v2 置前后默认等待 `activate_settle_ms` 60 毫秒（可设 0–500）；若绑定进程，每次发送前都要复核唯一可见前台窗口、原引用、身份及客户区，批次中不重新绑定。纯通道请求不自动选择窗口。`move_relative` 需 Yomori 3.2.20+ 声明支持，不指定 `button` 时不隐式按键。
@@ -208,7 +208,7 @@ SML 默认使用 `standard` 模式，活动执行前核对目标批准的摘要�
 - 开放 `game_navigate` 通用 3D 闭环导航工具（需 Yomori 3.2.20+ `move_relative` 与 `key` `hold_ms`）：纯数据驱动，不含任何游戏专属颜色、图标或键位预设，提供三种模式：`turn_to_heading`（按小地图朝向角转向指定罗盘角或路标方位，带 0°/360° 跨零最短角与超调阻尼，默认开启 `exclude_target_mask: true` 排除路标像素对朝向的干扰，传 `calibrate: true` 可自动测算每度位移 `deg_gain` 与 `invert_x` 并还原视角）、`minimap_approach`（先对准路标方位再按距离比例短按前进键 `move_key`，支持 `minimap.target_min_radius`/`target_max_radius` 环形掩码剔除中心玩家箭头与方形角标干扰，并结合小地图边缘贴边判据 `rim_radius_px` 与帧变化量 `min_scene_change` 区分真卡墙与远距贴边前进，可选开启 `unstuck_keys`/`unstuck_hold_ms`/`max_unstuck_attempts` 在首次卡墙时交替侧移脱困后重新对准，含到达死区双帧确认）、`beacon_approach`（将屏幕空间 `color_blob`/`template` 3D 信标居中并前进至面积/宽高阈值或 `stop_on`，结合 16×12 粗粒度场景帧变化量 `min_scene_change` 避免恒定尺寸 HUD 任务标正常前进时误报卡死，真实卡墙无画面位移仍报 `stuck`）。三种模式均支持可选视觉 `stop_on` 触发条件（双帧确认即停）、`walk_stall_limit`（0–20）及 `include_image: true`（透传 JPEG 与 `max_width`）；每次输入后均重开帧流重新观察，遇到朝向/目标丢失、无相机响应、卡死、超时或 `STOP` 立即停止并沿用 `input.pending` / `yomori_stop` 保护。具体 3D 游戏场景的收敛与脱困表现需按实际画面实机核验。
 - [信标匹配](../src/window/align.rs)把像素面积与诊断值 `metric` 分开传给[导航循环](../src/window/navigate.rs)。色块使用连通像素数，模板使用缩放后的匹配框面积；模板相似度只用于识别与诊断。到达和 `stop_on` 各自检查相邻两帧，不跨条件累计，也不在确认期间派发移动。
 - [条件等待](../src/window/wait.rs)在循环开始时确定截止时间。到期不再轮询，已发出的取帧或识别调用不强制取消。`frames` 计入返回的帧，逾期结果不覆盖上次有效观察，也不确认成功。超时和停止后不为附图重新取帧。参见[按需查看窗口](agent-quickstart.md#按需查看窗口)。
-- 开放 `game_target`（`action: "save"|"remove"`）管理 `local/targets.json`，`plugin_manage`（`action: "community_list"|"community_install"|"save"|"promote"|"rollback"|"uninstall"`，其中 `community_list` 在 `standard` 模式下也可只读查询官方或指定社区目录）管理与从社区安装声明式活动包插件，以及 `admin_state` 查询/切换访问模式与清理本地 `STOP`/`input.pending`/`pending.json` 标记。
+- `game_target` 管理目标别名。`plugin_manage` 提供 `community_list`（普通模式也可查）、`community_install`、`save`、`promote`（修复候选）、`install_experiment`（另行确认的探索候选）、`rollback` 和 `uninstall`。`admin_state` 查询或切换访问模式，管理 `STOP` 和未决标记。
 - 只读观察与等待工具（`game_view`、`game_wait`、`game_observe`、`event_handoff`）不占用通道派发锁，也不因每日队列运行中或存在未决标记而阻塞；`game_view` 支持 `format: "png"|"jpeg"`、`quality`、`max_width`、`full_resolution: true`、单边最大 4096 像素的原始分辨率 `region` 裁剪及 1–8 个 ROI 的 `regions` 拼图。
 
 无论处于何种模式，SML 均不回退到主桌面全局键鼠、不读取账户凭据、不绕过反作弊，也不在活动包中执行代码。通道级进程间锁（`dispatch.<channel_id>.lock`）与未决输入标记（`input.<channel_id>.pending`）按副会话隔离并发写操作，互不阻塞其他通道。参见[本机接入](agent-quickstart.md)与[恢复说明](evidence-memory.md)。

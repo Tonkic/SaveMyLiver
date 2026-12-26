@@ -44,7 +44,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 3. `game_targets` 始终只读，返回新旧两代 Yomori 能力探测（包括 `screenshot`、`window_input`、`move_relative`、`input_protocol`、`window_manage`、`scripts` 等）、通道状态及本地 `registered_targets`；传 `channel`/`process_exe` 可枚举可见窗口，传 `scope: "registered"` 可离线查看本地登记目标，传 `include_yomori_tools: true` 可附带 Yomori 工具清单。`game_connect` 支持传 `target`（兼容已登记别名或直接传实时通道名/ID）、`channel`（名称或 ID）或 `channel_id` 连接或（`full` 模式下）断开副会话。`game_target`（`action: "save"`）在 Yomori 在线时会自动把传入的通道名解析为真实通道 ID 后保存。
 4. **每日任务统一归口 Yomori**：用 `daily_update` 预览配置差异。用 `script_tasks` 核对已审阅任务，通过 `script_patrol` 或 `script_run` 交接。不能用原始透传替代配置检查、截图、控制或队列安全检查。
 5. `game_observe` 采双帧，默认只返回识别信息；OCR 查询可选 `include_image: true` 附带第二帧截图。按[图格式](design.md)制作活动包，用 `event_context` 查看 `digest`；`standard` 模式需将包 ID 与摘要写入目标的 `approved`，`full` 模式可直接运行。
-6. 用 `event_watch` 只读演练（`full` 模式可省略 `digest`），用 `event_execute` 发送真实输入（同时兼容旧版租约协议 `yomori_window_input` 与新版无状态协议 `yomori_input`）。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。遇到意外请遵循[恢复步骤](evidence-memory.md)。
+6. 普通活动用 `event_watch` 只读演练，用 `event_execute` 发送真实输入（兼容租约和无状态协议）。实验试跑和动作序列另有[权限要求](#sml-访问模式)。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。遇到意外请遵循[恢复步骤](evidence-memory.md)。
 
 ### 验证列表选择
 
@@ -63,6 +63,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `game_view` | 获取窗口或桌面画面（Windows 优先显存读回后本机缩放压缩）：默认最大 960 × 540 PNG，支持 `format: "jpeg"`（`quality` 30–95）与 `max_width`（160–3840）节省图像 Token；传 `full_resolution: true` 返回原图；传 `region: [x,y,w,h]`（每边 1–4096）返回原始分辨率裁剪，或传 `regions`（1–8 个 ROI）拼成单张拼图并附 `collage_layout`；支持 `exclude_cursor: true`（需 Yomori 支持）、`mean_luma`、`annotate`/`auto_annotate` 与 `filter` 变化过滤。队列运行中也可只读查看 | PNG / JPEG |
 | `game_keyframe` | 用户授权后，指定 `activity_id`、`channel`、`process_exe`、`region`、`kind` 和 `confirm_save:true`，按[留档规则](evidence-memory.md#保留活动关键帧)在本机保存一张游戏窗口裁剪图。不发送输入 | PNG 和 `saved_keyframe` |
 | `demonstration` | [从操作记录生成活动图](#从操作记录生成活动图)。离线导入 `import`、分页 `timeline`、单步 `step`、转换 `draft`。只在导入时写入本机示教库 | 无 |
+| `exploration` | [授权自示教](exploration.md)。先查 `list`、`status`，另获同意才记录。`draft`、`stage` 和 `promote` 不授予输入或安装权限 | 无 |
 | `event_record` | 逐站采集 4 张观察帧，按调用方给出的 `action` 生成待审活动草稿（附光标遮挡静态审计 `warnings`）；不监听输入、不执行输入 | 无 |
 | `event_handoff` | `target` 返回最近一次运行和最多五步。传 `include_image: true` 获取当前画面，可加 `region` 或 `full_resolution: true`。读取同进程的 `cache_frames` 历史帧（最多 8 帧）时，传 `include_image: true`、`run_id`（最近的 `run.id`）和 `run.frame_ring` 中标为 `cached: true` 的 `frame`，不要传 `region` 或 `if_changed_since` | 按需 |
 | `yomori_launch` | 检查主控是否在线；未启动时从标准路径拉起 `Yomori.exe`（遇 `ERROR_ELEVATION_REQUIRED` 时通过系统 `ShellExecuteW("runas")` 弹出标准 UAC 授权）并等待回环 MCP 就绪 | 无 |
@@ -78,10 +79,10 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `game_input` | `full` 模式：兼容新旧 Yomori 协议，直接发送单步/批量键鼠与文本动作（`click`（支持 `pre_hover_ms`）/`move`/`move_relative`/`drag`/`wheel`/`key`/`chord`（2–4 键同时按住释放）/`type`/`wait`/`raw`），v2 置前激活非前台窗口后自动短暂等待焦点稳定（`activate_settle_ms`，默认 60ms），`include_image: true` 立即返回结果画面（支持 `format`/`quality`/`max_width`/`regions`/`exclude_cursor`） | 按需 |
 | `game_align` | `full` 模式（需 Yomori 3.2.20+）：用 `color_blob` 或 `template` 定位目标，再通过 `move_relative` 对准 `reference_point`（默认客户区中心，双帧确认）。传 `calibrate: true` 测算推荐 `gain` 和 `invert`；传 `include_image: true` 附带结果画面（支持 JPEG 和 `max_width`）。 | 按需 |
 | `game_navigate` | `full` 模式（需 Yomori 3.2.20+）：通用 3D 闭环导航，支持 `turn_to_heading`（小地图朝向转向及 `calibrate: true` 每度灵敏度标定，默认开启 `exclude_target_mask: true`）、`minimap_approach`（小地图环形掩码 `target_min_radius`/`target_max_radius` 路标跟踪、边缘贴边帧变化判据 `rim_radius_px`/`min_scene_change`、障碍卡死检测与可选 `unstuck_keys` 侧移脱困）和 `beacon_approach`（屏幕 3D/HUD 信标居中与前进，结合场景帧变化量 `min_scene_change` 避免恒定尺寸 HUD 信标误报卡死）；支持可选视觉 `stop_on` 停止条件与 `include_image: true`（支持 JPEG/`max_width`） | 按需 |
-| `plugin_manage` | 管理本机与社区声明式活动包插件：`community_list`（`standard`/`full` 均可只读浏览/搜索官方或指定社区目录）；`full` 模式支持 `community_install`（经 SHA-256 校验安装/更新社区活动包）、`save`、`promote`、`rollback`、`uninstall` | 无 |
+| `plugin_manage` | `community_list` 只读。`full` 支持 `community_install`、`save`、`promote`（修复候选）、`install_experiment`（另经确认的探索候选）、`rollback` 和 `uninstall` | 无 |
 | `admin_state` | 查看或设置访问模式（`mode: "standard" \| "full"`）及 `STOP`/`pending` 标记；`full` 模式可传 `clear` 或 `set_stop` 清理或设置 | 无 |
-| `event_watch` | 只读演练（动态 ROI 显存采集），可带 `candidate`；`full` 模式可省略 `digest` | 无 |
-| `event_execute` | 执行活动包（动态 ROI 显存采集）；`standard` 需本机批准摘要与 `confirm_input: true`，不能直接运行未启用的修复候选。`full` 可省略 `digest` 和 `confirm_input`，并支持 `candidate`、`timeout_secs`、`ignore_loop`、`allow_busy_queue`。 | 无 |
+| `event_watch` | 只读演练。普通包在 `full` 下可省略 `digest`。`experiment` 必须固定版本和图摘要，不能混用 `candidate` | 无 |
+| `event_execute` | `standard` 需本机批准摘要与 `confirm_input:true`，不能直接试跑实验版或未启用的修复候选。实验试跑和动作序列即使在 `full` 下也必须传摘要和明确确认，不能关闭循环保护 | 无 |
 
 图片通过 MCP `content` 的 `image` 项直接传递。除指定历史帧外，交接图是新采的当前画面。宿主可能保存对话图片，优先选小范围裁剪。新工具未显示时请重新加载 MCP 服务。
 
@@ -240,8 +241,9 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 - **`standard`（默认）**：要求活动包摘要批准与显式 `confirm_input: true` 确认参数；禁止通过 MCP 修改目标登记、安装/启用插件、清理标记或直调 Yomori。
 - **`full`（完全访问模式）**：向用户的 Agent 开放完整控制权限以实现一句话自动化：
-  - 跳过活动摘要批准及 `confirm_input` 确认参数；`event_execute` 和 `event_watch` 可省略 `digest`。`event_execute` 支持最高 512 步、最长 600 秒及 `ignore_loop`，也可直接运行修复候选。
-  - 解锁 `yomori_call`（透传接口，不能替代 SML 的实机观察、输入或脚本交接）、`game_input`（通过副会话直接点击/移动/相对鼠标位移/拖拽/滚轮/按键/输入/等待，并可附带动作后截图）、`game_align`（通用视觉伺服视角对准与灵敏度标定，需 Yomori 3.2.20+）、`game_navigate`（通用 3D 闭环导航与小地图灵敏度标定，需 Yomori 3.2.20+）、`game_target`（窗口别名 `save`/`remove`）、`plugin_manage`（社区活动包 `community_install` 与本机插件 `save`/`promote`/`rollback`/`uninstall`）和 `admin_state`（查询/切换模式及清理 `STOP`/`input.pending` 标记）。
+  - 普通活动可省略 `digest` 和 `confirm_input`，可直接运行修复候选。`event_execute` 支持最高 512 步、最长 600 秒。含 `sequence` 的图执行时必须传摘要和 `confirm_input:true`，不能用 `ignore_loop`，还需 D3D11 控制租约。
+  - [实验版试跑](exploration.md#复用已经确认的片段)必须使用已审阅的版本和图摘要、同轮有效的 `watch_id` 和 `trial_id`、`confirm_input:true` 及能独立确认释放的控制租约。不接受 `ignore_loop` 或 `allow_busy_queue`。`full` 不是记录或安装许可。
+  - 解锁 `yomori_call`（不能替代 SML 的实机观察、输入或脚本交接）、`game_input`、`game_align`、`game_navigate`、`game_target`、`plugin_manage` 的写入操作和 `admin_state` 管理操作。`plugin_manage install_experiment` 需要单独的安装授权和 `confirm_install:true`，不会自动执行活动。
   - 桌面端在完全访问模式下点击“运行”或“启用修复版”直接执行，不再弹出二次确认窗口。
   - 所有窗口输入仍只经由 Yomori 独立副会话执行并确保租约与按键释放，不回退主桌面全局键鼠，不读取凭据。
 
@@ -257,7 +259,7 @@ MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同�
 
 ## 减少探索中的重复调用
 
-在同一常驻 MCP 进程中，给本次探索的每个调用传相同的 `activity_id`。以下参数示例需替换通道和可执行文件名：
+在同一常驻 MCP 进程中，给同轮参与计量的窗口调用传相同的 `activity_id`。自示教用本轮返回的 `smlx-` ID；`game_keyframe` 须另行授权和使用独立的媒体 ID。以下参数示例需替换通道和可执行文件名：
 
 ```json
 {"channel":"demo","process_exe":"Example.exe","activity_id":"demo-01","ocr_engine":"onnx","ocr_query":"前往","include_status":true,"include_image":true,"format":"jpeg","max_width":640}
