@@ -100,9 +100,9 @@ def describe_path(path, edges):
 
 # Do not grandfather indirect routes through a new adapter.
 MODEL_BOUNDARY = {'packs', 'bundle', 'plugins', 'window', 'yomori', 'dispatch', 'targets',
-                  'admin', 'channel', 'scripts', 'repair', 'service', 'desktop', 'frames', 'gpu'}
+                  'admin', 'channel', 'scripts', 'repair', 'service', 'desktop', 'frames', 'gpu', 'exploration'}
 NO_WINDOW = {'admin', 'channel', 'repair', 'targets', 'frames', 'vision', 'analysis'}
-LEAVES = {'anchors', 'ocr_text', 'window_identity', 'queue', 'dispatch', 'local_paths'}
+LEAVES = {'anchors', 'ocr_text', 'window_identity', 'queue', 'dispatch', 'local_paths', 'exploration_evidence'}
 
 
 def violations(edges, existing=EXISTING):
@@ -113,6 +113,7 @@ def violations(edges, existing=EXISTING):
         yield f'remove obsolete exception: {a} <-> {b}'
     for (a, b), where in edges.items():
         if ((b == 'desktop' and a != 'main') or (a == 'update_gate' and b != 'local_paths')
+                or (a in {'window', 'scripts', 'frames'} and b == 'exploration')
                 or (a == 'targets' and b not in {'frames', 'local_paths', 'queue'})
                 or (a == 'ocr_onnx' and b not in {'ocr_text', 'local_paths'})
                 or a in LEAVES):

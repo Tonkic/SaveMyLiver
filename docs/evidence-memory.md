@@ -85,6 +85,8 @@ Windows 启动代码会取消宿主标准输入、输出和错误句柄的继承
 
 ## 区分操作示教和运行日志
 
+[本机自示教](exploration.md)需要独立授权。`pending`、`incomplete`、缺失回执或证据丢失都不能作为续发依据。只对照 `summary` 与指定 `step`，先复核输入释放和新画面；不要补录或补点。
+
 `runs/journal/` 用来解释停止原因，不是操作轨迹。只有用户明确授权且来源按[示教格式](agent-quickstart.md#从操作记录生成活动图)导出时，才使用 `demonstration`。本机用户目录下的 `demonstrations/inbox/` 保存来源交付的文件，`demonstrations/records/` 保存通过校验的记录。两者都不随诊断日志轮转；不再需要时按文件摘要和 `record_id` 分别删除。不要把记录上传或放进活动包。
 
 示教记录只接受裁剪区域摘要，不读关键帧、录像或原始输入流。查看器收到、派发、释放、画面变化和奖励到账是不同的证据。`source_verified:false` 表示程序没有认证来源；需要人工核实导出者、授权范围和实际结果。

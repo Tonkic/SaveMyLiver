@@ -10,6 +10,8 @@ mod demonstration;
 mod desktop;
 mod dispatch;
 mod event;
+mod exploration;
+mod exploration_evidence;
 mod frames;
 #[cfg(windows)]
 mod gpu;

@@ -93,6 +93,10 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 录制示例：先调用 `event_record`，参数为 `{"target":"demo","region":[100,100,80,32],"action":"click","click":[140,116]}`。手动操作后，在新页面传回 `draft`、同一 `target`、新的 `region` 和 `action:"finish"`，核对返回的 `graph` 与 `digest`。中间步骤可用 `wait` 或 `click`；单步交接用 `click_handoff` 或 `key_handoff`（指定 `key`）。`base_size` 可将参考尺寸的框映射到当前窗口，点击仍用当前窗口坐标。
 
+### 授权后复盘本轮探索
+
+先查 `exploration` 的 `list` 和 `status`。需要新记录时按[探索指南](exploration.md)限定目标和非敏感区域，使用 `start` 返回的本轮 `activity_id`。记录许可与实机输入、留图许可分开。
+
 ### 从操作记录生成活动图
 
 如果你已经有获准导出的操作记录，用 `demonstration` 在游戏结束后整理。它不要求游戏在线，不接管操作，也不在导入时调用模型。**需要来源按下面的 SML v1 格式提供数据**。这不是 Yomori 或 Skydive 的官方导出协议，尚未验证真实联动。没有记录时，不要从录像、截图或诊断日志猜测动作。

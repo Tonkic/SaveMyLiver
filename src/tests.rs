@@ -514,6 +514,7 @@ fn full_access_tools_are_registered() {
         "game_view",
         "game_keyframe",
         "demonstration",
+        "exploration",
         "event_record",
         "event_handoff",
         "event_watch",

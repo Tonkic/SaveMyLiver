@@ -1079,6 +1079,7 @@ fn dispatch_key_hold_v2(
         "key": normalize_key_v2(key),
         "hold_ms": hold_ms
     });
+    crate::exploration_evidence::request(&payload, true)?;
     let marker = File::create_new(guard)?;
     let sync = marker.sync_all();
     drop(marker);
@@ -1087,7 +1088,8 @@ fn dispatch_key_hold_v2(
         return Err(e.into());
     }
     match api.call("yomori_input", payload) {
-        Ok(_) => {
+        Ok(reply) => {
+            stateless_receipt(&reply);
             let _ = fs::remove_file(guard);
             if settle_ms > 0 {
                 std::thread::sleep(Duration::from_millis(settle_ms));

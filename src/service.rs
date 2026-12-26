@@ -7,6 +7,7 @@ const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP�
 观察用 game_observe，等待用 game_wait，低频操作用 game_input，跑图用 game_align / game_navigate。攻略先查 game_guide，不足再联网或用 guide_search；网页仅作参考，操作前核实现场。\n\
 活动用 event_catalog → event_context → event_watch，双帧唯一匹配且获授权才 event_execute。每个活动一个主包；社区用 plugin_manage 的 community_list / community_install。\n\
 经授权的离线操作记录用 demonstration 导入和整理，草稿须复核，不授予输入权。\n\
+新活动先查包、攻略、exploration list/status 和已授权辅助。明确授权后才 exploration start；同轮沿用返回的 activity_id，敏感画面停止，end_round 后查 summary，保留失败经验。记录不是输入许可。\n\
 每轮游戏主动查一次 script_tasks(skills:true,game_name,channel_id)，不等用户点名。优先复用已授权且审阅过的对应任务；预设或名称不是授权。交接前查 script_patrol status，再用 script_patrol 或 script_run；不逐帧硬打，不用日常代替战斗，核实释放后再接管。配置用 daily_update，从 status 开始。";
 
 pub fn tools() -> Vec<Value> {
@@ -306,6 +307,13 @@ pub fn tools() -> Vec<Value> {
         &["activity_id"],
         true,
     );
+    add(
+        "exploration",
+        "本机授权自示教。先 help；start 需明确授权、窗口和安全区域。用返回的 activity_id 关联本轮，summary/step 局部复盘。记录不授权输入。",
+        crate::exploration::properties(),
+        &["action"],
+        false,
+    );
     for tool in &mut list {
         let name = tool["name"].as_str().unwrap().to_owned();
         let fields = &mut tool["inputSchema"]["properties"];
@@ -391,7 +399,14 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
     }
     if name == "game_keyframe" {
         let id = queue::id(&args["activity_id"])?.to_owned();
+        ensure!(
+            !id.starts_with("smlx-"),
+            "keyframes require a separate media activity id"
+        );
         return usage::measure(name, args, |args| keyframe::capture(&id, &args));
+    }
+    if name == "exploration" {
+        return crate::exploration::run(&args);
     }
     usage::measure(name, args, |args| invoke(name, args))
 }

@@ -663,6 +663,7 @@ pub(super) fn dispatch_relative_v2(
     if let Some(b) = opts.button.as_deref() {
         payload["button"] = json!(b);
     }
+    crate::exploration_evidence::request(&payload, true)?;
     let marker = File::create_new(guard)?;
     let sync = marker.sync_all();
     drop(marker);
@@ -671,7 +672,8 @@ pub(super) fn dispatch_relative_v2(
         return Err(e.into());
     }
     match api.call("yomori_input", payload) {
-        Ok(_) => {
+        Ok(reply) => {
+            stateless_receipt(&reply);
             let _ = fs::remove_file(guard);
             if opts.settle_ms > 0 {
                 std::thread::sleep(Duration::from_millis(opts.settle_ms));

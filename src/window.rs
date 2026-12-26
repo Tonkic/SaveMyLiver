@@ -293,6 +293,7 @@ fn click_receipt(r: &Value, key: &str, point: [u32; 2], previous: u64) -> Result
             && (released - pressed).abs_diff(hold) <= 1,
         "uncertain atomic click; do not retry"
     );
+    crate::exploration_evidence::receipt("atomic", r);
     Ok(seq)
 }
 fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Value> {
@@ -311,6 +312,7 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
         arg["frame_seq"] = m["frameSeq"].clone();
     }
     let expected = arg["lease_id"].clone();
+    crate::exploration_evidence::request(&arg, false)?;
     let r = api.call("yomori_window_input", arg)?;
     ensure!(
         expected.is_null() || r["leaseId"].is_null() || r["leaseId"] == expected,
@@ -322,6 +324,16 @@ fn send(api: &impl Backend, m: &Value, action: &str, extra: Value) -> Result<Val
             && r["action"] == action,
         "uncertain delivery"
     );
+    if crate::exploration_evidence::active() {
+        ensure!(
+            r["ok"] != false
+                && r["success"] != false
+                && r["error"].is_null()
+                && r["dispatched"] != false,
+            "unconfirmed input"
+        );
+        crate::exploration_evidence::receipt(action, &r);
+    }
     Ok(r)
 }
 // Keep the press visible across input polls, never delay cleanup on an uncertain down.
@@ -422,6 +434,7 @@ impl<B: Backend> Input<'_, B> {
         let Some(v2) = self.v2.clone() else {
             anyhow::bail!("missing v2 target");
         };
+        crate::exploration_evidence::request(&payload, true)?;
         let marker = File::create_new(self.guard)?;
         let sync = marker.sync_all();
         drop(marker);
@@ -433,6 +446,7 @@ impl<B: Backend> Input<'_, B> {
         let res = self.api.call("yomori_input", payload);
         match res {
             Ok(reply) => {
+                stateless_receipt(&reply);
                 self.uncertain = false;
                 let _ = fs::remove_file(self.guard);
                 Ok(reply)
@@ -1117,6 +1131,31 @@ pub fn list_windows(api: &Local, args: &Value, full: bool) -> Result<Value> {
     Ok(reply)
 }
 
+pub(crate) fn exploration_target(args: &Value) -> Result<(Target, Value)> {
+    let root = packs::home()?;
+    let api = Local::new()?;
+    let mut request = args.clone();
+    request["auto_connect"] = json!(false);
+    let mut t = resolve_target(&root, &api, &request, false)?;
+    ensure!(
+        t.process_exe.is_some() && t.window_ref.is_some() && t.window_identity.is_some(),
+        "bound game window required"
+    );
+    channel_ready(&api, &t.channel_id, Access::Observe)?;
+    verify_input_target(&api, &t, &api.protocol()?)?;
+    t.transport = Transport::D3d11;
+    let generation = frames::with_source(&api, &t, false, [0, 0, 8, 8], |src| {
+        Ok(src.next()?.meta["sessionGeneration"].clone())
+    })?;
+    ensure!(
+        generation.as_u64().is_some() || generation.as_str().is_some_and(|s| !s.is_empty()),
+        "missing session generation"
+    );
+    Ok((t, generation))
+}
+pub(crate) fn stateless_receipt(reply: &Value) {
+    crate::exploration_evidence::receipt("stateless", reply);
+}
 pub fn run(name: &str, args: &Value) -> Result<Value> {
     let live = name == "event_execute";
     let root = packs::home()?;
@@ -1130,6 +1169,14 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
     }
     let api = Local::new()?;
     let t = resolve_target(&root, &api, args, full)?;
+    if crate::exploration_evidence::active() {
+        crate::exploration_evidence::verify(
+            &t.channel_id,
+            t.window_ref.as_deref(),
+            t.size,
+            t.client_origin,
+        )?;
+    }
     if name == "game_input" {
         return direct::execute(&root, &api, &t, args);
     }
@@ -2049,6 +2096,9 @@ pub fn run(name: &str, args: &Value) -> Result<Value> {
                     && monitor.should_stop_for_loop(&cursor.label(node), node.skill.as_deref())
                 {
                     anyhow::bail!("repeated action; handoff");
+                }
+                if crate::exploration_evidence::active() {
+                    crate::exploration_evidence::node(cursor.label(node));
                 }
                 let mut receipt = None;
                 let limit = if let Some(point) = node.click {

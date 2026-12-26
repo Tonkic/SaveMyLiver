@@ -42,6 +42,12 @@ crate::window::run();'''
                      ('recognition', 'ocr_onnx'), ('recognition', 'ocr_text'), ('ocr_onnx', 'ocr_text')]:
             self.assertFalse(list(violations({edge: 'location'}, set())))
 
+    def test_exploration_is_not_a_transport_or_model_dependency(self):
+        for owner in ('demonstration', 'event', 'modules', 'frames', 'scripts', 'window'):
+            self.assertTrue(list(violations({(owner, 'exploration'): 'location'}, set())))
+            self.assertFalse(list(violations({(owner, 'exploration_evidence'): 'location'}, set())))
+        self.assertTrue(list(violations({('exploration_evidence', 'window'): 'location'}, set())))
+
     def test_event_model_and_execution_do_not_choose_storage(self):
         for owner in ('event', 'modules', 'demonstration'):
             for target in ('packs', 'bundle', 'plugins', 'window', 'yomori'):

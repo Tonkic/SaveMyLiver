@@ -148,6 +148,18 @@ impl Source<'_> {
     }
 
     pub fn next_with_lease(&mut self, lease: Option<&str>, after: Option<u64>) -> Result<Frame> {
+        crate::exploration_evidence::check()?;
+        let frame = self.read_frame(lease, after)?;
+        if crate::exploration_evidence::active() {
+            ensure!(
+                self.transport_name() == "d3d11",
+                "exploration requires D3D11"
+            );
+            crate::exploration_evidence::frame(&frame.meta, &frame.pixels, self.area)?;
+        }
+        Ok(frame)
+    }
+    fn read_frame(&mut self, lease: Option<&str>, after: Option<u64>) -> Result<Frame> {
         ensure!(
             after.is_none() || lease.is_some(),
             "input fence requires lease"
@@ -402,7 +414,8 @@ pub fn with_source_opts(
     let exclude_cursor_screenshot = exclude_cursor && proto.screenshot_exclude_cursor;
     #[cfg(windows)]
     let exclude_cursor_frames = exclude_cursor && proto.frames_exclude_cursor;
-    let strict = std::env::var("SML_REQUIRE_D3D11").as_deref() == Ok("1");
+    let strict = crate::exploration_evidence::active()
+        || std::env::var("SML_REQUIRE_D3D11").as_deref() == Ok("1");
     let transport = effective_transport(t.transport, strict)?;
     let mode = match transport {
         Transport::Auto => {

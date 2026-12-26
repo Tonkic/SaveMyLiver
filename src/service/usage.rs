@@ -43,7 +43,7 @@ pub(super) fn measure(
     let mut elapsed = 0;
     let work = || {
         let start = Instant::now();
-        let result = run(args);
+        let result = crate::exploration::capture(name, id, args, run);
         elapsed = start.elapsed().as_micros();
         result
     };

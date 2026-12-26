@@ -422,6 +422,7 @@ where
     preflight_v1(actions)?;
     let mut results = Vec::with_capacity(actions.len());
     with_input(api, guard, |input| {
+        if crate::exploration_evidence::active(){next_meta(None)?;}
         let mut meta = next_meta(None)?;
         check_stop(stop)?;
         input.acquire(&meta)?;
@@ -623,6 +624,10 @@ where
                 }
             }
         }
+        if crate::exploration_evidence::active(){
+            next_meta(Some(&lease_id))?;
+            next_meta(Some(&lease_id))?;
+        }
         Ok(())
     }).map_err(|err| batch_error(err, results.len()))?;
     Ok(results)
@@ -648,6 +653,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
             );
         }
         // Recheck after the potentially slow window query and durable marker write.
+        crate::exploration_evidence::request(&payload, true)?;
         let marker = File::create_new(guard)?;
         let sync = marker.sync_all();
         drop(marker);
@@ -660,6 +666,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
         }
         match api.call("yomori_input", payload) {
             Ok(reply) => {
+                stateless_receipt(&reply);
                 let _ = fs::remove_file(guard);
                 Ok(reply)
             }
@@ -982,7 +989,12 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     )?;
     let start = Instant::now();
     let (protocol_name, results) = if proto.window_input_v1 {
-        let area = [0, 0, t.size[0].min(16), t.size[1].min(16)];
+        let area = crate::exploration_evidence::area().unwrap_or([
+            0,
+            0,
+            t.size[0].min(16),
+            t.size[1].min(16),
+        ]);
         let executed = frames::with_source(api, t, true, area, |source| {
             let out = run_actions(api, &guard, &stop, &actions, |lease| {
                 Ok(source.next_with_lease(lease, None)?.meta)
@@ -1001,9 +1013,24 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             }
             check_activation(&reply?)?;
         }
+        let sample = |target: &Target| -> Result<()> {
+            if let Some(area) = crate::exploration_evidence::area() {
+                frames::with_source(api, target, false, area, |s| {
+                    s.next()?;
+                    s.next()?;
+                    Ok(Value::Null)
+                })?;
+            }
+            Ok(())
+        };
+        sample(t)?;
         let executed = run_actions_v2(api, &guard, &stop, t, &proto, &actions, || {
             api.windows(&t.channel_id, t.process_exe.as_deref())
         })?;
+        if crate::exploration_evidence::active() {
+            sample(&after_input(api, t)?)
+                .context("input sent; post capture failed, do not retry")?;
+        }
         ("v2_stateless", json!(executed))
     };
 
