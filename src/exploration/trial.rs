@@ -192,7 +192,10 @@ pub fn complete(
     if r["trial_id"].is_null() {
         if let Ok(out) = reply
             && !failed
-            && matches!(out["reason"].as_str(), Some("before_click" | "before_key"))
+            && matches!(
+                out["reason"].as_str(),
+                Some("before_click" | "before_key" | "before_sequence")
+            )
         {
             let id = uuid::Uuid::new_v4().to_string();
             let trial = uuid::Uuid::new_v4().to_string();

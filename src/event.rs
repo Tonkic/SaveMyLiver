@@ -6,11 +6,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
+pub(crate) mod sequence;
 pub(crate) const MAX_ACTIONS: usize = 512;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Graph {
+    pub schema: Option<u8>,
     pub activity_name: Option<String>,
     pub game_name: Option<String>,
     pub start_date: Option<String>,
@@ -61,6 +63,8 @@ pub struct Node {
     pub call: Option<Call>,
     pub click: Option<[u32; 2]>,
     pub key: Option<String>,
+    #[serde(default)]
+    pub sequence: Vec<sequence::Action>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +111,11 @@ fn validate_anchor(
 pub fn validate(raw: &Value) -> Result<(Graph, String)> {
     let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(raw)?));
     let graph: Graph = serde_json::from_value(raw.clone())?;
+    ensure!(
+        graph.schema.is_none_or(|v| v == 2)
+            && (raw.get("schema").is_none() || graph.schema == Some(2)),
+        "unknown graph schema"
+    );
     validate_schedule(graph.game_name.as_deref(), graph.start_date.as_deref())?;
     if let Some(name) = &graph.activity_name {
         validate_name(name)?;
@@ -131,6 +140,7 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
         );
     }
     for n in nodes.values() {
+        n.validate_sequence(&graph)?;
         ensure!(
             n.anchors.len() <= 3
                 && n.any_anchors.len() <= 6
@@ -144,7 +154,7 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
         if let Some(ms) = n.transition_ms {
             ensure!(
                 graph.size.is_some()
-                    && matches!(n.skill.as_deref(), Some("click" | "wait"))
+                    && matches!(n.skill.as_deref(), Some("click" | "wait" | "sequence"))
                     && (100..=15000).contains(&ms),
                 "invalid transition_ms"
             );
@@ -257,6 +267,7 @@ pub fn validate(raw: &Value) -> Result<(Graph, String)> {
             }
             ensure!(
                 match (n.skill.as_deref(), n.click, n.key.as_deref()) {
+                    (Some("sequence"), None, None) => !n.sequence.is_empty(),
                     (None | Some("wait"), None, None) => true,
                     (Some("key_handoff"), None, Some(key)) =>
                         n.next.is_empty()

@@ -6,7 +6,7 @@ MODULES = [
     ('packs', '活动包管理', 'packs.rs plugins.rs bundle.rs community.rs'),
     ('scripts', '脚本交接', 'scripts.rs scripts/assist.rs scripts/skills.rs scripts/queue_policy.rs scripts/daily_update.rs scripts/daily_update/contract.rs scripts/daily_update/plan.rs'),
     ('frames', '显存取帧', 'frames.rs frames/contract.rs gpu.rs'),
-    ('events', '活动编排', 'event.rs modules.rs modules/cursor.rs modules/simulation.rs demonstration.rs demonstration/store.rs demonstration/draft.rs'),
+    ('events', '活动编排', 'event.rs event/sequence.rs window/sequence.rs modules.rs modules/cursor.rs modules/simulation.rs demonstration.rs demonstration/store.rs demonstration/draft.rs'),
     ('nav', '视觉导航', 'window/navigate.rs window/align.rs'),
     ('ocr', 'OCR 文字识别', 'ocr_text.rs recognition.rs ocr_onnx.rs'),
     ('run', '活动执行', 'window.rs window/direct.rs window/recording.rs dispatch.rs queue/state.rs'),

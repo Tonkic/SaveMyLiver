@@ -38,3 +38,9 @@
 ## 本机保留与删除
 
 每项探索在用户数据目录的 `explorations/` 下独立保存，默认 `retention_days:14`（1–90）、`capacity_mib:64`（1–128）。`list` 清理到期且未占用的任务。收轮后用 `delete` 传 `exploration_id` 和 `confirm_delete:true` 删除整个任务，不能恢复。不联删独立计量和素材；清理素材也不会删除探索证据。不要上传探索目录。
+
+## 使用受限动作序列
+
+新图显式设置 `schema:2`。在带精确 RGB 主锚点和非空 `next` 的节点使用 `skill:"sequence"`，例如 `sequence:[{"at_ms":0,"late_ms":150,"command":{"kind":"keys","keys":["left","space"],"hold_ms":80}}]`。最多 16 项，按节点内相对毫秒调度，不重叠，合计不超过 10 秒。保持 1–1200 毫秒，迟到容差 1–500 毫秒（默认 150）；超时停止，不补按。`keys` 接受 1–4 个不重复的方向键、空格或 Esc（小写）；每键扣一次预算。
+
+`drag` 的 `from` 和 `to` 必须在主框内，`steps` 为 1–16，`hold_ms` 至少每步 8 毫秒；扣除定位、按下及每次移动的预算。`move_relative` 只接受非零、每轴绝对值最多 2000 的 `dx/dy`；当前只有无状态相对移动，缺少控制帧绑定，因此含此指令的整包仅能离线推演或预览。真实序列要求 D3D11 控制租约、显式摘要及 `confirm_input:true`，每项前重新双帧确认。`before_sequence` 不表示动作已执行。实际时序和游戏效果尚待授权实测。

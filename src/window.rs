@@ -1991,6 +1991,16 @@ pub(crate) fn run_program(
         channel_ready(&api, &t.channel_id, input_access)?;
     }
     let proto = api.protocol()?;
+    if live {
+        sequence::preflight(
+            &program,
+            proto.window_input_v1,
+            args["confirm_input"] == true
+                && args["digest"] == program.digest
+                && !ignore_loop
+                && t.process_exe.is_some(),
+        )?;
+    }
     if experimental && live {
         ensure!(
             proto.window_input_v1,
@@ -2032,6 +2042,7 @@ pub(crate) fn run_program(
         let transport = source.transport_name();
         let mut trace = vec![];
         let mut segment = 1;
+        let mut first_input = true;
         let start = Instant::now();
         let check = || -> Result<()> {
             ensure!(!cancel.try_exists()?, "cancelled by user");
@@ -2109,8 +2120,8 @@ pub(crate) fn run_program(
                 monitor.node(cursor.label(node));
                 if experimental
                     && live
-                    && trace.is_empty()
-                    && (node.click.is_some() || node.key.is_some())
+                    && first_input
+                    && (node.click.is_some() || node.key.is_some() || !node.sequence.is_empty())
                 {
                     ensure!(
                         args["reviewed_entry"] == cursor.label(node),
@@ -2131,7 +2142,7 @@ pub(crate) fn run_program(
                     );
                 }
                 monitor.timed("decision", || {
-                    ensure!(cursor.available(), "budget exhausted");
+                    ensure!(cursor.permits(node), "budget exhausted");
                     Ok(())
                 })?;
                 if !ignore_loop
@@ -2142,8 +2153,29 @@ pub(crate) fn run_program(
                 if crate::exploration_evidence::active() {
                     crate::exploration_evidence::node(cursor.label(node));
                 }
+                if node.click.is_some() || node.key.is_some() || !node.sequence.is_empty() {
+                    first_input = false;
+                }
                 let mut receipt = None;
-                let limit = if let Some(point) = node.click {
+                let limit = if !node.sequence.is_empty() {
+                    if !live {
+                        return Ok(
+                            json!({"mode":mode,"transport":transport,"reason":"before_sequence","node":cursor.label(node),"cost":node.cost(),"frames":frames,"trace":trace,"input_authorized":false,"rewards_verified":false}),
+                        );
+                    }
+                    let mut seq = sequence::Sequence {
+                        node,
+                        graph,
+                        area: step_area,
+                        frames: &mut frames,
+                    };
+                    receipt = Some(monitor.timed("input", || {
+                        seq.execute(input, source, check, || {
+                            channel_ready(&api, &t.channel_id, input_access)
+                        })
+                    })?);
+                    2000
+                } else if let Some(point) = node.click {
                     if !live {
                         return Ok(
                             json!({"mode":mode,"transport":transport,"reason":"before_click","node":cursor.label(node),"click":point,"preposition":node.preposition,"atomic_click":node.atomic_click,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),"input_authorized":false,"rewards_verified":false}),
@@ -2562,6 +2594,7 @@ mod navigate;
 #[cfg(test)]
 mod recognition_tests;
 mod recording;
+mod sequence;
 mod wait;
 
 #[test]

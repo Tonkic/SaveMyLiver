@@ -78,7 +78,7 @@ pub fn simulate(program: &Program, raw: &Value) -> Result<Value> {
             terminal = Some(hit);
             continue;
         }
-        if !cursor.available() {
+        if !cursor.permits(node) {
             reason = "budget";
             break;
         }

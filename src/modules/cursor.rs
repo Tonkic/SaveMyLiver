@@ -96,6 +96,9 @@ impl<'a> Cursor<'a> {
             format!("{}::{}", self.stack.last().unwrap().name, n.id)
         }
     }
+    pub fn permits(&self, node: &Node) -> bool {
+        self.available() && self.stack.iter().all(|s| s.remaining >= node.cost())
+    }
     pub fn available(&self) -> bool {
         self.stack.iter().all(|s| s.remaining > 0)
     }
@@ -110,9 +113,9 @@ impl<'a> Cursor<'a> {
         Ok(())
     }
     pub fn advance(&mut self, node: &'a Node) -> Result<()> {
-        ensure!(self.available(), "action budget exhausted");
+        ensure!(self.permits(node), "action budget exhausted");
         for scope in &mut self.stack {
-            scope.remaining -= 1;
+            scope.remaining -= node.cost();
         }
         self.stack.last_mut().unwrap().expected = &node.next;
         self.enter()
