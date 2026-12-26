@@ -453,6 +453,29 @@ fn is_shell_window(exe: &str, class_name: &str) -> bool {
         )
 }
 
+fn window_pid(window: &Value) -> Option<u32> {
+    let mut pid = None;
+    for key in ["pid", "process_id", "processId"] {
+        let v = &window[key];
+        if v.is_null() {
+            continue;
+        }
+        let n = match v.as_str() {
+            Some(s) => s
+                .strip_prefix("0x")
+                .or_else(|| s.strip_prefix("0X"))
+                .map_or_else(|| s.parse::<u32>(), |s| u32::from_str_radix(s, 16))
+                .ok()?,
+            None => u32::try_from(v.as_u64()?).ok()?,
+        };
+        if n == 0 || pid.is_some_and(|old| old != n) {
+            return None;
+        }
+        pid = Some(n);
+    }
+    pid
+}
+
 fn summarize_windows(reply: &Value) -> (Vec<Value>, Vec<String>) {
     let Some(rows) = reply["windows"].as_array() else {
         return (vec![], vec![]);
@@ -488,13 +511,17 @@ fn summarize_windows(reply: &Value) -> (Vec<Value>, Vec<String>) {
         if !shell && !active_apps.iter().any(|item| item == exe) {
             active_apps.push(exe.to_owned());
         }
-        windows.push(json!({
+        let mut row = json!({
             "process_exe": exe,
             "foreground": foreground,
             "width": width,
             "height": height,
             "shell": shell
-        }));
+        });
+        if !shell && let Some(pid) = window_pid(w) {
+            row["pid"] = json!(pid);
+        }
+        windows.push(row);
     }
     windows.sort_by_key(|w| (w["shell"] == true, w["foreground"] != true));
     windows.truncate(8);
@@ -822,6 +849,23 @@ mod tests {
         assert_eq!(out["queue"]["channelId"], "two");
         out = overview(json!({"isRunning":false,"currentTaskId":"b","currentTask":"daily"}));
         assert!(out["queue"].get("channelId").is_none());
+    }
+
+    #[test]
+    fn overview_only_keeps_unambiguous_app_pids() {
+        let (rows, _) = summarize_windows(&json!({"windows": [
+            {"process_exe":"a.exe","pid":"42"},
+            {"process_exe":"b.exe","process_id":43},
+            {"process_exe":"c.exe","pid":2,"process_id":3},
+            {"process_exe":"d.exe","pid":0},
+            {"process_exe":"e.exe","pid":4294967296_u64},
+            {"process_exe":"explorer.exe","pid":44},
+            {"process_exe":"hidden.exe","visible":false,"pid":45}
+        ]}));
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows[0]["pid"], 42);
+        assert_eq!(rows[1]["pid"], 43);
+        assert!(rows[2..].iter().all(|w| w.get("pid").is_none()));
     }
 
     #[test]

@@ -70,6 +70,30 @@
   ],
   "prompts": [
     {
+      "id": "46c33110b1d54ee39e618c523d8bd013",
+      "goal": "monitor",
+      "text": "把运行监控做成一张卡片对应一个运行中的通道，像参考图那样用彩色标题栏区分通道。在卡片里并排显示 CPU、内存和显存，方便比较各通道的占用。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T04:22:47+08:00",
+      "codeFiles": [
+        ".github/workflows/offline-tests.yml",
+        "Cargo.toml",
+        "src/desktop.rs",
+        "src/desktop/channel_card.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/resources.rs",
+        "src/yomori.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "b1957658b8fe4537bb12411a5f379d82",
       "goal": "monitor",
       "text": "设置页这四个开关只留一行标题和开关，去掉上面的灰色分组名和每项下面的灰色小字。桌宠默认关闭，已经手动选过的就按原来的设置。",

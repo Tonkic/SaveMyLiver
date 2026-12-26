@@ -18,9 +18,11 @@ use std::{
 };
 mod activity;
 mod assistance;
+mod channel_card;
 mod controls;
 mod download;
 mod overview;
+mod resources;
 use controls::{Palette, activities, empty, game, section};
 mod pet;
 mod tray;
@@ -425,6 +427,7 @@ struct Desktop {
     connection: String,
     connection_detail: Option<String>,
     connection_state: Option<Value>,
+    resources: resources::Monitor,
     yomori_offline: bool,
     checking: bool,
     launching: bool,
@@ -470,6 +473,7 @@ impl Desktop {
             connection: String::new(),
             connection_detail: None,
             connection_state: None,
+            resources: resources::Monitor::default(),
             yomori_offline: false,
             checking: false,
             launching: false,
@@ -574,6 +578,7 @@ impl Desktop {
         }
         // A reply sampled before this command must not overwrite its result.
         self.overview = None;
+        self.resources.cancel();
         let (tx, rx) = mpsc::channel();
         self.job = Some(rx);
         self.job_kind = kind;
@@ -644,6 +649,7 @@ impl Desktop {
     }
     pub(super) fn poll(&mut self) {
         self.poll_overview();
+        self.resources.poll();
         let Some(rx) = &self.job else { return };
         let result = match rx.try_recv() {
             Ok(r) => r,
@@ -1186,19 +1192,26 @@ impl Desktop {
         let mut refresh_clicked = false;
         let mut detail_clicked = false;
         let mut stop_queue_clicked = false;
-        controls::card(ui, |ui| {
+        egui::Frame::new().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Yomori").size(16.5).strong().color(pal.ink));
+                ui.spacing_mut().item_spacing.x = 5.;
                 let (chip_bg, chip_fg, chip_text) = if self.yomori_offline {
                     (pal.danger_bg, pal.danger, "离线")
                 } else if queue_banner.is_some() {
                     (pal.orange_bg, pal.launch_orange, "队列中")
                 } else if !ready.is_empty() {
-                    (pal.green_bg, pal.green, "在线")
+                    (pal.green_bg, pal.green, "Yomori")
                 } else {
                     (pal.surface, pal.muted, "等待连接")
                 };
                 controls::status_chip(ui, chip_bg, chip_fg, chip_text);
+                let mode = if self.full_access {
+                    RichText::new(format!("{} 完全访问", icon::SHIELD_WARNING))
+                        .color(pal.launch_orange)
+                } else {
+                    RichText::new(format!("{} 标准模式", icon::SHIELD_CHECK)).color(pal.muted)
+                };
+                ui.label(mode.size(14.));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if controls::icon_btn(
                         ui,
@@ -1215,89 +1228,25 @@ impl Desktop {
                     }
                 });
             });
-            ui.add_space(4.);
-            egui::Frame::new()
-                .fill(pal.surface)
-                .corner_radius(12)
-                .inner_margin(egui::Margin::symmetric(12, 8))
-                .show(ui, |ui| {
-                    let full_w = ui.available_width();
-                    ui.set_width(full_w);
-                    let col_w = ((full_w - 17.) * 0.5).max(80.);
-                    ui.horizontal(|ui| {
-                        ui.allocate_ui_with_layout(
-                            vec2(col_w, 38.),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.set_min_width(col_w);
-                                ui.spacing_mut().item_spacing.y = 2.;
-                                ui.label(RichText::new("连接状态").size(12.).color(pal.muted));
-                                if self.launching
-                                    || self.connecting
-                                    || (self.checking && self.connection.is_empty())
-                                {
-                                    ui.horizontal(|ui| {
-                                        ui.spinner();
-                                        ui.label(
-                                            RichText::new(if self.launching {
-                                                "启动中"
-                                            } else if self.connecting {
-                                                "连接中"
-                                            } else {
-                                                "检测中"
-                                            })
-                                            .size(14.)
-                                            .color(pal.ink),
-                                        );
-                                    });
-                                } else {
-                                    let text = if self.connection.is_empty() {
-                                        "—"
-                                    } else {
-                                        self.connection.as_str()
-                                    };
-                                    controls::left_label(
-                                        ui,
-                                        col_w,
-                                        20.,
-                                        RichText::new(text).size(14.).strong().color(pal.ink),
-                                    )
-                                    .on_hover_text(text);
-                                }
-                            },
-                        );
-                        let (div_r, _) =
-                            ui.allocate_exact_size(vec2(1., 34.), egui::Sense::hover());
-                        ui.painter().vline(
-                            div_r.center().x,
-                            div_r.y_range(),
-                            egui::Stroke::new(1_f32, pal.border),
-                        );
-                        ui.allocate_ui_with_layout(
-                            vec2(col_w, 38.),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.set_min_width(col_w);
-                                ui.spacing_mut().item_spacing.y = 2.;
-                                ui.label(RichText::new("访问模式").size(12.).color(pal.muted));
-                                let (mode_icon, mode_text, mode_color) = if self.full_access {
-                                    (icon::SHIELD_WARNING, "完全访问", pal.launch_orange)
-                                } else {
-                                    (icon::SHIELD_CHECK, "标准模式", pal.ink)
-                                };
-                                controls::left_label(
-                                    ui,
-                                    col_w,
-                                    20.,
-                                    RichText::new(format!("{mode_icon} {mode_text}"))
-                                        .size(14.)
-                                        .strong()
-                                        .color(mode_color),
-                                );
-                            },
-                        );
-                    });
-                });
+            if self.launching
+                || self.connecting
+                || self.checking
+                || self.yomori_offline
+                || ready.is_empty()
+                || self
+                    .connection_state
+                    .as_ref()
+                    .is_some_and(|s| s["control_allowed"] != true)
+            {
+                caption(
+                    ui,
+                    if self.connection.is_empty() {
+                        "正在检测 Yomori…"
+                    } else {
+                        &self.connection
+                    },
+                );
+            }
             if let Some(banner) = &queue_banner {
                 ui.add_space(6.);
                 egui::Frame::new()
@@ -1307,26 +1256,34 @@ impl Desktop {
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(banner).size(13.5).color(pal.danger).strong(),
+                        ui.horizontal(|ui| {
+                            let w = (ui.available_width() - 116.).max(60.);
+                            controls::left_label(
+                                ui,
+                                w,
+                                34.,
+                                RichText::new(banner).size(14.).color(pal.danger).strong(),
                             )
-                            .wrap(),
-                        );
-                        ui.add_space(4.);
-                        if controls::action_pill(
-                            ui,
-                            format!("{} 停止队列", icon::STOP),
-                            pal.card_bg,
-                            pal.danger_hover,
-                            pal.danger,
-                            Some(pal.danger_border),
-                            !busy,
-                        )
-                        .clicked()
-                        {
-                            stop_queue_clicked = true;
-                        }
+                            .on_hover_text(banner);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if controls::action_pill(
+                                        ui,
+                                        format!("{} 停止队列", icon::STOP),
+                                        pal.card_bg,
+                                        pal.danger_hover,
+                                        pal.danger,
+                                        Some(pal.danger_border),
+                                        !busy,
+                                    )
+                                    .clicked()
+                                    {
+                                        stop_queue_clicked = true;
+                                    }
+                                },
+                            );
+                        });
                     });
             }
             if self.yomori_offline {
@@ -1481,145 +1438,20 @@ impl Desktop {
         let mut connect_channel: Option<String> = None;
         let mut shown_run_ids = std::collections::BTreeSet::new();
 
-        if !ready_channels.is_empty() || !offline_channels.is_empty() {
-            controls::group_heading(ui, "副会话通道");
-        }
-
-        if !ready_channels.is_empty() {
-            let pal = controls::palette(ui);
-            for (index, c) in &ready_channels {
-                let id = c["id"].as_str().unwrap_or_default().to_owned();
-                let name = assistance::channel_label(c, *index);
-                let dims = match (c["width"].as_u64(), c["height"].as_u64()) {
-                    (Some(w), Some(h)) if w > 0 && h > 0 => format!("{w}×{h}"),
-                    _ => String::new(),
-                };
-                let running_task = c.get("running_task").filter(|v| v.is_object());
-                let windows = assistance::channel_window_lines(c);
-                let enabled_tasks = assistance::channel_enabled_task_names(c);
-                let sml_run = self.runs.get(&id).cloned();
-                if sml_run.is_some() {
-                    shown_run_ids.insert(id.clone());
-                }
-
-                ui.push_id(&id, |ui| {
-                    controls::card(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.;
-                            let dot_color = if running_task.is_some() {
-                                pal.launch_orange
-                            } else {
-                                pal.green
-                            };
-                            let (dot_r, _) =
-                                ui.allocate_exact_size(vec2(10., 32.), egui::Sense::hover());
-                            ui.painter().circle_filled(dot_r.center(), 4., dot_color);
-                            let right_reserve = if running_task.is_some() { 112. } else { 42. };
-                            let width = (ui.available_width() - right_reserve).max(60.);
-                            controls::left_label(
-                                ui,
-                                width,
-                                32.,
-                                RichText::new(&name).size(16.).strong().color(pal.ink),
-                            )
-                            .on_hover_text(format!("{name} · {id}"));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if controls::icon_btn(
-                                        ui,
-                                        icon::DOTS_THREE,
-                                        "通道详情 · 窗口与日常",
-                                        true,
-                                    ) {
-                                        self.detail = Some(overview::details(
-                                            &name,
-                                            &id,
-                                            &dims,
-                                            running_task,
-                                            &windows,
-                                            &enabled_tasks,
-                                        ));
-                                    }
-                                    if running_task.is_some()
-                                        && controls::action_pill(
-                                            ui,
-                                            format!("{} 停止", icon::STOP),
-                                            pal.danger_bg,
-                                            pal.danger_hover,
-                                            pal.danger,
-                                            Some(pal.danger_border),
-                                            !busy,
-                                        )
-                                        .on_hover_text("停止此通道")
-                                        .clicked()
-                                    {
-                                        stop_channel = Some(id.clone());
-                                    }
-                                },
-                            );
-                        });
-                        if let Some(rt) = running_task {
-                            let task_name = rt["name"].as_str().unwrap_or("运行中");
-                            let elapsed = rt["elapsed"]
-                                .as_str()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty());
-                            ui.horizontal(|ui| {
-                                let name_w = (ui.available_width() - 84.).max(80.);
-                                controls::left_label(
-                                    ui,
-                                    name_w,
-                                    22.,
-                                    RichText::new(task_name).size(14.).color(pal.ink),
-                                )
-                                .on_hover_text(task_name);
-                                if let Some(el) = elapsed {
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.label(
-                                                RichText::new(format!("{} {el}", icon::CLOCK))
-                                                    .size(13.)
-                                                    .color(pal.launch_orange),
-                                            );
-                                        },
-                                    );
-                                }
-                            });
-                            if rt["type"] == "wrapper" {
-                                caption(ui, "进程退出后释放队列");
-                            }
-                        } else if let Some(exe) = overview::foreground(c) {
-                            ui.horizontal(|ui| {
-                                controls::pill(ui, Some(icon::MONITOR), exe, pal.surface, pal.ink);
-                            });
-                        } else if sml_run.is_none() {
-                            if enabled_tasks.is_empty() {
-                                caption(ui, "空闲");
-                            } else {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "空闲 · 待跑 {} 项",
-                                        enabled_tasks.len()
-                                    ))
-                                    .size(13.5)
-                                    .color(pal.muted),
-                                )
-                                .on_hover_text(enabled_tasks.join("、"));
-                            }
-                        }
-                        if let Some(run) = sml_run {
-                            controls::hairline(ui);
-                            self.sml_run_inline(ui, &id, &run);
-                        }
-                    });
-                });
-                ui.add_space(6.);
+        for (index, channel) in &ready_channels {
+            let id = channel["id"].as_str().unwrap_or_default();
+            shown_run_ids.insert(id.to_owned());
+            if ui
+                .push_id(id, |ui| self.ready_card(ui, *index, channel))
+                .inner
+            {
+                stop_channel = Some(id.to_owned());
             }
+            ui.add_space(8.);
         }
 
         if !offline_channels.is_empty() {
+            controls::group_heading(ui, "待连接通道");
             let pal = controls::palette(ui);
             for (index, c) in &offline_channels {
                 let id = c["id"].as_str().unwrap_or_default().to_owned();
@@ -1897,12 +1729,22 @@ impl Desktop {
                         egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
                         Color32::WHITE,
                     );
-                    ui.label(
-                        RichText::new(TITLES[self.page])
-                            .size(17.5)
-                            .strong()
-                            .color(pal.ink),
-                    );
+                    if self.page == 0 {
+                        ui.painter().text(
+                            egui::pos2(ui.max_rect().center().x, avatar_rect.center().y),
+                            egui::Align2::CENTER_CENTER,
+                            TITLES[0],
+                            egui::FontId::proportional(20.),
+                            pal.link_blue,
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(TITLES[self.page])
+                                .size(17.5)
+                                .strong()
+                                .color(pal.ink),
+                        );
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let (glyph, tip) = if self.dark_mode {
                             (icon::SUN, "切换浅色外观")
