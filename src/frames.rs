@@ -411,8 +411,9 @@ pub fn with_source_opts(
                 if proto.frames_open_v2 && proto.frames {
                     match Stream::open(api, t, live, area, true, exclude_cursor_frames) {
                         Ok(stream) => SourceMode::D3d11(stream),
-                        Err(err) if proto.screenshot_v2 => {
-                            let _ = err;
+                        Err(err)
+                            if !live && proto.screenshot_v2 && !err.is::<GpuStartupFailure>() =>
+                        {
                             SourceMode::ScreenshotV2 {
                                 prefer_window: t.process_exe.is_some(),
                                 exclude_cursor: exclude_cursor_screenshot,
@@ -662,6 +663,77 @@ fn open_request(t: &Target, live: bool, window_ref: Option<&str>, exclude_cursor
     req
 }
 
+// A refused GPU opening must not silently become a screenshot, even for auto clients.
+#[cfg(any(windows, test))]
+#[derive(Debug)]
+struct GpuStartupFailure(String);
+
+#[cfg(any(windows, test))]
+impl std::fmt::Display for GpuStartupFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn initial_open(
+    live: bool,
+    mut open: impl FnMut() -> Result<Value>,
+    mut before_retry: impl FnMut(u64) -> Result<()>,
+) -> Result<Value> {
+    use crate::yomori::GpuSourceNotReady;
+    let mut error = match open() {
+        Err(e) if !live && e.is::<GpuSourceNotReady>() => e,
+        other => return other,
+    };
+    for ms in [200, 400, 800] {
+        match before_retry(ms).and_then(|()| open()) {
+            Ok(reply) => return Ok(reply),
+            Err(e) if e.is::<GpuSourceNotReady>() => error = e,
+            Err(e) => {
+                let detail = GpuStartupFailure(format!("D3D11_OPEN_INTERRUPTED: {e}"));
+                return Err(e.context(detail));
+            }
+        }
+    }
+    let detail = GpuStartupFailure(format!(
+        "D3D11_SOURCE_NOT_READY: {error}。通道连接不代表显存已就绪。请核对直连模式并让副会话预览可见，出现画面后再用 game_view 验证；不要重复派发任务。"
+    ));
+    Err(error.context(detail))
+}
+
+#[cfg(windows)]
+fn wait_for_gpu_retry(api: &Local, target: &Target, ms: u64) -> Result<()> {
+    let stop = crate::local_paths::home()?.join("STOP");
+    let mut remaining = ms;
+    while remaining > 0 {
+        ensure!(!stop.try_exists()?, "STOP");
+        let slice = remaining.min(100);
+        std::thread::sleep(std::time::Duration::from_millis(slice));
+        remaining -= slice;
+    }
+    ensure!(!stop.try_exists()?, "STOP");
+    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    check_gpu_channel(&status, &target.channel_id)?;
+    ensure!(!stop.try_exists()?, "STOP");
+    Ok(())
+}
+
+pub(crate) fn check_gpu_channel(status: &Value, id: &str) -> Result<()> {
+    let rows = status["channels"].as_array().context("missing channels")?;
+    let mut rows = rows.iter().filter(|row| row["id"] == id);
+    let row = rows.next().context("missing channel")?;
+    ensure!(
+        rows.next().is_none()
+            && row["state"] == "Connected"
+            && row["agentOnline"] == true
+            && row["mcpReady"] == true
+            && row["clientMode"] == "direct_gpu",
+        "target not ready"
+    );
+    Ok(())
+}
+
 #[cfg(windows)]
 struct Stream<'a> {
     api: &'a Local,
@@ -683,9 +755,11 @@ impl<'a> Stream<'a> {
         exclude_cursor: bool,
     ) -> Result<Self> {
         let open = if v2_open {
-            api.call(
-                "yomori_frames",
-                open_request(t, live, t.window_ref.as_deref(), exclude_cursor),
+            let req = open_request(t, live, t.window_ref.as_deref(), exclude_cursor);
+            initial_open(
+                live,
+                || api.call("yomori_frames", req.clone()),
+                |ms| wait_for_gpu_retry(api, t, ms),
             )?
         } else {
             let exe = t
@@ -823,6 +897,112 @@ impl Drop for Stream<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Transport, effective_transport, should_fallback_to_screenshot_v2};
+
+    #[test]
+    fn retry_requires_the_same_unique_connected_gpu_channel() {
+        use super::check_gpu_channel;
+        use serde_json::json;
+        let row = json!({"id":"one","state":"Connected","agentOnline":true,"mcpReady":true,"clientMode":"direct_gpu"});
+        let status = json!({"channels":[row]});
+        assert!(check_gpu_channel(&status, "one").is_ok());
+        assert!(check_gpu_channel(&status, "other").is_err());
+        assert!(check_gpu_channel(&json!({"channels":[row,row]}), "one").is_err());
+        for field in ["state", "agentOnline", "mcpReady", "clientMode"] {
+            let mut changed = status.clone();
+            changed["channels"][0][field] = json!(null);
+            assert!(check_gpu_channel(&changed, "one").is_err());
+        }
+    }
+
+    #[test]
+    fn only_initial_observation_retries_an_explicit_gpu_refusal() {
+        use super::initial_open;
+        use crate::yomori::GpuSourceNotReady;
+        use serde_json::json;
+
+        let mut calls = 0;
+        let mut waits = vec![];
+        let result = initial_open(
+            false,
+            || {
+                calls += 1;
+                if calls < 3 {
+                    return Err(GpuSourceNotReady.into());
+                }
+                Ok(json!({"stream":"first"}))
+            },
+            |ms| {
+                waits.push(ms);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(result["stream"], "first");
+        assert_eq!(waits, [200, 400]);
+        assert_eq!(calls, 3);
+
+        let mut calls = 0;
+        let err = initial_open(
+            false,
+            || {
+                calls += 1;
+                Err(GpuSourceNotReady.into())
+            },
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(calls, 4);
+        assert!(err.is::<super::GpuStartupFailure>());
+        assert!(err.to_string().contains("D3D11_SOURCE_NOT_READY"));
+        assert!(err.to_string().contains("-32603"));
+        assert!(
+            initial_open(
+                true,
+                || Err(GpuSourceNotReady.into()),
+                |_| panic!("control retried")
+            )
+            .is_err()
+        );
+        let err = initial_open(
+            false,
+            || Err(anyhow::anyhow!("{GpuSourceNotReady}")),
+            |_| panic!("untyped error retried"),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), GpuSourceNotReady.to_string());
+    }
+
+    #[test]
+    fn stop_or_an_uncertain_reply_ends_the_open_sequence() {
+        use super::initial_open;
+        use crate::yomori::GpuSourceNotReady;
+        let mut calls = 0;
+        let err = initial_open(
+            false,
+            || {
+                calls += 1;
+                Err(GpuSourceNotReady.into())
+            },
+            |_| anyhow::bail!("STOP"),
+        )
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert!(err.to_string().contains("STOP"));
+        let err = initial_open(
+            false,
+            || {
+                calls += 1;
+                if calls == 2 {
+                    return Err(GpuSourceNotReady.into());
+                }
+                anyhow::bail!("lost reply")
+            },
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(calls, 3);
+        assert!(err.to_string().contains("lost reply"));
+    }
 
     #[test]
     fn retired_stream_needs_matching_close_and_reopen_identity() {

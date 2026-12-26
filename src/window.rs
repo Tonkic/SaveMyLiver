@@ -205,17 +205,7 @@ fn channel_snapshot(api: &impl Backend, ch: &str, access: Access) -> Result<Valu
 }
 
 fn check_channel(status: &Value, ch: &str, access: Access) -> Result<()> {
-    let rows = status["channels"].as_array().context("missing channels")?;
-    let mut matches = rows.iter().filter(|v| v["id"] == ch);
-    let c = matches.next().context("missing channel")?;
-    ensure!(
-        matches.next().is_none()
-            && c["state"] == "Connected"
-            && c["agentOnline"] == true
-            && c["mcpReady"] == true
-            && c["clientMode"] == "direct_gpu",
-        "target not ready"
-    );
+    frames::check_gpu_channel(status, ch)?;
     if access == Access::Observe {
         return Ok(());
     }
@@ -224,6 +214,7 @@ fn check_channel(status: &Value, ch: &str, access: Access) -> Result<()> {
         .as_str()
         .filter(|id| !id.is_empty() && *id != ch);
     if let Some(owner) = other_owner {
+        let rows = status["channels"].as_array().context("missing channels")?;
         ensure!(
             queue::token(owner) && rows.iter().filter(|r| r["id"] == owner).count() == 1,
             "unknown queue owner"

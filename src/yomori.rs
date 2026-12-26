@@ -85,6 +85,28 @@ pub struct Local {
     protocol_cache: OnceLock<Protocol>,
 }
 
+// Match the controller's explicit pre-open refusal, never a transport timeout or
+// arbitrary text returned by a tool. Keep the original diagnostic for callers.
+const GPU_NOT_READY: &str = "直连显存源未就绪或连接方式已更换，拒绝降级截图";
+
+#[derive(Debug)]
+pub(crate) struct GpuSourceNotReady;
+
+impl std::fmt::Display for GpuSourceNotReady {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Yomori yomori_frames/open: RPC -32603 ({GPU_NOT_READY})")
+    }
+}
+
+impl std::error::Error for GpuSourceNotReady {}
+
+fn gpu_open_refused(params: &Value, error: &Value) -> bool {
+    params["name"] == "yomori_frames"
+        && params["arguments"]["action"] == "open"
+        && error["code"] == -32603
+        && error["message"] == GPU_NOT_READY
+}
+
 fn compact_error(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
@@ -159,6 +181,12 @@ impl Local {
             && v["id"] == id
             && let Some(code) = v["error"]["code"].as_i64()
         {
+            if method == "tools/call"
+                && v.get("result").is_none()
+                && gpu_open_refused(&params, &v["error"])
+            {
+                return Err(GpuSourceNotReady.into());
+            }
             let tool = params["name"].as_str().unwrap_or(method);
             let action = params["arguments"]["action"].as_str().unwrap_or("request");
             let detail = v["error"]["message"]
@@ -733,6 +761,31 @@ impl Backend for Local {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_refusal_requires_the_exact_open_error() {
+        let detail = "直连显存源未就绪或连接方式已更换，拒绝降级截图";
+        let open = json!({"name":"yomori_frames","arguments":{"action":"open"}});
+        let error = json!({"code":-32603,"message":detail});
+        assert!(gpu_open_refused(&open, &error));
+        for action in ["acquire", "release", "close"] {
+            let mut other = open.clone();
+            other["arguments"]["action"] = json!(action);
+            assert!(!gpu_open_refused(&other, &error));
+        }
+        assert!(!gpu_open_refused(
+            &open,
+            &json!({"code":-32603,"message":"other error"})
+        ));
+        assert!(!gpu_open_refused(
+            &open,
+            &json!({"code":-32602,"message":detail})
+        ));
+        assert!(!gpu_open_refused(
+            &json!({"name":"yomori_input","arguments":{"action":"open"}}),
+            &error
+        ));
+    }
 
     #[test]
     fn enrich_overview_maps_running_task_enabled_tasks_and_windows() {

@@ -6,6 +6,8 @@
 
 实机操作前，在当前会话确认 `game_targets`、`game_view` 等 SML 工具可用，再确认目标窗口的 `game_view` 返回 `transport: "d3d11"` 和可见的原生 `image` 内容块。`structuredContent` 不含图片。缺工具、无图或显存不可用时停止操作，按[安装指南](../INSTALL.md#在-pi-desktop-中加载项目工具)修复直连。不要用 CLI、临时客户端、文件、网页、其他截图工具或直连 Yomori 代替。以下命令行示例仅用于离线检查和配置。
 
+`Connected` 只表示通道已连接。首次打开只读显存流时，如果主控明确报告显存源未就绪，SML 会短暂等待并复核原通道，最多重试 3 次。若仍返回 `D3D11_SOURCE_NOT_READY`，请确认目标通道使用显存直连，打开对应预览并保持可见。看到画面后用 `game_view` 复核，不要循环断开重连。若返回 `D3D11_OPEN_INTERRUPTED`，先检查 `STOP`、通道身份和连接状态。已有任务先查 `script_run` 的 `status`，不要重发输入或重复启动。
+
 ### 选择注册方式
 
 - 运行 `.\savemyliver.exe mcp-config all` 打印通用 `mcpServers` JSON（Claude Desktop、Cursor、Antigravity 等）、Claude Code CLI 命令、Codex TOML 与 PI 片段。
