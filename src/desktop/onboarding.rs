@@ -1,6 +1,7 @@
 //! Daily onboarding owns only local game choices. Yomori owns accounts, tasks and schedules.
 use super::*;
 use welcome::{link, primary_action};
+mod art;
 mod daily;
 mod directory;
 mod install;
@@ -347,8 +348,15 @@ mod tests {
                         |ctx| app.panel(ctx),
                     );
                     assert!(!out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text().contains("怎样算配好了") || t.galley.text() == "手动配置")));
-                    for label in ["首页", "监控", "社区", "设置", "复制提示词", "选择游戏"]
-                    {
+                    for label in [
+                        "首页",
+                        "监控",
+                        "社区",
+                        "设置",
+                        "日常交给 AI",
+                        "复制提示词",
+                        "选择游戏",
+                    ] {
                         let (center, clip) = out
                             .shapes
                             .iter()
@@ -369,6 +377,70 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn narrow_home_keeps_game_picker_and_more_menu_separate() {
+        for target in ["选择游戏", icon::DOTS_THREE] {
+            let mut app = Desktop::initial();
+            app.page = HOME;
+            app.home.directory.example();
+            app.home.games = (1..=16).map(|i| format!("长名称示例游戏{i}")).collect();
+            let ctx = egui::Context::default();
+            theme_mode(&ctx, true);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(340., 460.));
+            let frame = |app: &mut Desktop, events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| app.panel(ctx),
+                )
+            };
+            let bounds = |out: &egui::FullOutput, label: &str| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => {
+                            let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
+                            assert!(
+                                screen.contains_rect(rect) && s.clip_rect.contains_rect(rect),
+                                "{label}: {rect:?}"
+                            );
+                            Some(rect)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {label}"))
+            };
+            let _ = frame(&mut app, vec![]);
+            let out = frame(&mut app, vec![]);
+            assert!(bounds(&out, "16 款").right() < bounds(&out, icon::DOTS_THREE).left());
+            assert!(bounds(&out, "选择游戏").bottom() < bounds(&out, "复制提示词").top());
+            let pos = bounds(&out, target).center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let _ = frame(&mut app, vec![egui::Event::PointerMoved(pos), button(true)]);
+            let _ = frame(&mut app, vec![button(false)]);
+            if target == "选择游戏" {
+                assert_eq!(app.home.step, Step::Games);
+            } else {
+                let _ = frame(&mut app, vec![]);
+                let menu = frame(&mut app, vec![]);
+                for label in ["查看提示词", "手动配置", "接入与确认"] {
+                    bounds(&menu, label);
+                }
+                assert_eq!(app.home.step, Step::Welcome);
+            }
+            assert!(app.job.is_none() && !app.home.copied && app.home.channel.is_empty());
+        }
+    }
+
     #[test]
     fn copy_without_selecting_a_channel_only_sends_text_to_the_clipboard() {
         for step in [Step::Welcome, Step::Handoff, Step::Environment] {

@@ -118,7 +118,7 @@ impl Button {
             pal.apple_blue,
             pal.apple_blue.lerp_to_gamma(Color32::WHITE, 0.09),
             Color32::WHITE,
-            Color32::from_rgb(26, 79, 178),
+            Color32::from_rgb(64, 50, 170),
         )
     }
     pub(super) fn secondary(ui: &Ui, text: impl Into<String>) -> Self {
@@ -134,7 +134,6 @@ impl Button {
     pub(super) fn tool(ui: &Ui, symbol: &str) -> Self {
         let mut button = Self::secondary(ui, symbol).sized(CONTROL);
         button.font = 20.;
-        button.ink = controls::palette(ui).link_blue;
         button
     }
 }
@@ -171,11 +170,24 @@ impl Widget for Button {
             let tint = self.fill.lerp_to_gamma(self.hover, t);
             let mut fg = rect;
             if enabled && rect.width() > 8. {
-                if !down {
-                    p.add(shadow(pal, 2).as_shape(rect, RADIUS));
+                let primary = self.ink == Color32::WHITE && self.fill == pal.apple_blue;
+                if primary && !down {
+                    let mut glow = shadow(pal, 3);
+                    glow.color = pal.apple_blue.gamma_multiply(0.24);
+                    p.add(glow.as_shape(rect, RADIUS));
+                } else if !down && self.width != Some(CONTROL) {
+                    p.add(shadow(pal, 1).as_shape(rect, RADIUS));
                 }
-                let depth = if down { 0. } else { 2. };
-                fg.min.y += 2. - depth;
+                let depth = if down {
+                    0.
+                } else if primary {
+                    2.
+                } else {
+                    1.
+                };
+                if down {
+                    fg.min.y += 2.;
+                }
                 let base = if down { fg } else { rect };
                 p.rect_filled(base, RADIUS, self.edge);
                 fg.max.y = rect.bottom() - depth;
@@ -184,7 +196,7 @@ impl Widget for Button {
                 } else {
                     tint
                 };
-                let shine = if down {
+                let shine = if down || !primary {
                     0.
                 } else if pal.dark {
                     0.06

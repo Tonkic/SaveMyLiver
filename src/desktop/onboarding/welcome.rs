@@ -1,82 +1,5 @@
 //! Goal-first landing page. The illustration scales with the viewport, not the DPI.
 use super::*;
-use egui::{Rect, Shape, Stroke};
-
-fn handheld(ui: &mut Ui, height: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(height * 1.42, height), egui::Sense::hover());
-    let p = ui.painter();
-    let pal = controls::palette(ui);
-    let s = height / 160.;
-    let at = |x, y| rect.center() + vec2(x, y) * s;
-    let rgb = Color32::from_rgb;
-    let blue = if pal.dark {
-        rgb(117, 168, 255)
-    } else {
-        rgb(61, 94, 215)
-    };
-    let mint = rgb(65, 207, 170);
-    let ink = rgb(45, 66, 142);
-    let rim = Stroke::new(2.6 * s, ink);
-    p.circle_filled(at(-11., -5.), 72. * s, pal.active_tint);
-    p.circle_filled(at(46., 15.), 51. * s, pal.green_bg);
-    let panel = |x, y, w, h, r: f32, color| {
-        let rect = Rect::from_center_size(at(x, y), vec2(w, h) * s);
-        p.rect_filled(rect, r * s, color);
-        p.rect_stroke(rect, r * s, rim, egui::StrokeKind::Inside);
-    };
-    panel(-3., 9., 162., 94., 24., blue);
-    panel(-3., 3., 162., 94., 24., rgb(230, 235, 255));
-    panel(-3., -1., 94., 68., 14., rgb(55, 83, 187));
-    for x in [-17., 11.] {
-        p.line_segment(
-            [at(x, -10.), at(x, -4.)],
-            Stroke::new(5. * s, Color32::WHITE),
-        );
-    }
-    p.add(Shape::line(
-        (0..=16)
-            .map(|i| {
-                let x = i as f32 - 8.;
-                at(x * 1.6 - 3., 14. - 0.088 * x * x)
-            })
-            .collect(),
-        Stroke::new(3.8 * s, Color32::WHITE),
-    ));
-    for axis in [vec2(1., 0.), vec2(0., 1.)] {
-        let mid = at(-66., 1.);
-        p.line_segment(
-            [mid - axis * (7. * s), mid + axis * (7. * s)],
-            Stroke::new(5. * s, ink),
-        );
-    }
-    for (x, y, color) in [(55., 7., mint), (66., -4., rgb(255, 172, 95))] {
-        p.circle_filled(at(x, y), 5. * s, color);
-        p.circle_stroke(at(x, y), 5. * s, Stroke::new(1.6 * s, ink));
-    }
-    p.circle_filled(at(58., -39.), 23. * s, pal.nav_bg);
-    p.circle_filled(at(58., -39.), 19. * s, rgb(19, 166, 130));
-    p.add(Shape::line(
-        vec![at(49., -39.), at(56., -32.), at(68., -46.)],
-        Stroke::new(4. * s, Color32::WHITE),
-    ));
-    for (x, y, r, c) in [
-        (-85., -45., 9., blue),
-        (89., 39., 8., mint),
-        (-55., -62., 5., mint),
-    ] {
-        for sign in [-1., 1.] {
-            p.add(Shape::convex_polygon(
-                vec![
-                    at(x - r * 0.65, y),
-                    at(x, y + sign * r),
-                    at(x + r * 0.65, y),
-                ],
-                c,
-                Stroke::NONE,
-            ));
-        }
-    }
-}
 
 pub(super) fn primary_action(ui: &mut Ui, text: &str) -> bool {
     ui.add(primary(ui, text).sized(ui.available_width()))
@@ -116,14 +39,13 @@ impl Guide {
                     .color(controls::palette(ui).green),
             );
         } else {
-            caption(ui, "发给 AI CLI 或 Agent");
+            caption(ui, "粘贴到 AI 对话框发送");
         }
     }
 }
 
 impl Desktop {
     pub(super) fn welcome(&mut self, ui: &mut Ui) {
-        let pal = controls::palette(ui);
         let state = self.connection_state.as_ref();
         let running = assistance::queue_banner(state).is_some()
             || state.is_some_and(|v| {
@@ -132,19 +54,15 @@ impl Desktop {
                     .any(|c| c["running_task"].is_object())
             });
         let height = ui.available_height();
-        let art = ((height - 180.) * 0.54).clamp(64., 158.);
+        let reserve = 174.
+            + if running { 42. } else { 0. }
+            + if self.home.games.is_empty() { 0. } else { 26. };
+        let art = (height - reserve).clamp(92., (ui.available_width() * 0.67).clamp(92., 290.));
+        let avatar = self.brand_avatar(ui.ctx()).id();
         ui.vertical_centered(|ui| {
-            ui.spacing_mut().item_spacing.y = 4.;
-            ui.add_space(((height - art - 210.) * 0.35).max(0.));
-            handheld(ui, art);
-            ui.label(
-                RichText::new("日常交给 AI")
-                    .strong()
-                    .size(23.)
-                    .color(pal.ink),
-            );
-            caption(ui, "游戏在分身运行，不占用你的键鼠");
-            ui.add_space((height * 0.07).clamp(8., 36.));
+            ui.add_space(((height - art - reserve) * 0.40).max(0.));
+            art::banner(ui, avatar, art);
+            ui.add_space(6.);
             self.prompt_panel(ui);
             if running && link(ui, "查看运行进度") {
                 self.page = 0;
@@ -166,26 +84,97 @@ impl Desktop {
     }
 
     fn prompt_panel(&mut self, ui: &mut Ui) {
-        let pal = controls::palette(ui);
-        if !self.home.games.is_empty() {
-            let names = self.home.games.join("、");
-            ui.add(egui::Label::new(RichText::new(&names).size(15.).color(pal.ink)).truncate())
+        controls::card(ui, |ui| {
+            let pal = controls::palette(ui);
+            ui.horizontal(|ui| {
+                let width = (ui.available_width() - surface::CONTROL - surface::GAP).max(0.);
+                let (rect, choose) =
+                    ui.allocate_exact_size(vec2(width, surface::CONTROL), egui::Sense::click());
+                let choose = choose.on_hover_cursor(egui::CursorIcon::PointingHand);
+                choose.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "选择游戏")
+                });
+                let p = ui.painter();
+                let tint = if choose.is_pointer_button_down_on() {
+                    pal.control_gray
+                } else if choose.hovered() || choose.has_focus() {
+                    pal.active_tint
+                } else {
+                    pal.surface
+                };
+                p.rect_filled(rect, surface::RADIUS, tint);
+                if choose.has_focus() {
+                    p.rect_stroke(
+                        rect,
+                        surface::RADIUS,
+                        egui::Stroke::new(1.5_f32, pal.link_blue),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let at = rect.left_center();
+                p.text(
+                    at + vec2(21., 0.),
+                    egui::Align2::CENTER_CENTER,
+                    icon::GAME_CONTROLLER,
+                    egui::FontId::proportional(21.),
+                    pal.link_blue,
+                );
+                p.text(
+                    at + vec2(40., 0.),
+                    egui::Align2::LEFT_CENTER,
+                    "选择游戏",
+                    egui::FontId::proportional(16.),
+                    pal.ink,
+                );
+                if !self.home.games.is_empty() {
+                    p.text(
+                        rect.right_center() - vec2(32., 0.),
+                        egui::Align2::RIGHT_CENTER,
+                        format!("{} 款", self.home.games.len()),
+                        egui::FontId::proportional(14.),
+                        pal.link_blue,
+                    );
+                }
+                p.text(
+                    rect.right_center() - vec2(15., 0.),
+                    egui::Align2::CENTER_CENTER,
+                    icon::CARET_RIGHT,
+                    egui::FontId::proportional(15.),
+                    pal.muted,
+                );
+                if choose.clicked() {
+                    self.home.reset(Step::Games);
+                }
+                self.more_actions(ui);
+            });
+            if !self.home.games.is_empty() {
+                let names = self.home.games.join("、");
+                ui.add(
+                    egui::Label::new(RichText::new(&names).size(14.).color(pal.muted)).truncate(),
+                )
                 .on_hover_text(names);
+            }
+            ui.add_space(4.);
+            self.home.copy_action(ui);
+        });
+    }
+
+    fn more_actions(&mut self, ui: &mut Ui) {
+        let more = ui
+            .add(surface::Button::tool(ui, icon::DOTS_THREE))
+            .on_hover_text("更多");
+        let popup = more.id.with("actions");
+        if more.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(popup));
         }
-        self.home.copy_action(ui);
-        ui.add_space(4.);
-        ui.horizontal(|ui| {
-            let half = (ui.available_width() - surface::GAP) * 0.5;
-            if ui.add(surface::Button::secondary(ui, "选择游戏").sized(half)).clicked() {
-                self.home.reset(Step::Games);
-            }
-            let more = ui.add(surface::Button::secondary(ui, format!("更多  {}", icon::CARET_DOWN)).sized(half));
-            let popup = more.id.with("actions");
-            if more.clicked() {
-                ui.memory_mut(|m| m.toggle_popup(popup));
-            }
-            egui::popup_above_or_below_widget(ui, popup, &more, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-                ui.set_width(half - 16.);
+        egui::popup_above_or_below_widget(
+            ui,
+            popup,
+            &more,
+            egui::AboveOrBelow::Above,
+            egui::PopupCloseBehavior::CloseOnClick,
+            |ui| {
+                ui.set_width(140.);
                 ui.spacing_mut().interact_size.y = surface::INLINE;
                 if ui.button("查看提示词").clicked() {
                     self.detail = Some(setup_prompt(&self.home.games));
@@ -196,8 +185,8 @@ impl Desktop {
                 if ui.button("接入与确认").clicked() {
                     self.detail = Some("保持护肝酱运行，把提示词发给支持本地 MCP 的 AI。\n\nAI 找不到工具？在「设置 → 高级」注册 AI 客户端并重启客户端，或复制通用 MCP 配置。\n\n请让 AI 核对游戏、分身和任务是否匹配，并说明是否启用。复制提示词或连接分身不代表配置完成。".into());
                 }
-            });
-        });
+            },
+        );
     }
 }
 

@@ -34,18 +34,18 @@ impl Palette {
     pub(super) const fn light() -> Self {
         Self {
             dark: false,
-            canvas: Color32::from_rgb(237, 241, 248),
+            canvas: Color32::from_rgb(244, 244, 250),
             card_bg: Color32::WHITE,
-            nav_bg: Color32::WHITE,
-            surface: Color32::from_rgb(241, 245, 251),
-            control_gray: Color32::from_rgb(221, 228, 240),
-            active_tint: Color32::from_rgb(218, 234, 255),
-            border: Color32::from_rgb(211, 220, 235),
-            steel: Color32::from_rgb(139, 156, 180),
-            ink: Color32::from_rgb(25, 39, 65),
-            muted: Color32::from_rgb(83, 101, 128),
-            link_blue: Color32::from_rgb(27, 88, 184),
-            apple_blue: Color32::from_rgb(31, 98, 211),
+            nav_bg: Color32::from_rgb(252, 252, 255),
+            surface: Color32::from_rgb(241, 241, 249),
+            control_gray: Color32::from_rgb(225, 226, 240),
+            active_tint: Color32::from_rgb(232, 230, 255),
+            border: Color32::from_rgb(216, 217, 233),
+            steel: Color32::from_rgb(146, 149, 179),
+            ink: Color32::from_rgb(30, 29, 56),
+            muted: Color32::from_rgb(95, 99, 126),
+            link_blue: Color32::from_rgb(80, 65, 195),
+            apple_blue: Color32::from_rgb(91, 77, 215),
             launch_orange: Color32::from_rgb(182, 68, 0),
             orange_bg: Color32::from_rgb(255, 243, 230),
             green: Color32::from_rgb(24, 134, 62),
@@ -55,25 +55,25 @@ impl Palette {
             danger_hover: Color32::from_rgb(255, 228, 228),
             danger_border: Color32::from_rgb(245, 194, 194),
             switch_off: Color32::from_rgb(220, 220, 226),
-            switch_on: Color32::from_rgb(0, 113, 227),
+            switch_on: Color32::from_rgb(91, 77, 215),
         }
     }
 
     pub(super) const fn dark() -> Self {
         Self {
             dark: true,
-            canvas: Color32::from_rgb(16, 22, 33),
-            card_bg: Color32::from_rgb(32, 42, 59),
-            nav_bg: Color32::from_rgb(24, 32, 47),
-            surface: Color32::from_rgb(41, 54, 73),
-            control_gray: Color32::from_rgb(53, 68, 92),
-            active_tint: Color32::from_rgb(35, 68, 113),
-            border: Color32::from_rgb(58, 75, 98),
-            steel: Color32::from_rgb(132, 149, 175),
-            ink: Color32::from_rgb(239, 244, 253),
-            muted: Color32::from_rgb(172, 187, 209),
-            link_blue: Color32::from_rgb(137, 195, 255),
-            apple_blue: Color32::from_rgb(40, 107, 214),
+            canvas: Color32::from_rgb(19, 19, 30),
+            card_bg: Color32::from_rgb(34, 34, 51),
+            nav_bg: Color32::from_rgb(25, 25, 39),
+            surface: Color32::from_rgb(45, 45, 66),
+            control_gray: Color32::from_rgb(58, 58, 83),
+            active_tint: Color32::from_rgb(61, 55, 110),
+            border: Color32::from_rgb(62, 62, 85),
+            steel: Color32::from_rgb(138, 139, 171),
+            ink: Color32::from_rgb(245, 244, 255),
+            muted: Color32::from_rgb(177, 177, 203),
+            link_blue: Color32::from_rgb(184, 177, 255),
+            apple_blue: Color32::from_rgb(99, 84, 220),
             launch_orange: Color32::from_rgb(255, 159, 10),
             orange_bg: Color32::from_rgb(54, 34, 14),
             green: Color32::from_rgb(48, 209, 88),
@@ -83,7 +83,7 @@ impl Palette {
             danger_hover: Color32::from_rgb(72, 28, 28),
             danger_border: Color32::from_rgb(112, 42, 42),
             switch_off: Color32::from_rgb(58, 58, 60),
-            switch_on: Color32::from_rgb(0, 113, 227),
+            switch_on: Color32::from_rgb(109, 94, 234),
         }
     }
 
@@ -455,33 +455,33 @@ pub(super) fn nav_item(ui: &mut Ui, width: f32, symbol: &str, name: &str, active
         response.hovered() || response.has_focus(),
         0.12,
     );
-    let fill = pal
-        .nav_bg
-        .lerp_to_gamma(pal.surface, hover)
-        .lerp_to_gamma(pal.active_tint, t);
-    let pill_rect = Rect::from_center_size(rect.center(), vec2(width.min(112.), 40.));
+    let p = ui.painter();
+    let hover_rect = rect.shrink2(vec2(3., 2.));
+    p.rect_filled(
+        hover_rect,
+        surface::RADIUS,
+        pal.nav_bg.lerp_to_gamma(pal.surface, hover),
+    );
     if t > 0.0 {
-        let mut shade = surface::shadow(pal, 1);
-        shade.color = shade.color.gamma_multiply(t);
-        ui.painter().add(shade.as_shape(pill_rect, surface::RADIUS));
+        let bar = Rect::from_center_size(rect.center_top() - vec2(0., 3.), vec2(28. * t, 3.));
+        p.rect_filled(bar, 2., pal.link_blue.gamma_multiply(t));
     }
-    ui.painter().rect_filled(pill_rect, surface::RADIUS, fill);
     let color = pal
         .muted
         .lerp_to_gamma(pal.ink, hover)
         .lerp_to_gamma(pal.link_blue, t);
     ui.painter().text(
-        rect.center() + vec2(0., -8.),
+        rect.center() + vec2(0., -9.),
         Align2::CENTER_CENTER,
         symbol,
-        FontId::proportional(17.5 + t * 0.5),
+        FontId::proportional(20.),
         color,
     );
     ui.painter().text(
-        rect.center() + vec2(0., 10.),
+        rect.center() + vec2(0., 11.),
         Align2::CENTER_CENTER,
         name,
-        FontId::proportional(12.),
+        FontId::proportional(14.),
         color,
     );
     response

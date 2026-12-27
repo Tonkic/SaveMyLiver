@@ -1707,12 +1707,16 @@ impl Desktop {
     }
     fn brand_avatar(&mut self, ctx: &egui::Context) -> &egui::TextureHandle {
         self.brand_tex.get_or_insert_with(|| {
-            let icon = app_icon();
+            // Use the full artwork on the banner, not the 64 px taskbar icon.
+            let icon =
+                image::load_from_memory(include_bytes!("../docs/assets/savemyliver-icon.png"))
+                    .expect("embedded SaveMyLiver artwork")
+                    .to_rgba8();
             ctx.load_texture(
                 "brand-avatar",
                 egui::ColorImage::from_rgba_unmultiplied(
-                    [icon.width as usize, icon.height as usize],
-                    &icon.rgba,
+                    [icon.width() as usize, icon.height() as usize],
+                    icon.as_raw(),
                 ),
                 egui::TextureOptions::LINEAR,
             )
@@ -1729,7 +1733,7 @@ impl Desktop {
         egui::TopBottomPanel::top("topbar")
             .frame(
                 egui::Frame::new()
-                    .fill(pal.nav_bg)
+                    .fill(pal.canvas)
                     .inner_margin(egui::Margin::symmetric(if narrow { 12 } else { 16 }, 9)),
             )
             .show(ctx, |ui| {
@@ -1742,26 +1746,12 @@ impl Desktop {
                         egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
                         Color32::WHITE,
                     );
-                    if self.page == 0 {
-                        ui.painter().text(
-                            egui::pos2(ui.max_rect().center().x, avatar_rect.center().y),
-                            egui::Align2::CENTER_CENTER,
-                            TITLES[0],
-                            egui::FontId::proportional(20.),
-                            pal.link_blue,
-                        );
+                    let title = if self.page == HOME {
+                        "护肝酱"
                     } else {
-                        ui.label(
-                            RichText::new(if self.page == HOME {
-                                "护肝酱"
-                            } else {
-                                TITLES[self.page]
-                            })
-                            .size(17.5)
-                            .strong()
-                            .color(pal.ink),
-                        );
-                    }
+                        TITLES[self.page]
+                    };
+                    ui.label(RichText::new(title).size(19.).strong().color(pal.ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let (glyph, tip) = if self.dark_mode {
                             (icon::SUN, "切换浅色外观")
@@ -1773,12 +1763,6 @@ impl Desktop {
                         }
                     });
                 });
-                let bottom_y = ui.max_rect().bottom() + 8.;
-                ui.painter().hline(
-                    ui.max_rect().x_range(),
-                    bottom_y,
-                    egui::Stroke::new(1_f32, pal.border),
-                );
             });
         if toggle_theme {
             let next = !self.dark_mode;
@@ -1807,7 +1791,7 @@ impl Desktop {
                 ui.painter().hline(
                     ui.max_rect().x_range(),
                     ui.cursor().top() - 5.,
-                    egui::Stroke::new(1_f32, pal.border),
+                    egui::Stroke::new(1_f32, pal.border.gamma_multiply(0.55)),
                 );
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 3. * ui.spacing().item_spacing.x) / 4.;

@@ -628,6 +628,12 @@ mod tests {
         capture("monitor_channels_home", vec2(420., 680.), false, &mut home);
         capture(
             "monitor_channels_home_dark",
+            vec2(420., 680.),
+            true,
+            &mut home,
+        );
+        capture(
+            "monitor_channels_home_compact",
             vec2(340., 460.),
             true,
             &mut home,
@@ -637,13 +643,19 @@ mod tests {
             home.home.example(screen);
             capture(
                 &format!("monitor_channels_{screen}"),
-                vec2(440., 680.),
+                vec2(420., 680.),
                 false,
                 &mut home,
             );
             if screen == "games" {
                 capture(
                     "monitor_channels_games_dark",
+                    vec2(420., 680.),
+                    true,
+                    &mut home,
+                );
+                capture(
+                    "monitor_channels_games_compact",
                     vec2(340., 460.),
                     true,
                     &mut home,

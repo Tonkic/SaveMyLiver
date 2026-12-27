@@ -273,7 +273,9 @@ impl Directory {
                 base.lerp_to_gamma(pal.apple_blue, 0.07 * hover)
             };
             surface::card(ui, r, fill, selected || response.has_focus(), down);
-            let center = r.left_center() + vec2(26., 0.);
+            let art_rect =
+                egui::Rect::from_center_size(r.left_center() + vec2(32., 0.), vec2(44., 44.));
+            let text_x = 64.;
             if let Some(path) = &game.icon
                 && !self.icons.contains_key(path)
                 && self.icons.len() < 128
@@ -289,32 +291,14 @@ impl Directory {
             if let Some(Some(tex)) = game.icon.as_ref().and_then(|p| self.icons.get(p)) {
                 p.image(
                     tex.id(),
-                    egui::Rect::from_center_size(center, vec2(28., 28.)),
+                    art_rect,
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                     Color32::WHITE,
                 );
             } else {
-                let (bg, fg) = match game.capability {
-                    _ if selected => (pal.apple_blue, Color32::WHITE),
-                    Capability::Bound => (pal.green_bg, pal.green),
-                    Capability::Disabled => (pal.orange_bg, pal.launch_orange),
-                    Capability::Preset => (pal.active_tint, pal.link_blue),
-                    _ => (pal.surface, pal.muted),
-                };
-                p.rect_filled(
-                    egui::Rect::from_center_size(center, vec2(34., 34.)),
-                    11.,
-                    bg,
-                );
-                p.text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    icon::GAME_CONTROLLER,
-                    egui::FontId::proportional(19.),
-                    fg,
-                );
+                art::cover(p, art_rect, &game.name);
             }
-            let mark = r.right_center() - vec2(17., 0.);
+            let mark = r.right_center() - vec2(19., 0.);
             if selected {
                 p.circle_filled(mark, 10., pal.apple_blue);
                 p.text(
@@ -325,22 +309,21 @@ impl Directory {
                     Color32::WHITE,
                 );
             } else {
-                p.circle_filled(mark, 9., pal.surface);
-                p.circle_stroke(mark, 9., egui::Stroke::new(1_f32, pal.steel));
+                p.circle_stroke(mark, 8., egui::Stroke::new(1.3_f32, pal.steel));
             }
             let mut job = egui::text::LayoutJob::simple_singleline(
                 game.name.clone(),
                 egui::FontId::proportional(16.),
                 if enabled { pal.ink } else { pal.muted },
             );
-            job.wrap.max_width = (width - 82.).max(30.);
+            job.wrap.max_width = (width - text_x - 32.).max(30.);
             job.wrap.max_rows = 1;
             job.wrap.break_anywhere = true;
             let text = p.layout_job(job);
             p.galley(
                 r.left_top()
                     + vec2(
-                        50.,
+                        text_x,
                         (if shared_status {
                             surface::TILE / 2.
                         } else {
@@ -358,7 +341,7 @@ impl Directory {
                     _ => pal.muted,
                 };
                 p.text(
-                    r.left_top() + vec2(50., 46.),
+                    r.left_top() + vec2(text_x, 46.),
                     egui::Align2::LEFT_CENTER,
                     game.capability.label(),
                     egui::FontId::proportional(14.),
@@ -604,6 +587,43 @@ mod tests {
                 .iter()
                 .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="未启用"));
             assert_eq!(has_status, !shared);
+        }
+    }
+
+    #[test]
+    fn cached_icon_replaces_the_landscape_without_changing_selection() {
+        let ctx = egui::Context::default();
+        let tex = ctx.load_texture(
+            "mock",
+            egui::ColorImage::from_rgba_unmultiplied([1, 1], &[255; 4]),
+            egui::TextureOptions::LINEAR,
+        );
+        let path = PathBuf::from("fixture");
+        let game = Game {
+            name: "示例游戏".into(),
+            local: true,
+            capability: Capability::Unknown,
+            icon: Some(path.clone()),
+        };
+        let mut dir = Directory::default();
+        for ready in [false, true] {
+            dir.icons.insert(path.clone(), ready.then(|| tex.clone()));
+            let out = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    dir.tile(ui, &game, 180., true, true, true);
+                });
+            });
+            let uses_icon = out
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Mesh(m) if m.texture_id==tex.id()));
+            assert_eq!(uses_icon, ready);
+            assert!(
+                out.shapes.iter().any(
+                    |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==icon::CHECK)
+                )
+            );
+            assert!(dir.drawing.is_none());
         }
     }
 

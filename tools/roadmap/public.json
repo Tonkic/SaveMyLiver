@@ -70,6 +70,31 @@
   ],
   "prompts": [
     {
+      "id": "13436cd329934e908c36476d30a93c89",
+      "goal": "monitor",
+      "text": "护肝酱的首页和游戏选择页看起来还是有点单调。能参考优秀的游戏库和桌面应用，重新设计首页、游戏卡片和导航吗？希望深浅色都好看，小窗口也方便操作，仍然能直接复制提示词交给 AI。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T19:09:31+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/controls.rs",
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/art.rs",
+        "src/desktop/onboarding/directory.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/surface.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "ba1971af9f93445284c2250b8759e8e2",
       "goal": "monitor",
       "text": "整个管理器的选项看起来都只有描边，选中和没选中不太好分。希望卡片更有层次，按钮有一点立体感。尤其是选择游戏页，上下按钮的大小和间距要统一，不要再加解释文字。",
