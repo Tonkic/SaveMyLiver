@@ -3,8 +3,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
 
-const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP。先用 game_targets 核对副会话和窗口，再用 game_view 确认 d3d11 原生 image。缺工具或图片、未知画面、未决回执或 STOP 就停，不重发，不通过 CLI、文件、浏览器、脚本或直连 Yomori 回退。仅限独立副会话、单输入源；禁用全局键鼠，不绕过反作弊或验证码，不读凭据。获授权才用 game_keyframe 留去隐私图片。\n\
-先查 admin_state。agent_only=true 时仅脚本→当前 Agent 两层交接，不向用户请求审批。中断后由 Agent 核实释放和新画面，按原授权自行恢复或跳过受阻项；禁止重放未决输入，STOP 立即停止。\n\
+const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP。先用 game_targets 核对副会话和窗口，再用 game_view 确认 d3d11 原生 image。缺工具或图片、未知画面、未决回执时暂停输入并核实，不通过 CLI、文件、浏览器、脚本或直连 Yomori 回退。仅限独立副会话、单输入源；禁用全局键鼠，不绕过反作弊或验证码，不读凭据。获授权才用 game_keyframe 留去隐私图片。\n\
+先查 admin_state。agent_only=true 时仅脚本→当前 Agent 两层交接，不向用户请求审批。中断后由 Agent 核实回执、释放和新画面，按原授权自行恢复或跳过受阻项；未决时仅查状态，STOP 立即停止。\n\
 观察用 game_observe，等待用 game_wait，低频操作用 game_input，跑图用 game_align / game_navigate。攻略先查 game_guide，不足再联网或用 guide_search；网页仅作参考，操作前核实现场。\n\
 活动用 event_catalog → event_context → event_watch，双帧唯一匹配且获授权才 event_execute。每个活动一个主包；社区用 plugin_manage 的 community_list / community_install。\n\
 经授权的离线操作记录用 demonstration 导入和整理，草稿须复核，不授予输入权。\n\
@@ -46,7 +46,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "daily_update",
-        "搭建或更新 Yomori 旧版每日任务，不启动游戏。先 status；help 可传 topic 查动作。写入需 full、摘要和确认；未决不重发。",
+        "搭建或更新 Yomori 旧版每日任务，不启动游戏。先 status；help 可传 topic 查动作。写入需 full、摘要和确认；未决时查 status。",
         json!({"action":{"type":"string","enum":crate::scripts::daily_update::actions()},"topic":text,
             "recipe":{"type":"object","properties":{"format":{"type":"integer","const":1},"project_id":text,"preset_id":text},"required":["format","project_id","preset_id"],"additionalProperties":false},
             "channel_id":text,"task_id":text,"update_from":text,"digest":text,"confirm_update":yes,"confirm_resolved":yes}),
@@ -717,7 +717,7 @@ impl Inbox {
             self.0.push((id.clone(), Arc::downgrade(&flag)));
         }
         tx.try_send(Ok((line, flag)))
-            .map_err(|_| anyhow::anyhow!("MCP inbox full or disconnected; do not replay"))
+            .map_err(|_| anyhow::anyhow!("MCP inbox full or disconnected; request not queued"))
     }
     fn read(&mut self, src: &mut impl BufRead, tx: &SyncSender<Incoming>) -> Result<()> {
         while let Some(line) = read_request(src)? {
@@ -819,7 +819,7 @@ pub fn serve() -> Result<()> {
                     && !offline_help
                 {
                     v.get("id")
-                        .map(|id| error(id, -32800, "cancelled before dispatch; do not replay"))
+                        .map(|id| error(id, -32800, "cancelled before dispatch"))
                 } else {
                     crate::exploration_evidence::cancellable(cancel, || handle(&v))
                 };

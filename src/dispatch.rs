@@ -73,7 +73,7 @@ pub(crate) const UPDATE_PENDING: &str = "runs/rust-daily/update-pending.json";
 pub(crate) fn require_update_settled(root: &Path) -> Result<()> {
     ensure!(
         !root.join(UPDATE_PENDING).try_exists()?,
-        "pending daily update; use daily_update status, do not resend"
+        "pending daily update; use daily_update status"
     );
     Ok(())
 }

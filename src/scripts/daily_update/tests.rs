@@ -289,7 +289,7 @@ fn managed_refresh_lost_reply_is_not_replayed() -> Result<()> {
     let unknown = contract::guide(call(json!({"action":"status"}))?);
     assert_eq!(unknown["state"], "unconfirmed");
     assert_eq!(unknown["next"], "review_in_yomori");
-    assert!(unknown["hint"].as_str().unwrap().contains("不重发"));
+    assert!(unknown["hint"].as_str().unwrap().contains("保留记录"));
     assert_eq!(api.writes.borrow().len(), 1);
     Ok(())
 }

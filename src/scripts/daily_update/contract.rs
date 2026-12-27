@@ -15,7 +15,7 @@ const ACTIONS: &[Action] = &[
         name: "status",
         required: &[],
         optional: &[],
-        hint: "查询原操作，有未决记录时不重发。",
+        hint: "查询原操作，未决时保留记录并核对状态。",
     },
     Action {
         name: "discover",
@@ -119,7 +119,7 @@ pub(super) fn guide(mut result: Value) -> Value {
         "create_channel_in_yomori" => "请本人在 Yomori 创建并连接通道，再查 discover。",
         "connect_channel_in_yomori" => "请先在 Yomori 连接目标通道，再查 discover。",
         "review_in_yomori" if result["pending"] == true => {
-            "回执不明，不重发。请本人在 Yomori 核实操作和结果，未确认结束前保留记录。"
+            "回执不明。请在 Yomori 核实操作和结果，未确认结束前保留记录。"
         }
         "review_in_yomori" => {
             "绑定一致，不代表已启用或执行成功。请本人核对登录、脚本选项和资源预算。"

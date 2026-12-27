@@ -21,7 +21,7 @@ fn label(v: &Value) -> Option<&str> {
 
 fn save(root: Option<&Path>, row: &Value) {
     if root.is_none_or(|r| store::append(r, row).is_err()) {
-        eprintln!("local journal unavailable; do not repeat input");
+        eprintln!("local journal unavailable; verify operation status separately");
     }
 }
 
@@ -228,7 +228,7 @@ pub(crate) fn archive(root: &Path, run: &Value) {
 
 fn suggestion(row: &Value, repeated: bool) -> &'static str {
     if row["tool"] == "script_run" && row["queue_idle"] == false {
-        return "verify_release_no_retry";
+        return "verify_release_and_state";
     }
     match row["code"].as_str().unwrap_or_default() {
         "release_uncertain"
@@ -241,7 +241,7 @@ fn suggestion(row: &Value, repeated: bool) -> &'static str {
         | "queue_unknown"
         | "queue_abnormal"
         | "watch_unavailable"
-        | "observation_gap" => "verify_release_no_retry",
+        | "observation_gap" => "verify_release_and_state",
         "terminal_confirmed" | "completed" | "ended_unverified" | "stop_watch_matched" => {
             "verify_game_result"
         }

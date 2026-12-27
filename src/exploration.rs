@@ -303,7 +303,7 @@ pub fn capture(
         let s = session
             .as_ref()
             .filter(|s| s.activity == id)
-            .context("inactive exploration; do not resend")?;
+            .context("inactive exploration; check exploration status and activity_id")?;
         record_call(s, name, id, args, run)
     })
 }
@@ -495,16 +495,16 @@ fn record_call(
     }
     if experiment && name == "event_execute" && !failed {
         let snapshot = trial::proof(&t["rounds"][i]);
-        let proof =
-            versions::put(&s.dir, &t, &snapshot).context("trial receipt write failed; no retry")?;
+        let proof = versions::put(&s.dir, &t, &snapshot)
+            .context("trial receipt write failed; check trial state")?;
         t["rounds"][i]["proof"] = json!(proof);
     }
     increment(&mut t, "spent", c.spent);
     bump(&mut t);
-    store::save(&s.dir, &t).context("evidence commit failed; no retry")?;
+    store::save(&s.dir, &t).context("evidence commit failed; check exploration status")?;
     ensure!(
         pin.is_some() && c.dropped == 0,
-        "incomplete exploration evidence; do not repeat input"
+        "incomplete exploration evidence; review round summary"
     );
     result
 }

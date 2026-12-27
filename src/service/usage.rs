@@ -63,7 +63,7 @@ pub(super) fn measure(
         {
             v["metrics_saved"] = json!(false);
         }
-        eprintln!("activity metrics unavailable; do not repeat input");
+        eprintln!("activity metrics unavailable; check the original operation result");
     }
     result
 }

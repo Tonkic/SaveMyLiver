@@ -27,7 +27,7 @@
 2. 通过当前宿主直连的 SML MCP 用 `game_view` 重新观察同一副会话窗口；始终核对 `d3d11` 和原生图片。无图或窗口身份不明时停止，不换工具取图，也不重发输入。
 3. 对旧版本，别把空的 `actions` 当作未派发的证据。用 `event_handoff` 核对可用的输入时间线，再与现场画面对照。
 
-在监控中选择目标窗口，活动运行或演练时选择“停止本次”。看到“正在停止”后，等待执行器到达检查点并处理释放回执。请求只针对当前运行，不撤回已经发送的操作，也不会阻止下一次运行。如有释放错误，先核对主控，不要重试。
+在监控中选择目标窗口，活动运行或演练时选择“停止本次”。看到“正在停止”后，等待执行器到达检查点并处理释放回执。请求只针对当前运行，不撤回已经发送的操作，也不会阻止下一次运行。如有释放错误，先在主控核对输入状态，确认已释放后再安排下一次运行。
 在 `event_handoff` 的 `run` 中查看 `diagnosis.code`、`timeline` 和 `timings_us`。输入耗时含回执，切换耗时与采集、识别重叠，不能直接相加。`source_still_visible` 与 `changed_unconfirmed` 都不确认进度。`frame_ring` 只记录元数据；显式启用 `cache_frames:true` 后，原 MCP 进程可按运行号和帧号返回最近 8 帧的识别区缩略图（最大 960 × 540），不会从日志路径读取图片。历史帧不能授权输入。
 
 排查慢系统交接（`run.route: slow` 且 `run.state: handoff`）时，先看 `run.proposal`：
@@ -123,7 +123,7 @@ Windows 启动代码会取消宿主标准输入、输出和错误句柄的继承
 
 只有排查或恢复时才查 `activity_metrics`。传 `{"history":"activity","activity_id":"round-01"}` 按轮次查；将 `history` 换为 `pack` 或 `task` 并把 `activity_id` 换成包 ID 或脚本任务 ID，可跨轮次查看。省略 `history` 保持原计量结果。显式查询才会把摘要返回调用方。
 
-`recent` 最多显示最近 3 组结果。`occurrences` 只统计近期分组中相同条件出现的次数，不是累计战败次数。`review_repeated_stop` 提示更换排查方向；`verify_release_no_retry` 先核实输入释放；`verify_game_result` 重新判断真实结算。`unpaired_starts` 仅统计当前查询范围内未配对的调用，按包查询的是已归档运行。历史不授予输入权限，也不会自动从旧坐标继续。
+`recent` 最多显示最近 3 组结果。`occurrences` 只统计近期分组中相同条件出现的次数，不是累计战败次数。`review_repeated_stop` 提示更换排查方向；`verify_release_and_state` 先核实输入释放和当前状态；`verify_game_result` 重新判断真实结算。`unpaired_starts` 仅统计当前查询范围内未配对的调用，按包查询的是已归档运行。历史不授予输入权限，也不会自动从旧坐标继续。
 
 ## 比较活动开销
 

@@ -359,7 +359,7 @@ fn pause(stop: &Path, ms: u64) -> Result<()> {
 
 fn batch_error(error: anyhow::Error, completed: usize) -> anyhow::Error {
     anyhow::anyhow!(
-        "direct input interrupted; completed={completed}; verify delivery and release, do not retry: {error}"
+        "direct input interrupted; completed={completed}; verify delivery and release, then recheck the target: {error}"
     )
 }
 
@@ -1031,7 +1031,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         })?;
         if crate::exploration_evidence::active() {
             sample(&after_input(api, t)?)
-                .context("input sent; post capture failed, do not retry")?;
+                .context("input sent; post capture failed; observe with game_view")?;
         }
         ("v2_stateless", json!(executed))
     };
@@ -1760,7 +1760,7 @@ mod tests {
         let err = channel_batch(&hook, &guard, [0, 0], false, &actions)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("completed=1") && err.contains("do not retry"));
+        assert!(err.contains("completed=1") && err.contains("verify delivery and release"));
         assert_eq!(api.calls.borrow().len(), 2);
         assert!(!guard.exists());
         Ok(())

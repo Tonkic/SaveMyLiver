@@ -573,13 +573,13 @@ fn candidate(root: &Path, ch: &str, task: &str, args: &Value) -> Result<Run> {
 fn submit_start(api: &impl Backend, req: Value) -> Result<Value> {
     let reply = api
         .call("yomori_tasks", req)
-        .context("dispatch unconfirmed; do not retry")?;
+        .context("dispatch unconfirmed; check script_run status")?;
     ensure!(
         reply["started"] != false
             && reply["ok"] != false
             && reply["success"] != false
             && reply["error"].is_null(),
-        "start rejected; verify queue and release, do not retry"
+        "start rejected; verify queue and release"
     );
     Ok(reply)
 }
@@ -624,9 +624,9 @@ pub(super) fn dispatch(
     save(root, &run)?;
     submit_start(api, req)?;
     run.reason = None;
-    save(root, &run).context("dispatched; patrol write failed, do not retry")?;
+    save(root, &run).context("dispatched; patrol write failed; check script_run status")?;
     drop(_guard);
-    launch(ch).context("dispatched; restart observer only, do not resend start")?;
+    launch(ch).context("dispatched; restart observer only")?;
     Ok(run.summary(run.progress.started))
 }
 

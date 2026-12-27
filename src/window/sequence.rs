@@ -140,7 +140,7 @@ impl Sequence<'_> {
             let late = scheduled.elapsed();
             ensure!(
                 late <= Duration::from_millis(a.tolerance()),
-                "sequence deadline missed; do not replay"
+                "sequence deadline missed; verify completed steps and current state"
             );
             match &a.command {
                 Command::Keys {

@@ -78,7 +78,7 @@ fn same_window_keeps_distinct_runs_and_unknown_delivery() -> Result<()> {
     }
     let results = recall(tmp.path(), "pack", "demo")?;
     assert_eq!(results["recent"][1]["run_id"], "r1");
-    assert_eq!(results["recent"][0]["next"], "verify_release_no_retry");
+    assert_eq!(results["recent"][0]["next"], "verify_release_and_state");
     let call = Call::new("script_run", &json!({"task":"demo"}), None, 15).unwrap();
     store::append(tmp.path(), &call.row)?;
     let pending = recall(tmp.path(), "task", "demo")?;

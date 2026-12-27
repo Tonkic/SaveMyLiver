@@ -70,6 +70,40 @@
   ],
   "prompts": [
     {
+      "id": "23102e1fe4024c2a916e4b5822c9f06b",
+      "goal": "agent",
+      "text": "把报错里一概不让重试的说法删掉，直接告诉 AI 该核实什么、怎么接着做。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T15:34:42+08:00",
+      "codeFiles": [
+        "src/dispatch.rs",
+        "src/exploration.rs",
+        "src/exploration/summary.rs",
+        "src/journal.rs",
+        "src/journal/tests.rs",
+        "src/scripts/daily_update/contract.rs",
+        "src/scripts/daily_update/tests.rs",
+        "src/scripts/patrol.rs",
+        "src/service.rs",
+        "src/service/recovery.rs",
+        "src/service/usage.rs",
+        "src/window.rs",
+        "src/window/direct.rs",
+        "src/window/sequence.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "run",
+        "scripts"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "6a379a524c934259814253712fa04ca4",
       "goal": "agent",
       "text": "打开中断时交给 AI 和完全访问后，只保留脚本和 AI 两层。碰到报错让 AI 自己检查、恢复或换路继续，不要动不动停下来等我审批。",

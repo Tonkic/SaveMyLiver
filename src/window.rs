@@ -291,7 +291,7 @@ fn click_receipt(r: &Value, key: &str, point: [u32; 2], previous: u64) -> Result
             && number("released_at_100ns")? / 10 == released
             && hold > 0
             && (released - pressed).abs_diff(hold) <= 1,
-        "uncertain atomic click; do not retry"
+        "uncertain atomic click; verify delivery and release"
     );
     crate::exploration_evidence::receipt("atomic", r);
     Ok(seq)
@@ -850,7 +850,7 @@ fn capture_handoff(out: &mut Value, error: anyhow::Error) {
     out["handoff"] = json!(true);
     out["reason"] = json!("post_input_capture_failed");
     out["capture_error"] = json!(error.to_string().chars().take(240).collect::<String>());
-    out["instruction"] = json!("输入已派发，后续画面未确认。请重新观察，不要重放输入。");
+    out["instruction"] = json!("输入已派发，请用 game_view 核对操作后的画面。");
 }
 
 // A servo step is not reported until restart succeeds. Keep acknowledged
@@ -941,7 +941,7 @@ fn event_capture_failure(
     if preposition {
         out["input_stage"] = json!("preposition");
         out["click_dispatched"] = json!(false);
-        out["instruction"] = json!("本步只移动了指针，尚未点击。请重新观察，不要重放输入。");
+        out["instruction"] = json!("本步只移动了指针，尚未点击。请重新观察目标位置。");
     }
     out
 }
@@ -1169,7 +1169,7 @@ pub(crate) fn stateless_receipt(reply: Value) -> Result<Value> {
     if crate::exploration_evidence::active() {
         crate::exploration_evidence::receipt("stateless", &reply);
         crate::exploration_evidence::check()
-            .context("delivery or release unconfirmed; do not retry")?;
+            .context("delivery or release unconfirmed; check input status")?;
     }
     Ok(reply)
 }
@@ -2314,7 +2314,7 @@ pub(crate) fn run_program(
                 if let Err(error) = monitor.action(node.skill.as_deref(), frames, receipt.as_ref())
                 {
                     input.uncertain = true;
-                    return Err(error.context("action journal failed; do not retry"));
+                    return Err(error.context("action journal failed; verify action outcome"));
                 }
                 // Dispatch already succeeded. Publish the receipt before any fallible observation.
                 if input.v2.is_some()
@@ -2346,7 +2346,7 @@ pub(crate) fn run_program(
                             check()?;
                             let post = monitor.timed("post_capture",||input.frame(source)).map_err(|error| {
                         anyhow::anyhow!(
-                            "input released; post-action observation failed; do not retry: {error}"
+                            "input released; post-action observation failed; use game_view: {error}"
                         )
                     })?;
                             frames += 1;
@@ -2446,7 +2446,7 @@ pub(crate) fn run_program(
             .map(ToString::to_string)
             .unwrap_or_default();
         return Err(error.context(format!(
-            "{reason}; monitor unavailable; do not repeat input"
+            "{reason}; monitor unavailable; verify current state"
         )));
     }
     let mut output = result?;
