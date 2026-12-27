@@ -11,6 +11,8 @@ use std::{fs, path::Path};
 mod contract;
 pub(crate) use contract::actions;
 mod plan;
+#[cfg(windows)]
+pub(crate) use plan::GameSupport;
 pub(super) use plan::{binding, installed_presets};
 #[cfg(test)]
 mod tests;
@@ -86,15 +88,17 @@ fn save(path: &Path, record: &Value) -> Result<()> {
     plugins::atomic(path, &serde_json::to_vec(record)?)
 }
 
-// The game picker needs no installed inventory, channel or task scan.
+// Keep local task and installation details out of the game picker.
 #[cfg(windows)]
-pub(crate) fn catalog_names() -> Result<Vec<String>> {
+pub(crate) fn catalog_games() -> Result<Vec<GameSupport>> {
     let api = Local::new()?;
     ensure!(
         api.protocol()?.scripts,
         "Yomori script management unavailable"
     );
-    plan::catalog_names(&scripts(&api, json!({"action":"catalog"}))?)
+    let catalog = scripts(&api, json!({"action":"catalog"}))?;
+    let installed = scripts(&api, json!({"action":"installed"})).ok();
+    plan::catalog_games(&catalog, installed.as_ref())
 }
 
 fn operation_status(reply: &Value) -> String {

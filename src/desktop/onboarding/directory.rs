@@ -1,0 +1,585 @@
+//! Keep discovery sources independent. Neither a local hit nor a cached name is a task binding.
+use super::*;
+use crate::scripts::daily_update::{self, GameSupport};
+use std::{collections::BTreeSet, path::PathBuf};
+use titles::{Titles, key, valid_title};
+
+type Pending<T> = Option<Receiver<Result<T>>>;
+fn background<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Pending<T> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    Some(rx)
+}
+fn take<T>(rx: &mut Pending<T>) -> Option<Result<T>> {
+    let reply = match rx.as_ref()?.try_recv() {
+        Err(mpsc::TryRecvError::Empty) => return None,
+        Err(_) => Err(anyhow::anyhow!("discovery interrupted")),
+        Ok(v) => v,
+    };
+    *rx = None;
+    Some(reply)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Capability {
+    Unknown,
+    Search,
+    Preset,
+    Disabled,
+    Bound,
+}
+impl Capability {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Bound => "已配置",
+            Self::Disabled => "已配置 · 未启用",
+            Self::Preset => "有现成方案",
+            Self::Search => "AI 查找方案",
+            Self::Unknown => "待检测",
+        }
+    }
+}
+
+struct Game {
+    name: String,
+    local: bool,
+    capability: Capability,
+    icon: Option<PathBuf>,
+}
+
+#[derive(Default)]
+pub(super) struct Directory {
+    pub(super) titles: Titles,
+    cached: BTreeSet<String>,
+    support: Option<Vec<GameSupport>>,
+    scanned: scan::Found,
+    extra: scan::Found,
+    fetching: Pending<Titles>,
+    scanning: Pending<scan::Found>,
+    reading: Pending<Vec<GameSupport>>,
+    picking: Pending<scan::Found>,
+    icons: BTreeMap<PathBuf, Option<egui::TextureHandle>>,
+    drawing: Pending<(PathBuf, Option<egui::ColorImage>)>,
+    started: bool,
+    connected: bool,
+    feed_status: &'static str,
+    note: &'static str,
+}
+
+impl Directory {
+    pub(super) fn restore(&mut self) {
+        self.titles = Titles::bundled();
+        self.feed_status = "内置名录";
+        if let Ok(data) = titles::cached("game_catalog.json")
+            && let Ok(titles) = Titles::extended(&data)
+        {
+            self.titles = titles;
+            self.feed_status = "上次名录";
+        }
+        if let Ok(data) = titles::cached("desktop_game_names.json")
+            && let Ok(names) = serde_json::from_slice::<BTreeSet<String>>(&data)
+        {
+            self.cached = names;
+        }
+    }
+    fn refresh(&mut self, online: bool) {
+        self.started = true;
+        self.note = "";
+        self.icons.clear();
+        self.drawing = None;
+        self.scanning = background(|| Ok(scan::automatic()));
+        self.fetching = background(titles::download);
+        self.connected = false;
+        self.check_controller(online);
+    }
+    fn check_controller(&mut self, online: bool) {
+        if !online {
+            self.support = None;
+            self.reading = None;
+        } else if !self.connected {
+            self.reading = background(|| {
+                let games = daily_update::catalog_games()?;
+                let names: BTreeSet<_> = games
+                    .iter()
+                    .map(|g| g.name.trim())
+                    .filter(|s| valid_title(s))
+                    .collect();
+                if !names.is_empty() {
+                    let _ = titles::cache("desktop_game_names.json", &serde_json::to_vec(&names)?);
+                }
+                Ok(games)
+            });
+        }
+        self.connected = online;
+    }
+    fn busy(&self) -> bool {
+        self.fetching.is_some()
+            || self.scanning.is_some()
+            || self.reading.is_some()
+            || self.picking.is_some()
+    }
+    fn tick(&mut self, ui: &Ui, online: bool) {
+        if !self.started {
+            self.refresh(online);
+        } else {
+            self.check_controller(online);
+        }
+        // Do not move a card under a pressed pointer as data arrives.
+        if ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+            return;
+        }
+        if let Some(result) = take(&mut self.fetching) {
+            match result {
+                Ok(titles) => {
+                    self.titles = titles;
+                    self.feed_status = "在线名录";
+                }
+                Err(_) => self.feed_status = "本地名录",
+            }
+        }
+        if let Some(result) = take(&mut self.reading) {
+            self.support = result.ok();
+            if let Some(games) = &self.support {
+                self.cached = games.iter().map(|g| g.name.clone()).collect();
+            }
+        }
+        if let Some(Ok(found)) = take(&mut self.scanning) {
+            self.scanned = found;
+        }
+        if let Some(result) = take(&mut self.picking) {
+            if let Ok(found) = result
+                && !found.library.is_empty()
+            {
+                self.extra.library.extend(found.library);
+                self.note = "";
+            } else {
+                self.note = "此目录未发现游戏，可输入名称添加。";
+            }
+        }
+        if let Some(Ok((path, image))) = take(&mut self.drawing) {
+            self.icons.insert(
+                path,
+                image.map(|i| {
+                    ui.ctx()
+                        .load_texture("local-game", i, egui::TextureOptions::LINEAR)
+                }),
+            );
+        }
+        if self.busy() || self.drawing.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(180));
+        }
+    }
+
+    fn entries<'a>(
+        &self,
+        suggestions: impl Iterator<Item = &'a str>,
+        selected: &[String],
+    ) -> Vec<Game> {
+        let mut games: BTreeMap<String, Game> = BTreeMap::new();
+        let fallback = if self.support.is_some() {
+            Capability::Search
+        } else {
+            Capability::Unknown
+        };
+        let mut insert = |s: &str, cap: Capability| {
+            let name = self.titles.canonical(s);
+            if !valid_title(name) {
+                return;
+            }
+            let game = games.entry(key(name)).or_insert_with(|| Game {
+                name: name.to_owned(),
+                local: false,
+                capability: fallback,
+                icon: None,
+            });
+            game.capability = game.capability.max(cap);
+        };
+        for s in self.titles.all().chain(&self.cached).chain(selected) {
+            insert(s, fallback);
+        }
+        for s in suggestions {
+            insert(s, fallback);
+        }
+        for item in self.support.iter().flatten() {
+            let cap = match item.enabled {
+                Some(true) => Capability::Bound,
+                Some(false) => Capability::Disabled,
+                None if item.preset => Capability::Preset,
+                None => fallback,
+            };
+            insert(&item.name, cap);
+        }
+        for s in self.scanned.library.keys().chain(self.extra.library.keys()) {
+            insert(s, fallback);
+        }
+        for (s, icon) in self
+            .scanned
+            .hints
+            .iter()
+            .chain(&self.scanned.library)
+            .chain(&self.extra.library)
+        {
+            if let Some(game) = games.get_mut(&key(self.titles.canonical(s))) {
+                game.local = true;
+                if game.icon.is_none() {
+                    game.icon = icon.clone();
+                }
+            }
+        }
+        let mut games: Vec<_> = games.into_values().collect();
+        games.sort_by_key(|g| (!g.local, std::cmp::Reverse(g.capability)));
+        games
+    }
+
+    fn tile(
+        &mut self,
+        ui: &mut Ui,
+        game: &Game,
+        width: f32,
+        selected: bool,
+        enabled: bool,
+    ) -> bool {
+        let pal = controls::palette(ui);
+        let (r, response) = ui.allocate_exact_size(vec2(width, 76.), egui::Sense::click());
+        if ui.is_rect_visible(r) {
+            let p = ui.painter();
+            let fill = if selected {
+                pal.active_tint
+            } else if response.hovered() {
+                pal.surface
+            } else {
+                pal.card_bg
+            };
+            p.rect_filled(r, 14., fill);
+            p.rect_stroke(
+                r,
+                14.,
+                egui::Stroke::new(
+                    if selected { 1.6 } else { 1. },
+                    if selected { pal.apple_blue } else { pal.border },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            let center = r.left_top() + vec2(23., 24.);
+            if let Some(path) = &game.icon
+                && !self.icons.contains_key(path)
+                && self.icons.len() < 128
+                && self.drawing.is_none()
+            {
+                let path = path.clone();
+                self.drawing = background(move || {
+                    let image = scan::icon(&path);
+                    Ok((path, image))
+                });
+                ui.ctx().request_repaint_after(Duration::from_millis(180));
+            }
+            if let Some(Some(tex)) = game.icon.as_ref().and_then(|p| self.icons.get(p)) {
+                p.image(
+                    tex.id(),
+                    egui::Rect::from_center_size(center, vec2(28., 28.)),
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            } else {
+                p.circle_filled(center, 15., pal.active_tint);
+                p.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    icon::GAME_CONTROLLER,
+                    egui::FontId::proportional(19.),
+                    pal.link_blue,
+                );
+            }
+            let mark = r.right_top() + vec2(-17., 23.);
+            if selected {
+                p.circle_filled(mark, 10., pal.apple_blue);
+                p.text(
+                    mark,
+                    egui::Align2::CENTER_CENTER,
+                    icon::CHECK,
+                    egui::FontId::proportional(15.),
+                    Color32::WHITE,
+                );
+            } else {
+                p.circle_stroke(mark, 9., egui::Stroke::new(1., pal.steel));
+            }
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                game.name.clone(),
+                egui::FontId::proportional(15.),
+                pal.ink,
+            );
+            job.wrap.max_width = (width - 75.).max(30.);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let text = p.layout_job(job);
+            p.galley(
+                r.left_top() + vec2(43., 24. - text.size().y / 2.),
+                text,
+                pal.ink,
+            );
+            let color = match game.capability {
+                Capability::Bound => pal.green,
+                Capability::Preset => pal.link_blue,
+                Capability::Disabled => pal.launch_orange,
+                _ => pal.muted,
+            };
+            p.text(
+                r.left_top() + vec2(13., 54.),
+                egui::Align2::LEFT_CENTER,
+                game.capability.label(),
+                egui::FontId::proportional(14.),
+                color,
+            );
+        }
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, selected, &game.name)
+        });
+        let response =
+            response.on_hover_text(format!("{} · {}", game.name, game.capability.label()));
+        enabled
+            && response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+    }
+
+    #[cfg(test)]
+    pub(super) fn example(&mut self) {
+        self.started = true;
+        self.connected = true;
+        self.feed_status = "内置名录";
+        self.titles = Titles::bundled();
+        self.support = Some(vec![
+            GameSupport {
+                name: "示例游戏".into(),
+                preset: true,
+                enabled: Some(true),
+            },
+            GameSupport {
+                name: "示例冒险".into(),
+                preset: true,
+                enabled: None,
+            },
+        ]);
+        for name in ["示例游戏", "示例冒险", "示例世界"] {
+            self.scanned.library.insert(name.into(), None);
+        }
+    }
+}
+
+impl Desktop {
+    pub(super) fn pick_games(&mut self, ui: &mut Ui) {
+        let online = self.connection_state.is_some();
+        let d = &mut self.home.directory;
+        d.tick(ui, online);
+        let mut selected = d.titles.selected(&self.home.games);
+        let games = d.entries(
+            self.guides
+                .iter()
+                .chain(&self.rows)
+                .chain(&self.online)
+                .filter_map(|v| v["game_name"].as_str()),
+            &selected,
+        );
+        let local = games.iter().filter(|g| g.local).count();
+        ui.heading("想自动化哪些游戏？");
+        ui.horizontal_wrapped(|ui| {
+            caption(
+                ui,
+                format!(
+                    "本机发现 {local} 款 · {}",
+                    if d.busy() {
+                        "正在检测"
+                    } else {
+                        d.feed_status
+                    }
+                ),
+            );
+            if controls::icon_btn(ui, icon::ARROW_CLOCKWISE, "重新扫描并刷新目录", !d.busy())
+            {
+                d.refresh(online);
+            }
+            if controls::icon_btn(ui, icon::FOLDER, "选择本地游戏目录", d.picking.is_none())
+                && let Some(path) = rfd::FileDialog::new()
+                    .set_title("选择游戏目录（仅查看当前层和直接子目录）")
+                    .pick_folder()
+            {
+                d.picking = background(move || Ok(scan::folder(&path)));
+            }
+        });
+        let query = &mut self.home.query;
+        let response = ui.add(
+            egui::TextEdit::singleline(query)
+                .hint_text("搜索游戏、简称或英文名")
+                .char_limit(64)
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin::same(9)),
+        );
+        let canonical = key(d.titles.canonical(query));
+        let exact = games.iter().find(|g| key(&g.name) == canonical);
+        let target = exact.map_or_else(|| query.trim().to_owned(), |g| g.name.clone());
+        let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if valid_title(&target)
+            && selected.len() < 16
+            && !selected.iter().any(|s| key(s) == key(&target))
+            && (enter || (exact.is_none() && link(ui, "＋ 添加输入的游戏")))
+        {
+            selected.push(target);
+            query.clear();
+        }
+        if !d.note.is_empty() {
+            caption(ui, d.note);
+        }
+        let filter = key(query);
+        let available = (ui.available_height() - 113.).max(95.);
+        egui::ScrollArea::vertical()
+            .id_salt(("games", &filter))
+            .max_height(available)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut any = false;
+                for local in [true, false] {
+                    let items: Vec<_> = games
+                        .iter()
+                        .filter(|g| g.local == local && d.titles.matches(&g.name, &filter))
+                        .collect();
+                    if items.is_empty() {
+                        continue;
+                    }
+                    any = true;
+                    controls::group_heading(
+                        ui,
+                        if local {
+                            "本机发现"
+                        } else {
+                            "其他游戏"
+                        },
+                    );
+                    let columns = if ui.available_width() < 345. { 1 } else { 2 };
+                    let width = (ui.available_width()
+                        - ui.spacing().item_spacing.x * (columns - 1) as f32)
+                        / columns as f32;
+                    for row in items.chunks(columns) {
+                        ui.horizontal(|ui| {
+                            for game in row {
+                                let index = selected.iter().position(|v| key(v) == key(&game.name));
+                                let enabled = index.is_some() || selected.len() < 16;
+                                if ui
+                                    .push_id(&game.name, |ui| {
+                                        d.tile(ui, game, width, index.is_some(), enabled)
+                                    })
+                                    .inner
+                                {
+                                    if let Some(i) = index {
+                                        selected.remove(i);
+                                    } else {
+                                        selected.push(game.name.clone());
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
+                if !any {
+                    caption(ui, "未收录也可以添加，让 AI 查找方案。");
+                }
+            });
+        if selected != self.home.games {
+            self.home.games = selected;
+            self.home.save();
+        }
+        let count = self.home.games.len();
+        ui.add_enabled_ui(count > 0, |ui| {
+            let label = if count == 0 {
+                "请选择游戏，可多选".to_owned()
+            } else {
+                format!("复制 AI 配置提示词（已选 {count}）")
+            };
+            if primary_action(ui, &label) {
+                self.home.copy_prompt(ui);
+                self.home.step = Step::Handoff;
+            }
+            ui.horizontal_wrapped(|ui| {
+                if link(ui, "继续手动配置") {
+                    self.home.reset(Step::Environment);
+                }
+                if link(ui, "清空选择") {
+                    self.home.games.clear();
+                    self.home.save();
+                }
+            });
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn alias_tile_copies_only_the_selected_title() {
+        let mut guide = Guide::default();
+        guide.directory.example();
+        let games = guide.directory.entries(std::iter::empty(), &[]);
+        let game = games
+            .iter()
+            .find(|g| guide.directory.titles.matches(&g.name, "promilia"))
+            .unwrap();
+        let ctx = egui::Context::default();
+        let mut frame = |events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(340., 460.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        if guide.directory.tile(ui, game, 300., false, true) {
+                            guide.games = vec![game.name.clone()];
+                            guide.copy_prompt(ui);
+                        }
+                    });
+                },
+            )
+        };
+        let pos = egui::pos2(60., 40.);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = frame(vec![]);
+        let _ = frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+        let output = frame(vec![button(false)]);
+        assert!(output.platform_output.commands.iter().any(|cmd|matches!(cmd, egui::OutputCommand::CopyText(s) if s.contains("蓝色星原：旅谣") && !s.contains("示例世界"))));
+    }
+
+    #[test]
+    fn offline_and_online_sources_do_not_grant_task_status() {
+        let mut d = Directory::default();
+        d.example();
+        d.scanned.hints.insert("Unrelated App".into(), None);
+        d.scanned.hints.insert("Azur Promilia".into(), None);
+        let list = d.entries(["蓝色星原", "自定义"].into_iter(), &[]);
+        assert!(list.len() > 12 && list[0].local);
+        assert_eq!(list[0].capability, Capability::Bound);
+        assert!(!list.iter().any(|g| g.name == "Unrelated App"));
+        let hit: Vec<_> = list
+            .iter()
+            .filter(|g| g.name.contains("蓝色星原"))
+            .collect();
+        assert_eq!(hit.len(), 1);
+        assert!(hit[0].local && hit[0].capability == Capability::Search);
+        d.check_controller(false);
+        assert!(
+            d.entries(std::iter::empty(), &[])
+                .iter()
+                .all(|g| g.capability == Capability::Unknown)
+        );
+    }
+}

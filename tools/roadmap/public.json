@@ -70,6 +70,41 @@
   ],
   "prompts": [
     {
+      "id": "4e8c7e0ac70c46c4883f982010398c69",
+      "goal": "monitor",
+      "text": "选择游戏时，能不能先帮我找出电脑上装了哪些游戏？新游戏也能按简称和英文名搜索，没收录的让我自己加。分清本机发现、已有任务和还要 AI 找方案的游戏。勾选多款后，复制一句话交给 AI 配置，不要上传本机安装列表。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T17:05:39+08:00",
+      "codeFiles": [
+        ".github/workflows/community-catalog.yml",
+        "Cargo.lock",
+        "Cargo.toml",
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/daily.rs",
+        "src/desktop/onboarding/directory.rs",
+        "src/desktop/onboarding/scan.rs",
+        "src/desktop/onboarding/titles.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/scripts/daily_update.rs",
+        "src/scripts/daily_update/plan.rs",
+        "src/scripts/daily_update/tests.rs",
+        "tools/build_community_catalog.py",
+        "tools/roadmap/seed.py",
+        "tools/test_mail_pack_intake.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts",
+        "agent"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "9fbfd70032ac4f82b4c83ce3575cc8a5",
       "goal": "monitor",
       "text": "我想把游戏日常交给 AI 配置，不想自己逐个点分身、挑脚本。首页能不能直接给一句可复制的提示词，让我发给 AI CLI 或 Agent？说清护肝酱怎么帮 AI 操作游戏，以及怎样才算配好了。",

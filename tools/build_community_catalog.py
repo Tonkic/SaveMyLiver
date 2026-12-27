@@ -170,6 +170,36 @@ def render_pack_row(item: dict[str, Any]) -> str:
     )
 
 
+def game_directory(path: Path) -> bytes:
+    """Only public display names and aliases may be published, never launch data."""
+    raw = path.read_bytes()
+    if len(raw) > 256 * 1024:
+        raise ValueError("Game directory too large")
+    feed = json.loads(raw.decode("utf-8"))
+    if (not isinstance(feed, dict) or set(feed) != {"format", "games"}
+            or type(feed["format"]) is not int or feed["format"] != 1
+            or not isinstance(feed["games"], list) or not 1 <= len(feed["games"]) <= 2048):
+        raise ValueError("Invalid game directory")
+    keys = {}
+    names = set()
+    for row in feed["games"]:
+        if not isinstance(row, dict) or set(row) - {"name", "aliases"}:
+            raise ValueError("Unexpected game metadata")
+        name, aliases = row.get("name"), row.get("aliases", [])
+        if (not isinstance(name, str) or name in names or not isinstance(aliases, list)
+                or len(aliases) > 24):
+            raise ValueError("Invalid or duplicate game")
+        names.add(name)
+        for text in [name, *aliases]:
+            if (not isinstance(text, str) or not 1 <= len(text) <= 64 or text != text.strip()
+                    or not text.isprintable() or any(c in text for c in '/\\<>|"`')):
+                raise ValueError("Invalid game name")
+            key = re.sub(r"[\s:：·™®-]", "", text).lower()
+            if not key or keys.setdefault(key, name) != name:
+                raise ValueError("Ambiguous game alias")
+    return raw
+
+
 def build_catalog(
     *,
     root: Path,
@@ -226,6 +256,7 @@ def build_catalog(
         if len(verified) != len(entries):
             raise RuntimeError("Verified community catalog count mismatch")
 
+    (community_dir / "games.json").write_bytes(game_directory(root / "catalog" / "games.json"))
     (out_dir / "index.html").write_text(render_landing_html(entries), encoding="utf-8")
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
     roadmap_script = root / "tools" / "roadmap" / "export_static.py"

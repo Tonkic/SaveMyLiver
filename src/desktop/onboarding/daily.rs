@@ -64,15 +64,17 @@ fn badge(choice: &Value) -> &'static str {
         "需下载"
     }
 }
-fn candidates(catalog: &Value, game: &str, channel: &str) -> Vec<Value> {
+fn candidates(catalog: &Value, game: &str, channel: &str, titles: &titles::Titles) -> Vec<Value> {
     let mut choices = Vec::new();
-    let query = game.trim().to_lowercase();
+    let query = titles::key(titles.canonical(game));
     for project in rows(&catalog["projects"]) {
         let id = &project["project_id"];
-        let matches = [project["game"].as_str(), id.as_str()]
-            .into_iter()
-            .flatten()
-            .any(|s| s.to_lowercase().contains(&query));
+        let matches = project["game"]
+            .as_str()
+            .is_some_and(|s| titles::key(titles.canonical(s)) == query)
+            || id
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(game.trim()));
         if !matches
             || query.is_empty()
             || queue::id(id).is_err()
@@ -471,7 +473,12 @@ impl Desktop {
     fn plans(&mut self, ui: &mut Ui) {
         ui.heading("希望脚本做什么？");
         let game = self.home.games.first().cloned().unwrap_or_default();
-        let choices = candidates(&self.home.catalog, &game, &self.home.channel);
+        let choices = candidates(
+            &self.home.catalog,
+            &game,
+            &self.home.channel,
+            &self.home.directory.titles,
+        );
         if self.home.catalog["catalog_available"] != true {
             ui.label("没有读到脚本目录。请检查 Yomori 的网络和版本，再刷新。");
         } else if choices.is_empty() {
@@ -580,6 +587,7 @@ impl Desktop {
                 &self.home.catalog,
                 self.home.games.first().map_or("", String::as_str),
                 &self.home.channel,
+                &self.home.directory.titles,
             )
             .iter()
             .find(|c| c["request"] == self.home.request)
@@ -655,7 +663,7 @@ mod tests {
     fn primary_and_labels_are_display_hints_not_authorization() {
         let catalog = json!({"projects":[{"game":"示例","name":"示例助手","project_id":"demo","presets":["demo:a","demo:b"],"preset_details":[{"preset_id":"demo:a","label":"只做一项"}]}],
             "installed":[{"project_id":"demo","needs_manual_setup":false,"presets":["demo:a","demo:b"],"preset_details":[{"preset_id":"demo:b","label":"按设置运行整套任务","primary":true}]}]});
-        let choices = candidates(&catalog, "示例", "a");
+        let choices = candidates(&catalog, "示例", "a", &titles::Titles::default());
         assert_eq!(choices[0]["label"], "按设置运行整套任务");
         assert_eq!(choices[1]["label"], "只做一项");
         assert_eq!(
@@ -687,11 +695,13 @@ mod tests {
             "installed":[{"project_id":"one","presets":["local"],"needs_manual_setup":false}],
             "tasks":[{"channel_id":"b","task_id":"wrong","recipe":{"format":1,"project_id":"one","preset_id":"local"}},
             {"channel_id":"a","task_id":"ok","recipe":{"format":1,"project_id":"one","preset_id":"local"}}]});
-        let found = candidates(&catalog, "例子", "a");
+        let titles = titles::Titles::default();
+        let found = candidates(&catalog, "例子", "a", &titles);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0]["request"]["task_id"], "ok");
-        assert!(candidates(&catalog, "other", "a").is_empty());
-        assert!(candidates(&catalog, "例子", "c")[0]["request"]["task_id"].is_null());
+        assert!(candidates(&catalog, "other", "a", &titles).is_empty());
+        assert!(candidates(&catalog, "例", "a", &titles).is_empty());
+        assert!(candidates(&catalog, "例子", "c", &titles)[0]["request"]["task_id"].is_null());
     }
     #[test]
     fn idle_stop_or_changed_run_never_offers_schedule() {

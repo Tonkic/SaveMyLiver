@@ -356,6 +356,17 @@ class MailPackIntakeTests(unittest.TestCase):
         self.assertEqual({key for key in packs if key.startswith("zzz-skip-")}, {"zzz-skip-dialogue"})
         self.assertNotIn("activity_name", packs["zzz-skip-dialogue"])
 
+    def test_game_directory_is_data_only(self) -> None:
+        src = ROOT / "catalog/games.json"
+        self.assertEqual(build_community_catalog.game_directory(src), src.read_bytes())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "names.json"
+            for games in [[], [{"name": "Example", "exe": "test"}],
+                          [{"name": "First", "aliases": ["Second"]}, {"name": "second"}]]:
+                path.write_text(json.dumps({"format": 1, "games": games}), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    build_community_catalog.game_directory(path)
+
     def test_build_community_catalog_check(self) -> None:
         exe = _find_exe()
         with tempfile.TemporaryDirectory() as tmp:
@@ -368,6 +379,8 @@ class MailPackIntakeTests(unittest.TestCase):
             )
             self.assertGreaterEqual(summary["inspected_count"], 3)
             self.assertTrue((out_dir / "community" / "index.json").is_file())
+            self.assertEqual((out_dir / "community/games.json").read_bytes(),
+                             (ROOT / "catalog/games.json").read_bytes())
             self.assertTrue((out_dir / "index.html").is_file())
 
     def test_pure_event_pack_pr_detection(self) -> None:

@@ -2,8 +2,11 @@
 use super::*;
 use welcome::{link, primary_action};
 mod daily;
+mod directory;
 mod install;
 mod progress;
+mod scan;
+mod titles;
 mod welcome;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
@@ -39,7 +42,7 @@ pub(super) struct Guide {
     copied: bool,
     games: Vec<String>,
     query: String,
-    directory: welcome::Directory,
+    directory: directory::Directory,
     progress: progress::Transfer,
     channel: String,
     catalog: Value,
@@ -78,7 +81,7 @@ impl Guide {
     pub(super) fn restore(&mut self) {
         self.directory.restore();
         match packs::home().and_then(|root| read_games(&root)) {
-            Ok(games) => self.games = games,
+            Ok(games) => self.games = self.directory.titles.selected(&games),
             Err(e) => self.error = e.to_string(),
         }
     }

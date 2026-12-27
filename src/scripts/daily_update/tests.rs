@@ -377,3 +377,29 @@ fn early_failure_keeps_the_receipt_and_never_retries() -> Result<()> {
     assert_eq!(api.writes.borrow().len(), 1);
     Ok(())
 }
+
+#[test]
+fn picker_requires_exact_task_binding_not_just_a_game_name() -> Result<()> {
+    let project =
+        json!({"projectId":"demo","game":"Example","presets":[{"presetId":"demo:daily"}]});
+    let catalog = json!({"projects":[project]});
+    let mut inventory = json!({"entries":[entry()],"tasks":[task()]});
+    let support = plan::catalog_games(&catalog, Some(&inventory))?;
+    assert_eq!(support[0].name, "Example");
+    assert!(support[0].preset);
+    assert_eq!(support[0].enabled, Some(false));
+    inventory["tasks"][0]["enabled"] = json!(true);
+    assert_eq!(
+        plan::catalog_games(&catalog, Some(&inventory))?[0].enabled,
+        Some(true)
+    );
+    inventory["tasks"][0]["entryId"] = json!("other");
+    assert_eq!(
+        plan::catalog_games(&catalog, Some(&inventory))?[0].enabled,
+        None
+    );
+    let duplicate = json!({"projects":[project,project]});
+    assert!(!plan::catalog_games(&duplicate, None)?[0].preset);
+    assert!(plan::catalog_games(&json!({"hasMore":true,"projects":[]}), None).is_err());
+    Ok(())
+}

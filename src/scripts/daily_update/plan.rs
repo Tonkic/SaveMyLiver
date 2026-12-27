@@ -92,12 +92,48 @@ fn preset_details(row: &Value) -> Vec<Value> {
         .collect()
 }
 
-#[cfg(windows)]
-pub(super) fn catalog_names(catalog: &Value) -> Result<Vec<String>> {
-    Ok(rows(catalog, "projects")?
-        .iter()
-        .filter_map(|p| p["game"].as_str().map(str::to_owned))
-        .collect())
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone)]
+pub(crate) struct GameSupport {
+    pub(crate) name: String,
+    pub(crate) preset: bool,
+    pub(crate) enabled: Option<bool>,
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn catalog_games(
+    catalog: &Value,
+    inventory: Option<&Value>,
+) -> Result<Vec<GameSupport>> {
+    let projects = rows(catalog, "projects")?;
+    let bindings = inventory.and_then(|v| tasks(v).ok().map(|items| (v, items)));
+    let mut games = Vec::new();
+    for project in projects {
+        let Some(name) = project["game"].as_str() else {
+            continue;
+        };
+        let id = &project["projectId"];
+        let unique =
+            queue::id(id).is_ok() && projects.iter().filter(|p| p["projectId"] == *id).count() == 1;
+        let enabled = bindings.filter(|_| unique).and_then(|(v, items)| {
+            items
+                .iter()
+                .filter(|t| t["projectId"] == *id && binding(v, t).is_some())
+                .filter_map(|t| t["enabled"].as_bool())
+                .max()
+        });
+        let preset = unique
+            && (presets(project)
+                .iter()
+                .any(|p| check_preset(project, &json!(p)).is_ok())
+                || inventory.is_some_and(|v| !installed_presets(v, id).is_empty()));
+        games.push(GameSupport {
+            name: name.to_owned(),
+            preset,
+            enabled,
+        });
+    }
+    Ok(games)
 }
 
 fn check_preset(row: &Value, id: &Value) -> Result<()> {

@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "games": [
+    {"name":"异环","aliases":["異環","Neverness to Everness","NTE"]},
+    {"name":"白银之城","aliases":["白銀之城","Silver Palace"]},
+    {"name":"蓝色星原：旅谣","aliases":["蓝色星原","旅谣","藍色星原：旅謠","Azur Promilia"]},
+    {"name":"星布谷地","aliases":["Petit Planet"]},
+    {"name":"原神","aliases":["Genshin Impact","GenshinImpact","YuanShen"]},
+    {"name":"崩坏：星穹铁道","aliases":["星穹铁道","崩铁","崩壞：星穹鐵道","Honkai: Star Rail","StarRail","HSR"]},
+    {"name":"绝区零","aliases":["絕區零","Zenless Zone Zero","ZZZ"]},
+    {"name":"崩坏3","aliases":["崩坏三","Honkai Impact 3rd"]},
+    {"name":"明日方舟","aliases":["Arknights"]},
+    {"name":"明日方舟：终末地","aliases":["终末地","Arknights: Endfield","Endfield"]},
+    {"name":"鸣潮","aliases":["鳴潮","Wuthering Waves","WuWa"]},
+    {"name":"战双帕弥什","aliases":["战双","Punishing: Gray Raven"]},
+    {"name":"无限暖暖","aliases":["無限暖暖","Infinity Nikki"]},
+    {"name":"少女前线2：追放","aliases":["少前2","Girls' Frontline 2: Exilium"]},
+    {"name":"碧蓝航线","aliases":["Azur Lane"]},
+    {"name":"碧蓝档案","aliases":["蔚蓝档案","Blue Archive"]},
+    {"name":"尘白禁区","aliases":["Snowbreak: Containment Zone"]},
+    {"name":"重返未来：1999","aliases":["重返未来","Reverse: 1999"]},
+    {"name":"第七史诗","aliases":["Epic Seven"]},
+    {"name":"胜利女神：妮姬","aliases":["妮姬","胜利女神：新的希望","GODDESS OF VICTORY: NIKKE","NIKKE"]},
+    {"name":"幻塔","aliases":["Tower of Fantasy"]},
+    {"name":"恋与深空","aliases":["Love and Deepspace"]},
+    {"name":"燕云十六声","aliases":["燕云","Where Winds Meet"]},
+    {"name":"闪耀暖暖","aliases":["Shining Nikki"]}
+  ]
+}
