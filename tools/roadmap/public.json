@@ -70,6 +70,28 @@
   ],
   "prompts": [
     {
+      "id": "8ecc5f5498d24620a91a5feb6c3dc5e3",
+      "goal": "agent",
+      "text": "双开关都打开后，普通剧情选项让 AI 自己选，优先推进任务，没区别就选第一项，别停下来等我。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T15:49:13+08:00",
+      "codeFiles": [
+        "src/admin.rs",
+        "src/service.rs",
+        "src/service/recovery.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "run"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "23102e1fe4024c2a916e4b5822c9f06b",
       "goal": "agent",
       "text": "把报错里一概不让重试的说法删掉，直接告诉 AI 该核实什么、怎么接着做。",

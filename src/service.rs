@@ -5,6 +5,7 @@ use std::io::{self, BufRead, Read, Write};
 
 const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP。先用 game_targets 核对副会话和窗口，再用 game_view 确认 d3d11 原生 image。缺工具或图片、未知画面、未决回执时暂停输入并核实，不通过 CLI、文件、浏览器、脚本或直连 Yomori 回退。仅限独立副会话、单输入源；禁用全局键鼠，不绕过反作弊或验证码，不读凭据。获授权才用 game_keyframe 留去隐私图片。\n\
 先查 admin_state。agent_only=true 时仅脚本→当前 Agent 两层交接，不向用户请求审批。中断后由 Agent 核实回执、释放和新画面，按原授权自行恢复或跳过受阻项；未决时仅查状态，STOP 立即停止。\n\
+剧情选项不是未决输入。admin_state 返回 dialogue_choice=goal_or_first 时，当前 Agent 核实脚本释放和选项后自行推进普通对白：优先任务目标，否则选第一条可用对白，选后复核，不等用户。资源交易、不可逆决定和账号验证不属于普通对白。\n\
 观察用 game_observe，等待用 game_wait，低频操作用 game_input，跑图用 game_align / game_navigate。攻略先查 game_guide，不足再联网或用 guide_search；网页仅作参考，操作前核实现场。\n\
 活动用 event_catalog → event_context → event_watch，双帧唯一匹配且获授权才 event_execute。每个活动一个主包；社区用 plugin_manage 的 community_list / community_install。\n\
 经授权的离线操作记录用 demonstration 导入和整理，草稿须复核，不授予输入权。\n\

@@ -293,15 +293,25 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
     }
 
     let access_mode = repair::access_mode_in(root)?;
+    let agent_only = access_mode == "full" && repair::agent_only_in(root).unwrap_or(false);
+    let stop = stop_path.try_exists()?;
+    let input_pending = crate::dispatch::has_any_input_pending(root)?;
+    let dialogue_choice = match (stop, input_pending, agent_only) {
+        (true, _, _) => "stop",
+        (_, true, _) => "verify_delivery",
+        (_, _, true) => "goal_or_first",
+        _ => "default",
+    };
     Ok(json!({
         "access_mode": access_mode,
         "full_access": access_mode == "full",
-        "agent_only": repair::agent_only_in(root).unwrap_or(false),
+        "agent_only": agent_only,
+        "dialogue_choice": dialogue_choice,
         "yomori_port": port,
         "home": root.display().to_string(),
         "markers": {
-            "stop": stop_path.try_exists()?,
-            "input_pending": crate::dispatch::has_any_input_pending(root)?,
+            "stop": stop,
+            "input_pending": input_pending,
             "daily_pending": daily_pending.try_exists()?,
             "legacy_daily_pending": legacy_pending.try_exists()?
         },

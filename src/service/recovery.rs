@@ -1,7 +1,7 @@
 use crate::{packs, repair};
 use serde_json::{Value, json};
 
-const POLICY: &str = "双开关已开启：中断只交给当前 Agent，不请求用户审批。先查状态和新画面。只读错误可修正后重试。确认未派发、输入已释放且目标仍匹配后，可在原授权和预算内重试；已派发则核实结果，从未完成处继续。未决、释放不明或需新增授权时保留现场，跳过受阻项，仅继续不受影响的独立任务。STOP 立即停止，不清标记。";
+const POLICY: &str = "双开关已开启：中断只交给当前 Agent，不请求用户审批。先查 admin_state 和新画面。普通对白不是未决输入。仅当脚本已释放且 dialogue_choice=goal_or_first 时，自选推进任务的对白，等价时选第一条可用项。只读错误可修正后重试。确认未派发、输入已释放且目标仍匹配后，可在原授权和预算内重试；已派发则核实结果，从未完成处继续。未决、释放不明或需新增授权时保留现场，跳过受阻项，仅继续不受影响的独立任务。STOP 立即停止，不清标记。";
 
 fn interrupted(v: &Value) -> bool {
     v["route"] == "slow"
@@ -56,6 +56,8 @@ mod tests {
                 assert_eq!(repair::agent_only_in(root)?, expected);
                 let state = crate::admin::state_in(root, &json!({}), 23100)?;
                 assert_eq!(state["agent_only"], expected);
+                let choice = if expected { "goal_or_first" } else { "default" };
+                assert_eq!(state["dialogue_choice"], choice);
             }
         }
         std::fs::remove_file(root.join("local/compatibility.json"))?;
@@ -66,8 +68,13 @@ mod tests {
         std::fs::write(&pending, b"pending")?;
         let state = crate::admin::state_in(root, &json!({}), 23100)?;
         assert_eq!(state["markers"]["input_pending"], true);
+        assert_eq!(state["dialogue_choice"], "stop");
         assert!(pending.exists());
         assert!(root.join("STOP").exists());
+        std::fs::remove_file(root.join("STOP"))?;
+        let state = crate::admin::state_in(root, &json!({}), 23100)?;
+        assert_eq!(state["dialogue_choice"], "verify_delivery");
+        assert!(pending.exists());
         std::fs::write(root.join("local/compatibility.json"), b"bad")?;
         assert!(repair::agent_only_in(root).is_err());
         Ok(())

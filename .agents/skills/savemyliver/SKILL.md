@@ -11,7 +11,7 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 每轮及中断时只读查询 `admin_state`。仅当 `agent_only:true` 时，以下“停止、交接”指停止受影响的脚本或动作，交给当前 Agent，不请求用户审批、不等待回复。不要替用户打开开关。缺字段或为假时沿用原流程。
 
-1. 活动包、战斗或剧情脚本遇到分支或异常先停。Agent 复核输入释放、队列、窗口和实时双帧，在原授权内自行判断。例如任务明确要求前往某区域，确认框只有前往和取消且无额外代价，可自行确认；不能让跳过包替选。
+1. 脚本遇到分支先释放输入，当前 Agent 接手，不结束整轮。普通剧情选项不是未决输入。`dialogue_choice=goal_or_first` 时，核实队列、窗口和双帧后直接用 `game_input` 选推进任务的选项；例如任务要求前往某地，选“确定前往”而不是“我再想想”。等价对白选第一条可用项，不等用户。选后重新观察，继续下一段。交易、资源消耗、不可逆决定或账号验证不按普通对白处理。`verify_delivery` 先核实回执，`stop` 停止，`default` 或字段缺失沿用原流程。
 2. 对任何报错先诊断。只读失败可纠正后重试。`completed=0` 不证明未派发。确认未派发且输入已释放后才按最新状态重试；已派发则验证结果，从未完成处继续。相同故障无新证据不循环，不重置预算。
 3. 未知画面、释放或回执不明时只读核实。无法确认、需要新授权、涉及验证或消耗不明时，保留现场，跳过受阻项，继续不受影响的独立任务；没有可做项就汇总结束。不得清标记、绕过必要校验或扩大授权。`STOP` 立即停止整轮。
 
@@ -30,7 +30,7 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 ## 2. 按实时性分三档路由执行与省 Token 观察
 - **低成本观察与等待**：常规看图优先传 `game_view(format: "jpeg", max_width: 640)` 或多 ROI 拼图 `regions`（需要干净无鼠标画面时可传 `exclude_cursor: true`；仅细读小字或精确采样时用原分辨率 `region`）；过场黑屏、动画过渡、自动战斗结算或等待按钮出现时优先用零 Token 的 `game_wait(until: "not_black" | "stable" | "changed" | "anchor" | "color_blob" | "ocr_contains", include_image: true)`（低实时性等待可设 `poll_ms: 5000`–`10000`、`timeout_secs` 最长 600）；定位界面文字按钮可用 `game_observe(ocr_engine: "onnx", ocr_queries: [...])`（纯 Rust DirectML PP-OCRv6，免传语言）或 `game_observe(ocr_language: "zh-Hans", ocr_queries: [...], ocr_scale: 2)` 直接获取像素坐标 `center` 以及与压缩画面对齐的 `[0..1]` 比例坐标 `norm_center`/`norm_rect`。
-- **状态驱动，固定点位优先**：先核验窗口、尺寸、布局和允许该动作的具体状态。静态锚点用递增新帧双帧确认；已知固定按钮直接用已验证的坐标或快捷键，不逐个匹配模板。仅当位置或可用性不确定时再用局部颜色、模板、OCR 或看图。战斗状态不等于技能就绪。每次输入后重新观察，未知弹窗、分支、未决回执立即停；不得绕过已审阅图的必需锚点或用固定点击替代每日队列。
+- **状态驱动，固定点位优先**：先核验窗口、尺寸、布局和允许该动作的具体状态。静态锚点用递增新帧双帧确认；已知固定按钮直接用已验证的坐标或快捷键，不逐个匹配模板。仅当位置或可用性不确定时再用局部颜色、模板、OCR 或看图。战斗状态不等于技能就绪。每次输入后重新观察，未知弹窗、未决回执立即停；分支按双开关策略处理，未启用时停下交接。不得绕过已审阅图的必需锚点或用固定点击替代每日队列。
 - **慢档（低实时性交互）**：配队、换装备、商店、对话、解谜、领奖、探索界面 -> 直接用 `game_view` + `game_input`（支持 `click.pre_hover_ms`、`chord` 组合键及非前台窗口自动 `activate_settle_ms` 焦点等待）边看边点，无需先录活动包。
 - **中档（确定性 UI 与 3D 跑图）**：固定多步 UI 用 `event_execute`（可用 `any_anchors` 覆盖同位置多文案，留意 `event_context` 返回的光标遮挡 `warnings`）；3D 视角对准与相机灵敏度标定用 `game_align`；小地图朝向转向/路标逼近（可选 `unstuck_keys` 侧移脱困）/屏幕 3D 信标逼近用 `game_navigate`。
 - **快档（实时战斗）**：从本轮目录选独立辅助，不逐帧硬打，不代跑整套日常。先查 `script_patrol status`，核实范围、入口与退出行为。仅交接已授权且审阅过的单任务：`script_run` 传 `channel_id`、`task` ID、`task_digest`、`confirm_input:true`、同一 `process_exe` 的 `pre_check.require` 和 `stop_watch`、`stop_script_only:true`，保持等待和超时停止。无合适任务或缺少安全停止条件时交接。复核输入释放和结算后再接管。日志由本机写，勿逐步总结；卡点才用 `activity_metrics(history:"pack"|"task",activity_id:对应ID)` 查摘要。
@@ -55,7 +55,7 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 1. 用户要求跳过剧情时，先核实副会话、游戏窗口和最新帧。用 `event_catalog` 按 `game_name` 精确筛选已安装的辅助包，再用 `event_context` 审阅当前摘要、节点与依赖。游戏不明、版本不符或缺包时停止，不跨游戏试点。
 2. 《崩坏：星穹铁道》用 `hsr-skip-dialogue`。检查入口同时要求左上 L/M 与右上跳过图标，缺图标锚点的旧版先更新。不要把旁边的快进、自动播放或剧情选项当作跳过。《绝区零》用 `zzz-skip-dialogue`，直接跳过和菜单式分镜在同一图内识别，不从确认弹窗启动。其他游戏须先有按相同规则核实的专用包。
-3. 对同一窗口按相同包名和摘要先 `event_watch`，仅唯一入口双帧命中并停在 `before_click` 时才可 `event_execute`。只有明确的跳过剧情确认可继续；遇分支选择、互动教学、未知弹窗、无匹配、多匹配或未决回执立即交接。结束后重新观察目标，不能用回执代替剧情已结束的证据，不自动忽略循环保护。
+3. 对同一窗口按相同包名和摘要先 `event_watch`，仅唯一入口双帧命中并停在 `before_click` 时才可 `event_execute`。跳过包只处理明确的跳过剧情确认；遇分支选择、互动教学、未知弹窗、无匹配、多匹配或未决回执立即交接。普通剧情由当前 Agent 按双开关策略接手选择，不让跳过包猜选。结束后重新观察目标，不能用回执代替剧情已结束的证据，不自动忽略循环保护。
    崩铁半透明图标在亮背景下需适配时，演练和执行请求均带 `adaptive_contrast: true` 和摘要；执行还要求已有 `full` 权限和 `confirm_input: true`。演练不通过即停止。
 4. 同一图的多个入口不传 `alternatives`；比较同一游戏的多个已审阅包时，才用 `event_watch.alternatives`。用户明确要求连续跳过且为独立单入口两步直跳图时，才传 `max_segments: 2`、摘要和 `confirm_input: true`；不可为此切换权限。多入口图保持单段。
 5. 连续探索复用常驻 MCP，每次调用带同一轮独有的 `activity_id`，结束用 `activity_metrics` 核对。宿主未计量不填 `host_tokens`。动态按钮用 `game_observe` 单个 `ocr_query` 配合 `include_status`、`include_image`，只参考 `unique_button`；路标和方向已核实后优先 `game_navigate` 的 `minimap_approach`。
