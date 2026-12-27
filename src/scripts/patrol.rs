@@ -570,7 +570,7 @@ fn candidate(root: &Path, ch: &str, task: &str, args: &Value) -> Result<Run> {
 
 // Submission is not proof of execution. Keep patrol persistence and ordinary
 // queue monitoring separate, but interpret explicit controller refusals alike.
-fn submit_start(api: &impl Backend, req: Value) -> Result<Value> {
+pub(super) fn submit_start(api: &impl Backend, req: Value) -> Result<Value> {
     let reply = api
         .call("yomori_tasks", req)
         .context("dispatch unconfirmed; check script_run status")?;

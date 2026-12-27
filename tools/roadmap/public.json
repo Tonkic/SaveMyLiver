@@ -70,6 +70,36 @@
   ],
   "prompts": [
     {
+      "id": "36a3d493f4594a31ac0a2f2466c8ffc5",
+      "goal": "monitor",
+      "text": "首页能不能同时放「一键每日」和「复制提示词」？我想直接看出日常有没有配好，配好了就从首页启动，没配好也能随时复制提示词交给 AI。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T21:43:40+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/quick.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/scripts.rs",
+        "src/scripts/daily_start.rs",
+        "src/scripts/daily_update.rs",
+        "src/scripts/patrol.rs",
+        "src/scripts/skills.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "e317d601682e47ec8c18a52380d46ec6",
       "goal": "monitor",
       "text": "请改一下每日配置提示词，允许 AI 自动安装和运行可信的第三方日常脚本。配置完成后，我只要点一次就能让脚本做每日，不用再开 Agent。",

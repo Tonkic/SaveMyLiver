@@ -412,6 +412,7 @@ enum JobKind {
     CommunityFeed,
     McpRegister,
     Setup(onboarding::Action),
+    DailyStart,
 }
 
 struct Desktop {
@@ -657,6 +658,7 @@ impl Desktop {
         self.job_kind = JobKind::General;
         match kind {
             JobKind::Setup(action) => self.setup_reply(action, result),
+            JobKind::DailyStart => self.daily_started(result),
             JobKind::CheckYomori => {
                 self.checking = false;
                 self.apply_overview(result, false);
@@ -2205,6 +2207,7 @@ impl eframe::App for Desktop {
             self.resources.tick();
         } else if self.page == HOME {
             self.refresh_overview_if_due();
+            self.check_daily_if_due(ctx);
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         let busy = self.blocks_close();

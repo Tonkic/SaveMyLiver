@@ -72,7 +72,7 @@ fn channels(status: &Value, channel: &str) -> Result<Vec<String>> {
 use crate::dispatch::UPDATE_PENDING as PENDING;
 pub(super) use crate::dispatch::require_update_settled as require_settled;
 
-fn safe(root: &Path) -> Result<()> {
+pub(super) fn safe(root: &Path) -> Result<()> {
     ensure!(
         !root.join("STOP").try_exists()?
             && !dispatch::has_any_input_pending(root)?

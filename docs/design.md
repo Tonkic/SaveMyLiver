@@ -84,6 +84,7 @@
 | [执行游标](../src/modules/cursor.rs) 和[离线回放](../src/modules/simulation.rs) | 游标维护分支、调用栈和共享预算。回放按给定识别结果生成轨迹 | 不发出输入，不确认实际游戏进度 |
 | [窗口执行](../src/window.rs) | 动态/别名目标解析、D3D11 零拷贝抓帧、动态 ROI、显存等待（`game_wait`）、双帧识别、预算、输入协议适配、释放和复查 | 不使用主桌面输入 |
 | [每日更新](../src/scripts/daily_update.rs) 和 [差异判断](../src/scripts/daily_update/plan.rs) | 按通道和项目核对旧版脚本任务；从空库存下载、升级托管入口或调整绑定。每次只让 Yomori 应用一项已确认的差异 | 不运行脚本、不自动启用新任务、不编辑日历或保存第二套队列。配置摘要不是输入许可。 |
+| [首页检查](../src/desktop/onboarding/quick.rs) 与[每日启动](../src/scripts/daily_start.rs) | 后台交叉核对旧版任务、安装预设和通道。本人确认后持锁复核任务摘要和顺序，按单通道、明确任务 ID 一次提交给 Yomori，回执不明保留未决标记 | 不按名称或序号派发，不替用户启用、连接或改日历，不把已提交当成游戏成功。主控不提供原子摘要比较，复核期间不要从其他入口编辑队列。 |
 | [脚本交接](../src/scripts.rs) | `script_tasks` 只读枚举与 `script_run` 受控调用 Yomori 本机任务、独占锁交接、启动前 `pre_check`、结束后 `post_check`、画面静默卡死检测、`stop_script_only`、多规则只读显存 `stop_watch`（支持非破坏告警 `stop_on_match: false`）、窗口摘要、`include_image` 与脱敏 `recent_logs` | 不保存本机路径、脚本预设或第二套每日队列 |
 | [运行巡检](../src/scripts/patrol.rs) | 每通道独立只读进程；按运行 ID 原子保存进展、异常和恢复次数；MCP 通知或本地等待交接 | 不拥有输入、不调度下一项。恢复仍走脚本派发锁、未决标记和双帧检查。外部直接启动的任务须显式关联 |
 | [派发协调](../src/dispatch.rs)、[目标登记](../src/targets.rs)和[本机管理](../src/admin.rs) | 管理独占锁和标记，读写本机别名，管理插件 | 不从登记、持锁或清除标记推断窗口身份或输入释放 |

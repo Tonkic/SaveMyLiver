@@ -626,7 +626,11 @@ mod tests {
 
         let mut home = Desktop::initial();
         home.page = HOME;
+        home.yomori_offline = true;
         capture("monitor_channels_home", vec2(420., 680.), false, &mut home);
+        home.yomori_offline = false;
+        home.daily_example(false);
+        capture("monitor_channels_ready", vec2(420., 680.), false, &mut home);
         capture(
             "monitor_channels_home_dark",
             vec2(420., 680.),
@@ -639,6 +643,15 @@ mod tests {
             true,
             &mut home,
         );
+        home.daily_example(true);
+        capture(
+            "monitor_channels_confirm",
+            vec2(340., 460.),
+            false,
+            &mut home,
+        );
+        let mut home = Desktop::initial();
+        home.page = HOME;
         home.connection_state = Some(live_state.clone());
         for screen in ["handoff", "games", "plans", "transfer"] {
             home.home.example(screen);

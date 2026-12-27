@@ -6,6 +6,7 @@ mod daily;
 mod directory;
 mod install;
 mod progress;
+mod quick;
 mod scan;
 mod titles;
 mod welcome;
@@ -16,6 +17,7 @@ enum Step {
     Welcome,
     Games,
     Handoff,
+    Quick,
     Environment,
     Plans,
     Review,
@@ -45,6 +47,7 @@ pub(super) struct Guide {
     query: String,
     directory: directory::Directory,
     progress: progress::Transfer,
+    quick: quick::Quick,
     channel: String,
     catalog: Value,
     request: Value,
@@ -151,6 +154,10 @@ impl Desktop {
     pub(super) fn home_page(&mut self, ui: &mut Ui) {
         if self.home.step == Step::Welcome {
             self.welcome(ui);
+            return;
+        }
+        if self.home.step == Step::Quick {
+            self.review_quick(ui);
             return;
         }
         let state = self.connection_state.as_ref().unwrap_or(&Value::Null);
@@ -363,7 +370,8 @@ mod tests {
                         "监控",
                         "社区",
                         "设置",
-                        "让 AI 配好日常",
+                        "游戏日常",
+                        "一键每日",
                         "发送给 AI 后可自动安装并试跑脚本",
                         "复制提示词",
                         "选择游戏",
@@ -429,6 +437,9 @@ mod tests {
             let out = frame(&mut app, vec![]);
             assert!(bounds(&out, "16 款").right() < bounds(&out, icon::DOTS_THREE).left());
             assert!(bounds(&out, "选择游戏").bottom() < bounds(&out, "复制提示词").top());
+            let run = bounds(&out, "一键每日");
+            let copy = bounds(&out, "复制提示词");
+            assert!(run.right() < copy.left() && (run.center().y - copy.center().y).abs() < 3.);
             let pos = bounds(&out, target).center();
             let button = |pressed| egui::Event::PointerButton {
                 pos,

@@ -85,6 +85,17 @@ fn cards(
     args: &Value,
     channel: Option<&str>,
 ) -> Result<Value> {
+    cards_with_limit(reply, installed, catalog, args, channel, LIMIT)
+}
+
+pub(super) fn cards_with_limit(
+    reply: &Value,
+    installed: Option<&Value>,
+    catalog: Option<&Value>,
+    args: &Value,
+    channel: Option<&str>,
+    limit: usize,
+) -> Result<Value> {
     let rows = assist::inventory(reply)?;
     let mut terms = Vec::new();
     for key in ["game_name", "capability"] {
@@ -141,11 +152,11 @@ fn cards(
     }
     items.retain(matches);
     let (task_count, preset_count) = (tasks.len(), items.len());
-    tasks.truncate(LIMIT);
-    items.truncate(LIMIT);
+    tasks.truncate(limit);
+    items.truncate(limit);
     Ok(
         json!({"tasks":tasks,"presets":items,"task_count":task_count,"preset_count":preset_count,
-        "truncated":task_count > LIMIT || preset_count > LIMIT,"inventory_available":installed.is_some(),
+        "truncated":task_count > limit || preset_count > limit,"inventory_available":installed.is_some(),
         "bindings_available":bindings.is_some(),"catalog_available":catalog.is_some(),"input_authorized":false}),
     )
 }

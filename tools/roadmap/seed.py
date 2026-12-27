@@ -4,7 +4,7 @@ MODULES = [
     ('agent', 'Agent 接入', 'main.rs service.rs connect.rs update_gate.rs'),
     ('session', '副会话连接', 'yomori.rs channel.rs targets.rs window_identity.rs'),
     ('packs', '活动包管理', 'packs.rs plugins.rs bundle.rs community.rs'),
-    ('scripts', '脚本交接', 'scripts.rs scripts/assist.rs scripts/skills.rs scripts/queue_policy.rs scripts/daily_update.rs scripts/daily_update/contract.rs scripts/daily_update/plan.rs'),
+    ('scripts', '脚本交接', 'scripts.rs scripts/assist.rs scripts/skills.rs scripts/queue_policy.rs scripts/daily_start.rs scripts/daily_update.rs scripts/daily_update/contract.rs scripts/daily_update/plan.rs'),
     ('frames', '显存取帧', 'frames.rs frames/contract.rs gpu.rs'),
     ('events', '活动编排', 'event.rs event/sequence.rs window/sequence.rs window/trigger.rs modules.rs modules/cursor.rs modules/simulation.rs demonstration.rs demonstration/store.rs demonstration/draft.rs'),
     ('nav', '视觉导航', 'window/navigate.rs window/align.rs'),
@@ -15,7 +15,7 @@ MODULES = [
     ('vision', '图像分析', 'vision.rs analysis.rs analysis/benchmark.rs anchors.rs'),
     ('guides', '攻略与本机资料', 'guides.rs web.rs'),
     ('admin', '访问与队列校验', 'admin.rs queue.rs queue/state.rs dispatch.rs local_paths.rs'),
-    ('desktop', '桌面管理器', 'desktop.rs desktop/activity.rs desktop/assistance.rs desktop/assistance/pi.rs desktop/channel_card.rs desktop/controls.rs desktop/download.rs desktop/onboarding.rs desktop/onboarding/art.rs desktop/onboarding/welcome.rs desktop/onboarding/directory.rs desktop/onboarding/titles.rs desktop/onboarding/scan.rs desktop/onboarding/install.rs desktop/onboarding/daily.rs desktop/onboarding/progress.rs desktop/overview.rs desktop/pet.rs desktop/resources.rs desktop/surface.rs desktop/tray.rs desktop/update.rs desktop/update/switch.rs desktop/update/switch/apply.rs'),
+    ('desktop', '桌面管理器', 'desktop.rs desktop/activity.rs desktop/assistance.rs desktop/assistance/pi.rs desktop/channel_card.rs desktop/controls.rs desktop/download.rs desktop/onboarding.rs desktop/onboarding/art.rs desktop/onboarding/welcome.rs desktop/onboarding/quick.rs desktop/onboarding/directory.rs desktop/onboarding/titles.rs desktop/onboarding/scan.rs desktop/onboarding/install.rs desktop/onboarding/daily.rs desktop/onboarding/progress.rs desktop/overview.rs desktop/pet.rs desktop/resources.rs desktop/surface.rs desktop/tray.rs desktop/update.rs desktop/update/switch.rs desktop/update/switch/apply.rs'),
     ('tests', '回归测试', 'tests.rs analysis_tests.rs journal/tests.rs demonstration/tests.rs window/recognition_tests.rs scripts/daily_update/tests.rs'),
     ('roadmap', '开发路线图', 'tools/roadmap/server.py tools/roadmap/record.py tools/roadmap/export_static.py tools/roadmap/seed.py tools/roadmap/app.js tools/roadmap/map.js tools/roadmap/architecture.py tools/roadmap/architecture.js tools/roadmap/architecture.css tools/check_architecture.py'),
 ]

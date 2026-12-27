@@ -19,6 +19,8 @@ use std::{
 };
 
 mod assist;
+#[cfg(any(windows, test))]
+pub(crate) mod daily_start;
 pub(crate) mod daily_update;
 pub(crate) mod patrol;
 mod queue_policy;
