@@ -388,6 +388,9 @@ fn picker_requires_exact_task_binding_not_just_a_game_name() -> Result<()> {
     assert_eq!(support[0].name, "Example");
     assert!(support[0].preset);
     assert_eq!(support[0].enabled, Some(false));
+    assert!(support[0].inventory_available);
+    assert!(!plan::catalog_games(&catalog, None)?[0].inventory_available);
+    assert!(!plan::catalog_games(&catalog, Some(&json!({"tasks":[]})))?[0].inventory_available);
     inventory["tasks"][0]["enabled"] = json!(true);
     assert_eq!(
         plan::catalog_games(&catalog, Some(&inventory))?[0].enabled,

@@ -161,7 +161,7 @@ fn shortcuts(found: &mut Found, root: &Path, depth: u8, budget: &mut usize) {
 fn vdf<'a>(body: &'a str, field: &'a str) -> impl Iterator<Item = String> + 'a {
     body.lines().filter_map(move |line| {
         let mut parts = line.trim().split('"');
-        if parts.next()? != ""
+        if !parts.next()?.is_empty()
             || !parts.next()?.eq_ignore_ascii_case(field)
             || !parts.next()?.trim().is_empty()
         {
@@ -347,10 +347,10 @@ pub(super) fn icon(path: &Path) -> Option<egui::ColorImage> {
                         && GdiFlush() != 0
                     {
                         let rgba = std::slice::from_raw_parts_mut(pixels, 4096);
-                        for px in rgba.chunks_exact_mut(4) {
+                        for px in rgba.as_chunks_mut::<4>().0 {
                             px.swap(0, 2);
                         }
-                        if rgba.chunks_exact(4).any(|p| p[3] != 0) {
+                        if rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0) {
                             image = Some(egui::ColorImage::from_rgba_premultiplied([32, 32], rgba));
                         }
                     }

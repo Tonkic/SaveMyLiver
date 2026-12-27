@@ -98,6 +98,7 @@ pub(crate) struct GameSupport {
     pub(crate) name: String,
     pub(crate) preset: bool,
     pub(crate) enabled: Option<bool>,
+    pub(crate) inventory_available: bool,
 }
 
 #[cfg(any(windows, test))]
@@ -106,7 +107,9 @@ pub(super) fn catalog_games(
     inventory: Option<&Value>,
 ) -> Result<Vec<GameSupport>> {
     let projects = rows(catalog, "projects")?;
-    let bindings = inventory.and_then(|v| tasks(v).ok().map(|items| (v, items)));
+    let bindings = inventory
+        .filter(|v| rows(v, "entries").is_ok())
+        .and_then(|v| tasks(v).ok().map(|items| (v, items)));
     let mut games = Vec::new();
     for project in projects {
         let Some(name) = project["game"].as_str() else {
@@ -131,6 +134,7 @@ pub(super) fn catalog_games(
             name: name.to_owned(),
             preset,
             enabled,
+            inventory_available: bindings.is_some(),
         });
     }
     Ok(games)

@@ -33,8 +33,8 @@ enum Capability {
 impl Capability {
     fn label(self) -> &'static str {
         match self {
-            Self::Bound => "已配置",
-            Self::Disabled => "已配置 · 未启用",
+            Self::Bound => "已有绑定",
+            Self::Disabled => "已有绑定 · 未启用",
             Self::Preset => "有现成方案",
             Self::Search => "AI 查找方案",
             Self::Unknown => "待检测",
@@ -178,7 +178,11 @@ impl Directory {
         selected: &[String],
     ) -> Vec<Game> {
         let mut games: BTreeMap<String, Game> = BTreeMap::new();
-        let fallback = if self.support.is_some() {
+        let fallback = if self
+            .support
+            .as_ref()
+            .is_some_and(|items| items.iter().any(|item| item.inventory_available))
+        {
             Capability::Search
         } else {
             Capability::Unknown
@@ -257,7 +261,7 @@ impl Directory {
                 r,
                 14.,
                 egui::Stroke::new(
-                    if selected { 1.6 } else { 1. },
+                    if selected { 1.6_f32 } else { 1_f32 },
                     if selected { pal.apple_blue } else { pal.border },
                 ),
                 egui::StrokeKind::Inside,
@@ -303,7 +307,7 @@ impl Directory {
                     Color32::WHITE,
                 );
             } else {
-                p.circle_stroke(mark, 9., egui::Stroke::new(1., pal.steel));
+                p.circle_stroke(mark, 9., egui::Stroke::new(1_f32, pal.steel));
             }
             let mut job = egui::text::LayoutJob::simple_singleline(
                 game.name.clone(),
@@ -355,11 +359,13 @@ impl Directory {
                 name: "示例游戏".into(),
                 preset: true,
                 enabled: Some(true),
+                inventory_available: true,
             },
             GameSupport {
                 name: "示例冒险".into(),
                 preset: true,
                 enabled: None,
+                inventory_available: true,
             },
         ]);
         for name in ["示例游戏", "示例冒险", "示例世界"] {
