@@ -363,7 +363,8 @@ mod tests {
                         "监控",
                         "社区",
                         "设置",
-                        "日常交给 AI",
+                        "让 AI 配好日常",
+                        "发送给 AI 后可自动安装并试跑脚本",
                         "复制提示词",
                         "选择游戏",
                     ] {
@@ -511,6 +512,9 @@ mod tests {
             assert!(
                 copied.contains("daily_update")
                     && copied.contains("是否启用")
+                    && copied.contains("一键每日")
+                    && copied.contains("自动运行一次完整日常")
+                    && copied.contains("不需要 Agent 参与")
                     && !copied.contains("private-")
             );
             assert!(app.job.is_none() && app.home.channel.is_empty() && !app.home.checked);

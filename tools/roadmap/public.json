@@ -70,6 +70,27 @@
   ],
   "prompts": [
     {
+      "id": "e317d601682e47ec8c18a52380d46ec6",
+      "goal": "monitor",
+      "text": "请改一下每日配置提示词，允许 AI 自动安装和运行可信的第三方日常脚本。配置完成后，我只要点一次就能让脚本做每日，不用再开 Agent。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T21:02:14+08:00",
+      "codeFiles": [
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/welcome.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "8acedc65187342e6851b445e17c78421",
       "goal": "monitor",
       "text": "游戏卡片直接用对应游戏的图标吧，不要用和程序配色不搭的风景图。首页也重新排一下，让深浅色界面都更清爽、统一。",
