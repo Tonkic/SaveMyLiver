@@ -633,7 +633,7 @@ mod tests {
             &mut home,
         );
         home.connection_state = Some(live_state.clone());
-        for screen in ["games", "plans", "transfer"] {
+        for screen in ["handoff", "games", "plans", "transfer"] {
             home.home.example(screen);
             capture(
                 &format!("monitor_channels_{screen}"),

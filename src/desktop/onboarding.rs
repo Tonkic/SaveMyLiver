@@ -11,6 +11,7 @@ enum Step {
     #[default]
     Welcome,
     Games,
+    Handoff,
     Environment,
     Plans,
     Review,
@@ -35,6 +36,7 @@ pub(super) enum Action {
 #[derive(Default)]
 pub(super) struct Guide {
     step: Step,
+    copied: bool,
     games: Vec<String>,
     query: String,
     directory: welcome::Directory,
@@ -147,7 +149,7 @@ impl Desktop {
         }
         let step = self.home.step;
         let previous = match step {
-            Step::Environment if !self.home.games.is_empty() => Step::Games,
+            Step::Handoff | Step::Environment if !self.home.games.is_empty() => Step::Games,
             Step::Review => Step::Plans,
             Step::Plans => Step::Environment,
             _ => Step::Welcome,
@@ -171,13 +173,17 @@ impl Desktop {
                 });
             });
         }
+        if self.home.step == Step::Handoff {
+            self.ai_handoff(ui);
+            return;
+        }
         let stage = match self.home.step {
             Step::Games => 1,
             Step::Environment => 2,
             Step::Plans | Step::Pending | Step::Review => 3,
             _ => 4,
         };
-        if self.home.step != Step::Welcome {
+        if !matches!(self.home.step, Step::Welcome | Step::Games) {
             let pal = controls::palette(ui);
             let (r, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 4.), egui::Sense::hover());
@@ -204,9 +210,9 @@ impl Desktop {
             {
                 ui.label(RichText::new(game).size(16.).strong().color(pal.link_blue));
             }
-            if !self.home.error.is_empty() {
-                ui.colored_label(pal.danger, &self.home.error);
-            }
+        }
+        if !self.home.error.is_empty() {
+            ui.colored_label(controls::palette(ui).danger, &self.home.error);
         }
         match self.home.step {
             Step::Welcome => (),
@@ -217,9 +223,13 @@ impl Desktop {
     }
 
     fn environment(&mut self, ui: &mut Ui) {
-        ui.heading("准备游戏分身");
-        caption(ui, "Yomori 让游戏在独立桌面运行。");
-        ui.add_space(10.);
+        ui.heading("手动配置分身");
+        if link(ui, "复制 AI 配置提示词") {
+            self.home.copy_prompt(ui);
+            self.home.step = Step::Handoff;
+            return;
+        }
+        ui.add_space(4.);
         if self.checking || self.launching || self.connecting {
             caption(ui, "正在检查分身和控制服务…");
             return;
@@ -324,7 +334,7 @@ mod tests {
                         },
                         |ctx| app.panel(ctx),
                     );
-                    for label in ["首页", "监控", "社区", "设置", "一键配置每日任务"]
+                    for label in ["首页", "监控", "社区", "设置", "复制 AI 配置提示词"]
                     {
                         let (center, clip) = out
                             .shapes
@@ -346,6 +356,80 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn copy_without_selecting_a_channel_only_sends_text_to_the_clipboard() {
+        for step in [Step::Welcome, Step::Handoff, Step::Environment] {
+            let mut app = Desktop::initial();
+            app.page = HOME;
+            app.home.step = step;
+            if step != Step::Welcome {
+                app.home.games = vec!["示例游戏".into()];
+                app.connection_state = Some(
+                    json!({"channels":[{"id":"private-a","name":"private-name","state":"Connected","ready":true,"online":true},{"id":"private-b","state":"Connected","ready":true,"online":true}]}),
+                );
+            }
+            let ctx = egui::Context::default();
+            theme_mode(&ctx, false);
+            let render = |app: &mut Desktop, events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(340., 460.),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| app.panel(ctx),
+                )
+            };
+            let _ = render(&mut app, vec![]);
+            let frame = render(&mut app, vec![]);
+            let pos = frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "复制 AI 配置提示词" => {
+                        Some(t.pos + t.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .expect("copy action visible before any setup");
+            let click = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let _ = render(&mut app, vec![egui::Event::PointerMoved(pos), click(true)]);
+            let out = render(&mut app, vec![click(false)]);
+            let copied = out
+                .platform_output
+                .commands
+                .iter()
+                .find_map(|c| match c {
+                    egui::OutputCommand::CopyText(t) => Some(t),
+                    _ => None,
+                })
+                .expect("copied prompt");
+            assert_eq!(copied.contains("示例游戏"), step != Step::Welcome);
+            assert!(
+                copied.contains("daily_update")
+                    && copied.contains("是否启用")
+                    && !copied.contains("private-")
+            );
+            assert!(app.job.is_none() && app.home.channel.is_empty() && !app.home.checked);
+            assert_eq!(
+                app.home.step,
+                if step == Step::Environment {
+                    Step::Handoff
+                } else {
+                    step
+                }
+            );
+        }
+    }
+
     #[test]
     fn changing_channels_drops_review_not_games() {
         let mut guide = Guide {
@@ -382,6 +466,10 @@ mod tests {
                 "games" => {
                     self.directory.example();
                     Step::Games
+                }
+                "handoff" => {
+                    self.copied = true;
+                    Step::Handoff
                 }
                 "plans" => Step::Plans,
                 "transfer" => {

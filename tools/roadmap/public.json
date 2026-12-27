@@ -70,6 +70,29 @@
   ],
   "prompts": [
     {
+      "id": "9fbfd70032ac4f82b4c83ce3575cc8a5",
+      "goal": "monitor",
+      "text": "我想把游戏日常交给 AI 配置，不想自己逐个点分身、挑脚本。首页能不能直接给一句可复制的提示词，让我发给 AI CLI 或 Agent？说清护肝酱怎么帮 AI 操作游戏，以及怎样才算配好了。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T16:34:18+08:00",
+      "codeFiles": [
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "agent",
+        "scripts"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "8ecc5f5498d24620a91a5feb6c3dc5e3",
       "goal": "agent",
       "text": "双开关都打开后，普通剧情选项让 AI 自己选，优先推进任务，没区别就选第一项，别停下来等我。",
