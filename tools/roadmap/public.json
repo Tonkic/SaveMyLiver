@@ -70,6 +70,25 @@
   ],
   "prompts": [
     {
+      "id": "8303e52d7e48481da79e073f78cc0f0c",
+      "goal": "monitor",
+      "text": "首页、选游戏和复制后的页面字太多。请按界面设计准则精简，重复的状态只说一次，把不常用的说明收起来，保留必要提醒。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T17:35:07+08:00",
+      "codeFiles": [
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/directory.rs",
+        "src/desktop/onboarding/welcome.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "4e8c7e0ac70c46c4883f982010398c69",
       "goal": "monitor",
       "text": "选择游戏时，能不能先帮我找出电脑上装了哪些游戏？新游戏也能按简称和英文名搜索，没收录的让我自己加。分清本机发现、已有任务和还要 AI 找方案的游戏。勾选多款后，复制一句话交给 AI 配置，不要上传本机安装列表。",

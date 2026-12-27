@@ -121,17 +121,17 @@ impl Guide {
     }
 
     fn copy_action(&mut self, ui: &mut Ui) {
-        if primary_action(ui, "复制 AI 配置提示词") {
+        if primary_action(ui, "复制提示词") {
             self.copy_prompt(ui);
         }
         if self.copied {
             ui.label(
-                RichText::new("已复制，请粘贴到 AI 对话框并发送")
+                RichText::new("已复制 · 粘贴到 AI 对话框发送")
                     .size(14.)
                     .color(controls::palette(ui).green),
             );
         } else {
-            caption(ui, "粘贴到 AI CLI 或 Agent 的对话框发送");
+            caption(ui, "发给 AI CLI 或 Agent");
         }
     }
 }
@@ -147,22 +147,19 @@ impl Desktop {
                     .any(|c| c["running_task"].is_object())
             });
         let height = ui.available_height();
-        let art = ((height - 230.) * 0.54).clamp(58., 142.);
+        let art = ((height - 180.) * 0.54).clamp(64., 158.);
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 4.;
-            ui.add_space(((height - art - 260.) * 0.25).max(0.));
+            ui.add_space(((height - art - 210.) * 0.35).max(0.));
             handheld(ui, art);
             ui.label(
-                RichText::new("让 AI 帮你做游戏日常")
+                RichText::new("日常交给 AI")
                     .strong()
                     .size(23.)
                     .color(pal.ink),
             );
-            caption(
-                ui,
-                "保持护肝酱运行，接入后 AI 就能通过 Yomori 操作独立桌面里的游戏。",
-            );
-            ui.add_space(8.);
+            caption(ui, "游戏在分身运行，不占用你的键鼠");
+            ui.add_space((height * 0.07).clamp(8., 36.));
             self.prompt_panel(ui);
             if running && link(ui, "查看运行进度") {
                 self.page = 0;
@@ -172,10 +169,13 @@ impl Desktop {
 
     pub(super) fn ai_handoff(&mut self, ui: &mut Ui) {
         ui.vertical_centered(|ui| {
-            ui.add_space(12.);
-            ui.heading("把配置交给 AI");
-            caption(ui, "不用逐个选分身。AI 会先检查已有的日常任务。");
-            ui.add_space(10.);
+            ui.add_space((ui.available_height() * 0.14).min(66.));
+            ui.label(
+                RichText::new(icon::CHECK_CIRCLE)
+                    .size(44.)
+                    .color(controls::palette(ui).green),
+            );
+            ui.add_space(8.);
             self.prompt_panel(ui);
         });
     }
@@ -184,42 +184,32 @@ impl Desktop {
         let pal = controls::palette(ui);
         if !self.home.games.is_empty() {
             let names = self.home.games.join("、");
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!("已选：{names}"))
-                        .size(15.)
-                        .color(pal.ink),
-                )
-                .truncate(),
-            )
-            .on_hover_text(names);
+            ui.add(egui::Label::new(RichText::new(&names).size(15.).color(pal.ink)).truncate())
+                .on_hover_text(names);
         }
         self.home.copy_action(ui);
-        ui.add_space(6.);
-        ui.label(
-            RichText::new("怎样算配好了？")
-                .size(16.)
-                .strong()
-                .color(pal.ink),
-        );
-        caption(
-            ui,
-            "AI 核实任务已绑定到正确的分身，并告诉你是否启用。仅连接分身还不算配好。",
-        );
-        ui.horizontal_wrapped(|ui| {
-            if link(ui, "查看提示词") {
-                self.detail = Some(setup_prompt(&self.home.games));
-            }
+        ui.add_space(4.);
+        ui.horizontal(|ui| {
+            ui.add_space(((ui.available_width() - 160.) * 0.5).max(0.));
             if link(ui, "选择游戏") {
                 self.home.reset(Step::Games);
             }
-            if link(ui, "手动配置") {
-                self.home.reset(Step::Environment);
-            }
+            ui.spacing_mut().interact_size.y = 34.;
+            ui.menu_button(RichText::new("更多").size(15.), |ui| {
+                if ui.button("查看提示词").clicked() {
+                    self.detail = Some(setup_prompt(&self.home.games));
+                    ui.close_menu();
+                }
+                if ui.button("手动配置").clicked() {
+                    self.home.reset(Step::Environment);
+                    ui.close_menu();
+                }
+                if ui.button("接入与确认").clicked() {
+                    self.detail = Some("保持护肝酱运行，把提示词发给支持本地 MCP 的 AI。\n\nAI 找不到工具？在「设置 → 高级」注册 AI 客户端并重启客户端，或复制通用 MCP 配置。\n\n请让 AI 核对游戏、分身和任务是否匹配，并说明是否启用。复制提示词或连接分身不代表配置完成。".into());
+                    ui.close_menu();
+                }
+            });
         });
-        if self.home.copied && link(ui, "AI 找不到护肝酱？") {
-            self.detail = Some("在「设置 → 高级」中选择「注册 AI 客户端」，然后重启客户端。若没有匹配的客户端，请在同一处复制通用 MCP 配置，按客户端说明添加本地服务。".into());
-        }
     }
 }
 

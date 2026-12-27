@@ -33,10 +33,10 @@ enum Capability {
 impl Capability {
     fn label(self) -> &'static str {
         match self {
-            Self::Bound => "已有绑定",
-            Self::Disabled => "已有绑定 · 未启用",
-            Self::Preset => "有现成方案",
-            Self::Search => "AI 查找方案",
+            Self::Bound => "已绑定",
+            Self::Disabled => "未启用",
+            Self::Preset => "有方案",
+            Self::Search => "AI 查找",
             Self::Unknown => "待检测",
         }
     }
@@ -244,9 +244,11 @@ impl Directory {
         width: f32,
         selected: bool,
         enabled: bool,
+        shared_status: bool,
     ) -> bool {
         let pal = controls::palette(ui);
-        let (r, response) = ui.allocate_exact_size(vec2(width, 76.), egui::Sense::click());
+        let height = if shared_status { 48. } else { 66. };
+        let (r, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
         if ui.is_rect_visible(r) {
             let p = ui.painter();
             let fill = if selected {
@@ -266,7 +268,7 @@ impl Directory {
                 ),
                 egui::StrokeKind::Inside,
             );
-            let center = r.left_top() + vec2(23., 24.);
+            let center = r.left_center() + vec2(23., 0.);
             if let Some(path) = &game.icon
                 && !self.icons.contains_key(path)
                 && self.icons.len() < 128
@@ -296,7 +298,7 @@ impl Directory {
                     pal.link_blue,
                 );
             }
-            let mark = r.right_top() + vec2(-17., 23.);
+            let mark = r.right_center() - vec2(17., 0.);
             if selected {
                 p.circle_filled(mark, 10., pal.apple_blue);
                 p.text(
@@ -319,23 +321,29 @@ impl Directory {
             job.wrap.break_anywhere = true;
             let text = p.layout_job(job);
             p.galley(
-                r.left_top() + vec2(43., 24. - text.size().y / 2.),
+                r.left_top()
+                    + vec2(
+                        43.,
+                        (if shared_status { 24. } else { 21. }) - text.size().y / 2.,
+                    ),
                 text,
                 pal.ink,
             );
-            let color = match game.capability {
-                Capability::Bound => pal.green,
-                Capability::Preset => pal.link_blue,
-                Capability::Disabled => pal.launch_orange,
-                _ => pal.muted,
-            };
-            p.text(
-                r.left_top() + vec2(13., 54.),
-                egui::Align2::LEFT_CENTER,
-                game.capability.label(),
-                egui::FontId::proportional(14.),
-                color,
-            );
+            if !shared_status {
+                let color = match game.capability {
+                    Capability::Bound => pal.green,
+                    Capability::Preset => pal.link_blue,
+                    Capability::Disabled => pal.launch_orange,
+                    _ => pal.muted,
+                };
+                p.text(
+                    r.left_top() + vec2(43., 45.),
+                    egui::Align2::LEFT_CENTER,
+                    game.capability.label(),
+                    egui::FontId::proportional(14.),
+                    color,
+                );
+            }
         }
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, selected, &game.name)
@@ -388,40 +396,36 @@ impl Desktop {
                 .filter_map(|v| v["game_name"].as_str()),
             &selected,
         );
-        let local = games.iter().filter(|g| g.local).count();
-        ui.heading("想自动化哪些游戏？");
-        ui.horizontal_wrapped(|ui| {
-            caption(
-                ui,
-                format!(
-                    "本机发现 {local} 款 · {}",
-                    if d.busy() {
-                        "正在检测"
-                    } else {
-                        d.feed_status
-                    }
-                ),
-            );
-            if controls::icon_btn(ui, icon::ARROW_CLOCKWISE, "重新扫描并刷新目录", !d.busy())
-            {
-                d.refresh(online);
-            }
-            if controls::icon_btn(ui, icon::FOLDER, "选择本地游戏目录", d.picking.is_none())
-                && let Some(path) = rfd::FileDialog::new()
-                    .set_title("选择游戏目录（仅查看当前层和直接子目录）")
-                    .pick_folder()
-            {
-                d.picking = background(move || Ok(scan::folder(&path)));
-            }
-        });
         let query = &mut self.home.query;
-        let response = ui.add(
-            egui::TextEdit::singleline(query)
-                .hint_text("搜索游戏、简称或英文名")
-                .char_limit(64)
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::same(9)),
-        );
+        let response = ui
+            .horizontal(|ui| {
+                let width =
+                    (ui.available_width() - 64. - 2. * ui.spacing().item_spacing.x - 18.).max(80.);
+                let response = ui.add(
+                    egui::TextEdit::singleline(query)
+                        .hint_text("搜索游戏")
+                        .char_limit(64)
+                        .desired_width(width)
+                        .margin(egui::Margin::same(9)),
+                );
+                let refresh_tip = if d.busy() {
+                    "正在检测…".to_owned()
+                } else {
+                    format!("重新扫描并刷新目录 · {}", d.feed_status)
+                };
+                if controls::icon_btn(ui, icon::ARROW_CLOCKWISE, &refresh_tip, !d.busy()) {
+                    d.refresh(online);
+                }
+                if controls::icon_btn(ui, icon::FOLDER, "选择本地游戏目录", d.picking.is_none())
+                    && let Some(path) = rfd::FileDialog::new()
+                        .set_title("选择游戏目录（仅查看当前层和直接子目录）")
+                        .pick_folder()
+                {
+                    d.picking = background(move || Ok(scan::folder(&path)));
+                }
+                response
+            })
+            .inner;
         let canonical = key(d.titles.canonical(query));
         let exact = games.iter().find(|g| key(&g.name) == canonical);
         let target = exact.map_or_else(|| query.trim().to_owned(), |g| g.name.clone());
@@ -429,7 +433,7 @@ impl Desktop {
         if valid_title(&target)
             && selected.len() < 16
             && !selected.iter().any(|s| key(s) == key(&target))
-            && (enter || (exact.is_none() && link(ui, "＋ 添加输入的游戏")))
+            && (enter || (exact.is_none() && link(ui, "＋ 添加游戏")))
         {
             selected.push(target);
             query.clear();
@@ -438,7 +442,7 @@ impl Desktop {
             caption(ui, d.note);
         }
         let filter = key(query);
-        let available = (ui.available_height() - 113.).max(95.);
+        let available = (ui.available_height() - 106.).max(80.);
         egui::ScrollArea::vertical()
             .id_salt(("games", &filter))
             .max_height(available)
@@ -454,14 +458,15 @@ impl Desktop {
                         continue;
                     }
                     any = true;
-                    controls::group_heading(
-                        ui,
-                        if local {
-                            "本机发现"
-                        } else {
-                            "其他游戏"
-                        },
-                    );
+                    let first = items[0].capability;
+                    let shared = items.iter().all(|g| g.capability == first);
+                    let group = if local { "本机" } else { "其他" };
+                    let heading = if shared {
+                        format!("{group} · {}", first.label())
+                    } else {
+                        group.to_owned()
+                    };
+                    controls::group_heading(ui, &heading);
                     let columns = if ui.available_width() < 345. { 1 } else { 2 };
                     let width = (ui.available_width()
                         - ui.spacing().item_spacing.x * (columns - 1) as f32)
@@ -473,7 +478,7 @@ impl Desktop {
                                 let enabled = index.is_some() || selected.len() < 16;
                                 if ui
                                     .push_id(&game.name, |ui| {
-                                        d.tile(ui, game, width, index.is_some(), enabled)
+                                        d.tile(ui, game, width, index.is_some(), enabled, shared)
                                     })
                                     .inner
                                 {
@@ -488,7 +493,7 @@ impl Desktop {
                     }
                 }
                 if !any {
-                    caption(ui, "未收录也可以添加，让 AI 查找方案。");
+                    caption(ui, "无匹配游戏");
                 }
             });
         if selected != self.home.games {
@@ -498,23 +503,25 @@ impl Desktop {
         let count = self.home.games.len();
         ui.add_enabled_ui(count > 0, |ui| {
             let label = if count == 0 {
-                "请选择游戏，可多选".to_owned()
+                "复制提示词".to_owned()
             } else {
-                format!("复制 AI 配置提示词（已选 {count}）")
+                format!("复制提示词（{count}）")
             };
             if primary_action(ui, &label) {
                 self.home.copy_prompt(ui);
                 self.home.step = Step::Handoff;
             }
-            ui.horizontal_wrapped(|ui| {
-                if link(ui, "继续手动配置") {
-                    self.home.reset(Step::Environment);
-                }
-                if link(ui, "清空选择") {
-                    self.home.games.clear();
-                    self.home.save();
-                }
-            });
+            if count > 0 {
+                ui.horizontal_wrapped(|ui| {
+                    if link(ui, "手动配置") {
+                        self.home.reset(Step::Environment);
+                    }
+                    if link(ui, "清空") {
+                        self.home.games.clear();
+                        self.home.save();
+                    }
+                });
+            }
         });
     }
 }
@@ -522,6 +529,30 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_status_is_not_repeated_on_each_tile() {
+        let mut dir = Directory::default();
+        let game = Game {
+            name: "示例".into(),
+            local: true,
+            capability: Capability::Disabled,
+            icon: None,
+        };
+        let ctx = egui::Context::default();
+        for shared in [true, false] {
+            let output = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    dir.tile(ui, &game, 200., false, true, shared);
+                });
+            });
+            let has_status = output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="未启用"));
+            assert_eq!(has_status, !shared);
+        }
+    }
+
     #[test]
     fn alias_tile_copies_only_the_selected_title() {
         let mut guide = Guide::default();
@@ -544,7 +575,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        if guide.directory.tile(ui, game, 300., false, true) {
+                        if guide.directory.tile(ui, game, 300., false, true, true) {
                             guide.games = vec![game.name.clone()];
                             guide.copy_prompt(ui);
                         }

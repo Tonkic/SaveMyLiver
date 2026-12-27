@@ -169,11 +169,13 @@ impl Desktop {
                         self.home.reset(previous);
                     }
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if link(ui, "回首页") {
-                        self.home.reset(Step::Welcome);
-                    }
-                });
+                if previous != Step::Welcome {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if controls::icon_btn(ui, icon::HOUSE, "回首页", true) {
+                            self.home.reset(Step::Welcome);
+                        }
+                    });
+                }
             });
         }
         if self.home.step == Step::Handoff {
@@ -227,7 +229,7 @@ impl Desktop {
 
     fn environment(&mut self, ui: &mut Ui) {
         ui.heading("手动配置分身");
-        if link(ui, "复制 AI 配置提示词") {
+        if link(ui, "复制提示词") {
             self.home.copy_prompt(ui);
             self.home.step = Step::Handoff;
             return;
@@ -337,7 +339,8 @@ mod tests {
                         },
                         |ctx| app.panel(ctx),
                     );
-                    for label in ["首页", "监控", "社区", "设置", "复制 AI 配置提示词"]
+                    assert!(!out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text().contains("怎样算配好了") || t.galley.text() == "手动配置")));
+                    for label in ["首页", "监控", "社区", "设置", "复制提示词", "选择游戏"]
                     {
                         let (center, clip) = out
                             .shapes
@@ -392,7 +395,7 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.text() == "复制 AI 配置提示词" => {
+                    egui::Shape::Text(t) if t.galley.text() == "复制提示词" => {
                         Some(t.pos + t.galley.size() * 0.5)
                     }
                     _ => None,
