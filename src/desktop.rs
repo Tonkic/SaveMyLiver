@@ -1707,7 +1707,7 @@ impl Desktop {
     }
     fn brand_avatar(&mut self, ctx: &egui::Context) -> &egui::TextureHandle {
         self.brand_tex.get_or_insert_with(|| {
-            // Use the full artwork on the banner, not the 64 px taskbar icon.
+            // Reuse one high-resolution texture for both sizes.
             let icon =
                 image::load_from_memory(include_bytes!("../docs/assets/savemyliver-icon.png"))
                     .expect("embedded SaveMyLiver artwork")
@@ -1738,16 +1738,18 @@ impl Desktop {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let (avatar_rect, _) =
-                        ui.allocate_exact_size(vec2(26., 26.), egui::Sense::hover());
-                    ui.painter().image(
-                        avatar_id,
-                        avatar_rect,
-                        egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
-                        Color32::WHITE,
-                    );
+                    if self.page != HOME || !self.home.is_welcome() {
+                        let (avatar_rect, _) =
+                            ui.allocate_exact_size(vec2(26., 26.), egui::Sense::hover());
+                        ui.painter().image(
+                            avatar_id,
+                            avatar_rect,
+                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                            Color32::WHITE,
+                        );
+                    }
                     let title = if self.page == HOME {
-                        "护肝酱"
+                        self.home.title()
                     } else {
                         TITLES[self.page]
                     };

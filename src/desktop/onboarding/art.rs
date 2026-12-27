@@ -1,247 +1,213 @@
-//! Original dusk landscapes for the welcome banner and missing local artwork.
-//! A name is only a stable visual seed, never a capability or a remote lookup.
+//! Fixed, reviewed game icons. Never construct a request from a local or online game name.
 use super::*;
-use egui::{Align2, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke};
+use std::io::Read;
 
-const SCHEMES: [[u32; 4]; 7] = [
-    [0x342d83, 0x8971ed, 0xffb4ad, 0x26215a],
-    [0x124567, 0x20a6ac, 0xffe69b, 0x103d53],
-    [0x7c3059, 0xe87686, 0xffce90, 0x582641],
-    [0x28459c, 0x528eef, 0x8df0f5, 0x1a2863],
-    [0x592c98, 0xba75de, 0xffcdec, 0x3e1c68],
-    [0x185a61, 0x60b489, 0xffe7ae, 0x163e45],
-    [0x95402f, 0xef8061, 0xffdeaa, 0x572b40],
-];
+const INDEX: &str = include_str!("../../../catalog/game-icons.txt");
 
-fn rgb(v: u32) -> Color32 {
-    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
-}
-fn seed(name: &str) -> u32 {
-    name.bytes()
-        .fold(2166136261, |h, c| (h ^ u32::from(c)).wrapping_mul(16777619))
+struct Entry {
+    name: &'static str,
+    asset: &'static str,
+    digest: &'static str,
 }
 
-fn sparkle(p: &Painter, c: Pos2, r: f32, color: Color32) {
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(c, color);
-    for i in 0..8 {
-        let a = i as f32 * std::f32::consts::FRAC_PI_4;
-        let ray = if i % 2 == 0 { r } else { r * 0.28 };
-        mesh.colored_vertex(c + vec2(a.cos() * 0.78, a.sin()) * ray, color);
+impl Entry {
+    fn parse(row: &'static str) -> Option<Self> {
+        let mut fields = row.rsplitn(4, ' ');
+        let digest = fields.next()?;
+        let asset = fields.next()?;
+        fields.next()?.parse::<u32>().ok()?; // Source page ID, for manual review only.
+        let name = fields.next()?;
+        let (stem, ext) = asset.split_once('.')?;
+        if stem.len() != 32
+            || !matches!(ext, "png" | "jpg")
+            || digest.len() != 64
+            || !stem
+                .bytes()
+                .chain(digest.bytes())
+                .all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        Some(Self {
+            name,
+            asset,
+            digest,
+        })
     }
-    for i in 0..8 {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % 8);
+
+    fn decode(&self, bytes: &[u8]) -> Option<egui::ColorImage> {
+        decode(bytes, self.digest)
     }
-    p.add(Shape::mesh(mesh));
 }
 
-// Share the outer contour across the sky and the three silhouettes so the rounded
-// corners stay clean without a stencil or a new offscreen texture per game.
-fn landscape(p: &Painter, rect: Rect, colors: [Color32; 4], variant: u32, wide: bool) {
-    let [night, blue, peach, ink] = colors;
-    let (w, h) = (rect.width(), rect.height());
-    let radius = if wide { 20. } else { 10. };
-    let steps = if wide { 96 } else { 24 };
-    let at = |x: f32, y: f32| rect.left_top() + vec2(w * x, h * y);
-    let phase = (variant % 29) as f32 * 0.27;
-    let mut sky = Mesh::default();
-    let mut land = Mesh::default();
-    for i in 0..=steps {
-        let x = i as f32 / steps as f32;
-        let edge = (radius - w * x.min(1. - x)).max(0.);
-        let inset = radius - (radius * radius - edge * edge).max(0.).sqrt();
-        let glow = if wide {
-            (1. - ((x - 0.78) * 1.48).abs()).max(0.).powi(2)
-        } else {
-            0.8
-        };
-        let horizon = blue.lerp_to_gamma(peach, glow);
-        let top = night.lerp_to_gamma(blue, 0.42 * glow);
-        let bottom = at(x, 1.) - vec2(0., inset);
-        sky.colored_vertex(at(x, 0.) + vec2(0., inset), top);
-        sky.colored_vertex(at(x, 0.46), top.lerp_to_gamma(horizon, 0.65));
-        sky.colored_vertex(bottom, horizon);
-        for layer in 0..3 {
-            let k = layer as f32;
-            let y = 0.64
-                + 0.103 * k
-                + 0.06 * (x * 7. + phase + k * 2.).sin()
-                + 0.031 * (x * 15. + k + phase).cos()
-                + 0.009 * (x * 53. + k * 3.).sin();
-            let color = horizon.lerp_to_gamma(ink, 0.38 + k * 0.29);
-            land.colored_vertex(egui::pos2(bottom.x, at(x, y).y.min(bottom.y)), color);
-            land.colored_vertex(bottom, color.lerp_to_gamma(ink, 0.72));
-        }
-        if i > 0 {
-            for j in 0..2 {
-                let a = (i - 1) * 3 + j;
-                sky.add_triangle(a, a + 3, a + 1);
-                sky.add_triangle(a + 1, a + 3, a + 4);
-            }
-            for j in 0..3 {
-                let a = (i - 1) * 6 + j * 2;
-                land.add_triangle(a, a + 6, a + 1);
-                land.add_triangle(a + 1, a + 6, a + 7);
-            }
-        }
+fn decode(bytes: &[u8], digest: &str) -> Option<egui::ColorImage> {
+    // Reject unexpected bytes before dispatching to any image decoder.
+    if bytes.len() > titles::LIMIT || plugins::hash(bytes) != digest {
+        return None;
     }
-    p.add(Shape::mesh(sky));
-    let sun = if wide {
-        at(0.74, 0.49)
-    } else {
-        at(0.30 + (variant % 5) as f32 * 0.10, 0.39)
-    };
-    let r = if wide {
-        (h * 0.35).min(w * 0.187)
-    } else {
-        h * 0.166
-    };
-    for i in (1..=5).rev() {
-        p.circle_filled(
-            sun,
-            r * (1. + i as f32 * 0.06),
-            Color32::from_white_alpha(12),
+    let icon = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
+    if (icon.width(), icon.height()) != (270, 270) {
+        return None;
+    }
+    let rgba = icon.thumbnail(88, 88).to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [88, 88],
+        rgba.as_raw(),
+    ))
+}
+
+impl Entry {
+    fn cache_key(&self) -> String {
+        format!("game-icon-{}.png", self.digest)
+    }
+
+    fn download(&self, client: &reqwest::blocking::Client) -> Option<egui::ColorImage> {
+        let url = format!(
+            "https://img-tc.tapimg.com/market/images/{}/_tap_appicon.jpg",
+            self.asset
         );
-    }
-    p.circle_filled(
-        sun,
-        r,
-        if wide {
-            Color32::from_white_alpha(62)
-        } else {
-            rgb(0xfff0c7)
-        },
-    );
-    if !wide && variant.is_multiple_of(3) {
-        p.circle_filled(
-            sun + vec2(r * 0.44, -r * 0.33),
-            r * 0.87,
-            blue.lerp_to_gamma(peach, 0.26),
-        );
-    }
-    for i in 0..if wide { 46 } else { 5 } {
-        let n = variant.wrapping_add(i * 127).wrapping_mul(2654435761);
-        let x = 0.055 + (n % 997) as f32 / 997. * 0.89;
-        let y = 0.08 + ((n >> 14) % 991) as f32 / 991. * 0.44;
-        if wide && x < 0.52 && y > 0.23 {
-            continue;
+        let response = client.get(url).send().ok()?;
+        if !response.status().is_success() {
+            return None;
         }
-        p.circle_filled(
-            at(x, y),
-            if wide {
-                0.65 + (n % 4) as f32 * 0.16
-            } else {
-                0.65
-            },
-            Color32::from_white_alpha(165),
-        );
+        let mut bytes = Vec::new();
+        response
+            .take(titles::LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        let icon = self.decode(&bytes)?;
+        let _ = titles::cache(&self.cache_key(), &bytes);
+        Some(icon)
     }
-    if wide {
-        for (x, y, size) in [
-            (0.1, 0.18, 4.),
-            (0.49, 0.27, 6.),
-            (0.93, 0.34, 4.),
-            (0.58, 0.12, 3.),
-        ] {
-            sparkle(p, at(x, y), size, rgb(0xffe5a6));
-        }
-        for (x, y) in [(0.26, 0.22), (0.48, 0.15)] {
-            let start = at(x, y);
-            let mut tail = Mesh::default();
-            tail.colored_vertex(start, Color32::WHITE);
-            tail.colored_vertex(start + vec2(0., 1.8), Color32::from_white_alpha(145));
-            tail.colored_vertex(at(x + 0.094, y - 0.11), Color32::TRANSPARENT);
-            tail.add_triangle(0, 1, 2);
-            p.add(Shape::mesh(tail));
-        }
-    } else {
-        sparkle(p, at(0.77, 0.18), 3., Color32::WHITE);
-    }
-    p.add(Shape::mesh(land));
-    if wide {
-        for i in 0..46 {
-            let x = 0.05 + 0.90 * ((i * 37) % 47) as f32 / 47.;
-            let y = 0.81 + 0.14 * ((i * 7) % 17) as f32 / 17.;
-            let c = at(x, y);
-            p.rect_filled(
-                Rect::from_center_size(c, vec2(1.6 + (i % 3) as f32, 1.4)),
-                0.7,
-                Color32::from_rgba_unmultiplied(255, 215, 145, 130),
+}
+
+#[derive(Default)]
+pub(super) struct Icons {
+    pub(super) textures: BTreeMap<&'static str, egui::TextureHandle>,
+    pending: Option<Receiver<(&'static str, egui::ColorImage)>>,
+}
+
+impl Icons {
+    #[cfg(test)]
+    pub(super) fn sample_textures(&mut self, ctx: &egui::Context) {
+        // Offline layout fixtures: a distinct neutral swatch for each fixed asset.
+        for (i, entry) in INDEX.lines().filter_map(Entry::parse).enumerate() {
+            let pixel = [154, 171, 184_u8.wrapping_add(i as u8), 255];
+            let image = egui::ColorImage::from_rgba_unmultiplied([1, 1], &pixel);
+            self.textures.insert(
+                entry.name,
+                ctx.load_texture("fixture", image, egui::TextureOptions::LINEAR),
             );
         }
     }
-}
 
-pub(super) fn cover(p: &Painter, rect: Rect, name: &str) {
-    let id = seed(name);
-    let colors = SCHEMES[id as usize % SCHEMES.len()].map(rgb);
-    landscape(p, rect, colors, id, false);
-    p.rect_stroke(
-        rect,
-        10.,
-        Stroke::new(1_f32, Color32::from_white_alpha(58)),
-        egui::StrokeKind::Inside,
-    );
-}
+    pub(super) fn refresh(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
+        let (send, recv) = mpsc::channel();
+        self.pending = Some(recv);
+        std::thread::spawn(move || {
+            // Complete the local pass before starting any network I/O. Selection, search,
+            // installed games and scrolling never influence the list or request order.
+            let mut missing = Vec::new();
+            for entry in INDEX.lines().filter_map(Entry::parse) {
+                if let Some(icon) = titles::cached(&entry.cache_key())
+                    .ok()
+                    .and_then(|b| entry.decode(&b))
+                {
+                    if send.send((entry.name, icon)).is_err() {
+                        return;
+                    }
+                } else {
+                    missing.push(entry);
+                }
+            }
+            if missing.is_empty() {
+                return;
+            }
+            let Ok(client) = reqwest::blocking::Client::builder()
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(4))
+                .build()
+            else {
+                return;
+            };
+            let mut failures = 0;
+            for entry in missing {
+                if let Some(icon) = entry.download(&client) {
+                    if send.send((entry.name, icon)).is_err() {
+                        break;
+                    }
+                    failures = 0;
+                } else {
+                    failures += 1;
+                    if failures == 3 {
+                        break;
+                    }
+                }
+            }
+        });
+    }
 
-pub(super) fn banner(ui: &mut Ui, avatar: egui::TextureId, height: f32) {
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
-    let p = ui.painter();
-    let pal = controls::palette(ui);
-    p.add(surface::shadow(pal, 3).as_shape(rect, 20));
-    let sky = if pal.dark {
-        [0x171638, 0x4945aa, 0xec91bc, 0x171733]
-    } else {
-        [0x2e2879, 0x6455cc, 0xffada9, 0x292653]
-    };
-    landscape(p, rect, sky.map(rgb), 9, true);
-    let size = (rect.width() * 0.46).min(height * 0.88);
-    let center = rect.left_top() + vec2(rect.width() * 0.739, height * 0.51);
-    let portrait = Rect::from_center_size(center, vec2(size, size));
-    let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
-    p.image(
-        avatar,
-        portrait.translate(vec2(0., 3.)),
-        uv,
-        Color32::from_black_alpha(62),
-    );
-    p.image(avatar, portrait, uv, Color32::WHITE);
-    let left = rect.left_center() + vec2(20., -height * 0.045);
-    let font = (rect.width() * 0.074).clamp(22., 30.);
-    p.text(
-        left - vec2(0., 12.),
-        Align2::LEFT_CENTER,
-        "日常交给 AI",
-        FontId::proportional(font),
-        Color32::WHITE,
-    );
-    p.text(
-        left + vec2(0., 17.),
-        Align2::LEFT_CENTER,
-        "分身运行，不占键鼠",
-        FontId::proportional(14.),
-        rgb(0xf0edff),
-    );
+    pub(super) fn tick(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.pending else {
+            return;
+        };
+        loop {
+            match rx.try_recv() {
+                Ok((name, image)) => {
+                    self.textures.insert(
+                        name,
+                        ctx.load_texture("game-icon", image, egui::TextureOptions::LINEAR),
+                    );
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(180));
+                    break;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pending = None;
+                    break;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn placeholder_art_is_stable_and_varies_by_title() {
-        let ctx = egui::Context::default();
-        let render = |title: &str| {
-            ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(44., 44.), egui::Sense::hover());
-                    cover(ui.painter(), rect, title);
-                });
-            })
-            .shapes
-        };
-        let first = render("示例游戏");
-        assert_eq!(first, render("示例游戏"));
-        assert_ne!(first, render("示例冒险"));
+    fn verified_png_decodes_to_double_resolution_and_tampering_is_rejected() {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(270, 270)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let mut bytes = bytes.into_inner();
+        let digest = plugins::hash(&bytes);
+        let image = decode(&bytes, &digest).unwrap();
+        assert_eq!(image.size, [88, 88]);
+        bytes[0] ^= 1;
+        assert!(decode(&bytes, &digest).is_none());
+    }
+    #[test]
+    fn pins_are_unique_and_match_the_bundled_titles_only() {
+        let bundled = titles::Titles::bundled();
+        let mut names = std::collections::BTreeSet::new();
+        let mut hashes = std::collections::BTreeSet::new();
+        for row in INDEX.lines() {
+            let entry = Entry::parse(row).unwrap();
+            assert!(bundled.all().any(|n| n == entry.name));
+            assert!(names.insert(entry.name) && hashes.insert(entry.digest));
+            assert!(
+                entry
+                    .decode(include_bytes!("../../../docs/assets/savemyliver-icon.png"))
+                    .is_none()
+            );
+        }
+        assert!(!names.is_empty());
+        assert!(Entry::parse("demo 1 ../other.png bad").is_none());
     }
 }

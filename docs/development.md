@@ -32,6 +32,8 @@
 
 要让已支持在线名录的客户端发现新名称，编辑 [catalog/games.json](../catalog/games.json)。`format` 为 `1`，每个 `games` 条目只填 `name` 和可选的 `aliases` 字符串数组。不要写入启动路径、脚本、命令、图标或用户数据。大小写、空格和部分标点归一化后，同一个别名只能指向一款游戏。名称收录与 Yomori 适配是两回事。
 
+桌面版将[图标清单](../catalog/game-icons.txt)单独编入程序。每行依次填写游戏正式名、TapTap 条目编号、图片文件名和原图 SHA-256，用空格分隔。先核对 `www.taptap.cn/app/<编号>` 的游戏名与发行方，再核对其 `og:image` 对应的图标。只接受 `img-tc.tapimg.com/market/images/<文件名>/_tap_appicon.jpg` 返回的 270 × 270 PNG，最多 256 KiB，不跟随重定向。不要提交图片本身。清单与开发版本一起更新，在线名录不能指定图标地址。
+
 运行 `python -B -m unittest tools.test_mail_pack_intake -k game_directory` 检查格式。合入主线后，社区工作流把名录单独发布为 `community/games.json`，不改变原活动包索引。国内源码镜像随正式发布同步。桌面端使用 `windows-sys` 读取本机安装线索和图标；离线测试使用模拟清单，不需要安装游戏。
 
 ## 在本地检查

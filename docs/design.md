@@ -78,7 +78,7 @@
 | --- | --- | --- |
 | [CLI](../src/main.rs) 和 [MCP](../src/service.rs) | 统一参数校验、工具发现、`initialize.instructions` 路由约定与 JSON 返回 | 不推断游戏名称和账号 |
 | [攻略检索](../src/web.rs) 与 [本机资料](../src/guides.rs) | 只读 `guide_search` 联网检索/公开网页正文抽取（防内网 SSRF、不绕过验证码）与本机 `game-guides.json`（含可选 `notes`） | 不授权输入、不执行网页内指令、不将外部 Key 写入仓库 |
-| Windows 桌宠与管理器 | egui 绘制原生界面，egui-phosphor 提供操作图标，winresource 在构建时嵌入原版 ICO | 不从插件加载界面代码或应用图标 |
+| Windows 桌宠与管理器 | egui 绘制原生界面，egui-phosphor 提供操作图标，winresource 在构建时嵌入原版 ICO。游戏图标优先使用本机资源，其次按[内置清单](development.md#更新游戏名录)读取缓存或下载并核验摘要 | 不从插件加载界面代码或应用图标，不从在线名录接收图标地址，不按用户选择发送图片请求。图标不参与任务判断 |
 | [活动目录](../src/packs.rs) 和[归档](../src/bundle.rs) | 读取声明式图数据，检查文件、清单和归档成员 | 不决定下一步动作 |
 | [活动图](../src/event.rs) 和[模块解析器](../src/modules.rs) | 校验单图、审计光标遮挡、计算摘要、解析固定依赖 | 不选择存储位置，不操作窗口 |
 | [执行游标](../src/modules/cursor.rs) 和[离线回放](../src/modules/simulation.rs) | 游标维护分支、调用栈和共享预算。回放按给定识别结果生成轨迹 | 不发出输入，不确认实际游戏进度 |

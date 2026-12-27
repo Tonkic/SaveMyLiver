@@ -1,4 +1,4 @@
-//! Goal-first landing page. The illustration scales with the viewport, not the DPI.
+//! Goal-first landing page. Keep the primary action in view before any setup.
 use super::*;
 
 pub(super) fn primary_action(ui: &mut Ui, text: &str) -> bool {
@@ -54,15 +54,29 @@ impl Desktop {
                     .any(|c| c["running_task"].is_object())
             });
         let height = ui.available_height();
-        let reserve = 174.
+        let pal = controls::palette(ui);
+        let reserve = 166.
             + if running { 42. } else { 0. }
-            + if self.home.games.is_empty() { 0. } else { 26. };
-        let art = (height - reserve).clamp(92., (ui.available_width() * 0.67).clamp(92., 290.));
+            + if self.home.games.is_empty() { 0. } else { 28. };
+        let room = (height - reserve).max(0.);
+        let compact = room < 156.;
+        let size = (room - 96.).clamp(0., 112.);
         let avatar = self.brand_avatar(ui.ctx()).id();
         ui.vertical_centered(|ui| {
-            ui.add_space(((height - art - reserve) * 0.40).max(0.));
-            art::banner(ui, avatar, art);
-            ui.add_space(6.);
+            ui.add_space(((room - size - 104.) * 0.4).max(0.));
+            if size >= 48. {
+                ui.add(egui::Image::new((avatar, vec2(size, size))));
+            }
+            ui.label(
+                RichText::new("日常交给 AI")
+                    .strong()
+                    .size(if compact { 23. } else { 28. })
+                    .color(pal.ink),
+            );
+            if room >= 88. {
+                caption(ui, "游戏在分身运行，不占用你的键鼠");
+            }
+            ui.add_space(if compact { 4. } else { 18. });
             self.prompt_panel(ui);
             if running && link(ui, "查看运行进度") {
                 self.page = 0;

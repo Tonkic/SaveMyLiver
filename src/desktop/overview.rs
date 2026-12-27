@@ -462,6 +462,7 @@ mod tests {
             theme_mode(&ctx, dark);
             app.dark_mode = dark;
             app.brand_tex = None;
+            app.home.sample_icons(&ctx);
             app.last = Instant::now();
             let mut textures: BTreeMap<egui::TextureId, Tex> = BTreeMap::new();
             let apply_delta = |textures: &mut BTreeMap<egui::TextureId, Tex>,

@@ -61,6 +61,7 @@ pub(super) struct Directory {
     reading: Pending<Vec<GameSupport>>,
     picking: Pending<scan::Found>,
     icons: BTreeMap<PathBuf, Option<egui::TextureHandle>>,
+    catalog_icons: art::Icons,
     drawing: Pending<(PathBuf, Option<egui::ColorImage>)>,
     started: bool,
     connected: bool,
@@ -89,6 +90,7 @@ impl Directory {
         self.note = "";
         self.icons.clear();
         self.drawing = None;
+        self.catalog_icons.refresh();
         self.scanning = background(|| Ok(scan::automatic()));
         self.fetching = background(titles::download);
         self.connected = false;
@@ -130,6 +132,7 @@ impl Directory {
         if ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
             return;
         }
+        self.catalog_icons.tick(ui.ctx());
         if let Some(result) = take(&mut self.fetching) {
             match result {
                 Ok(titles) => {
@@ -272,10 +275,15 @@ impl Directory {
             } else {
                 base.lerp_to_gamma(pal.apple_blue, 0.07 * hover)
             };
-            surface::card(ui, r, fill, selected || response.has_focus(), down);
-            let art_rect =
-                egui::Rect::from_center_size(r.left_center() + vec2(32., 0.), vec2(44., 44.));
-            let text_x = 64.;
+            p.rect_filled(r, surface::RADIUS, fill);
+            if selected || response.has_focus() {
+                p.rect_stroke(
+                    r,
+                    surface::RADIUS,
+                    egui::Stroke::new(1.5_f32, pal.link_blue),
+                    egui::StrokeKind::Inside,
+                );
+            }
             if let Some(path) = &game.icon
                 && !self.icons.contains_key(path)
                 && self.icons.len() < 128
@@ -288,16 +296,22 @@ impl Directory {
                 });
                 ui.ctx().request_repaint_after(Duration::from_millis(180));
             }
-            if let Some(Some(tex)) = game.icon.as_ref().and_then(|p| self.icons.get(p)) {
-                p.image(
-                    tex.id(),
-                    art_rect,
-                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                    Color32::WHITE,
-                );
+            let texture = game
+                .icon
+                .as_ref()
+                .and_then(|path| self.icons.get(path))
+                .and_then(Option::as_ref)
+                .or_else(|| self.catalog_icons.textures.get(game.name.as_str()));
+            let text_x = if let Some(tex) = texture {
+                let rect =
+                    egui::Rect::from_center_size(r.left_center() + vec2(32., 0.), vec2(44., 44.));
+                egui::Image::new((tex.id(), rect.size()))
+                    .corner_radius(10)
+                    .paint_at(ui, rect);
+                64.
             } else {
-                art::cover(p, art_rect, &game.name);
-            }
+                14.
+            };
             let mark = r.right_center() - vec2(19., 0.);
             if selected {
                 p.circle_filled(mark, 10., pal.apple_blue);
@@ -317,7 +331,7 @@ impl Directory {
                 if enabled { pal.ink } else { pal.muted },
             );
             job.wrap.max_width = (width - text_x - 32.).max(30.);
-            job.wrap.max_rows = 1;
+            job.wrap.max_rows = if shared_status { 2 } else { 1 };
             job.wrap.break_anywhere = true;
             let text = p.layout_job(job);
             p.galley(
@@ -368,20 +382,29 @@ impl Directory {
         self.titles = Titles::bundled();
         self.support = Some(vec![
             GameSupport {
-                name: "示例游戏".into(),
+                name: "原神".into(),
                 preset: true,
                 enabled: Some(true),
                 inventory_available: true,
             },
             GameSupport {
-                name: "示例冒险".into(),
+                name: "崩坏：星穹铁道".into(),
                 preset: true,
                 enabled: None,
                 inventory_available: true,
             },
         ]);
-        for name in ["示例游戏", "示例冒险", "示例世界"] {
+        for name in ["原神", "崩坏：星穹铁道", "绝区零", "鸣潮"] {
             self.scanned.library.insert(name.into(), None);
+        }
+    }
+}
+
+#[cfg(test)]
+impl Guide {
+    pub(in crate::desktop) fn sample_icons(&mut self, ctx: &egui::Context) {
+        if self.step == Step::Games {
+            self.directory.catalog_icons.sample_textures(ctx);
         }
     }
 }
@@ -591,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn cached_icon_replaces_the_landscape_without_changing_selection() {
+    fn local_icon_wins_over_catalog_and_missing_icons_leave_the_title_selectable() {
         let ctx = egui::Context::default();
         let tex = ctx.load_texture(
             "mock",
@@ -600,24 +623,43 @@ mod tests {
         );
         let path = PathBuf::from("fixture");
         let game = Game {
-            name: "示例游戏".into(),
+            name: "原神".into(),
             local: true,
             capability: Capability::Unknown,
             icon: Some(path.clone()),
         };
         let mut dir = Directory::default();
-        for ready in [false, true] {
+        let catalog = ctx.load_texture(
+            "catalog",
+            egui::ColorImage::from_rgba_unmultiplied([1, 1], &[192; 4]),
+            egui::TextureOptions::LINEAR,
+        );
+        for (ready, expected) in [
+            (false, None),
+            (false, Some(catalog.id())),
+            (true, Some(tex.id())),
+        ] {
+            if expected.is_some() {
+                dir.catalog_icons.textures.insert("原神", catalog.clone());
+            }
             dir.icons.insert(path.clone(), ready.then(|| tex.clone()));
             let out = ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     dir.tile(ui, &game, 180., true, true, true);
                 });
             });
-            let uses_icon = out
-                .shapes
-                .iter()
-                .any(|s| matches!(&s.shape,egui::Shape::Mesh(m) if m.texture_id==tex.id()));
-            assert_eq!(uses_icon, ready);
+            let primitives = ctx.tessellate(out.shapes.clone(), out.pixels_per_point);
+            for id in [catalog.id(), tex.id()] {
+                let shown = primitives.iter().any(
+                    |s| matches!(&s.primitive,egui::epaint::Primitive::Mesh(m) if m.texture_id==id),
+                );
+                assert_eq!(shown, expected == Some(id));
+            }
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="原神"))
+            );
             assert!(
                 out.shapes.iter().any(
                     |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==icon::CHECK)
@@ -667,7 +709,7 @@ mod tests {
         let _ = frame(vec![]);
         let _ = frame(vec![egui::Event::PointerMoved(pos), button(true)]);
         let output = frame(vec![button(false)]);
-        assert!(output.platform_output.commands.iter().any(|cmd|matches!(cmd, egui::OutputCommand::CopyText(s) if s.contains("蓝色星原：旅谣") && !s.contains("示例世界"))));
+        assert!(output.platform_output.commands.iter().any(|cmd|matches!(cmd, egui::OutputCommand::CopyText(s) if s.contains("蓝色星原：旅谣") && !s.contains("原神"))));
     }
 
     #[test]

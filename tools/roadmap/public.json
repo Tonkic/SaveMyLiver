@@ -70,6 +70,30 @@
   ],
   "prompts": [
     {
+      "id": "8acedc65187342e6851b445e17c78421",
+      "goal": "monitor",
+      "text": "游戏卡片直接用对应游戏的图标吧，不要用和程序配色不搭的风景图。首页也重新排一下，让深浅色界面都更清爽、统一。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T20:26:05+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/controls.rs",
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/art.rs",
+        "src/desktop/onboarding/directory.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/surface.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "13436cd329934e908c36476d30a93c89",
       "goal": "monitor",
       "text": "护肝酱的首页和游戏选择页看起来还是有点单调。能参考优秀的游戏库和桌面应用，重新设计首页、游戏卡片和导航吗？希望深浅色都好看，小窗口也方便操作，仍然能直接复制提示词交给 AI。",

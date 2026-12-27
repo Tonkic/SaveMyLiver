@@ -100,6 +100,16 @@ impl Guide {
             self.error = format!("无法保存游戏选择：{e}");
         }
     }
+    pub(super) fn is_welcome(&self) -> bool {
+        self.step == Step::Welcome
+    }
+    pub(super) fn title(&self) -> &'static str {
+        if self.step == Step::Games {
+            "选择游戏"
+        } else {
+            "护肝酱"
+        }
+    }
     pub(super) fn scroll_id(&self) -> u8 {
         self.step as u8
     }
@@ -549,6 +559,7 @@ mod tests {
             self.catalog = json!({"catalog_available":true,"projects":[{"game":"示例游戏","name":"日常小助手","project_id":"demo","presets":["demo:main","demo:power"]}],"installed":[{"project_id":"demo","needs_manual_setup":false,"presets":["demo:main","demo:power"],"preset_details":[{"preset_id":"demo:main","label":"按脚本设置完成已开启的日常和周常，结束后退出游戏。","primary":true},{"preset_id":"demo:power","label":"只消耗体力"}]}]});
             self.step = match screen {
                 "games" => {
+                    self.games = vec!["原神".into(), "鸣潮".into()];
                     self.directory.example();
                     Step::Games
                 }

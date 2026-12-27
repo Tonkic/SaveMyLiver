@@ -118,7 +118,7 @@ impl Button {
             pal.apple_blue,
             pal.apple_blue.lerp_to_gamma(Color32::WHITE, 0.09),
             Color32::WHITE,
-            Color32::from_rgb(64, 50, 170),
+            pal.apple_blue.lerp_to_gamma(Color32::BLACK, 0.21),
         )
     }
     pub(super) fn secondary(ui: &Ui, text: impl Into<String>) -> Self {
@@ -172,8 +172,8 @@ impl Widget for Button {
             if enabled && rect.width() > 8. {
                 let primary = self.ink == Color32::WHITE && self.fill == pal.apple_blue;
                 if primary && !down {
-                    let mut glow = shadow(pal, 3);
-                    glow.color = pal.apple_blue.gamma_multiply(0.24);
+                    let mut glow = shadow(pal, 2);
+                    glow.color = pal.apple_blue.gamma_multiply(0.15);
                     p.add(glow.as_shape(rect, RADIUS));
                 } else if !down && self.width != Some(CONTROL) {
                     p.add(shadow(pal, 1).as_shape(rect, RADIUS));
@@ -196,13 +196,7 @@ impl Widget for Button {
                 } else {
                     tint
                 };
-                let shine = if down || !primary {
-                    0.
-                } else if pal.dark {
-                    0.06
-                } else {
-                    0.12
-                };
+                let shine = if down || !primary { 0. } else { 0.055 };
                 face(
                     p,
                     fg.shrink(0.7),
