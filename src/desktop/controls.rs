@@ -4,29 +4,18 @@ use egui::{Align2, FontId, Rect, Sense, Stroke};
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
     pub dark: bool,
-    /// Apple Grouped Canvas `#f2f2f7` (light) / True Black `#000000` (dark)
+    /// Recessed canvas; the navigation and raised cards sit above it.
     pub canvas: Color32,
-    /// Elevated White Card `#ffffff` (light) / `#1c1c1e` (dark)
     pub card_bg: Color32,
-    /// Header & Tab Bar `#ffffff` (light) / `#161618` (dark)
     pub nav_bg: Color32,
-    /// Inset surface & subtle wash `#f2f2f7` (light) / `#2c2c2e` (dark)
     pub surface: Color32,
-    /// System Gray 5 `#e5e5ea` (light) / `#3a3a3c` (dark)
     pub control_gray: Color32,
-    /// Soft Apple Blue active pill tint `#e8f2ff` (light) / `#142a44` (dark)
     pub active_tint: Color32,
-    /// Crisp 1px Hairline `#e0e0e6` (light) / `#38383a` (dark)
     pub border: Color32,
-    /// Steel `#8e8e93` — secondary outlined controls & input edge
     pub steel: Color32,
-    /// Primary Ink `#1d1d1f` (light) / `#f5f5f7` (dark)
     pub ink: Color32,
-    /// Secondary Label `#6e6e73` (light) / `#98989d` (dark)
     pub muted: Color32,
-    /// Link Blue `#0066cc` (light) / `#2997ff` (dark)
     pub link_blue: Color32,
-    /// Apple Primary Blue `#0071e3`
     pub apple_blue: Color32,
     /// Launch Orange `#b64400` (light) / `#ff9f0a` (dark)
     pub launch_orange: Color32,
@@ -45,18 +34,18 @@ impl Palette {
     pub(super) const fn light() -> Self {
         Self {
             dark: false,
-            canvas: Color32::from_rgb(242, 242, 247),
+            canvas: Color32::from_rgb(237, 241, 248),
             card_bg: Color32::WHITE,
             nav_bg: Color32::WHITE,
-            surface: Color32::from_rgb(242, 242, 247),
-            control_gray: Color32::from_rgb(229, 229, 234),
-            active_tint: Color32::from_rgb(232, 242, 255),
-            border: Color32::from_rgb(224, 224, 230),
-            steel: Color32::from_rgb(142, 142, 147),
-            ink: Color32::from_rgb(29, 29, 31),
-            muted: Color32::from_rgb(110, 110, 115),
-            link_blue: Color32::from_rgb(0, 102, 204),
-            apple_blue: Color32::from_rgb(0, 113, 227),
+            surface: Color32::from_rgb(241, 245, 251),
+            control_gray: Color32::from_rgb(221, 228, 240),
+            active_tint: Color32::from_rgb(218, 234, 255),
+            border: Color32::from_rgb(211, 220, 235),
+            steel: Color32::from_rgb(139, 156, 180),
+            ink: Color32::from_rgb(25, 39, 65),
+            muted: Color32::from_rgb(83, 101, 128),
+            link_blue: Color32::from_rgb(27, 88, 184),
+            apple_blue: Color32::from_rgb(31, 98, 211),
             launch_orange: Color32::from_rgb(182, 68, 0),
             orange_bg: Color32::from_rgb(255, 243, 230),
             green: Color32::from_rgb(24, 134, 62),
@@ -73,18 +62,18 @@ impl Palette {
     pub(super) const fn dark() -> Self {
         Self {
             dark: true,
-            canvas: Color32::from_rgb(0, 0, 0),
-            card_bg: Color32::from_rgb(28, 28, 30),
-            nav_bg: Color32::from_rgb(22, 22, 24),
-            surface: Color32::from_rgb(44, 44, 46),
-            control_gray: Color32::from_rgb(58, 58, 60),
-            active_tint: Color32::from_rgb(20, 42, 68),
-            border: Color32::from_rgb(56, 56, 58),
-            steel: Color32::from_rgb(142, 142, 147),
-            ink: Color32::from_rgb(245, 245, 247),
-            muted: Color32::from_rgb(152, 152, 157),
-            link_blue: Color32::from_rgb(41, 151, 255),
-            apple_blue: Color32::from_rgb(0, 113, 227),
+            canvas: Color32::from_rgb(16, 22, 33),
+            card_bg: Color32::from_rgb(32, 42, 59),
+            nav_bg: Color32::from_rgb(24, 32, 47),
+            surface: Color32::from_rgb(41, 54, 73),
+            control_gray: Color32::from_rgb(53, 68, 92),
+            active_tint: Color32::from_rgb(35, 68, 113),
+            border: Color32::from_rgb(58, 75, 98),
+            steel: Color32::from_rgb(132, 149, 175),
+            ink: Color32::from_rgb(239, 244, 253),
+            muted: Color32::from_rgb(172, 187, 209),
+            link_blue: Color32::from_rgb(137, 195, 255),
+            apple_blue: Color32::from_rgb(40, 107, 214),
             launch_orange: Color32::from_rgb(255, 159, 10),
             orange_bg: Color32::from_rgb(54, 34, 14),
             green: Color32::from_rgb(48, 209, 88),
@@ -145,12 +134,13 @@ const SKY: Color32 = Color32::from_rgb(227, 240, 255);
 const MINT: Color32 = Color32::from_rgb(227, 246, 234);
 const ROSE: Color32 = Color32::from_rgb(255, 235, 235);
 
-/// Crisp flat card with 1px hairline separation and tight balanced margins.
+/// Shading does not consume layout width or change hit targets.
 pub(super) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     let pal = palette(ui);
     egui::Frame::new()
         .fill(pal.card_bg)
-        .stroke(Stroke::new(1_f32, pal.border))
+        .shadow(surface::shadow(pal, 2))
+        .stroke(Stroke::new(1_f32, pal.border.gamma_multiply(0.5)))
         .corner_radius(16)
         .inner_margin(egui::Margin::symmetric(16, 12))
         .show(ui, |ui| {
@@ -202,7 +192,7 @@ pub(super) fn group_heading(ui: &mut Ui, text: &str) {
     let pal = palette(ui);
     ui.horizontal(|ui| {
         ui.add_space(4.);
-        ui.label(RichText::new(text).size(12.5).strong().color(pal.muted));
+        ui.label(RichText::new(text).size(14.).strong().color(pal.muted));
     });
 }
 
@@ -236,16 +226,20 @@ pub(super) fn status_chip(ui: &mut Ui, bg: Color32, fg: Color32, text: &str) {
 pub(super) fn segmented(ui: &mut Ui, right_active: bool, left: &str, right: &str) -> Option<bool> {
     let pal = palette(ui);
     let width = ui.available_width();
-    let (outer, _) = ui.allocate_exact_size(vec2(width, 34.), Sense::hover());
+    let (outer, _) = ui.allocate_exact_size(vec2(width, surface::CONTROL), Sense::hover());
     ui.painter().rect_filled(outer, 10., pal.control_gray);
     let half = (width - 6.) * 0.5;
     let mut clicked = None;
     for (idx, (label, is_right)) in [(left, false), (right, true)].into_iter().enumerate() {
         let min_x = outer.left() + 3. + idx as f32 * half;
-        let tab = Rect::from_min_size(egui::pos2(min_x, outer.top() + 3.), vec2(half, 28.));
+        let tab = Rect::from_min_size(
+            egui::pos2(min_x, outer.top() + 3.),
+            vec2(half, surface::INLINE),
+        );
         let resp = ui.interact(tab, ui.id().with(("seg", idx)), Sense::click());
         let active = right_active == is_right;
         if active {
+            ui.painter().add(surface::shadow(pal, 1).as_shape(tab, 8));
             ui.painter().rect_filled(tab, 8., pal.card_bg);
             ui.painter().rect_stroke(
                 tab,
@@ -344,7 +338,7 @@ pub(super) fn disclosure(
     }
 }
 
-/// Outlined Apple secondary pill (`transparent` fill, 1px border, full pill radius).
+/// The secondary action is tinted or neutral, never a bare outline.
 pub(super) fn outlined_pill(
     ui: &mut Ui,
     label: impl Into<String>,
@@ -352,28 +346,18 @@ pub(super) fn outlined_pill(
     enabled: bool,
 ) -> egui::Response {
     let pal = palette(ui);
-    let color = if accent { pal.link_blue } else { pal.ink };
-    let edge = if accent { pal.link_blue } else { pal.steel };
-    let text = label.into();
-    let id = ui.make_persistent_id(("outlined-pill", &text));
-    let hovered = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id.with("t"), enabled && hovered, 0.12);
-    let bg = Color32::TRANSPARENT.lerp_to_gamma(pal.surface, t);
-    let btn = egui::Button::new(RichText::new(text).size(13.5).color(color))
-        .fill(bg)
-        .stroke(Stroke::new(1_f32, edge))
-        .min_size(vec2(64., 32.))
-        .corner_radius(255);
-    let resp = ui.add_enabled(enabled, btn);
-    let is_hovered = resp.hovered() || resp.has_focus();
-    ui.data_mut(|d| d.insert_temp(id, is_hovered));
-    if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let button = if accent {
+        surface::Button::new(
+            label,
+            pal.active_tint,
+            pal.active_tint.lerp_to_gamma(pal.apple_blue, 0.1),
+            pal.link_blue,
+            pal.border,
+        )
     } else {
-        resp
-    }
+        surface::Button::secondary(ui, label)
+    };
+    ui.add_enabled(enabled, button)
 }
 
 pub(super) fn pill(ui: &mut Ui, symbol: Option<&str>, text: &str, fill: Color32, ink: Color32) {
@@ -393,7 +377,7 @@ pub(super) fn pill(ui: &mut Ui, symbol: Option<&str>, text: &str, fill: Color32,
 pub(super) fn icon_btn(ui: &mut Ui, symbol: &str, tip: &str, enabled: bool) -> bool {
     let pal = palette(ui);
     let (rect, resp) = ui.allocate_exact_size(
-        vec2(32., 32.),
+        vec2(surface::ICON, surface::ICON),
         if enabled {
             Sense::click()
         } else {
@@ -442,28 +426,10 @@ pub(super) fn action_pill(
     border: Option<Color32>,
     enabled: bool,
 ) -> egui::Response {
-    let text = label.into();
-    let id = ui.make_persistent_id(("action-pill", &text));
-    let hovered = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id.with("t"), enabled && hovered, 0.12);
-    let bg = fill.lerp_to_gamma(hover_fill, t);
-    let mut btn = egui::Button::new(RichText::new(text).size(14.5).color(ink))
-        .fill(bg)
-        .min_size(vec2(66., 34.))
-        .corner_radius(17);
-    if let Some(stroke_color) = border {
-        btn = btn.stroke(Stroke::new(1_f32, stroke_color));
-    }
-    let resp = ui.add_enabled(enabled, btn);
-    let is_hovered = resp.hovered() || resp.has_focus();
-    ui.data_mut(|d| d.insert_temp(id, is_hovered));
-    if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        resp
-    }
+    ui.add_enabled(
+        enabled,
+        surface::Button::new(label, fill, hover_fill, ink, border.unwrap_or(fill)),
+    )
 }
 
 pub(super) fn glyph(symbol: &'static str) -> egui::Button<'static> {
@@ -494,11 +460,16 @@ pub(super) fn nav_item(ui: &mut Ui, width: f32, symbol: &str, name: &str, active
         .lerp_to_gamma(pal.surface, hover)
         .lerp_to_gamma(pal.active_tint, t);
     let pill_rect = Rect::from_center_size(rect.center(), vec2(width.min(112.), 40.));
-    ui.painter().rect_filled(pill_rect, 14., fill);
+    if t > 0.0 {
+        let mut shade = surface::shadow(pal, 1);
+        shade.color = shade.color.gamma_multiply(t);
+        ui.painter().add(shade.as_shape(pill_rect, surface::RADIUS));
+    }
+    ui.painter().rect_filled(pill_rect, surface::RADIUS, fill);
     let color = pal
         .muted
         .lerp_to_gamma(pal.ink, hover)
-        .lerp_to_gamma(pal.apple_blue, t);
+        .lerp_to_gamma(pal.link_blue, t);
     ui.painter().text(
         rect.center() + vec2(0., -8.),
         Align2::CENTER_CENTER,
@@ -551,7 +522,9 @@ pub(super) fn toggle(
         14.,
         pal.switch_off.lerp_to_gamma(pal.switch_on, t),
     );
-    p.circle_filled(center + vec2(20. * t - 10., 0.), 11., Color32::WHITE);
+    let thumb = center + vec2(20. * t - 10., 0.);
+    p.circle_filled(thumb + vec2(0., 1.5), 11., Color32::from_black_alpha(35));
+    p.circle_filled(thumb, 11., Color32::WHITE);
     result
 }
 
@@ -610,9 +583,9 @@ pub(super) fn search(ui: &mut Ui, query: &mut String) {
     let pal = palette(ui);
     egui::Frame::new()
         .fill(pal.card_bg)
-        .stroke(Stroke::new(1_f32, pal.border))
-        .corner_radius(255)
-        .inner_margin(egui::Margin::symmetric(14, 5))
+        .shadow(surface::shadow(pal, 1))
+        .corner_radius(surface::RADIUS)
+        .inner_margin(egui::Margin::symmetric(14, 4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -633,7 +606,7 @@ pub(super) fn search(ui: &mut Ui, query: &mut String) {
                         .add(
                             egui::Button::new(icon::X_CIRCLE)
                                 .frame(false)
-                                .min_size(vec2(32., 28.)),
+                                .min_size(vec2(surface::ICON, surface::ICON)),
                         )
                         .on_hover_text("清空搜索")
                         .clicked()

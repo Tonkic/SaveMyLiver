@@ -79,27 +79,12 @@ fn handheld(ui: &mut Ui, height: f32) {
 }
 
 pub(super) fn primary_action(ui: &mut Ui, text: &str) -> bool {
-    let pal = controls::palette(ui);
-    let button = egui::Button::new(RichText::new(text).size(17.).strong().color(Color32::WHITE))
-        .fill(pal.apple_blue)
-        .stroke(Stroke::NONE)
-        .corner_radius(24);
-    ui.add_sized([ui.available_width().min(380.), 46.], button)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    ui.add(primary(ui, text).sized(ui.available_width()))
         .clicked()
 }
 
 pub(super) fn link(ui: &mut Ui, text: &str) -> bool {
-    let label = RichText::new(text)
-        .size(15.)
-        .color(controls::palette(ui).link_blue);
-    ui.add(
-        egui::Button::new(label)
-            .frame(false)
-            .min_size(vec2(32., 34.)),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .clicked()
+    ui.add(surface::Button::secondary(ui, text)).clicked()
 }
 
 // Copy a request, never a shell command, account, channel identifier or approval.
@@ -190,23 +175,26 @@ impl Desktop {
         self.home.copy_action(ui);
         ui.add_space(4.);
         ui.horizontal(|ui| {
-            ui.add_space(((ui.available_width() - 160.) * 0.5).max(0.));
-            if link(ui, "选择游戏") {
+            let half = (ui.available_width() - surface::GAP) * 0.5;
+            if ui.add(surface::Button::secondary(ui, "选择游戏").sized(half)).clicked() {
                 self.home.reset(Step::Games);
             }
-            ui.spacing_mut().interact_size.y = 34.;
-            ui.menu_button(RichText::new("更多").size(15.), |ui| {
+            let more = ui.add(surface::Button::secondary(ui, format!("更多  {}", icon::CARET_DOWN)).sized(half));
+            let popup = more.id.with("actions");
+            if more.clicked() {
+                ui.memory_mut(|m| m.toggle_popup(popup));
+            }
+            egui::popup_above_or_below_widget(ui, popup, &more, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                ui.set_width(half - 16.);
+                ui.spacing_mut().interact_size.y = surface::INLINE;
                 if ui.button("查看提示词").clicked() {
                     self.detail = Some(setup_prompt(&self.home.games));
-                    ui.close_menu();
                 }
                 if ui.button("手动配置").clicked() {
                     self.home.reset(Step::Environment);
-                    ui.close_menu();
                 }
                 if ui.button("接入与确认").clicked() {
                     self.detail = Some("保持护肝酱运行，把提示词发给支持本地 MCP 的 AI。\n\nAI 找不到工具？在「设置 → 高级」注册 AI 客户端并重启客户端，或复制通用 MCP 配置。\n\n请让 AI 核对游戏、分身和任务是否匹配，并说明是否启用。复制提示词或连接分身不代表配置完成。".into());
-                    ui.close_menu();
                 }
             });
         });

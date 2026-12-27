@@ -247,28 +247,33 @@ impl Directory {
         shared_status: bool,
     ) -> bool {
         let pal = controls::palette(ui);
-        let height = if shared_status { 48. } else { 66. };
-        let (r, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
+        let enabled = enabled && ui.is_enabled();
+        let sense = if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let (r, response) = ui.allocate_exact_size(vec2(width, surface::TILE), sense);
         if ui.is_rect_visible(r) {
             let p = ui.painter();
-            let fill = if selected {
+            let down = enabled && response.is_pointer_button_down_on();
+            let hover = ui.ctx().animate_bool_with_time(
+                response.id.with("tile-hover"),
+                enabled && (response.hovered() || response.has_focus()),
+                0.12,
+            );
+            let base = if selected {
                 pal.active_tint
-            } else if response.hovered() {
-                pal.surface
             } else {
                 pal.card_bg
             };
-            p.rect_filled(r, 14., fill);
-            p.rect_stroke(
-                r,
-                14.,
-                egui::Stroke::new(
-                    if selected { 1.6_f32 } else { 1_f32 },
-                    if selected { pal.apple_blue } else { pal.border },
-                ),
-                egui::StrokeKind::Inside,
-            );
-            let center = r.left_center() + vec2(23., 0.);
+            let fill = if down {
+                base.lerp_to_gamma(pal.apple_blue, 0.18)
+            } else {
+                base.lerp_to_gamma(pal.apple_blue, 0.07 * hover)
+            };
+            surface::card(ui, r, fill, selected || response.has_focus(), down);
+            let center = r.left_center() + vec2(26., 0.);
             if let Some(path) = &game.icon
                 && !self.icons.contains_key(path)
                 && self.icons.len() < 128
@@ -289,13 +294,24 @@ impl Directory {
                     Color32::WHITE,
                 );
             } else {
-                p.circle_filled(center, 15., pal.active_tint);
+                let (bg, fg) = match game.capability {
+                    _ if selected => (pal.apple_blue, Color32::WHITE),
+                    Capability::Bound => (pal.green_bg, pal.green),
+                    Capability::Disabled => (pal.orange_bg, pal.launch_orange),
+                    Capability::Preset => (pal.active_tint, pal.link_blue),
+                    _ => (pal.surface, pal.muted),
+                };
+                p.rect_filled(
+                    egui::Rect::from_center_size(center, vec2(34., 34.)),
+                    11.,
+                    bg,
+                );
                 p.text(
                     center,
                     egui::Align2::CENTER_CENTER,
                     icon::GAME_CONTROLLER,
                     egui::FontId::proportional(19.),
-                    pal.link_blue,
+                    fg,
                 );
             }
             let mark = r.right_center() - vec2(17., 0.);
@@ -309,22 +325,27 @@ impl Directory {
                     Color32::WHITE,
                 );
             } else {
+                p.circle_filled(mark, 9., pal.surface);
                 p.circle_stroke(mark, 9., egui::Stroke::new(1_f32, pal.steel));
             }
             let mut job = egui::text::LayoutJob::simple_singleline(
                 game.name.clone(),
-                egui::FontId::proportional(15.),
-                pal.ink,
+                egui::FontId::proportional(16.),
+                if enabled { pal.ink } else { pal.muted },
             );
-            job.wrap.max_width = (width - 75.).max(30.);
+            job.wrap.max_width = (width - 82.).max(30.);
             job.wrap.max_rows = 1;
             job.wrap.break_anywhere = true;
             let text = p.layout_job(job);
             p.galley(
                 r.left_top()
                     + vec2(
-                        43.,
-                        (if shared_status { 24. } else { 21. }) - text.size().y / 2.,
+                        50.,
+                        (if shared_status {
+                            surface::TILE / 2.
+                        } else {
+                            22.
+                        }) - text.size().y / 2.,
                     ),
                 text,
                 pal.ink,
@@ -337,7 +358,7 @@ impl Directory {
                     _ => pal.muted,
                 };
                 p.text(
-                    r.left_top() + vec2(43., 45.),
+                    r.left_top() + vec2(50., 46.),
                     egui::Align2::LEFT_CENTER,
                     game.capability.label(),
                     egui::FontId::proportional(14.),
@@ -396,27 +417,42 @@ impl Desktop {
                 .filter_map(|v| v["game_name"].as_str()),
             &selected,
         );
+        let mut back = false;
         let query = &mut self.home.query;
         let response = ui
             .horizontal(|ui| {
+                back = ui
+                    .add(surface::Button::tool(ui, icon::CARET_LEFT))
+                    .on_hover_text("返回首页")
+                    .clicked();
                 let width =
-                    (ui.available_width() - 64. - 2. * ui.spacing().item_spacing.x - 18.).max(80.);
+                    (ui.available_width() - 2. * (surface::CONTROL + surface::GAP)).max(80.);
+                ui.visuals_mut().extreme_bg_color = controls::palette(ui).card_bg;
                 let response = ui.add(
                     egui::TextEdit::singleline(query)
                         .hint_text("搜索游戏")
                         .char_limit(64)
-                        .desired_width(width)
-                        .margin(egui::Margin::same(9)),
+                        .desired_width(width - 24.)
+                        .min_size(vec2(width, surface::CONTROL))
+                        .vertical_align(egui::Align::Center)
+                        .margin(egui::Margin::symmetric(12, 0)),
                 );
                 let refresh_tip = if d.busy() {
                     "正在检测…".to_owned()
                 } else {
                     format!("重新扫描并刷新目录 · {}", d.feed_status)
                 };
-                if controls::icon_btn(ui, icon::ARROW_CLOCKWISE, &refresh_tip, !d.busy()) {
+                if ui
+                    .add_enabled(!d.busy(), surface::Button::tool(ui, icon::ARROW_CLOCKWISE))
+                    .on_hover_text(refresh_tip)
+                    .clicked()
+                {
                     d.refresh(online);
                 }
-                if controls::icon_btn(ui, icon::FOLDER, "选择本地游戏目录", d.picking.is_none())
+                if ui
+                    .add_enabled(d.picking.is_none(), surface::Button::tool(ui, icon::FOLDER))
+                    .on_hover_text("选择本地游戏目录")
+                    .clicked()
                     && let Some(path) = rfd::FileDialog::new()
                         .set_title("选择游戏目录（仅查看当前层和直接子目录）")
                         .pick_folder()
@@ -426,6 +462,10 @@ impl Desktop {
                 response
             })
             .inner;
+        if back {
+            self.home.reset(Step::Welcome);
+            return;
+        }
         let canonical = key(d.titles.canonical(query));
         let exact = games.iter().find(|g| key(&g.name) == canonical);
         let target = exact.map_or_else(|| query.trim().to_owned(), |g| g.name.clone());
@@ -442,7 +482,8 @@ impl Desktop {
             caption(ui, d.note);
         }
         let filter = key(query);
-        let available = (ui.available_height() - 106.).max(80.);
+        let footer = 2. * surface::CONTROL + 3. * surface::GAP;
+        let available = (ui.available_height() - footer).max(surface::TILE);
         egui::ScrollArea::vertical()
             .id_salt(("games", &filter))
             .max_height(available)
@@ -466,6 +507,7 @@ impl Desktop {
                     } else {
                         group.to_owned()
                     };
+                    ui.add_space(4.);
                     controls::group_heading(ui, &heading);
                     let columns = if ui.available_width() < 345. { 1 } else { 2 };
                     let width = (ui.available_width()
@@ -512,11 +554,18 @@ impl Desktop {
                 self.home.step = Step::Handoff;
             }
             if count > 0 {
-                ui.horizontal_wrapped(|ui| {
-                    if link(ui, "手动配置") {
+                ui.horizontal(|ui| {
+                    let half = (ui.available_width() - surface::GAP) * 0.5;
+                    if ui
+                        .add(surface::Button::secondary(ui, "手动配置").sized(half))
+                        .clicked()
+                    {
                         self.home.reset(Step::Environment);
                     }
-                    if link(ui, "清空") {
+                    if ui
+                        .add(surface::Button::secondary(ui, "清空").sized(half))
+                        .clicked()
+                    {
                         self.home.games.clear();
                         self.home.save();
                     }
@@ -542,7 +591,12 @@ mod tests {
         for shared in [true, false] {
             let output = ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
+                    let start = ui.cursor().top();
                     dir.tile(ui, &game, 200., false, true, shared);
+                    assert_eq!(
+                        ui.cursor().top() - start - ui.spacing().item_spacing.y,
+                        surface::TILE
+                    );
                 });
             });
             let has_status = output

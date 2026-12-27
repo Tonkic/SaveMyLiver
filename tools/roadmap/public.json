@@ -70,6 +70,32 @@
   ],
   "prompts": [
     {
+      "id": "ba1971af9f93445284c2250b8759e8e2",
+      "goal": "monitor",
+      "text": "整个管理器的选项看起来都只有描边，选中和没选中不太好分。希望卡片更有层次，按钮有一点立体感。尤其是选择游戏页，上下按钮的大小和间距要统一，不要再加解释文字。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T18:19:11+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/channel_card.rs",
+        "src/desktop/controls.rs",
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/directory.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/surface.rs",
+        "src/desktop/update.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "8303e52d7e48481da79e073f78cc0f0c",
       "goal": "monitor",
       "text": "首页、选游戏和复制后的页面字太多。请按界面设计准则精简，重复的状态只说一次，把不常用的说明收起来，保留必要提醒。",

@@ -24,6 +24,7 @@ mod download;
 mod onboarding;
 mod overview;
 mod resources;
+mod surface;
 use controls::{Palette, activities, empty, game, section};
 mod pet;
 mod tray;
@@ -227,25 +228,19 @@ fn build_style(base: &egui::Style, dark: bool) -> egui::Style {
     v.selection.stroke = egui::Stroke::new(1_f32, pal.apple_blue);
     v.window_corner_radius = 16.into();
     v.window_stroke = egui::Stroke::new(1_f32, pal.border);
-    v.window_shadow = egui::epaint::Shadow::NONE;
-    v.popup_shadow = egui::epaint::Shadow::NONE;
+    v.window_shadow = surface::shadow(pal, 5);
+    v.popup_shadow = surface::shadow(pal, 4);
     v.hyperlink_color = pal.link_blue;
     let w = &mut v.widgets;
-    let (inactive, hovered, active, open) = if dark {
-        (
-            pal.surface,
-            pal.control_gray,
-            Color32::from_rgb(72, 72, 74),
-            pal.control_gray,
-        )
-    } else {
-        (pal.card_bg, pal.surface, pal.control_gray, pal.surface)
-    };
+    let inactive = pal.surface;
+    let hovered = pal.active_tint;
+    let active = pal.control_gray;
+    let open = pal.active_tint;
     for (state, bg, stroke) in [
         (&mut w.noninteractive, pal.card_bg, pal.border),
         (&mut w.inactive, inactive, pal.border),
-        (&mut w.hovered, hovered, pal.steel),
-        (&mut w.active, active, pal.steel),
+        (&mut w.hovered, hovered, pal.link_blue),
+        (&mut w.active, active, pal.link_blue),
         (&mut w.open, open, pal.apple_blue),
     ] {
         state.weak_bg_fill = bg;
@@ -255,9 +250,9 @@ fn build_style(base: &egui::Style, dark: bool) -> egui::Style {
         state.corner_radius = 10.into();
         state.expansion = 0.;
     }
-    style.spacing.item_spacing = vec2(8., 6.);
-    style.spacing.button_padding = vec2(12., 6.);
-    style.spacing.interact_size.y = 20.;
+    style.spacing.item_spacing = vec2(surface::GAP, surface::GAP);
+    style.spacing.button_padding = vec2(10., 6.);
+    style.spacing.interact_size.y = surface::ICON;
     for f in style.text_styles.values_mut() {
         f.size += 2.;
     }
@@ -386,13 +381,8 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
     )
     .map_err(|e| anyhow::anyhow!("GUI: {e}"))
 }
-fn primary(ui: &Ui, text: impl Into<String>) -> egui::Button<'static> {
-    let pal = controls::palette(ui);
-    egui::Button::new(RichText::new(text.into()).size(14.).color(Color32::WHITE))
-        .fill(pal.apple_blue)
-        .stroke(egui::Stroke::NONE)
-        .min_size(vec2(84., 34.))
-        .corner_radius(255)
+fn primary(ui: &Ui, text: impl Into<String>) -> surface::Button {
+    surface::Button::primary(ui, text)
 }
 fn caption(ui: &mut Ui, text: impl Into<String>) {
     let pal = controls::palette(ui);
@@ -842,7 +832,7 @@ impl Desktop {
         self.game_guides(ui);
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_sized([72., 36.], primary(ui, format!("{} 导入", icon::PLUS)))
+                .add(primary(ui, format!("{} 导入", icon::PLUS)))
                 .clicked()
             {
                 self.import("install");
@@ -1351,13 +1341,20 @@ impl Desktop {
             ui.add_space(2.);
             ui.add_enabled_ui(self.job.is_none(), |ui| self.repair_actions(ui, r));
         }
+        let pal = controls::palette(ui);
         if r["state"] == "running"
             && r["can_cancel"] == true
             && r["stopping"] != true
             && ui
-                .add_sized(
-                    [ui.available_width(), 34.],
-                    primary(ui, format!("{}  停止本次活动", icon::STOP)),
+                .add(
+                    surface::Button::new(
+                        format!("{}  停止本次活动", icon::STOP),
+                        pal.danger_bg,
+                        pal.danger_hover,
+                        pal.danger,
+                        pal.danger_border,
+                    )
+                    .sized(ui.available_width()),
                 )
                 .clicked()
         {
@@ -1833,11 +1830,7 @@ impl Desktop {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(if self.page == HOME {
-                        pal.nav_bg
-                    } else {
-                        pal.canvas
-                    })
+                    .fill(pal.canvas)
                     .inner_margin(egui::Margin::symmetric(if narrow { 12 } else { 14 }, 12)),
             )
             .show(ctx, |ui| {
@@ -1846,6 +1839,7 @@ impl Desktop {
                     let mut show_result = false;
                     egui::Frame::new()
                         .fill(pal.card_bg)
+                        .shadow(surface::shadow(pal, 2))
                         .stroke(egui::Stroke::new(1_f32, pal.border))
                         .corner_radius(14)
                         .inner_margin(egui::Margin::symmetric(12, 6))

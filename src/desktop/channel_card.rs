@@ -32,7 +32,7 @@ pub(super) fn gauge(ui: &mut Ui, monitor: &resources::Monitor) {
     let spacing = (rect.width() / 3.).min(152.);
     let radius = ((height - 40.) * 0.5).min(spacing * 0.5 - 9.);
     let p = ui.painter();
-    p.rect_filled(rect, 16., pal.card_bg);
+    surface::card(ui, rect, pal.card_bg, false, false);
     for (i, (label, reading, color)) in metrics.into_iter().enumerate() {
         let center = egui::pos2(
             rect.center().x + (i as f32 - 1.) * spacing,
@@ -94,8 +94,8 @@ fn header(ui: &mut Ui, index: usize, name: &str, task: Option<&Value>) {
     p.rect_filled(
         rect,
         egui::CornerRadius {
-            nw: 13,
-            ne: 13,
+            nw: 16,
+            ne: 16,
             sw: 0,
             se: 0,
         },
@@ -152,14 +152,9 @@ impl Desktop {
         let pal = controls::palette(ui);
         let mut stop = false;
         egui::Frame::new()
-            .corner_radius(13)
+            .corner_radius(16)
             .fill(pal.card_bg)
-            .shadow(egui::epaint::Shadow {
-                offset: [0, 2],
-                blur: 1,
-                spread: 0,
-                color: Color32::from_black_alpha(22),
-            })
+            .shadow(surface::shadow(pal, 2))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 0.;
@@ -180,7 +175,7 @@ impl Desktop {
                                 controls::left_label(
                                     ui,
                                     width,
-                                    34.,
+                                    surface::INLINE,
                                     RichText::new(title).size(17.).strong().color(pal.ink),
                                 )
                                 .on_hover_text(title);

@@ -641,6 +641,14 @@ mod tests {
                 false,
                 &mut home,
             );
+            if screen == "games" {
+                capture(
+                    "monitor_channels_games_dark",
+                    vec2(340., 460.),
+                    true,
+                    &mut home,
+                );
+            }
         }
 
         let mut app = Desktop::initial();

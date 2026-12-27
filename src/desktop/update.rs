@@ -505,7 +505,7 @@ impl Updates {
             let display = env!("SML_DISPLAY_VERSION");
             caption(ui, format!("当前 {kind} {display} · {sha}"));
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().interact_size.y = 32.;
+                ui.spacing_mut().interact_size.y = super::surface::INLINE;
                 for (channel, name) in [(Channel::Stable, "正式版"), (Channel::Beta, "测试版")]
                 {
                     if ui
@@ -526,7 +526,7 @@ impl Updates {
                 if ui
                     .add_enabled(
                         self.pending.is_none() && !self.restart.preparing(),
-                        egui::Button::new("检查更新"),
+                        super::surface::Button::secondary(ui, "检查更新"),
                     )
                     .clicked()
                 {

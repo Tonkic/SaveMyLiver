@@ -157,9 +157,12 @@ impl Desktop {
             Step::Plans => Step::Environment,
             _ => Step::Welcome,
         };
-        if step != Step::Run {
+        if !matches!(step, Step::Run | Step::Games) {
             ui.horizontal(|ui| {
-                if link(ui, "返回") {
+                if ui
+                    .add(surface::Button::secondary(ui, "返回").sized(80.))
+                    .clicked()
+                {
                     if previous == Step::Plans {
                         self.home.checked = false;
                         self.home.request = Value::Null;
@@ -171,7 +174,11 @@ impl Desktop {
                 }
                 if previous != Step::Welcome {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if controls::icon_btn(ui, icon::HOUSE, "回首页", true) {
+                        if ui
+                            .add(surface::Button::tool(ui, icon::HOUSE))
+                            .on_hover_text("回首页")
+                            .clicked()
+                        {
                             self.home.reset(Step::Welcome);
                         }
                     });
