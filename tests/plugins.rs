@@ -155,6 +155,37 @@ fn repair_is_bound_to_original_and_can_roll_back() {
 }
 
 #[test]
+fn legacy_exploration_zip_is_not_a_general_install_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let pack = home.join("packs/demo");
+    fs::create_dir_all(&pack).unwrap();
+    fs::write(
+        pack.join("graph.json"),
+        include_str!("../event_packs/tv-entry/graph.json"),
+    )
+    .unwrap();
+    let hidden = home.join("explorations/old");
+    fs::create_dir_all(&hidden).unwrap();
+    let archive = hidden.join("a".repeat(64));
+    run(
+        home,
+        &[
+            "plugin",
+            "pack",
+            pack.to_str().unwrap(),
+            "1.0.0",
+            archive.to_str().unwrap(),
+        ],
+        true,
+    );
+    for action in ["install", "import", "update"] {
+        run(home, &["plugin", action, archive.to_str().unwrap()], false);
+    }
+    assert!(!home.join("plugins/active.json").exists());
+}
+
+#[test]
 fn bundled_modules_are_pinned_and_extra_paths_rejected() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();

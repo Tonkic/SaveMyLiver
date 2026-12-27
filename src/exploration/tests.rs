@@ -74,7 +74,11 @@ fn segments_are_pinned_and_nonblocking() -> Result<()> {
 }
 #[test]
 fn repeated_frames_and_unknown_release_never_confirm() -> Result<()> {
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let rx = sample_capture(1);
+    repeated_and_missing(rx)
+}
+fn sample_capture(capacity: usize) -> std::sync::mpsc::Receiver<Value> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(capacity);
     ev::install(ev::Capture {
         regions: vec![[0, 0, 8, 8]],
         generation: json!(2),
@@ -98,6 +102,34 @@ fn repeated_frames_and_unknown_release_never_confirm() -> Result<()> {
         context: Value::Null,
         deferred: Default::default(),
     });
+    rx
+}
+#[test]
+fn drag_release_stays_with_the_press_and_requires_its_lease() -> Result<()> {
+    let rx = sample_capture(4);
+    ev::request(
+        &json!({"action":"mouse_down","button":"left","x":1,"y":1}),
+        false,
+    )?;
+    ev::lease_receipt("mouse_down", &Value::Null, &json!({"dispatched":true}))?;
+    ev::request(&json!({"action":"move","x":3,"y":4}), false)?;
+    ev::lease_receipt("move", &Value::Null, &json!({"dispatched":true}))?;
+    assert!(rx.try_recv().is_err());
+    assert!(ev::lease_receipt("mouse_up", &json!("left"), &json!({})).is_err());
+    assert!(ev::lease_receipt("close", &Value::Null, &json!({})).is_err());
+    ev::lease_receipt("mouse_up", &json!("left"), &json!({"released":true}))?;
+    let mut c = ev::take();
+    c.flush();
+    let press = rx.try_recv()?;
+    assert_eq!(press["action"]["kind"], "mouse_down");
+    assert_eq!(press["released"], true);
+    let movement = rx.try_recv()?;
+    assert_eq!(movement["action"]["kind"], "move");
+    assert_ne!(movement["released"], true);
+    assert!(!c.failed);
+    Ok(())
+}
+fn repeated_and_missing(rx: std::sync::mpsc::Receiver<Value>) -> Result<()> {
     assert!(ev::verify("b", Some("r"), [16, 16], [0, 0]).is_err());
     let image = image::RgbImage::new(8, 8);
     let f = |seq| {

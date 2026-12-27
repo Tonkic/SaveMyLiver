@@ -678,52 +678,104 @@ fn read_request(src: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
     Ok((n != 0).then_some(line))
 }
 
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, Ordering},
+    mpsc::SyncSender,
+};
+type Incoming = Result<(Vec<u8>, Arc<AtomicBool>)>;
+const INBOX_LIMIT: usize = 16;
+
+// Weak references expire when dispatch drops the request. A ping must not
+// replace the cancellation handle of a running trial. Never block the reader
+// on a full queue while the executor could still be sending input.
+#[derive(Default)]
+struct Inbox(Vec<(Value, Weak<AtomicBool>)>);
+impl Inbox {
+    fn accept(&mut self, line: Vec<u8>, tx: &SyncSender<Incoming>) -> Result<()> {
+        self.0.retain(|(_, flag)| flag.strong_count() > 0);
+        let parsed = serde_json::from_slice::<Value>(&line).unwrap_or_default();
+        if parsed["jsonrpc"] == "2.0"
+            && parsed["method"] == "notifications/cancelled"
+            && parsed.get("id").is_none()
+        {
+            for (id, weak) in &self.0 {
+                if parsed["params"]["requestId"] == *id
+                    && let Some(flag) = weak.upgrade()
+                {
+                    flag.store(true, Ordering::Release);
+                }
+            }
+            return Ok(());
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        if let Some(id) = parsed.get("id") {
+            self.0.push((id.clone(), Arc::downgrade(&flag)));
+        }
+        tx.try_send(Ok((line, flag)))
+            .map_err(|_| anyhow::anyhow!("MCP inbox full or disconnected; do not replay"))
+    }
+    fn read(&mut self, src: &mut impl BufRead, tx: &SyncSender<Incoming>) -> Result<()> {
+        while let Some(line) = read_request(src)? {
+            self.accept(line, tx)?;
+        }
+        Ok(())
+    }
+}
+impl Drop for Inbox {
+    fn drop(&mut self) {
+        for (_, weak) in &self.0 {
+            if let Some(flag) = weak.upgrade() {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
+#[test]
+fn queued_ping_cannot_hide_cancellation_or_disconnect() -> Result<()> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let mut inbox = Inbox::default();
+    let line = |id| serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"method":"ping"}));
+    inbox.accept(line(1)?, &tx)?;
+    let (_, a) = rx.recv()??;
+    inbox.accept(line(2)?, &tx)?;
+    inbox.accept(
+        serde_json::to_vec(
+            &json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}),
+        )?,
+        &tx,
+    )?;
+    assert!(a.load(Ordering::Acquire));
+    let (_, b) = rx.recv()??;
+    assert!(!b.load(Ordering::Acquire));
+    inbox.accept(line(3)?, &tx)?;
+    assert!(inbox.accept(line(4)?, &tx).is_err());
+    drop(inbox);
+    assert!(b.load(Ordering::Acquire));
+    assert!(rx.recv()??.1.load(Ordering::Acquire));
+    Ok(())
+}
+
 pub fn serve() -> Result<()> {
     #[cfg(windows)]
     let session = crate::update_gate::Session::installed()?;
     // Keep the blocking stdin read separate so an idle server can retire between calls.
     // Only this thread dispatches requests and writes replies. Never replay a line.
-    let (tx, rx) = std::sync::mpsc::sync_channel(0);
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
+    let (tx, rx) = std::sync::mpsc::sync_channel(INBOX_LIMIT);
     std::thread::spawn(move || {
-        let mut src = io::stdin().lock();
-        let mut previous: Option<(Value, Arc<AtomicBool>)> = None;
-        loop {
-            let request = read_request(&mut src);
-            let finished = !matches!(&request, Ok(Some(_)));
-            let parsed = request
-                .as_ref()
-                .ok()
-                .and_then(|v| v.as_ref())
-                .and_then(|line| serde_json::from_slice::<Value>(line).ok());
-            if let Some((id, flag)) = &previous
-                && (finished
-                    || parsed.as_ref().is_some_and(|v| {
-                        v["method"] == "notifications/cancelled" && v["params"]["requestId"] == *id
-                    }))
-            {
-                flag.store(true, Ordering::Release);
-            }
-            let cancel = Arc::new(AtomicBool::new(false));
-            if let Some(id) = parsed.as_ref().and_then(|v| v.get("id")) {
-                previous = Some((id.clone(), cancel.clone()));
-            }
-            if tx.send((request, cancel)).is_err() || finished {
-                break;
-            }
+        let mut inbox = Inbox::default();
+        let result = inbox.read(&mut io::stdin().lock(), &tx);
+        drop(inbox);
+        if let Err(error) = result {
+            let _ = tx.send(Err(error));
         }
     });
     let mut notifier = crate::scripts::patrol::Notifier::default();
     loop {
         use std::sync::mpsc::RecvTimeoutError;
         let (line, cancel) = match rx.recv_timeout(std::time::Duration::from_secs(1)) {
-            Ok((value, flag)) => match value? {
-                Some(line) => (line, flag),
-                None => break,
-            },
+            Ok(request) => request?,
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 #[cfg(windows)]
@@ -751,9 +803,22 @@ pub fn serve() -> Result<()> {
             }
             continue;
         }
-        let reply = match serde_json::from_slice(&line) {
+        let reply = match serde_json::from_slice::<Value>(&line) {
             Ok(v) => {
-                let response = crate::exploration_evidence::cancellable(cancel, || handle(&v));
+                // Offline help also supports a one-line pipe whose stdin closes immediately.
+                let offline_help = matches!(
+                    v["params"]["name"].as_str(),
+                    Some("daily_update" | "exploration")
+                ) && v["params"]["arguments"]["action"] == "help";
+                let response = if cancel.load(Ordering::Acquire)
+                    && v["method"] == "tools/call"
+                    && !offline_help
+                {
+                    v.get("id")
+                        .map(|id| error(id, -32800, "cancelled before dispatch; do not replay"))
+                } else {
+                    crate::exploration_evidence::cancellable(cancel, || handle(&v))
+                };
                 if v["method"] == "logging/setLevel"
                     && response.as_ref().is_some_and(|r| r.get("result").is_some())
                 {

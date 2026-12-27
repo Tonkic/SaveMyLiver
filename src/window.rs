@@ -2523,6 +2523,53 @@ fn atomic_click_requires_current_path_position_and_release() {
 }
 
 #[test]
+fn missing_lease_cannot_confirm_exploration_release() {
+    struct MissingLease;
+    impl Backend for MissingLease {
+        fn call(&self, _: &str, args: Value) -> Result<Value> {
+            Ok(
+                json!({"channelId":"c","sessionGeneration":"g","action":args["action"],"released":true,"closed":true}),
+            )
+        }
+    }
+    let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+    crate::exploration_evidence::install(crate::exploration_evidence::Capture {
+        regions: vec![],
+        generation: json!("g"),
+        origin: [0, 0],
+        remaining: 1,
+        channel: "c".into(),
+        reference: "r".into(),
+        size: [16, 16],
+        deadline: Instant::now() + Duration::from_secs(5),
+        tx,
+        source: "event_execute".into(),
+        start: Instant::now(),
+        dropped: 0,
+        count: 0,
+        spent: 0,
+        failed: false,
+        frames: Default::default(),
+        current: Value::Null,
+        node: Value::Null,
+        closed: Value::Null,
+        context: Value::Null,
+        deferred: Default::default(),
+    });
+    for kind in ["mouse_up", "key_up", "close"] {
+        let error = send(
+            &MissingLease,
+            &json!({"channelId":"c","sessionGeneration":"g"}),
+            kind,
+            json!({"lease_id":"expected"}),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "lease identity unconfirmed");
+    }
+    assert!(crate::exploration_evidence::take().closed.is_null());
+}
+
+#[test]
 fn rejected_window_activation_never_dispatches_input() {
     struct Refused;
     impl Backend for Refused {

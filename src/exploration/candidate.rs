@@ -1,7 +1,7 @@
 //! Produce a review artifact, never a grant. Evidence and lineage stay out of Bundle.
 use super::*;
 use crate::{bundle::Bundle, modules::Program};
-use std::{collections::BTreeSet, io::Write};
+use std::collections::BTreeSet;
 
 fn required(p: &Program, regions: &[ev::Region]) -> Result<BTreeSet<String>> {
     let mut edges = BTreeSet::new();
@@ -153,6 +153,29 @@ fn verify(dir: &Path, t: &Value, pin: &Value, b: &Bundle) -> Result<usize> {
     );
     Ok(total)
 }
+// A review ticket is not a ZIP, even if copied or renamed. Only the reviewed
+// install path can reconstruct the package from the pinned version.
+fn ticket(b: &Bundle, pin: &Value) -> Result<Value> {
+    Ok(
+        json!({"kind":"sml.review.v1","version_digest":pin,"manifest":b.meta,"digest":b.program()?.digest}),
+    )
+}
+fn reviewed(dir: &Path, t: &Value, c: &Value) -> Result<Bundle> {
+    let mut b = versions::bundle(dir, t, &c["version_digest"])?;
+    b.meta.version = c["version"]
+        .as_str()
+        .context("missing package version")?
+        .parse()?;
+    let bytes = store::read(dir, &c["candidate"])?;
+    ensure!(
+        bytes == serde_json::to_vec(&ticket(&b, &c["version_digest"])?)?
+            && c["pack"] == b.meta.id
+            && c["digest"] == b.program()?.digest,
+        "candidate changed; promote and review again"
+    );
+    verify(dir, t, &c["version_digest"], &b)?;
+    Ok(b)
+}
 pub fn create(dir: &Path, t: &Value, pin: &Value, version: &str) -> Result<Value> {
     let mut b = versions::bundle(dir, t, pin)?;
     b.meta.version = version.parse()?;
@@ -169,13 +192,7 @@ pub fn create(dir: &Path, t: &Value, pin: &Value, version: &str) -> Result<Value
             && decoded.meta.version == b.meta.version,
         "candidate mismatch"
     );
-    ensure!(
-        store::used(dir)? + bytes.len() as u64 + 4096 <= store::capacity(t)?,
-        "candidate quota"
-    );
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    tmp.write_all(&bytes)?;
-    let candidate = store::persist(dir, tmp)?;
+    let candidate = versions::put(dir, t, &ticket(&b, pin)?)?;
     Ok(
         json!({"candidate":candidate,"pack":b.meta.id,"version":b.meta.version,"digest":b.program()?.digest,"version_digest":pin,"verified_edges":edges,"review_required":true,"input_authorized":false,"installed":false,"published":false}),
     )
@@ -205,17 +222,7 @@ pub fn install(a: &Value) -> Result<Value> {
             && c["pack"] == a["pack"],
         "stale candidate"
     );
-    let b = Bundle::decode(&store::read(&dir, &a["candidate"])?)?;
-    let original = versions::bundle(&dir, &t, &c["version_digest"])?;
-    ensure!(
-        b.graphs == original.graphs
-            && b.meta.id == original.meta.id
-            && b.meta.id == a["pack"]
-            && c["version"] == b.meta.version.to_string()
-            && c["digest"] == b.program()?.digest,
-        "candidate changed"
-    );
-    verify(&dir, &t, &c["version_digest"], &b)?;
+    let b = reviewed(&dir, &t, c)?;
     crate::plugins::install_reviewed(b, queue::id(&a["expected_base"])?)
 }
 #[test]
@@ -258,11 +265,17 @@ fn candidate_needs_every_edge_and_untampered_evidence() -> Result<()> {
     t["rounds"][1]["proof"] = json!(seal(&t)?);
     let c = create(dir, &t, pin, "1.0.0")?;
     assert_eq!(c["installed"], false);
-    assert_eq!(
-        Bundle::decode(&store::read(dir, &c["candidate"])?)?.graphs["demo"],
-        graph
-    );
+    assert_eq!(reviewed(dir, &t, &c)?.graphs["demo"], graph);
+    let ticket_path = dir.join(queue::id(&c["candidate"])?);
+    assert!(Bundle::import(&ticket_path).is_err());
+    let renamed = dir.join("renamed.smlpack");
+    fs::copy(ticket_path, &renamed)?;
+    assert!(Bundle::import(&renamed).is_err());
+    let mut changed = c.clone();
+    changed["version"] = json!("2.0.0");
+    assert!(reviewed(dir, &t, &changed).is_err());
     fs::remove_file(dir.join(segment))?;
+    assert!(reviewed(dir, &t, &c).is_err());
     assert!(create(dir, &t, pin, "1.0.0").is_err());
     Ok(())
 }

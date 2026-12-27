@@ -236,6 +236,18 @@ pub fn command(args: &[String]) -> Result<Value> {
         }
         ["inspect", p] => Bundle::import(Path::new(p))?.info(),
         [op @ ("install" | "import" | "update"), p] => {
+            // Older exploration builds kept a raw ZIP here. Do not treat it
+            // as a normal installation source, even through a directory alias.
+            let private = packs::home()?.join("explorations");
+            if private.try_exists()? {
+                ensure!(
+                    packs::plain(&private)?.is_dir()
+                        && !Path::new(p)
+                            .canonicalize()?
+                            .starts_with(private.canonicalize()?),
+                    "exploration storage is not an installation source"
+                );
+            }
             install(Bundle::import(Path::new(p))?, *op == "update")
         }
         [op @ ("uninstall" | "rollback"), id] => remove(id, *op == "rollback"),
