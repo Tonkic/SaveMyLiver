@@ -98,6 +98,16 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 先查 `exploration` 的 `list` 和 `status`。需要新记录时按[探索指南](exploration.md)限定目标和非敏感区域，使用 `start` 返回的本轮 `activity_id`。记录许可与实机输入、留图许可分开。
 
+下面只适用于指定 `experiment` 的实验版。普通包不传 `experiment`、`watch_id` 或 `trial_id`。`experiment` 内填 `exploration_id` 和 `version_digest`；演练和试跑还要在对象内填 `round_id`。其余参数放在顶层。工具列表同时服务普通包和实验版，字段可见不代表可以混用。
+
+| 操作 | 需要提供 | 如何判断结果 |
+| --- | --- | --- |
+| 离线推演 `event_run` | `pack`、`experiment`、`frames`；省略 `graph` 和 `activity_id` | 检查轨迹。`confirmed` 只证明给定识别结果可达终点；交接意图不证明游戏结果。失败先修图。 |
+| 只读演练 `event_watch` | 推演通过后提供同轮窗口、`pack`、`experiment`、图 `digest` 和本轮 `activity_id`；省略 `alternatives` | 只在确认首个输入节点且拿到 `watch_id` 和 `trial_id` 时考虑试跑。没有编号就停。 |
+| 单次试跑 `event_execute` | 保持演练的窗口和参数，另传同次签发的 `watch_id`、`trial_id` 和 `confirm_input:true`；省略 `max_segments` | 限已有 `full` 和可独立确认释放的控制租约。只有首次提交可以派发；重复编号只读回结果。中断先查回执和释放，不重发。 |
+
+实验演练和试跑都要省略 `candidate`、`cache_frames`、`adaptive_contrast`、`allow_busy_queue`、`ignore_loop`。即使填 `false` 也不接受。遇到 `conflicting experiment options` 时，先核对是否混用了普通包的参数。
+
 ### 从操作记录生成活动图
 
 如果你已经有获准导出的操作记录，用 `demonstration` 在游戏结束后整理。它不要求游戏在线，不接管操作，也不在导入时调用模型。**需要来源按下面的 SML v1 格式提供数据**。这不是 Yomori 或 Skydive 的官方导出协议，尚未验证真实联动。没有记录时，不要从录像、截图或诊断日志猜测动作。

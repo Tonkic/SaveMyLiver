@@ -562,6 +562,25 @@ fn full_access_tools_are_registered() {
 }
 
 #[test]
+fn experiment_references_in_the_final_mcp_schema() {
+    let tools = service::tools();
+    for name in ["event_run", "event_context", "event_watch", "event_execute"] {
+        let spec = tools.iter().find(|t| t["name"] == name).unwrap();
+        let props = &spec["inputSchema"]["properties"];
+        let mut required = vec!["exploration_id", "version_digest"];
+        if matches!(name, "event_watch" | "event_execute") {
+            required.push("round_id");
+        }
+        assert_eq!(props["experiment"]["required"], json!(required));
+        assert_eq!(props["experiment"]["additionalProperties"], false);
+        assert_eq!(props["activity_id"]["type"], "string");
+        for key in ["watch_id", "trial_id"] {
+            assert_eq!(props[key].is_object(), name == "event_execute");
+        }
+    }
+}
+
+#[test]
 fn demonstration_never_accepts_inline_input_or_unconfirmed_writes() {
     let spec = service::tools()
         .into_iter()

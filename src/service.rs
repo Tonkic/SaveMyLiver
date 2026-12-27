@@ -323,15 +323,14 @@ pub fn tools() -> Vec<Value> {
             name.as_str(),
             "event_run" | "event_context" | "event_watch" | "event_execute"
         ) {
-            fields["experiment"] = json!({"type":"object","description":"隔离实验版：exploration_id、version_digest；演练与试跑另传 round_id"});
+            fields["experiment"] = crate::exploration::trial::schema(&name);
         }
         if name == "event_execute" {
-            fields["watch_id"] = text.clone();
-            fields["trial_id"] = text.clone();
+            fields["watch_id"] = json!({"type":"string","description":"实验试跑需要同轮 event_watch 签发的演练编号，有效期 60 秒"});
+            fields["trial_id"] = json!({"type":"string","description":"实验试跑使用同次演练签发的一次性编号，不重放输入"});
         }
-        if name != "activity_metrics" {
-            fields["activity_id"] =
-                json!({"type":"string","description":"本地活动分组 ID，建议每次探索使用新 ID"});
+        if !matches!(name.as_str(), "activity_metrics" | "exploration") {
+            fields["activity_id"] = json!({"type":"string","description":"本地活动分组 ID。实验版 event_watch 和 event_execute 必传本轮 activity_id；实验版 event_run 须省略"});
             fields["host_tokens"] = json!({"type":"integer","minimum":0,"description":"宿主实测且只归属本次调用的 Token 增量；未知时省略"});
         }
         if name == "script_run" {
@@ -348,12 +347,12 @@ pub fn tools() -> Vec<Value> {
             "event_watch" => {
                 fields["adaptive_contrast"] = flag.clone();
                 fields["alternatives"] = json!({"type":"array","minItems":1,"maxItems":7,"items":{"type":"object","properties":{"pack":text,"digest":text},"required":["pack","digest"],"additionalProperties":false}});
-                " alternatives 可追加同一游戏的已审阅包和摘要，双帧唯一匹配才返回入口。"
+                " 仅非实验版可用 alternatives 追加同一游戏的已审阅包和摘要。"
             }
             "event_execute" => {
                 fields["adaptive_contrast"] = flag.clone();
                 fields["max_segments"] = json!({"type":"integer","minimum":1,"maximum":4});
-                " full 模式的独立两步点击确认图可显式传摘要、confirm_input 和 max_segments 连续交接，共享原预算。"
+                " 仅非实验版的独立两步点击确认图可在 full 模式显式传摘要、confirm_input 和 max_segments 连续交接，共享原预算。"
             }
             _ => continue,
         };

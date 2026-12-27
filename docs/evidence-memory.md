@@ -13,7 +13,9 @@
 
 ## 活动停止
 
-**序列中断时不要整段重放。** 只有明确来自[整包序列预检](../src/window/sequence.rs)的拒绝，才能排除本次 `event_execute` 派发的图动作。它不说明同轮其他调用的结果。进入[窗口执行循环](../src/window.rs)后，节点复核、取帧或时序检查失败时，即使没有完整的 `sequence` 样本，也可能已派发部分动作。先查同一运行和未决标记，核实逐键、鼠标和租约释放，再看新画面。`release_ack` 不是游戏命中或业务成功证明。参见[动作序列和视觉触发](exploration.md#使用受限动作序列)。
+**序列中断时不要整段重放。** 如果 MCP 返回 `isError:true`，且 `content` 中的错误文字以 `SML_SEQUENCE_PREFLIGHT:` 开头，表示[整包序列预检](../src/window/sequence.rs)在本次 `event_execute` 进入[输入循环](../src/window.rs)前拒绝执行。例如 `SML_SEQUENCE_PREFLIGHT: relative motion lacks a frame-bound lease receipt`。此时本次调用没有派发图动作，不能据此判断同轮其他调用。
+
+没有这个前缀或无法辨认失败阶段时，先核对同次运行和未决标记，确认逐键、鼠标和租约释放，再看新画面。即使没有完整的 `sequence` 样本，也可能已经派发部分动作。`release_ack` 不是游戏命中或业务成功证明。参见[动作序列和视觉触发](exploration.md#使用受限动作序列)。
 
 `event_execute` 在新版输入成功后，若无法确认旧显存流已关闭、复核窗口或重开显存流，会返回 `handoff: true` 和 `reason: post_input_capture_failed`。`game_input` 在派发后无法提供请求的附图时也会这样交接。
 

@@ -2,25 +2,41 @@
 use super::*;
 use crate::modules::Program;
 
-fn reference(a: &Value) -> Result<(&str, &str)> {
+const CONFLICTS: &[&str] = &[
+    "alternatives",
+    "candidate",
+    "graph",
+    "max_segments",
+    "adaptive_contrast",
+    "ignore_loop",
+    "allow_busy_queue",
+    "cache_frames",
+];
+fn required(name: &str) -> &'static [&'static str] {
+    match name {
+        "event_watch" | "event_execute" => &["exploration_id", "version_digest", "round_id"],
+        _ => &["exploration_id", "version_digest"],
+    }
+}
+pub(crate) fn schema(name: &str) -> Value {
+    json!({"type":"object","additionalProperties":false,"required":required(name),
+        "properties":{"exploration_id":{"type":"string"},"version_digest":{"type":"string","pattern":"^[0-9a-f]{64}$"},"round_id":{"type":"string"}},
+        "description":format!("隔离实验版。以下顶层字段须省略，即使值为 false：{}。",CONFLICTS.join("、"))})
+}
+fn reference<'a>(name: &str, a: &'a Value) -> Result<(&'a str, &'a str)> {
     let e = &a["experiment"];
     ensure!(
         e.as_object().is_some_and(|o| o
             .keys()
             .all(|k| matches!(k.as_str(), "exploration_id" | "round_id" | "version_digest")))
-            && [
-                "alternatives",
-                "candidate",
-                "graph",
-                "max_segments",
-                "adaptive_contrast",
-                "ignore_loop",
-                "allow_busy_queue",
-                "cache_frames"
-            ]
-            .iter()
-            .all(|k| a.get(k).is_none()),
+            && CONFLICTS.iter().all(|k| a.get(*k).is_none()),
         "conflicting experiment options"
+    );
+    ensure!(
+        required(name).iter().all(|k| queue::id(&e[*k]).is_ok())
+            && queue::digest(&e["version_digest"])
+            && e.get("round_id").is_none_or(|v| queue::id(v).is_ok()),
+        "invalid experiment reference"
     );
     Ok((
         queue::id(&e["exploration_id"])?,
@@ -35,7 +51,7 @@ pub fn route(name: &str, a: &Value) -> Result<Option<Value>> {
         );
         return Ok(None);
     }
-    let (id, pin) = reference(a)?;
+    let (id, pin) = reference(name, a)?;
     let dir = store::directory(&store::root()?, id)?;
     let _guard = if name == "event_run"
         && !SESSION.with_borrow(|s| s.as_ref().is_some_and(|s| s.dir == dir))
@@ -130,7 +146,7 @@ pub fn prepare(
         }
         return Ok(None);
     }
-    let (id, pin) = reference(a)?;
+    let (id, pin) = reference(name, a)?;
     let p = versions::bundle(dir, t, &json!(pin))?.program()?;
     ensure!(
         id == t["exploration_id"]

@@ -36,10 +36,22 @@ fn trial_options_are_rejected_before_any_window_or_catalog_lookup() {
     ] {
         for value in [true, false] {
             request[field] = json!(value);
-            let err = trial::route("event_execute", &request).unwrap_err();
-            assert_eq!(err.to_string(), "conflicting experiment options");
+            for tool in ["event_watch", "event_execute"] {
+                let err = trial::route(tool, &request).unwrap_err();
+                assert_eq!(err.to_string(), "conflicting experiment options");
+            }
         }
         request.as_object_mut().unwrap().remove(field);
+    }
+    request["experiment"]
+        .as_object_mut()
+        .unwrap()
+        .remove("round_id");
+    for name in ["event_watch", "event_execute"] {
+        assert_eq!(
+            trial::route(name, &request).unwrap_err().to_string(),
+            "invalid experiment reference"
+        );
     }
 }
 

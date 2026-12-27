@@ -31,8 +31,9 @@
 
 1. 收轮后用 `{"action":"draft","exploration_id":"E","round_id":"R1","range":[1,2]}` 选一段连续记录。自动提炼目前只接受独立、短时、确认按放和关闭租约的左键操作。前后各有两张稳定新帧，落点有锚点，前一步后态与下一步前态连续。空等不重放；中间只读观察必须能核对同一状态。单帧、失配、失败和缺证不能跳过。返回 `issues` 时缩短到缺口之前，或重新核实后手工编写新图。
 2. 用 `stage` 提交 `exploration_id`、`draft_digest`、`pack`、`reason:"verified_prefix"` 和当前 `expected_revision`。手工建版则用 `round_id` 和 `graphs`（包名到完整图的映射）代替草稿摘要。用 `parent_version` 从任一历史版派生，或用 `base_pack` 和 `base_digest` 复制正式包。可只提交发生变更的模块，保留其余模块，改子图须更新父图引用。修改原因可用 `manual`、`repair`、`extend`、`branch`、`anchor`、`timing` 或 `optimize`。实验版不安装，不出现在正式目录。
-3. 用 `versions` 分页查版本。向 `event_context` 和 `event_run` 传 `pack` 与 `experiment:{"exploration_id":"E","version_digest":"V"}`；按原规则传入模拟 `frames`。先审阅图、依赖和警告，推演不代表真实输入已成功。
+3. 用 `versions` 分页查版本。向 `event_context` 和 `event_run` 传 `pack` 与 `experiment:{"exploration_id":"E","version_digest":"V"}`；按原规则传入模拟 `frames`。实验推演省略 `activity_id` 和 `graph`。先审阅图、依赖和警告，推演不代表真实输入已成功。[按阶段核对必传和禁用参数](agent-quickstart.md#授权后复盘本轮探索)。
 4. `begin_round` 指定 `parent_version:"V"`。用同一 `experiment` 加上 `round_id`，并传本轮 `activity_id`、窗口、`pack` 和图 `digest` 给 `event_watch`。核实入口后，另获试跑许可才能在已有 `full` 下给 `event_execute` 追加返回的 `watch_id`、`trial_id` 和 `confirm_input:true`。演练凭据签发后 60 秒内提交试跑，每轮只试跑一次，重复编号只查结果。60 秒不是执行时限，运行仍受 `timeout_secs` 和探索剩余预算约束。需要独立释放回执的控制租约，不降级到无状态输入。未知画面停下，释放存疑只核查。
+   演练和试跑都不能混用 `candidate`、`cache_frames`、`adaptive_contrast`、`ignore_loop` 或 `allow_busy_queue`，不要用 `false` 代替省略。演练不传 `alternatives`，试跑不传 `max_segments`。
 5. 每次 `end_round` 后用 `compare` 传 `exploration_id` 和 `left`、`right` 两个版本摘要。`checkout` 加 `version_digest` 和 `expected_revision` 只移动试验指针。要自动比较，创建时在 `goal.sha256` 预先指定第一块安全区域的结算摘要。仅可靠终点、匹配结算双帧和确认释放的试跑可计分。`stage_reached` 命中即停，`elapsed_ms` 和 `actions` 取较小值，指定 `threshold` 时达到上限以内即停。`best_observed` 为单次最佳，`stable` 要求同版最近三次均有可核实结果，`testing` 不影响二者。未识别的评级不会代填。
 
 ### 用已核实的评级比较版本

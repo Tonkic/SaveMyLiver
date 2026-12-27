@@ -2016,7 +2016,8 @@ pub(crate) fn run_program(
                 && args["digest"] == program.digest
                 && !ignore_loop
                 && t.process_exe.is_some(),
-        )?;
+        )
+        .map_err(|err| anyhow::anyhow!("SML_SEQUENCE_PREFLIGHT: {err}"))?;
     }
     if experimental && live {
         ensure!(
