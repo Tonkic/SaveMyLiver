@@ -70,6 +70,29 @@
   ],
   "prompts": [
     {
+      "id": "6a379a524c934259814253712fa04ca4",
+      "goal": "agent",
+      "text": "打开中断时交给 AI 和完全访问后，只保留脚本和 AI 两层。碰到报错让 AI 自己检查、恢复或换路继续，不要动不动停下来等我审批。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-27",
+      "capturedAt": "2026-12-27T15:15:20+08:00",
+      "codeFiles": [
+        "src/admin.rs",
+        "src/repair.rs",
+        "src/service.rs",
+        "src/service/recovery.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "run"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "2fdaac3b3d154ce7af63e64d1fc969da",
       "goal": "7d27d1c81a884556ba1d0c5bbeb6adae",
       "text": "探索新活动时，别每轮都从头手动操作。经我同意后，只在本机记录必要的动作和去隐私画面特征。弄清一段就整理成能复用的实验脚本，遇到未知画面先停下，确认释放后再继续。失败时只改有问题的部分，成功后也能继续优化。只按能核实的结果比较，区分单次最佳和稳定版本，保留失败经验。验证过的阶段可整理成待审活动包，未经确认不安装、不上传，不自动重复消耗资源。",

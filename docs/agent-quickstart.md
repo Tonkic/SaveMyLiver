@@ -259,6 +259,10 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同一选项。
 
+每轮及中断时只读调用 `admin_state`。`agent_only: true` 表示同时开启了 **中断时交给 AI** 和 **完全访问模式（免审批）**。MCP 工具错误保留原文并附恢复指引；`route: slow`、`handoff: true` 等结果附 `agent_recovery`。当前 Agent 负责恢复或跳过，不转交用户审批。字段缺失或为假时不启用此策略。此设置不改变宿主权限，也不会在后台启动 Agent。
+
+只读失败可修正后重试。`do not retry` 表示不要原样重放失败批次。先核对回执和释放状态，再核对窗口与新画面。`completed=0` 不证明未派发。未派发且条件仍满足时可在原预算内重试；已派发时只验证后继。未决时保留标记，仅继续不受影响的独立任务。用户叫停时停止整轮。
+
 ### 复验并运行修复候选
 
 重读慢系统交接时，如果 `event_handoff` 返回 `run.proposal_unavailable: true`，说明候选已过期或无法核验，`run.proposal` 为空。先核对当前原包摘要和候选文件，不要沿用旧候选编号。原包已变化时，请以新版本的交接记录为准。

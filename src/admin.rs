@@ -296,6 +296,7 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
     Ok(json!({
         "access_mode": access_mode,
         "full_access": access_mode == "full",
+        "agent_only": repair::agent_only_in(root).unwrap_or(false),
         "yomori_port": port,
         "home": root.display().to_string(),
         "markers": {

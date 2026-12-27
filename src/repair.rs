@@ -16,7 +16,13 @@ fn folder_in(root: &Path) -> Result<PathBuf> {
     Ok(d)
 }
 pub fn enabled() -> Result<bool> {
-    let p = folder()?.join("compatibility.json");
+    enabled_in(&packs::home()?)
+}
+pub(crate) fn agent_only_in(root: &Path) -> Result<bool> {
+    Ok(is_full_access_in(root)? && enabled_in(root)?)
+}
+fn enabled_in(root: &Path) -> Result<bool> {
+    let p = folder_in(root)?.join("compatibility.json");
     if !p.try_exists()? {
         return Ok(true);
     }
