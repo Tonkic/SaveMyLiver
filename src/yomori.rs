@@ -21,6 +21,7 @@ pub struct Protocol {
     pub frames_exclude_cursor: bool,
     pub window_frames_open_v1: bool,
     pub input_v2: bool,
+    pub input_commands: bool,
     pub input_keys_v2: bool,
     pub move_relative_v2: bool,
     pub window_input_v1: bool,
@@ -54,6 +55,30 @@ impl Protocol {
                         .is_some_and(|items| items.iter().any(|v| v == key))
             })
         };
+        let command_schema = definitions
+            .iter()
+            .find(|d| d["name"] == "yomori_input")
+            .map(|d| &d["inputSchema"]["properties"]);
+        let declares_commands = command_schema
+            .is_some_and(|p| p.get("commands").is_some() || p.get("request_id").is_some());
+        let input_commands = command_schema.is_some_and(|p| {
+            p["commands"]["type"] == "array"
+                && ["target", "channel_id", "request_id"]
+                    .iter()
+                    .all(|k| p.get(*k).is_some())
+        });
+        let command_supports = |kind: &str, field: &str| {
+            command_schema.is_some_and(|p| {
+                p["commands"]["items"]["oneOf"]
+                    .as_array()
+                    .is_some_and(|variants| {
+                        variants.iter().any(|v| {
+                            v["properties"]["type"]["const"] == kind
+                                && v["properties"].get(field).is_some()
+                        })
+                    })
+            })
+        };
         Self {
             screenshot_v2: has("yomori_screenshot"),
             screenshot_exclude_cursor: has_prop("yomori_screenshot", "exclude_cursor"),
@@ -62,9 +87,20 @@ impl Protocol {
             frames_open_v2: schema("yomori_frames", "action", "open"),
             frames_exclude_cursor: has_prop("yomori_frames", "exclude_cursor"),
             window_frames_open_v1: has("yomori_window_frames_open"),
-            input_v2: has("yomori_input"),
-            input_keys_v2: has_prop("yomori_input", "keys"),
-            move_relative_v2: schema("yomori_input", "action", "move_relative"),
+            input_v2: has("yomori_input") && (!declares_commands || input_commands),
+            input_commands,
+            input_keys_v2: if declares_commands {
+                input_commands && command_supports("press", "keys")
+            } else {
+                has_prop("yomori_input", "keys")
+            },
+            move_relative_v2: if declares_commands {
+                input_commands
+                    && command_supports("move_relative", "dx")
+                    && command_supports("move_relative", "dy")
+            } else {
+                schema("yomori_input", "action", "move_relative")
+            },
             window_input_v1: has("yomori_window_input"),
             window_v2: has("yomori_window"),
             window_close_v2: schema("yomori_window", "action", "close"),
@@ -402,6 +438,8 @@ impl Local {
             .collect();
         let input_protocol = if proto.window_input_v1 {
             "v1_lease"
+        } else if proto.input_commands {
+            "commands"
         } else if proto.input_v2 {
             "v2_stateless"
         } else {
@@ -1053,6 +1091,25 @@ mod tests {
             }),
         ];
         let proto = Protocol::from_definitions(&defs);
+        let mut batch = json!({"name":"yomori_input","inputSchema":{"properties":{
+            "channel_id":{},"target":{},"request_id":{},"commands":{"type":"array","items":{"oneOf":[
+                {"properties":{"type":{"const":"press"},"keys":{}}},
+                {"properties":{"type":{"const":"move_relative"},"dx":{},"dy":{}}}
+            ]}}
+        }}});
+        let current = Protocol::from_definitions(std::slice::from_ref(&batch));
+        assert!(
+            current.input_v2
+                && current.input_commands
+                && current.input_keys_v2
+                && current.move_relative_v2
+        );
+        batch["inputSchema"]["properties"]
+            .as_object_mut()
+            .unwrap()
+            .remove("target");
+        assert!(!Protocol::from_definitions(&[batch]).input_v2);
+        assert!(!proto.input_commands);
         assert!(proto.window_close_v2);
         assert!(proto.tasks_stop_script_only);
         assert!(proto.screenshot_exclude_cursor);

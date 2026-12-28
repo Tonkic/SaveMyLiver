@@ -1067,18 +1067,27 @@ where
 fn dispatch_key_hold_v2(
     api: &Local,
     guard: &Path,
-    channel_id: &str,
+    t: &Target,
     has_stop: bool,
     key: &str,
     hold_ms: u64,
     settle_ms: u64,
 ) -> Result<Value> {
+    let channel_id = &t.channel_id;
     let payload = json!({
         "action": "key",
         "channel": channel_id,
         "key": normalize_key_v2(key),
         "hold_ms": hold_ms
     });
+    let request = commands::Request::prepare(
+        api.protocol()?.input_commands,
+        &t.channel_id,
+        t.process_exe.as_deref(),
+        t.window_ref.as_deref(),
+        t.client_origin,
+        &payload,
+    )?;
     crate::exploration_evidence::request(&payload, true)?;
     let marker = File::create_new(guard)?;
     let sync = marker.sync_all();
@@ -1087,10 +1096,7 @@ fn dispatch_key_hold_v2(
         let _ = fs::remove_file(guard);
         return Err(e.into());
     }
-    match api
-        .call("yomori_input", payload)
-        .and_then(stateless_receipt)
-    {
+    match request.send(api) {
         Ok(_) => {
             let _ = fs::remove_file(guard);
             if settle_ms > 0 {
@@ -1420,7 +1426,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             let action = dispatch_relative_v2(
                 api,
                 &guard,
-                &t.channel_id,
+                t,
                 proto.stop_v2,
                 calibrate_pulse,
                 0,
@@ -1443,7 +1449,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             let action = dispatch_relative_v2(
                 api,
                 &guard,
-                &t.channel_id,
+                t,
                 proto.stop_v2,
                 -calibrate_pulse,
                 0,
@@ -1492,19 +1498,13 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         let source_cell = std::cell::RefCell::new(source);
         let dispatch_action = |action: NavAction| -> Result<()> {
             let dispatched = match action {
-                NavAction::Turn { dx, dy } => dispatch_relative_v2(
-                    api,
-                    &guard,
-                    &t.channel_id,
-                    proto.stop_v2,
-                    dx,
-                    dy,
-                    &dispatch_opts,
-                )?,
+                NavAction::Turn { dx, dy } => {
+                    dispatch_relative_v2(api, &guard, t, proto.stop_v2, dx, dy, &dispatch_opts)?
+                }
                 NavAction::Walk { hold_ms } => dispatch_key_hold_v2(
                     api,
                     &guard,
-                    &t.channel_id,
+                    t,
                     proto.stop_v2,
                     &move_key,
                     hold_ms,
@@ -1513,7 +1513,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 NavAction::Strafe { key, hold_ms } => dispatch_key_hold_v2(
                     api,
                     &guard,
-                    &t.channel_id,
+                    t,
                     proto.stop_v2,
                     &key,
                     hold_ms,

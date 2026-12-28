@@ -642,12 +642,13 @@ impl RelativeDispatchOpts {
 pub(super) fn dispatch_relative_v2(
     api: &Local,
     guard: &Path,
-    channel_id: &str,
+    t: &Target,
     has_stop: bool,
     dx: i32,
     dy: i32,
     opts: &RelativeDispatchOpts,
 ) -> Result<Value> {
+    let channel_id = &t.channel_id;
     let mut payload = json!({
         "action": "move_relative",
         "channel": channel_id,
@@ -663,6 +664,14 @@ pub(super) fn dispatch_relative_v2(
     if let Some(b) = opts.button.as_deref() {
         payload["button"] = json!(b);
     }
+    let request = commands::Request::prepare(
+        api.protocol()?.input_commands,
+        &t.channel_id,
+        t.process_exe.as_deref(),
+        t.window_ref.as_deref(),
+        t.client_origin,
+        &payload,
+    )?;
     crate::exploration_evidence::request(&payload, true)?;
     let marker = File::create_new(guard)?;
     let sync = marker.sync_all();
@@ -671,10 +680,7 @@ pub(super) fn dispatch_relative_v2(
         let _ = fs::remove_file(guard);
         return Err(e.into());
     }
-    match api
-        .call("yomori_input", payload)
-        .and_then(stateless_receipt)
-    {
+    match request.send(api) {
         Ok(_) => {
             let _ = fs::remove_file(guard);
             if opts.settle_ms > 0 {
@@ -834,15 +840,8 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             let mut frames = 0u32;
             let mut send_and_reopen = |src: &mut frames::Source, dx: i32, dy: i32| -> Result<()> {
                 check_abort()?;
-                let action = dispatch_relative_v2(
-                    api,
-                    &guard,
-                    &t.channel_id,
-                    proto.stop_v2,
-                    dx,
-                    dy,
-                    &dispatch_opts,
-                )?;
+                let action =
+                    dispatch_relative_v2(api, &guard, t, proto.stop_v2, dx, dy, &dispatch_opts)?;
                 motion.after_dispatch(action, || src.reopen_after_input())
             };
             let mut cal_x: Option<AxisCalibration> = None;
@@ -1015,7 +1014,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                     let action = dispatch_relative_v2(
                         api,
                         &guard,
-                        &t.channel_id,
+                        t,
                         proto.stop_v2,
                         dx,
                         dy,

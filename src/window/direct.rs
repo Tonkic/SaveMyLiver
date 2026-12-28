@@ -653,6 +653,14 @@ pub(crate) fn run_actions_v2<B: Backend>(
             );
         }
         // Recheck after the potentially slow window query and durable marker write.
+        let request = commands::Request::prepare(
+            proto.input_commands,
+            &t.channel_id,
+            t.process_exe.as_deref(),
+            t.window_ref.as_deref(),
+            t.client_origin,
+            &payload,
+        )?;
         crate::exploration_evidence::request(&payload, true)?;
         let marker = File::create_new(guard)?;
         let sync = marker.sync_all();
@@ -664,10 +672,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
             let _ = fs::remove_file(guard);
             return Err(e);
         }
-        match api
-            .call("yomori_input", payload)
-            .and_then(stateless_receipt)
-        {
+        match request.send(api) {
             Ok(reply) => {
                 let _ = fs::remove_file(guard);
                 Ok(reply)
@@ -966,6 +971,9 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             proto.input_v2,
             "Yomori controller exposes neither yomori_window_input nor yomori_input"
         );
+        if proto.input_commands {
+            commands::preflight(&actions)?;
+        }
         for action in &actions {
             match action {
                 DirectAction::MoveRelative { .. } => ensure!(
@@ -1033,7 +1041,14 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             sample(&after_input(api, t)?)
                 .context("input sent; post capture failed; observe with game_view")?;
         }
-        ("v2_stateless", json!(executed))
+        (
+            if proto.input_commands {
+                "commands"
+            } else {
+                "v2_stateless"
+            },
+            json!(executed),
+        )
     };
 
     let mut out = json!({
@@ -1300,6 +1315,65 @@ mod tests {
             .map(|c| c["action"].as_str().unwrap().to_owned())
             .collect();
         assert_eq!(names, vec!["acquire", "key_down", "key_up", "close"]);
+    }
+
+    #[test]
+    fn command_batch_stops_at_unconfirmed_release_and_keeps_guard() -> Result<()> {
+        struct Commands(RefCell<Vec<String>>);
+        impl Backend for Commands {
+            fn call(&self, name: &str, args: Value) -> Result<Value> {
+                let mut ids = self.0.borrow_mut();
+                if name == "yomori_stop" {
+                    assert_eq!(args, json!({"channel":"ch1","stop_queue":false}));
+                    ids.push("stop".into());
+                    return Ok(json!({}));
+                }
+                assert_eq!(name, "yomori_input");
+                assert_eq!(args["channel_id"], "ch1");
+                assert_eq!(
+                    args["commands"],
+                    json!([{"type":"press","keys":["space"],"ms":95}])
+                );
+                let id = args["request_id"].as_str().unwrap();
+                assert!(!ids.iter().any(|old| old == id));
+                ids.push(id.to_owned());
+                Ok(
+                    json!({"request_id":id,"released":ids.len()==1,"held":0,"dispatched":1,
+                    "results":[{"index":0,"status":"succeeded"}]}),
+                )
+            }
+        }
+        let temp = tempfile::tempdir()?;
+        let guard = temp.path().join("input.pending");
+        let mock = Commands(RefCell::default());
+        let proto = crate::yomori::Protocol {
+            input_commands: true,
+            input_v2: true,
+            stop_v2: true,
+            ..Default::default()
+        };
+        let actions = vec![
+            DirectAction::Key {
+                key: "Space".into(),
+                hold_ms: 95
+            };
+            3
+        ];
+        let result = run_actions_v2(
+            &mock,
+            &guard,
+            &temp.path().join("STOP"),
+            &channel_target([0, 0]),
+            &proto,
+            &actions,
+            || unreachable!(),
+        );
+        assert!(result.is_err());
+        assert!(guard.exists());
+        let sent = mock.0.borrow();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[2], "stop");
+        Ok(())
     }
 
     #[test]

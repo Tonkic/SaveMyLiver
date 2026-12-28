@@ -408,6 +408,7 @@ struct V2InputTarget {
     client_origin: [u32; 2],
     has_window_tool: bool,
     has_stop_tool: bool,
+    commands: bool,
     activated: bool,
 }
 
@@ -444,6 +445,14 @@ impl<B: Backend> Input<'_, B> {
         let Some(v2) = self.v2.clone() else {
             anyhow::bail!("missing v2 target");
         };
+        let request = commands::Request::prepare(
+            v2.commands,
+            &v2.channel_id,
+            v2.process_exe.as_deref(),
+            v2.window_ref.as_deref(),
+            v2.client_origin,
+            &payload,
+        )?;
         crate::exploration_evidence::request(&payload, true)?;
         let marker = File::create_new(self.guard)?;
         let sync = marker.sync_all();
@@ -453,10 +462,7 @@ impl<B: Backend> Input<'_, B> {
             return Err(e.into());
         }
         self.uncertain = true;
-        let res = self
-            .api
-            .call("yomori_input", payload)
-            .and_then(stateless_receipt);
+        let res = request.send(self.api);
         match res {
             Ok(reply) => {
                 self.uncertain = false;
@@ -558,6 +564,11 @@ impl<B: Backend> Input<'_, B> {
             let dx = v2.client_origin[0].saturating_add(point[0]);
             let dy = v2.client_origin[1].saturating_add(point[1]);
             let channel = v2.channel_id.clone();
+            let protocol = if v2.commands {
+                "commands"
+            } else {
+                "v2_stateless"
+            };
             let r = self.v2_dispatch(json!({
                 "action": "click",
                 "channel": channel,
@@ -567,7 +578,7 @@ impl<B: Backend> Input<'_, B> {
                 "hold_ms": 60
             }))?;
             return Ok(json!({
-                "protocol": "v2_stateless",
+                "protocol": protocol,
                 "dispatched": r["dispatched"],
                 "executed_at_ms": r["executedAtMs"],
                 "desktop_point": [dx, dy]
@@ -2034,6 +2045,7 @@ pub(crate) fn run_program(
             client_origin: t.client_origin,
             has_window_tool: proto.window_v2,
             has_stop_tool: proto.stop_v2,
+            commands: proto.input_commands,
             activated: false,
         })
     } else {
@@ -2597,6 +2609,7 @@ fn rejected_window_activation_never_dispatches_input() {
         window_ref: Some("original".into()),
         client_origin: [0, 0],
         has_stop_tool: false,
+        commands: false,
         has_window_tool: true,
         activated: false,
     };
@@ -2624,6 +2637,7 @@ fn v2_with_input_mode_recreates_guard_when_uncertain() {
         window_ref: None,
         client_origin: [0, 0],
         has_stop_tool: false,
+        commands: false,
         has_window_tool: false,
         activated: false,
     };
@@ -2683,6 +2697,7 @@ pub(crate) fn scale_minimap_spec(
 }
 
 mod align;
+mod commands;
 mod direct;
 mod navigate;
 #[cfg(test)]
