@@ -6,7 +6,7 @@
 
 <p align="center">
   让你的 AI 帮你清游戏日常、打限时活动，并把跑通的流程沉淀成可分享的「活动包」。<br />
-  使用支持本地 stdio MCP 的 AI 客户端接入。实机操作还要求客户端能把原生 MCP 图片交给模型。游戏在 Yomori 独立副会话中运行，不占用主桌面键鼠。护肝酱自动识别主控的输入协议。新版 `commands` 的动作限制见[接入与工具手册](docs/agent-quickstart.md)。
+  使用支持本地 stdio MCP 的 AI 客户端接入。实机操作还要求客户端能把原生 MCP 图片交给模型。游戏在 Yomori 独立副会话中运行，不占用主桌面键鼠。护肝酱自动识别主控的输入协议。新版 `commands` 直接输入始终绑定原窗口，不会因重新列出窗口而改投其他目标。详见[接入与工具手册](docs/agent-quickstart.md)。
 </p>
 
 <p align="center">

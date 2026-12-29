@@ -239,15 +239,27 @@ fn direct_access(
     args: &Value,
     v2: Option<&crate::yomori::Protocol>,
 ) -> Result<(File, std::path::PathBuf)> {
+    with_direct_access(root, api, t, args, || {
+        if let Some(proto) = v2 {
+            verify_input_target(api, t, proto)?;
+        }
+        Ok(())
+    })
+}
+
+fn with_direct_access(
+    root: &Path,
+    api: &Local,
+    t: &Target,
+    args: &Value,
+    verify: impl FnOnce() -> Result<()>,
+) -> Result<(File, std::path::PathBuf)> {
     let access = Access::Input {
         allow_parallel: args.get("allow_busy_queue").is_none_or(|v| v == true),
     };
     direct_guard(root, &t.channel_id, args["force"] == true, || {
         channel_ready(api, &t.channel_id, access)?;
-        if let Some(proto) = v2 {
-            verify_input_target(api, t, proto)?;
-        }
-        Ok(())
+        verify()
     })
 }
 
@@ -792,7 +804,7 @@ fn verify_input_target(api: &Local, t: &Target, proto: &crate::yomori::Protocol)
     Ok(())
 }
 
-fn checked_window_ref(t: &Target, list: &Value, after: bool) -> Result<String> {
+fn unique_window<'a>(t: &Target, list: &'a Value) -> Result<(&'a Value, &'a str)> {
     let exe = t.process_exe.as_deref().context("missing process")?;
     let mut rows = list["windows"]
         .as_array()
@@ -809,27 +821,35 @@ fn checked_window_ref(t: &Target, list: &Value, after: bool) -> Result<String> {
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .context("missing window reference")?;
-    let id = identity(row)?;
     let [x, y] = t.client_origin;
     let [w, h] = t.size;
-    let same_ref = t.window_ref.as_deref() == Some(key);
     ensure!(
         rows.next().is_none()
-            && (if after {
-                row["foreground"] == true
-            } else {
-                same_ref
-            })
             && row["client_bounds"]
                 == json!([
                     x,
                     y,
                     u64::from(x) + u64::from(w),
                     u64::from(y) + u64::from(h)
-                ])
-            && t.window_identity
-                .as_ref()
-                .is_some_and(|old| old.same_window(&id, same_ref)),
+                ]),
+        "ambiguous or changed window"
+    );
+    Ok((row, key))
+}
+
+fn checked_window_ref(t: &Target, list: &Value, after: bool) -> Result<String> {
+    let (row, key) = unique_window(t, list)?;
+    let id = identity(row)?;
+    let same_ref = t.window_ref.as_deref() == Some(key);
+    ensure!(
+        (if after {
+            row["foreground"] == true
+        } else {
+            same_ref
+        }) && t
+            .window_identity
+            .as_ref()
+            .is_some_and(|old| old.same_window(&id, same_ref)),
         "ambiguous or changed window"
     );
     Ok(key.to_owned())

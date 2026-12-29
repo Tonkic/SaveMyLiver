@@ -633,6 +633,36 @@ where
     Ok(results)
 }
 
+// A commands list issues a fresh token on every enumeration. Check the snapshot,
+// but never return its token: the agent validates the original binding on use.
+fn check_pinned_window(t: &Target, list: &Value, foreground: bool) -> Result<()> {
+    let (row, listed) = unique_window(t, list)?;
+    let id = identity(row)?;
+    ensure!(
+        t.window_ref
+            .as_deref()
+            .is_some_and(commands::valid_reference)
+            && commands::valid_reference(listed)
+            && list.get("partial").is_none_or(|v| v == false)
+            && ["channelId", "channel_id"].iter().all(|k| list
+                .get(*k)
+                .is_none_or(|v| v.as_str() == Some(t.channel_id.as_str())))
+            && t.window_identity.as_ref() == Some(&id)
+            && (!foreground
+                || (row["foreground"] == true && row.get("input_ready").is_none_or(|v| v == true))),
+        "unconfirmed pinned window; check target and original reference"
+    );
+    Ok(())
+}
+
+fn direct_capture_target(api: &Local, t: &Target, commands: bool) -> Result<Target> {
+    if commands && let Some(exe) = t.process_exe.as_deref() {
+        check_pinned_window(t, &api.windows(&t.channel_id, Some(exe))?, true)?;
+        return Ok(t.clone());
+    }
+    after_input(api, t)
+}
+
 pub(crate) fn run_actions_v2<B: Backend>(
     api: &B,
     guard: &Path,
@@ -646,11 +676,16 @@ pub(crate) fn run_actions_v2<B: Backend>(
     let dispatch = |payload: Value| -> Result<Value> {
         check_stop(stop)?;
         if t.process_exe.is_some() {
-            let current = checked_window_ref(t, &windows()?, true)?;
-            ensure!(
-                t.window_ref.as_deref() == Some(current.as_str()),
-                "window reference changed during batch"
-            );
+            let list = windows()?;
+            if proto.input_commands {
+                check_pinned_window(t, &list, true)?;
+            } else {
+                let current = checked_window_ref(t, &list, true)?;
+                ensure!(
+                    t.window_ref.as_deref() == Some(current.as_str()),
+                    "window reference changed during batch"
+                );
+            }
         }
         // Recheck after the potentially slow window query and durable marker write.
         let request = commands::Request::prepare(
@@ -990,13 +1025,18 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             }
         }
     }
-    let (_lock, guard) = direct_access(
-        root,
-        api,
-        t,
-        args,
-        (!proto.window_input_v1).then_some(&proto),
-    )?;
+    let (_lock, guard) = with_direct_access(root, api, t, args, || {
+        if proto.window_input_v1 {
+            return Ok(());
+        }
+        if proto.input_commands
+            && let Some(exe) = t.process_exe.as_deref()
+        {
+            ensure!(proto.window_v2, "missing v2 window binding");
+            return check_pinned_window(t, &api.windows(&t.channel_id, Some(exe))?, false);
+        }
+        verify_input_target(api, t, &proto)
+    })?;
     let start = Instant::now();
     let (protocol_name, results) = if proto.window_input_v1 {
         let area = crate::exploration_evidence::area().unwrap_or([
@@ -1038,7 +1078,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             api.windows(&t.channel_id, t.process_exe.as_deref())
         })?;
         if crate::exploration_evidence::active() {
-            sample(&after_input(api, t)?)
+            sample(&direct_capture_target(api, t, proto.input_commands)?)
                 .context("input sent; post capture failed; observe with game_view")?;
         }
         (
@@ -1066,8 +1106,8 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     });
     if args["include_image"] == true {
         let shot_args = crate::vision::forward_image_args(args);
-        let shot =
-            after_input(api, t).and_then(|fresh| crate::vision::capture(api, &fresh, &shot_args));
+        let shot = direct_capture_target(api, t, !proto.window_input_v1 && proto.input_commands)
+            .and_then(|fresh| crate::vision::capture(api, &fresh, &shot_args));
         let shot = match shot {
             Ok(shot) => shot,
             Err(error) => {
@@ -1837,6 +1877,95 @@ mod tests {
         assert!(err.contains("completed=1") && err.contains("verify delivery and release"));
         assert_eq!(api.calls.borrow().len(), 2);
         assert!(!guard.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn commands_pin_original_window_across_rotating_list_tokens() -> Result<()> {
+        const ORIGINAL: &str = "0123456789abcdef0123456789abcd+/";
+        struct Pinned(std::cell::Cell<usize>);
+        impl Backend for Pinned {
+            fn call(&self, name: &str, args: Value) -> Result<Value> {
+                assert_eq!(name, "yomori_input");
+                assert_eq!(args["channel_id"], "ch1");
+                assert_eq!(
+                    args["target"],
+                    json!({"scope":"window","window_ref":ORIGINAL})
+                );
+                self.0.set(self.0.get() + 1);
+                if self.0.get() == 2 {
+                    bail!("INPUT_REF_EXPIRED");
+                }
+                Ok(
+                    json!({"request_id":args["request_id"],"held":0,"released":true,
+                    "results":[{"index":0,"status":"succeeded"}],"dispatched":1}),
+                )
+            }
+        }
+        let dir = tempfile::tempdir()?;
+        let guard = dir.path().join("input.pending");
+        let api = Pinned(std::cell::Cell::new(0));
+        let row = json!({"window_ref":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","process_exe":"demo.exe",
+            "class_name":"Game","visible":true,"foreground":true,"input_ready":true,
+            "client_bounds":[10,20,1930,1100]});
+        let mut t = channel_target([10, 20]);
+        t.process_exe = Some("demo.exe".into());
+        t.window_ref = Some(ORIGINAL.into());
+        t.window_identity = Some(identity(&row)?);
+        let list = json!({"channelId":"ch1","partial":false,"windows":[row]});
+        check_pinned_window(&t, &list, false)?;
+        check_pinned_window(&t, &list, true)?;
+        assert!(rebound_ref(&t, &list).is_err());
+        for (key, value) in [
+            ("foreground", json!(false)),
+            ("input_ready", json!(false)),
+            ("visible", json!(false)),
+            ("client_bounds", json!([10, 20, 1931, 1100])),
+            ("window_ref", json!("bad")),
+            ("pid", json!(42)),
+            ("class_name", json!("Another")),
+            ("process_exe", json!("other.exe")),
+        ] {
+            let mut changed = list.clone();
+            changed["windows"][0][key] = value;
+            assert!(check_pinned_window(&t, &changed, true).is_err(), "{key}");
+        }
+        for bad in [
+            json!({"channelId":"ch2","windows":[row]}),
+            json!({"partial":true,"windows":[row]}),
+            json!({"windows":[row,row]}),
+        ] {
+            assert!(check_pinned_window(&t, &bad, false).is_err());
+        }
+        let proto = crate::yomori::Protocol {
+            input_commands: true,
+            input_v2: true,
+            window_v2: true,
+            ..Default::default()
+        };
+        let actions = vec![
+            DirectAction::Key {
+                key: "Esc".into(),
+                hold_ms: 95
+            };
+            3
+        ];
+        let result = run_actions_v2(
+            &api,
+            &guard,
+            &dir.path().join("STOP"),
+            &t,
+            &proto,
+            &actions,
+            || {
+                let mut current = list.clone();
+                current["windows"][0]["window_ref"] = json!(format!("{:032}", api.0.get()));
+                Ok(current)
+            },
+        );
+        assert!(result.unwrap_err().to_string().contains("completed=1"));
+        assert_eq!(api.0.get(), 2);
+        assert!(guard.exists());
         Ok(())
     }
 

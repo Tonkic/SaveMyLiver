@@ -9,6 +9,12 @@ pub(super) struct Request {
     expected: Option<(String, u64)>,
 }
 
+pub(super) fn valid_reference(r: &str) -> bool {
+    r.len() == 32
+        && r.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/'))
+}
+
 impl Request {
     pub(super) fn prepare(
         commands: bool,
@@ -26,11 +32,7 @@ impl Request {
         }
         ensure!(payload["channel"] == channel, "input channel mismatch");
         let target = match (process, reference) {
-            (Some(_), Some(r))
-                if r.len() == 32
-                    && r.bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/')) =>
-            {
+            (Some(_), Some(r)) if valid_reference(r) => {
                 json!({"scope":"window","window_ref":r})
             }
             (None, None) if origin == [0, 0] => json!({"scope":"desktop"}),

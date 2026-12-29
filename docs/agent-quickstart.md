@@ -171,6 +171,8 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 如果 `game_targets` 的 `capabilities.input_protocol` 是 `commands`，仍使用 `game_input` 的原动作格式。指定进程时按客户区坐标操作；仅指定通道时按副会话桌面坐标操作。主控可拒绝系统快捷键和不符合条件的窗口。回执只证明派发和释放，仍需用新画面确认结果。遇到回执不明时不要重发。
 
+新版主控每次列出同一窗口时，可能返回不同的 `window_ref`。`game_input` 使用 `commands` 时，激活、每次派发和操作后取图都使用本次调用最初取得的引用。新列表只用于复核窗口状态，不会替换原引用。原引用过期、窗口不唯一或前台发生变化时停止。先查队列、输入释放和最新画面，不改用桌面坐标，也不要重放整批动作。
+
 在 `commands` 模式下，`wheel.delta` 仍按格数传入，键盘 `hold_ms` 仍以毫秒为单位。点击使用主控固定时长，不支持自定义点击时长。`move_relative` 只传 `dx` 和 `dy`，不支持分步、延迟或同时按鼠标键。`type` 只接受单行文本，不能输入密码。请使用具名动作，不要传 `raw`。等待由护肝酱本地执行，批量动作逐次复核后派发。
 
 `game_input` 在发送第一个动作前检查整批动作的协议要求。v1 不支持 `wheel`、`type` 和 `move_relative`。v2 需要主控声明支持 `move_relative`，`raw.params.channel` 如有指定，必须与目标通道 ID 一致。绑定进程时，v2 在每次发送前复核前台窗口、原引用、身份和客户区。即使悬停已经成功，窗口变化也会阻止随后的点击。

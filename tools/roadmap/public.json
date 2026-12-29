@@ -70,6 +70,28 @@
   ],
   "prompts": [
     {
+      "id": "82e7fcf182b74307a9addec1768932e9",
+      "goal": "session",
+      "text": "新版 Yomori 每次列出窗口时都可能换一个编号，导致每日脚本结束后没法接手检查奖励。请让护肝酱继续使用最初选定的窗口。窗口变了或操作结果不明就停下来，不要换窗口或重复按键。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-30",
+      "capturedAt": "2026-12-30T01:45:43+08:00",
+      "codeFiles": [
+        "src/window.rs",
+        "src/window/commands.rs",
+        "src/window/direct.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "36a3d493f4594a31ac0a2f2466c8ffc5",
       "goal": "monitor",
       "text": "首页能不能同时放「一键每日」和「复制提示词」？我想直接看出日常有没有配好，配好了就从首页启动，没配好也能随时复制提示词交给 AI。",
