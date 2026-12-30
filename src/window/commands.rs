@@ -1,8 +1,26 @@
 //! Translate one already-authorized action per request. Never retry a gesture or
 //! carry a window's coordinates over to a desktop target.
 use super::*;
+use crate::yomori::receipts::{self, Delivery};
 use anyhow::bail;
 use uuid::Uuid;
+
+#[derive(Debug)]
+struct NotSent(String);
+impl std::fmt::Display for NotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "not dispatched; release verified; check target: {}",
+            self.0
+        )
+    }
+}
+impl std::error::Error for NotSent {}
+
+pub(super) fn rejected(error: &anyhow::Error) -> bool {
+    error.is::<NotSent>()
+}
 
 pub(super) struct Request {
     args: Value,
@@ -47,23 +65,40 @@ impl Request {
         })
     }
 
+    pub(super) fn mark(&self, path: &Path) -> Result<()> {
+        let mut file = File::create_new(path)?;
+        let result = (|| -> Result<()> {
+            if let Some((id, cost)) = &self.expected {
+                serde_json::to_writer(
+                    &mut file,
+                    &json!({"format":1,"channel_id":self.args["channel_id"],"request_id":id,"cost":cost}),
+                )?;
+            }
+            Ok(file.sync_all()?)
+        })();
+        drop(file);
+        if result.is_err() {
+            let _ = fs::remove_file(path);
+        }
+        result
+    }
+
     pub(super) fn send(self, api: &impl Backend) -> Result<Value> {
-        let mut reply = api.call("yomori_input", self.args)?;
+        let mut reply = match api.call("yomori_input", self.args) {
+            Ok(r) => r,
+            Err(e) => {
+                if let Some((id, cost)) = &self.expected
+                    && let Some(r) = e.downcast_ref::<receipts::Refusal>()
+                    && receipts::classify(&r.0, id, *cost, false) == Delivery::Rejected
+                {
+                    return Err(NotSent(receipts::summary(&r.0).to_string()).into());
+                }
+                return Err(e);
+            }
+        };
         if let Some((id, cost)) = self.expected {
             ensure!(
-                reply["request_id"].as_str() == Some(id.as_str())
-                    && reply["released"] == true
-                    && reply["held"].as_u64() == Some(0)
-                    && reply["dispatched"].as_u64() == Some(cost)
-                    && reply["results"]
-                        .as_array()
-                        .is_some_and(|rows| rows.len() == 1
-                            && rows[0]["index"].as_u64() == Some(0)
-                            && rows[0]["status"] == "succeeded")
-                    && reply["error"].is_null()
-                    && reply["ok"] != false
-                    && reply["success"] != false
-                    && reply["interrupted"] != true,
+                receipts::classify(&reply, &id, cost, true) == Delivery::Sent,
                 "unconfirmed command receipt for {id}; check delivery and release, do not replay"
             );
             // Evidence consumers use a boolean. Preserve the controller count separately.

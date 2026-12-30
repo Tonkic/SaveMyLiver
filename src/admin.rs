@@ -217,7 +217,25 @@ pub(crate) fn target_remove_in(root: &Path, args: &Value) -> Result<Value> {
     }))
 }
 
+mod input;
+
 pub fn state(args: &Value) -> Result<Value> {
+    if args.get("action").is_some() {
+        return input::run(&packs::home()?, &Local::new()?, args);
+    }
+    ensure!(
+        [
+            "channel_id",
+            "request_id",
+            "confirm_manual",
+            "confirm_released",
+            "confirm_resolved",
+            "digest"
+        ]
+        .iter()
+        .all(|k| args.get(*k).is_none()),
+        "specify input_status, input_request or input_resolve"
+    );
     let port = Local::new().map(|l| l.port).unwrap_or(23100);
     state_in(&packs::home()?, args, port)
 }
@@ -239,15 +257,21 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
         );
         if let Some(items) = args.get("clear") {
             let list = items.as_array().context("clear must be an array")?;
+            let _global = if list.iter().any(|v| v == "all" || v == "input_pending") {
+                Some(crate::dispatch::dispatch_lock_for(root, None)?)
+            } else {
+                None
+            };
             for item in list {
                 let name = item.as_str().context("clear items must be strings")?;
                 let mut targets: Vec<(&str, std::path::PathBuf)> = Vec::new();
                 match name {
                     "stop" => targets.push(("stop", stop_path.clone())),
                     "input_pending" => {
-                        for p in crate::dispatch::list_input_pending_paths(root)? {
-                            targets.push(("input_pending", p));
-                        }
+                        targets.push((
+                            "input_pending",
+                            crate::dispatch::input_pending_path(root, None),
+                        ));
                     }
                     "daily_pending" => {
                         targets.push(("daily_pending", daily_pending.clone()));
@@ -255,9 +279,10 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
                     }
                     "all" => {
                         targets.push(("stop", stop_path.clone()));
-                        for p in crate::dispatch::list_input_pending_paths(root)? {
-                            targets.push(("input_pending", p));
-                        }
+                        targets.push((
+                            "input_pending",
+                            crate::dispatch::input_pending_path(root, None),
+                        ));
                         targets.push(("daily_pending", daily_pending.clone()));
                         targets.push(("legacy_daily_pending", legacy_pending.clone()));
                     }

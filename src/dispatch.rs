@@ -20,6 +20,11 @@ fn channel_lock_key(channel_id: &str) -> String {
     }
 }
 
+pub(crate) fn patrol_path(root: &Path, ch: &str) -> PathBuf {
+    root.join("runs/patrol")
+        .join(format!("{:x}.json", Sha256::digest(ch.as_bytes())))
+}
+
 pub(crate) fn input_pending_path(root: &Path, channel_id: Option<&str>) -> PathBuf {
     let dir = root.join("runs/rust-daily");
     match channel_id.filter(|s| !s.is_empty()) {
@@ -78,7 +83,7 @@ pub(crate) fn require_update_settled(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn require_daily_settled(root: &Path) -> Result<()> {
+pub(crate) fn require_daily_settled(root: &Path) -> Result<()> {
     ensure!(
         !root.join("runs/rust-daily/pending.json").try_exists()?
             && !root.join("runs/daily/pending-scope.json").try_exists()?,
@@ -110,15 +115,10 @@ pub(crate) fn direct_guard(
     require_daily_settled(root)?;
     require_update_settled(root)?;
     let scoped = input_pending_path(root, Some(channel_id));
-    for candidate in [input_pending_path(root, None), scoped.clone()] {
-        if candidate.try_exists()? {
-            ensure!(
-                force,
-                "input.pending exists; pass force:true or call admin_state clear:[input_pending]"
-            );
-            fs::remove_file(candidate)?;
-        }
-    }
+    ensure!(
+        !scoped.try_exists()? && !input_pending_path(root, None).try_exists()?,
+        "input.pending exists; use admin_state input_status, not force (requested={force})"
+    );
     Ok((lock, scoped))
 }
 
@@ -192,9 +192,8 @@ mod tests {
         }
         let other = input_pending_path(root, Some("two"));
         fs::write(&other, [])?;
-        let (_lock, guard) = direct_guard(root, ch, true, || Ok(()))?;
-        assert_eq!(guard, path);
-        assert!(!path.try_exists()? && other.try_exists()?);
+        assert!(direct_guard(root, ch, true, || Ok(())).is_err());
+        assert!(path.try_exists()? && other.try_exists()?);
         Ok(())
     }
 }

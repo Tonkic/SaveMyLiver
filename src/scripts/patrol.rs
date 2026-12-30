@@ -40,6 +40,10 @@ struct Run {
     reason: Option<String>,
     offset: Option<u64>,
     recovery: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    batch_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    controller_run_id: Option<String>,
 }
 
 impl Run {
@@ -53,6 +57,8 @@ impl Run {
             reason: None,
             offset: None,
             recovery: None,
+            batch_id: None,
+            controller_run_id: None,
         }
     }
 
@@ -69,6 +75,7 @@ impl Run {
     fn summary(&self, time: u64) -> Value {
         let stale = self.reason.is_none() && self.progress.stale(time);
         json!({"channel_id":self.channel_id,"task":self.task,"run_id":self.run_id,
+            "batch_id":self.batch_id,"controller_run_id":self.controller_run_id,
             "started":self.progress.started,"last_progress":self.progress.last_progress,"checked":self.progress.checked,
             "attempts":self.attempts,"log_enabled":self.offset.is_some(),"seen_running":self.progress.seen_running,
             "reason":if stale { Some("observer_stale") } else { self.reason.as_deref() },
@@ -80,7 +87,7 @@ fn folder(root: &Path) -> PathBuf {
     root.join("runs/patrol")
 }
 fn state(root: &Path, ch: &str) -> PathBuf {
-    folder(root).join(format!("{}.json", plugins::hash(ch.as_bytes())))
+    crate::dispatch::patrol_path(root, ch)
 }
 fn lock(root: &Path, ch: &str, kind: &str) -> Result<File> {
     fs::create_dir_all(folder(root))?;
@@ -258,6 +265,128 @@ pub(super) fn snapshot(api: &impl Backend, ch: &str, task: &str) -> Result<Value
     with_tasks(status, &list, ch, task)
 }
 
+// Only for observation. Do not use run evidence to infer idle or grant input.
+fn bind_observation(status: &mut Value, run: &mut Run, r: &Value) -> Result<()> {
+    let batch = r["batchId"]
+        .as_str()
+        .filter(|s| crate::yomori::runs::batch_id(s))
+        .context("missing batch")?;
+    ensure!(
+        r["channelId"] == run.channel_id
+            && r["gap"] == false
+            && run.batch_id.as_deref().is_none_or(|old| old == batch),
+        "run changed or missing events"
+    );
+    if r["kind"] == "finish" {
+        let prior = run
+            .controller_run_id
+            .as_deref()
+            .context("unobserved script before finish")?;
+        let mut tasks = r["tasks"]
+            .as_array()
+            .context("missing finish evidence")?
+            .iter()
+            .filter(|item| item["taskId"] == run.task);
+        let item = tasks.next().context("missing original task")?;
+        ensure!(
+            tasks.next().is_none()
+                && item["runId"] == prior
+                && item["kind"] == "script"
+                && item["state"] == "ended"
+                && r["terminal"] == true
+                && r["state"] == "ended"
+                && r["taskState"] == "ended"
+                && queue_state(&status["queue"]) == QueueState::Idle,
+            "finish did not confirm original script end"
+        );
+        return Ok(());
+    }
+    if matches!(r["state"].as_str(), Some("accepted" | "starting"))
+        && r["currentRunId"].is_null()
+        && run.controller_run_id.is_none()
+    {
+        status["patrolActive"] = json!(false);
+        return Ok(());
+    }
+    let id = r["currentRunId"]
+        .as_str()
+        .filter(|s| crate::yomori::receipts::request_id(s))
+        .context("missing run")?;
+    ensure!(
+        r["runId"] == id
+            && r["currentTaskId"] == run.task
+            && r["kind"] == "script"
+            && run.controller_run_id.as_deref().is_none_or(|old| old == id),
+        "current task or attempt changed"
+    );
+    run.batch_id = Some(batch.into());
+    run.controller_run_id = Some(id.into());
+    if r["state"] == "running"
+        && r["taskState"] == "running"
+        && r["terminal"] == false
+        && r["inputOwner"] == "script"
+    {
+        ensure!(
+            queue_state(&status["queue"]) == QueueState::Running
+                && !task_conflict(status, &run.channel_id, &run.task),
+            "conflicting running task"
+        );
+        status["patrolActive"] = json!(true);
+        if r["progressConfidence"] == "observed"
+            && let Some(at) = r["lastProgressAt"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 64)
+        {
+            status["runProgress"] = json!(format!("run:{at}"));
+        }
+    } else {
+        ensure!(
+            r["terminal"] == true
+                && r["state"] == "ended"
+                && r["taskState"] == "ended"
+                && queue_state(&status["queue"]) == QueueState::Idle,
+            "inspect controller outcome"
+        );
+    }
+    Ok(())
+}
+
+fn observation(api: &Local, run: &mut Run) -> Result<Value> {
+    let mut status = snapshot(api, &run.channel_id, &run.task)?;
+    if run.batch_id.is_some()
+        || api.protocol()?.run_status && queue_state(&status["queue"]) == QueueState::Running
+    {
+        let r =
+            crate::yomori::runs::snapshot(api, &run.channel_id, &json!({"detail":true}), false)?;
+        bind_observation(&mut status, run, &r)?;
+    }
+    Ok(status)
+}
+
+#[test]
+fn run_progress_is_not_a_heartbeat_or_replacement_attempt() -> Result<()> {
+    let mut run = Run::new("one", "task", 1);
+    let mut status = json!({"queue":{"isRunning":true,"hasAbnormal":false}});
+    let id = "a".repeat(32);
+    let mut r = json!({"batchId":"012345abcdef","channelId":"one","currentRunId":id,"runId":id,"currentTaskId":"task","kind":"script","state":"running","taskState":"running","terminal":false,"gap":false,"inputOwner":"script","elapsedMs":1000});
+    bind_observation(&mut status, &mut run, &r)?;
+    assert!(status["runProgress"].is_null());
+    r["progressConfidence"] = json!("observed");
+    r["lastProgressAt"] = json!("2026-01-01T00:00:00Z");
+    bind_observation(&mut status, &mut run, &r)?;
+    assert!(status["runProgress"].is_string());
+    r["runId"] = json!("b".repeat(32));
+    r["currentRunId"] = r["runId"].clone();
+    assert!(bind_observation(&mut status, &mut run, &r).is_err());
+    status["queue"]["isRunning"] = json!(false);
+    let mut finish = json!({"channelId":"one","batchId":"012345abcdef","kind":"finish","state":"ended","taskState":"ended","terminal":true,"gap":false,
+        "tasks":[{"runId":id,"kind":"script","taskId":"task","state":"ended"}]});
+    bind_observation(&mut status, &mut run, &finish)?;
+    finish["tasks"][0]["state"] = json!("failed");
+    assert!(bind_observation(&mut status, &mut run, &finish).is_err());
+    Ok(())
+}
+
 #[cfg(test)]
 #[test]
 fn conflicting_task_id_blocks_progress_even_with_running_badge() -> Result<()> {
@@ -360,7 +489,12 @@ fn sample(root: &Path, run: &mut Run, status: &Value, time: u64) -> Result<()> {
             idle_confirmed: status["patrolIdle"] == true,
         },
     };
-    if scoped
+    if let Some(marker) = status["runProgress"].as_str()
+        && activity == Activity::Running
+    {
+        progress.push(marker.to_owned());
+    } else if run.controller_run_id.is_none()
+        && scoped
         && state == QueueState::Running
         && let Some(n) = q["progress"]
             .as_str()
@@ -409,7 +543,7 @@ pub(crate) fn worker(ch: &str) -> Result<()> {
         if root.join("STOP").try_exists()? {
             run.reason = Some("stopped".into());
         } else {
-            match snapshot(&api, ch, &run.task) {
+            match observation(&api, &mut run) {
                 Ok(status) => {
                     if sample(&root, &mut run, &status, time).is_err() {
                         run.reason = Some("observation_gap".into());
@@ -622,7 +756,16 @@ pub(super) fn dispatch(
     ensure!(!root.join("STOP").try_exists()?, "stopped");
     run.reason = Some("dispatch_unconfirmed".into());
     save(root, &run)?;
-    submit_start(api, req)?;
+    let receipt = submit_start(api, req)?;
+    if !receipt["batchId"].is_null() {
+        run.batch_id = Some(
+            receipt["batchId"]
+                .as_str()
+                .filter(|s| crate::yomori::runs::batch_id(s))
+                .context("invalid start batch; inspect controller")?
+                .to_owned(),
+        );
+    }
     run.reason = None;
     save(root, &run).context("dispatched; patrol write failed; check script_run status")?;
     drop(_guard);
@@ -727,7 +870,12 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
     let _guard = lock(&root, ch, "update")?;
     if action == "attach" {
         let api = Local::new()?;
-        let status = snapshot(&api, ch, task)?;
+        let mut run = candidate(&root, ch, task, args)?;
+        let status = observation(&api, &mut run)?;
+        ensure!(
+            !api.protocol()?.run_status || run.controller_run_id.is_some(),
+            "no confirmed current instance"
+        );
         ensure!(
             queue_state(&status["queue"]) == QueueState::Running
                 && status["patrolUncertain"] != true
@@ -740,7 +888,6 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
                 || (status["queue"]["channelId"] == ch && status["queue"]["currentTaskId"] == task),
             "cannot verify running task on this channel"
         );
-        let mut run = candidate(&root, ch, task, args)?;
         run.observe(
             run.progress.started,
             Observation {

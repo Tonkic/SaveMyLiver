@@ -697,13 +697,8 @@ pub(crate) fn run_actions_v2<B: Backend>(
             &payload,
         )?;
         crate::exploration_evidence::request(&payload, true)?;
-        let marker = File::create_new(guard)?;
-        let sync = marker.sync_all();
-        drop(marker);
-        if let Err(e) = sync
-            .map_err(anyhow::Error::from)
-            .and_then(|_| check_stop(stop))
-        {
+        request.mark(guard)?;
+        if let Err(e) = check_stop(stop) {
             let _ = fs::remove_file(guard);
             return Err(e);
         }
@@ -713,7 +708,9 @@ pub(crate) fn run_actions_v2<B: Backend>(
                 Ok(reply)
             }
             Err(err) => {
-                if proto.stop_v2 {
+                if commands::rejected(&err) {
+                    fs::remove_file(guard)?;
+                } else if proto.stop_v2 {
                     let _ = api.call(
                         "yomori_stop",
                         json!({"channel":channel_id,"stop_queue":false}),
@@ -1025,18 +1022,75 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             }
         }
     }
-    let (_lock, guard) = with_direct_access(root, api, t, args, || {
-        if proto.window_input_v1 {
-            return Ok(());
-        }
-        if proto.input_commands
-            && let Some(exe) = t.process_exe.as_deref()
-        {
-            ensure!(proto.window_v2, "missing v2 window binding");
-            return check_pinned_window(t, &api.windows(&t.channel_id, Some(exe))?, false);
-        }
-        verify_input_target(api, t, &proto)
-    })?;
+    let handoff = args
+        .get("handoff")
+        .map(|h| -> Result<crate::yomori::runs::Binding> {
+            ensure!(
+                proto.input_commands
+                    && proto.window_v2
+                    && !proto.window_input_v1
+                    && proto.task_transfer
+                    && args["channel_id"] == t.channel_id
+                    && args["auto_connect"] == false
+                    && h["confirm_released"] == true
+                    && h.as_object().is_some_and(|m| m.len() == 6)
+                    && matches!(
+                        actions.as_slice(),
+                        [DirectAction::Click {
+                            double: false,
+                            preposition: false,
+                            pre_hover_ms: 0,
+                            ..
+                        }] | [DirectAction::Key {
+                            hold_ms: 1..=500,
+                            ..
+                        }]
+                    ),
+                "handoff requires one short key or single click and verified release"
+            );
+            let id = h["window_id"].as_str().context("missing window_id")?;
+            let generation = h["window_generation"]
+                .as_u64()
+                .context("missing window_generation")?;
+            ensure!(
+                t.window_identity
+                    .as_ref()
+                    .is_some_and(|w| w.matches_public(id, generation)),
+                "handoff window changed"
+            );
+            crate::yomori::runs::Binding::parse(&t.channel_id, h)
+        })
+        .transpose()?;
+    let verify_transfer = |b: &crate::yomori::runs::Binding| -> Result<()> {
+        let status = api.call("yomori_status", json!({"log_lines":0}))?;
+        frames::check_gpu_channel(&status, &t.channel_id)?;
+        crate::yomori::runs::check_busy(&status, b)?;
+        ensure!(
+            !crate::dispatch::patrol_path(root, &t.channel_id).try_exists()?,
+            "unresolved patrol"
+        );
+        b.verify_input(api)
+    };
+    let (_lock, guard) = if let Some(b) = &handoff {
+        direct_guard(root, &t.channel_id, false, || {
+            verify_transfer(b)?;
+            let exe = t.process_exe.as_deref().context("window target required")?;
+            check_pinned_window(t, &api.windows(&t.channel_id, Some(exe))?, true)
+        })?
+    } else {
+        with_direct_access(root, api, t, args, || {
+            if proto.window_input_v1 {
+                return Ok(());
+            }
+            if proto.input_commands
+                && let Some(exe) = t.process_exe.as_deref()
+            {
+                ensure!(proto.window_v2, "missing v2 window binding");
+                return check_pinned_window(t, &api.windows(&t.channel_id, Some(exe))?, false);
+            }
+            verify_input_target(api, t, &proto)
+        })?
+    };
     let start = Instant::now();
     let (protocol_name, results) = if proto.window_input_v1 {
         let area = crate::exploration_evidence::area().unwrap_or([
@@ -1054,7 +1108,8 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         ("v1_lease", executed)
     } else {
         check_stop(&stop)?;
-        if proto.window_v2
+        if handoff.is_none()
+            && proto.window_v2
             && let Some(exe) = t.process_exe.as_deref()
         {
             let reply = api.activate_window(&t.channel_id, exe, t.window_ref.as_deref());
@@ -1075,6 +1130,9 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         };
         sample(t)?;
         let executed = run_actions_v2(api, &guard, &stop, t, &proto, &actions, || {
+            if let Some(b) = &handoff {
+                verify_transfer(b)?;
+            }
             api.windows(&t.channel_id, t.process_exe.as_deref())
         })?;
         if crate::exploration_evidence::active() {
@@ -1877,6 +1935,53 @@ mod tests {
         assert!(err.contains("completed=1") && err.contains("verify delivery and release"));
         assert_eq!(api.calls.borrow().len(), 2);
         assert!(!guard.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_command_stops_batch_without_clearing_unknown_delivery() -> Result<()> {
+        struct Reject<'a>(&'a Path, bool, std::cell::Cell<usize>);
+        impl Backend for Reject<'_> {
+            fn call(&self, name: &str, args: Value) -> Result<Value> {
+                assert_eq!(name, "yomori_input");
+                self.2.set(self.2.get() + 1);
+                let record: Value = serde_json::from_slice(&fs::read(self.0)?)?;
+                assert_eq!(record["request_id"], args["request_id"]);
+                assert_eq!(record["channel_id"], "ch1");
+                assert!(!record.to_string().contains("private"));
+                Err(crate::yomori::receipts::Refusal(json!({"request_id":args["request_id"],"success":false,"error":"INPUT_TARGET","delivery":"not_dispatched","dispatch_attempted":false,"dispatched":0,"held":0,"released":true,"release_verified":self.1,"retry_safe":false,"results":[{"index":0,"status":"skipped"}]})).into())
+            }
+        }
+        for verified in [true, false] {
+            let dir = tempfile::tempdir()?;
+            let guard = dir.path().join("input.pending");
+            let mock = Reject(&guard, verified, std::cell::Cell::new(0));
+            let actions = vec![
+                DirectAction::Type {
+                    text: "private".into()
+                };
+                2
+            ];
+            let proto = crate::yomori::Protocol {
+                input_commands: true,
+                input_v2: true,
+                ..Default::default()
+            };
+            assert!(
+                run_actions_v2(
+                    &mock,
+                    &guard,
+                    &dir.path().join("STOP"),
+                    &channel_target([0, 0]),
+                    &proto,
+                    &actions,
+                    || unreachable!()
+                )
+                .is_err()
+            );
+            assert_eq!(mock.2.get(), 1);
+            assert_eq!(guard.exists(), !verified);
+        }
         Ok(())
     }
 

@@ -466,13 +466,7 @@ impl<B: Backend> Input<'_, B> {
             &payload,
         )?;
         crate::exploration_evidence::request(&payload, true)?;
-        let marker = File::create_new(self.guard)?;
-        let sync = marker.sync_all();
-        drop(marker);
-        if let Err(e) = sync {
-            let _ = fs::remove_file(self.guard);
-            return Err(e.into());
-        }
+        request.mark(self.guard)?;
         self.uncertain = true;
         let res = request.send(self.api);
         match res {
@@ -482,7 +476,10 @@ impl<B: Backend> Input<'_, B> {
                 Ok(reply)
             }
             Err(err) => {
-                if v2.has_stop_tool {
+                if commands::rejected(&err) {
+                    self.uncertain = false;
+                    fs::remove_file(self.guard)?;
+                } else if v2.has_stop_tool {
                     let _ = self.api.call(
                         "yomori_stop",
                         json!({"channel":v2.channel_id,"stop_queue":false}),
@@ -790,7 +787,20 @@ fn parse_bounds(v: &Value) -> Option<([u32; 2], [u32; 2])> {
 }
 
 fn identity(row: &Value) -> Result<WindowIdentity> {
-    Ok(WindowIdentity::deserialize(row)?)
+    let id = WindowIdentity::deserialize(row)?;
+    if ["window_id", "window_generation", "expires_in_ms"]
+        .iter()
+        .any(|k| row.get(*k).is_some())
+    {
+        ensure!(
+            id.has_binding()
+                && row["expires_in_ms"]
+                    .as_u64()
+                    .is_some_and(|n| (1..=30_000).contains(&n)),
+            "incomplete or expired window identity"
+        );
+    }
+    Ok(id)
 }
 
 fn verify_input_target(api: &Local, t: &Target, proto: &crate::yomori::Protocol) -> Result<()> {
@@ -1222,6 +1232,19 @@ pub(crate) fn run_program(
             args.get("digest").is_some() && (!live || (args["confirm_input"] == true && full)),
             "adaptive contrast requires a digest and explicit full-mode input confirmation"
         );
+    }
+    if name == "game_input" && args.get("handoff").is_some() {
+        ensure!(
+            full && args["auto_connect"] == false
+                && args.get("channel").is_none()
+                && args.get("target").is_none()
+                && args["process_exe"].is_string()
+                && args["force"] != true
+                && args["allow_busy_queue"] != true
+                && !crate::exploration_evidence::active(),
+            "handoff requires full, exact channel_id, process_exe and auto_connect:false; no force or parallel input"
+        );
+        queue::id(&args["channel_id"])?;
     }
     let api = Local::new()?;
     let t = resolve_target(&root, &api, args, full)?;

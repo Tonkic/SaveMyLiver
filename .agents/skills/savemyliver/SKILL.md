@@ -70,6 +70,10 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 ### 每日脚本异常交接
 
+新版主控的 `run_status`、`wait_events`、`task_transfer` 可在 `game_targets` 查看。要在退出前验收，先 `script_patrol check`，再 `script_run start` 传 `wait:false`，不要同时启动巡检。以 `start_reply.batchId` 查 `run`，用 `wait_events` 等增量。`review` 预约退出验收，`handoff` 申请单项交接，参数按需查 `script_run help`。同一常驻 MCP 在 120 秒内核实当前实例、脚本已退、游戏存活和输入释放，再按双帧证据对原前台窗口单步操作。不要把 `restart` 当续跑，不以退出代替领奖证据。
+
+未决输入只用 `admin_state` 的 `input_status` 查原 `channel_id`，或 `input_request` 查原请求号；查询不到不代表没派发。不得以 `force`、全局清理或自行声明人工核实绕过阻塞。
+
 1. 工具列表有 `script_patrol` 时，先读 `status` 和 `script_tasks`。按通道核对任务、阻塞和窗口，不把旧日志、其他通道或进程存活当成任务进展。只提交用户批准且已审阅的完整任务，先用 `check` 预检；仅当确认同一任务在运行、无巡检记录和阻塞时才 `attach`，不重复启动。双路分别观察，单路异常不停止另一通道。
 2. 需要巡检时，使用 `script_patrol start` 并检查 `start_reply`；正常期间由本机观察。订阅 MCP 警告或用 `wait` 等待交接。`observer_stale` 先核实后 `reconnect`，不得重新派发。无进展、脚本报错或退出都不证明已经释放输入或完成奖励。
 3. handoff 后仅查看异常通道的 `script_run status`、窗口和必要的压缩截图。需要停止时先核对目标和权限，仅停该通道脚本，复查队列、进程、输入锁和未决标记。明确释放后才允许已授权的安全恢复，遇未知界面、登录、付费或资源选择交用户。

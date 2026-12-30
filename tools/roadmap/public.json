@@ -70,6 +70,44 @@
   ],
   "prompts": [
     {
+      "id": "dff550159e40438ea6517e6acf7896d7",
+      "goal": "scripts",
+      "text": "请让护肝酱适配新版 Yomori。输入出错后要能按分身查回执，别因为一个按键失败就卡住所有日常，也别重复操作。按实际任务看进度，遇到卡点能交接，退出前能检查奖励。脚本跑完别直接当成奖励领完。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-30",
+      "capturedAt": "2026-12-30T13:27:08+08:00",
+      "codeFiles": [
+        "src/admin.rs",
+        "src/admin/input.rs",
+        "src/dispatch.rs",
+        "src/scripts.rs",
+        "src/scripts/daily_start.rs",
+        "src/scripts/patrol.rs",
+        "src/scripts/transfer.rs",
+        "src/service.rs",
+        "src/tests.rs",
+        "src/window.rs",
+        "src/window/align.rs",
+        "src/window/commands.rs",
+        "src/window/direct.rs",
+        "src/window/navigate.rs",
+        "src/window_identity.rs",
+        "src/yomori.rs",
+        "src/yomori/receipts.rs",
+        "src/yomori/runs.rs",
+        "tools/test-installer.ps1"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "session"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "82e7fcf182b74307a9addec1768932e9",
       "goal": "session",
       "text": "新版 Yomori 每次列出窗口时都可能换一个编号，导致每日脚本结束后没法接手检查奖励。请让护肝酱继续使用最初选定的窗口。窗口变了或操作结果不明就停下来，不要换窗口或重复按键。",

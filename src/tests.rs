@@ -814,6 +814,25 @@ fn game_observe_schema_accepts_batch_regions() {
 }
 
 #[test]
+fn run_help_and_input_recovery_are_exposed_without_new_tools() -> Result<()> {
+    let help = service::dispatch("script_run", json!({"action":"help"}))?;
+    assert_eq!(help["offline"], true);
+    assert!(service::dispatch("script_run", json!({"action":"help","task":"bad"})).is_err());
+    for (tool, field) in [
+        ("admin_state", "confirm_manual"),
+        ("script_run", "batch_id"),
+        ("game_input", "handoff"),
+    ] {
+        let entry = service::tools()
+            .into_iter()
+            .find(|t| t["name"] == tool)
+            .unwrap();
+        assert!(entry["inputSchema"]["properties"][field].is_object());
+    }
+    Ok(())
+}
+
+#[test]
 fn cursor_step_area_shrinks_roi_to_active_and_previous_nodes() -> Result<()> {
     let d = "a".repeat(64);
     let raw = json!({

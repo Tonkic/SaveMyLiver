@@ -173,6 +173,8 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 新版主控每次列出同一窗口时，可能返回不同的 `window_ref`。`game_input` 使用 `commands` 时，激活、每次派发和操作后取图都使用本次调用最初取得的引用。新列表只用于复核窗口状态，不会替换原引用。原引用过期、窗口不唯一或前台发生变化时停止。先查队列、输入释放和最新画面，不改用桌面坐标，也不要重放整批动作。
 
+支持匿名窗口身份的主控会返回 `window_id`、`window_generation` 和 `expires_in_ms`。前两项标识同一连接内的窗口生命周期，不能用作输入凭据。身份变化、字段残缺或引用过期时停止。核对回执用同一个常驻 MCP，在 `admin_state` 传 `action:"input_request"`、`channel_id` 和 `request_id`；查询不会重发。参见[按通道恢复输入](evidence-memory.md#按通道恢复输入)。
+
 在 `commands` 模式下，`wheel.delta` 仍按格数传入，键盘 `hold_ms` 仍以毫秒为单位。点击使用主控固定时长，不支持自定义点击时长。`move_relative` 只传 `dx` 和 `dy`，不支持分步、延迟或同时按鼠标键。`type` 只接受单行文本，不能输入密码。请使用具名动作，不要传 `raw`。等待由护肝酱本地执行，批量动作逐次复核后派发。
 
 `game_input` 在发送第一个动作前检查整批动作的协议要求。v1 不支持 `wheel`、`type` 和 `move_relative`。v2 需要主控声明支持 `move_relative`，`raw.params.channel` 如有指定，必须与目标通道 ID 一致。绑定进程时，v2 在每次发送前复核前台窗口、原引用、身份和客户区。即使悬停已经成功，窗口变化也会阻止随后的点击。
@@ -258,6 +260,34 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 - 对持续循环运行的辅助脚本（例如自动战斗或日常），可向 `script_run` 传入 `pre_check`（启动前显存双帧校验 `reject_if` / `require`）、`post_check`（脚本自然结束后核验是否出现假完成/仍停在登录页）、`stall_timeout_secs`（画面静默卡死早停/告警，可选 `stop_on_stall`）、可组合多规则 `stop_watch`（支持同时合并 `pack`、`packs`、`conditions`、`region`+`sha256`、`color_blob` 与 `ocr`（建议传小框 `region` 或 `ocr_scale: 2`）；设 `stop_on_match: false` 可仅返回 `stop_watch_alert` 而不杀游戏，便于登录/更新弹窗人工接管）、`stop_script_only: true`（在支持的 Yomori 上仅停脚本进程尽量保留游戏窗口）及 `timeout_secs`；结束/停止时自动附带 `remaining_windows`，`status` 同步返回 `active_windows`、`input_locked`、脱敏 `recent_logs` 且支持 `include_image: true` 一次查看状态与画面。
 - 脚本内部选项、手工包装脚本和日历规则仍在主控或第三方脚本中管理。Agent 不直连 Yomori 或用原始透传绕过 SML 的任务交接。
 - 护肝酱桌面端“监控”页以只读方式实时呈现各通道状态、前台窗口及 Yomori 当前运行任务（运行中提供紧急停止入口），并承载 SML 声明式活动包的运行与 AI 慢系统修复。
+
+### 按运行实例查看进度和预约退出验收
+
+先在 `game_targets` 查看 `run_status`、`wait_events` 和 `task_transfer`。缺少能力时使用原有队列查询和巡检，不尝试模拟交接。`script_run` 的 `{"action":"help"}` 可离线查看参数。以下示例的标识只说明格式，请替换为本次实际值。
+
+1. 按原流程核对分身、直连画面和已审阅任务，并用 `script_patrol check` 预检。需要退出验收时，用 `script_run start` 和 `wait:false` 单次提交，保留 `start_reply.batchId`。同一通道不要同时启动旧巡检。巡检自己的 `run_id` 不是主控的 `currentRunId`。
+2. 查询指定批次，核对 `currentTaskId`、`currentRunId`、`taskState` 和 `kind`。`detail:true` 才展开任务、历史尝试和事件。`kind:finish` 是收尾。心跳、耗时和没有运行编号的日志不证明任务有进展。
+
+   ```json
+   {"action":"run","channel_id":"example","batch_id":"012345abcdef","detail":true}
+   ```
+
+3. 把 `next_seq` 传给 `after_seq`。`wait_events` 只等待 1–15000 毫秒，不因超时停止队列。`gap:true` 时先检查快照，不能凭缺失事件决定继续。`RUN_NOT_FOUND` 也不证明没执行。
+
+   ```json
+   {"action":"wait_events","channel_id":"example","batch_id":"012345abcdef","after_seq":3,"timeout_ms":5000,"detail":true}
+   ```
+
+4. 在脚本接近退出时用 `review` 预约验收；遇到阻塞且允许停止当前脚本时才用 `handoff`。两者互斥，需要 `full`、已核实的 `task_digest` 和当前运行实例。预约仅适用于主控支持的任务，期限自申请起不超过 120 秒。被拒绝时不改为全停。回执不明时只查状态，不重复申请。
+
+   ```json
+   {"action":"review","channel_id":"example","batch_id":"012345abcdef","run_id":"1234567890abcdef1234567890abcdef","task":"daily","task_digest":"<当前任务的64位摘要>","confirm_input":true}
+   ```
+
+5. `requested:true` 不表示已交接。等当前实例进入 `handoff`，核对 `scriptExited`、`gameAlive`、`inputReleased` 均为 `true`，并重新核实前台游戏、双帧画面和奖励状态。缺失或 `null` 表示未知。只在同一个常驻 MCP 内，用 `game_input` 传 `channel_id`、`process_exe`、`auto_connect:false` 和单个动作；另传 `handoff` 对象，包含 `batch_id`、`run_id`、`task`、`window_id`、`window_generation`、`confirm_released:true`。仅限原前台窗口的一次点击或不超过 500 毫秒的短按，不激活其他窗口。每次操作后核实新画面。
+6. 复核后用 `continue` 继续，或在授权范围内用 `skip` 跳过。传同一组通道、批次、实例和任务 ID，另传 `confirm_input:true` 与 `confirm_released:true`，不传摘要。`restart` 还需当前 `task_digest` 和 `confirm_restart:true`，会从头执行当前项，可能重复消耗资源。它不是断点恢复。再次查看批次确认决定生效。
+
+退出码、`ended`、`continued` 和 `inputReleased` 都不是奖励证据。按游戏分别记录活跃度、已领取档位、仍可领取项和无法确认项。缺少画面或可信的业务报告时保持未知。
 
 ### SML 访问模式
 

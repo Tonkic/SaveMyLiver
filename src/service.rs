@@ -26,7 +26,7 @@ pub fn tools() -> Vec<Value> {
     };
     add(
         "admin_state",
-        "查看或设置本机访问模式（mode: standard|full）、端口及 STOP/pending 标记；full 模式下可传 clear（stop、input_pending、daily_pending、all）或 set_stop 清理或设置标记。",
+        "查看开关和未决标记。按 channel_id 查 input_status 或用 request_id 查 input_request；input_resolve 需 full、摘要、核实效果和释放。clear 不处理通道记录。",
         json!({"mode":{"type":"string","enum":["standard","full"]},"clear":{"type":"array","items":{"type":"string","enum":["stop","input_pending","daily_pending","all"]}},"set_stop":flag}),
         &[],
         false,
@@ -70,7 +70,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "script_run",
-        "交接已审阅任务。默认 start 等待 300 秒，超时尝试停止；查进度用 status，长任务用 script_patrol。stop 建议指定 channel_id；stop_requested 不代表输入已释放。独立辅助传 task_digest、task ID、channel_id、confirm_input、同进程 pre_check.require 和 stop_watch、stop_script_only:true。",
+        "已审阅任务。默认 start 等 300 秒，超时尝试停止；status 查队列，run 查实例，wait_events 只等事件。review 预约退出验收；handoff 申请交接，核实后 continue/skip/restart。新动作参数见 help。stop_requested 不等于已释放。",
         json!({"action":{"type":"string","enum":["start","status","wait","stop"]},"channel":text,"channel_id":text,"process_exe":text,"task":text,"tasks":{"type":"array","items":text,"minItems":1,"maxItems":16},"confirm_input":yes,"auto_connect":flag,"wait":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":3600},"poll_ms":{"type":"integer","minimum":200,"maximum":5000},"stop_on_timeout":flag,"stop_script_only":flag,"stall_timeout_secs":{"type":"integer","minimum":10,"maximum":1800},"stop_on_stall":flag,"stall_threshold":{"type":"number","minimum":0.0005,"maximum":0.05},"pre_check":{"type":"object"},"post_check":{"type":"object"},"stop_watch":{"type":"object"},"include_image":flag,"full_resolution":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840},"regions":{"type":"array","minItems":1,"maxItems":8,"items":region},"exclude_cursor":flag}),
         &[],
         false,
@@ -337,6 +337,40 @@ pub fn tools() -> Vec<Value> {
         }
         if name == "script_run" {
             fields["task_digest"] = text.clone();
+            fields["action"]["enum"] = json!([
+                "start",
+                "status",
+                "wait",
+                "stop",
+                "run",
+                "wait_events",
+                "handoff",
+                "review",
+                "continue",
+                "skip",
+                "restart",
+                "help"
+            ]);
+            fields["batch_id"] = text.clone();
+            fields["run_id"] = text.clone();
+            fields["detail"] = flag.clone();
+            fields["confirm_restart"] = yes.clone();
+            fields["confirm_released"] = yes.clone();
+            fields["after_seq"] = json!({"type":"integer","minimum":0});
+            fields["timeout_ms"] = json!({"type":"integer","minimum":1,"maximum":15000});
+        }
+        if name == "admin_state" {
+            fields["action"] =
+                json!({"type":"string","enum":["input_status","input_request","input_resolve"]});
+            for key in ["channel_id", "request_id", "digest"] {
+                fields[key] = text.clone();
+            }
+            for key in ["confirm_released", "confirm_resolved", "confirm_manual"] {
+                fields[key] = yes.clone();
+            }
+        }
+        if name == "game_input" {
+            fields["handoff"] = json!({"type":"object","properties":{"batch_id":text,"run_id":text,"task":text,"window_id":text,"window_generation":{"type":"integer","minimum":1},"confirm_released":yes},"additionalProperties":false,"required":["batch_id","run_id","task","window_id","window_generation","confirm_released"]});
         }
         let hint = match name.as_str() {
             "game_observe" => {
@@ -554,6 +588,17 @@ fn invoke(name: &str, args: Value) -> Result<Value> {
         let api = Local::new()?;
         let tool = args["tool"].as_str().context("tool required")?;
         let tool_args = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        let raw_transfer = tool.eq_ignore_ascii_case("yomori_tasks")
+            && tool_args["action"].as_str().is_some_and(|op| {
+                matches!(
+                    op.trim().to_ascii_lowercase().as_str(),
+                    "review" | "handoff" | "continue" | "restart" | "skip" | "resume"
+                )
+            });
+        ensure!(
+            !tool.eq_ignore_ascii_case("yomori_input") && !raw_transfer,
+            "use game_input or script_run for guarded operations"
+        );
         if tool == "yomori_tasks" && tool_args["action"] == "start" {
             crate::scripts::patrol::guard_raw(&packs::home()?, &api, &tool_args)?;
         }

@@ -7,6 +7,16 @@ use std::{env, io::Read, sync::OnceLock, time::Duration};
 use std::{path::PathBuf, time::Instant};
 use uuid::Uuid;
 
+pub(crate) mod receipts;
+pub(crate) mod runs;
+
+// One private caller per long-lived MCP process. Never expose it in tool output,
+// pending files or logs. A different caller must not inherit a handoff.
+fn input_client() -> &'static str {
+    static CLIENT: OnceLock<String> = OnceLock::new();
+    CLIENT.get_or_init(|| Uuid::new_v4().simple().to_string())
+}
+
 pub trait Backend {
     fn call(&self, name: &str, args: Value) -> Result<Value>;
 }
@@ -30,6 +40,10 @@ pub struct Protocol {
     pub stop_v2: bool,
     pub conditional_queue: bool,
     pub tasks: bool,
+    pub run_status: bool,
+    pub input_request: bool,
+    pub wait_events: bool,
+    pub task_transfer: bool,
     pub tasks_stop_script_only: bool,
     pub scripts: bool,
     pub config: bool,
@@ -107,6 +121,12 @@ impl Protocol {
             stop_v2: has("yomori_stop"),
             conditional_queue: has("yomori_conditional_queue"),
             tasks: has("yomori_tasks"),
+            run_status: schema("yomori_status", "view", "run"),
+            input_request: schema("yomori_status", "view", "input_request"),
+            wait_events: schema("yomori_tasks", "action", "wait"),
+            task_transfer: ["handoff", "review", "continue", "skip", "restart"]
+                .iter()
+                .all(|op| schema("yomori_tasks", "action", op)),
             tasks_stop_script_only: has_prop("yomori_tasks", "stop_script_only"),
             scripts: has("yomori_scripts"),
             config: has("yomori_config"),
@@ -187,8 +207,20 @@ impl Local {
             .client
             .post(format!("http://127.0.0.1:{}/mcp/", self.port))
             .json(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
+        if params["name"] == "yomori_input"
+            || (params["name"] == "yomori_status" && params["arguments"]["view"] == "input_request")
+            || (params["name"] == "yomori_tasks" && params["arguments"].get("request_id").is_some())
+        {
+            let mut client = reqwest::header::HeaderValue::from_str(input_client())?;
+            client.set_sensitive(true);
+            request = request.header("X-Yomori-Input-Client", client);
+        }
         if let Some(limit) = timeout {
             request = request.timeout(limit);
+        } else if params["name"] == "yomori_tasks" && params["arguments"]["action"] == "wait" {
+            request = request.timeout(Duration::from_secs(20));
+        } else if params["name"] == "yomori_input" {
+            request = request.timeout(Duration::from_secs(32));
         } else if params["name"] == "yomori_connect" {
             request = request.timeout(Duration::from_secs(25));
         }
@@ -476,6 +508,10 @@ impl Local {
                 "move_relative": proto.move_relative_v2,
                 "native_chord": proto.input_keys_v2,
                 "input_protocol": input_protocol,
+                "input_request": proto.input_request,
+                "run_status": proto.run_status,
+                "wait_events": proto.wait_events,
+                "task_transfer": proto.task_transfer,
                 "settings_read": schema("yomori_config", "section", "script_settings")
                     || schema("yomori_config", "section", "settings"),
                 "settings_edit": schema("yomori_config_edit", "action", "script_settings_update")
@@ -871,6 +907,16 @@ impl Backend for Local {
     fn call(&self, name: &str, args: Value) -> Result<Value> {
         let result = self.rpc("tools/call", json!({"name":name,"arguments":args}))?;
         if result.get("isError").is_some_and(|v| v != false) {
+            if result["isError"] == true
+                && (name == "yomori_input"
+                    || (name == "yomori_status" && args["view"] == "input_request"))
+                && result["structuredContent"].is_object()
+                && result["structuredContent"]["success"] == false
+                && result["structuredContent"]["request_id"] == args["request_id"]
+                && args["request_id"].is_string()
+            {
+                return Err(receipts::Refusal(result["structuredContent"].clone()).into());
+            }
             let detail = result["content"][0]["text"]
                 .as_str()
                 .map(compact_error)

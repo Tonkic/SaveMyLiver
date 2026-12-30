@@ -239,7 +239,9 @@ fn submit(api: &impl Backend, root: &Path, port: u16, review: &[Item]) -> Result
     let reply = patrol::submit_start(api, req).context("启动回执待核对，勿重复启动")?;
     ensure!(reply["started"] == true, "启动回执不明，请核对原分身");
     std::fs::remove_file(marker).context("已提交，请核对未决标记")?;
-    Ok(json!({"channel_id":ch,"submitted":review.len()}))
+    Ok(
+        json!({"channel_id":ch,"submitted":review.len(),"batch_id":reply["batchId"],"rewards_verified":false}),
+    )
 }
 
 #[cfg(test)]

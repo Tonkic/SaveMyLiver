@@ -51,6 +51,10 @@ try {
     $helpReply='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"daily_update","arguments":{"action":"help","topic":"apply"}}}' | & $exe mcp | ConvertFrom-Json
     $detail=$helpReply.result.structuredContent
     Assert ($detail.topic -eq 'apply' -and 'digest' -in $detail.required -and 'confirm_update' -in $detail.required) 'Offline daily_update help failed'
+    $runHelp='{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"script_run","arguments":{"action":"help"}}}' | & $exe mcp | ConvertFrom-Json
+    Assert ($runHelp.result.structuredContent.offline -eq $true -and $runHelp.result.structuredContent.wait_events) 'Offline script_run help missing'
+    $adminTool = $reply.result.tools | Where-Object name -eq 'admin_state'
+    Assert ('input_resolve' -in $adminTool.inputSchema.properties.action.enum) 'Per-channel input recovery missing'
     $skill=Join-Path $install '.agents\skills\savemyliver\SKILL.md'
     Assert ([IO.File]::Exists($skill) -and [IO.File]::ReadAllText($skill).Contains('daily_update')) 'Daily update Skill missing'
     if ($env:SML_DEV_VERSION) {

@@ -25,6 +25,7 @@ pub(crate) mod daily_update;
 pub(crate) mod patrol;
 mod queue_policy;
 mod skills;
+mod transfer;
 use queue_policy::{Phase, TaskScope};
 const MAX_TASKS_PER_RUN: usize = 16;
 const STOP_CONFIRM_WAIT: Duration = Duration::from_secs(10);
@@ -1458,11 +1459,30 @@ where
 }
 
 pub fn run(args: &Value) -> Result<Value> {
+    if args["action"] == "help" {
+        ensure!(
+            args.as_object().is_some_and(|m| m.len() == 1),
+            "help takes no other fields"
+        );
+        return Ok(
+            json!({"offline":true,"start":"默认同步 300 秒，长任务显式 wait:false。用 start_reply.batchId 查询。",
+            "run":"channel_id；可选 batch_id、run_id、detail、after_seq。按 currentRunId 确认当前实例，不使用巡检 run_id。",
+            "wait_events":"channel_id + batch_id 或 run_id；after_seq 传 next_seq，timeout_ms 1..15000。只等待，不停止。",
+            "transfer":"同一常驻 MCP，full，channel_id、batch_id、run_id、task ID、confirm_input:true。不要与旧巡检混用。",
+            "review_handoff":"review 预约自然退出验收；handoff 申请停止当前脚本交接。均需 task_digest，受理后等 handoff 并复核 scriptExited/gameAlive/inputReleased。",
+            "input":"交接中 game_input 需 channel_id、process_exe、auto_connect:false、单步 click/key；handoff 对象含 batch_id、run_id、task、window_id、window_generation、confirm_released:true。",
+            "decision":"continue/skip/restart 另需 confirm_released:true。restart 从头执行，另传 task_digest 和 confirm_restart:true，不支持断点恢复。",
+            "safety":"交接最长 120 秒；不明回执只查状态。运行结束或跳过不证明领奖。"}),
+        );
+    }
     let root = packs::home()?;
     let full = repair::is_full_access_in(&root)?;
     let api = Local::new()?;
     let proto = api.protocol()?;
     ensure!(proto.tasks, "Yomori yomori_tasks tool unavailable");
+    if let Some(result) = transfer::route(&root, &api, &proto, args, full)? {
+        return Ok(result);
+    }
 
     if args.get("task_digest").is_some() {
         assist::validate(args, proto.tasks_stop_script_only)?;

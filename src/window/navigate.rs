@@ -1089,13 +1089,7 @@ fn dispatch_key_hold_v2(
         &payload,
     )?;
     crate::exploration_evidence::request(&payload, true)?;
-    let marker = File::create_new(guard)?;
-    let sync = marker.sync_all();
-    drop(marker);
-    if let Err(e) = sync {
-        let _ = fs::remove_file(guard);
-        return Err(e.into());
-    }
+    request.mark(guard)?;
     match request.send(api) {
         Ok(_) => {
             let _ = fs::remove_file(guard);
@@ -1105,7 +1099,9 @@ fn dispatch_key_hold_v2(
             Ok(json!({"action":"key", "key":normalize_key_v2(key), "hold_ms":hold_ms}))
         }
         Err(err) => {
-            if has_stop {
+            if commands::rejected(&err) {
+                fs::remove_file(guard)?;
+            } else if has_stop {
                 let _ = api.call(
                     "yomori_stop",
                     json!({"channel":channel_id,"stop_queue":false}),

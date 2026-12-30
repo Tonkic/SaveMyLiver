@@ -673,13 +673,7 @@ pub(super) fn dispatch_relative_v2(
         &payload,
     )?;
     crate::exploration_evidence::request(&payload, true)?;
-    let marker = File::create_new(guard)?;
-    let sync = marker.sync_all();
-    drop(marker);
-    if let Err(e) = sync {
-        let _ = fs::remove_file(guard);
-        return Err(e.into());
-    }
+    request.mark(guard)?;
     match request.send(api) {
         Ok(_) => {
             let _ = fs::remove_file(guard);
@@ -689,7 +683,9 @@ pub(super) fn dispatch_relative_v2(
             Ok(json!({"action":"move_relative", "dx":dx, "dy":dy, "button":opts.button}))
         }
         Err(err) => {
-            if has_stop {
+            if commands::rejected(&err) {
+                fs::remove_file(guard)?;
+            } else if has_stop {
                 let _ = api.call(
                     "yomori_stop",
                     json!({"channel":channel_id,"stop_queue":false}),
