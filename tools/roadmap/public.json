@@ -70,6 +70,31 @@
   ],
   "prompts": [
     {
+      "id": "548b0e11d7174429ac3adb811bfe88d0",
+      "goal": "session",
+      "text": "希望护肝酱不用安装 Yomori 或 DesktopTwin，也能直接打开 Windows 原生分身。先让我能手动创建或重连分身、查看状态，别抢正在用的会话，也别打断已有的日常任务。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-30",
+      "capturedAt": "2026-12-30T22:24:18+08:00",
+      "codeFiles": [
+        "Cargo.toml",
+        "src/desktop.rs",
+        "src/main.rs",
+        "src/native_session.rs",
+        "src/native_session/host.rs",
+        "src/native_session/rdp.rs",
+        "src/service.rs",
+        "src/tests.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "7adaaf5aa21d4a569b6339371d4983d8",
       "goal": "c0332b4f86084bb79af6a2a83dd958c3",
       "text": "用户点立即更新时，请优先处理更新，别让旧的未决记录把软件卡在旧版本。任务还在跑时先让我选择停止或等待，等程序写完回执再换版本。保留原记录，不自动重跑游戏。",

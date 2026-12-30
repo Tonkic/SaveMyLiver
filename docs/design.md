@@ -186,6 +186,14 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 执行器只识别当前包。模块动作同时扣减本层和所有父层的预算。子包终点经双帧确认后，执行器返回调用节点的 `next`，读取新帧继续。所有模块共用同一目标、帧流、锁和停止标记。只批准根包不授予子包独立运行权限。
 
+## Windows 原生子会话（实验）
+
+管理器用相同的可执行文件启动独立的 `native-session` 窗口进程，沿用安装版的更新活动锁。[会话入口](../src/native_session/host.rs)检查本机控制台和同桌面单实例，分别确认系统启用和创建或重连。[状态规则](../src/native_session.rs)区分无会话、已断开、活动和其他状态；连接前重查，重连后仍须匹配原编号。单实例锁不能阻止第三方程序并发连接。
+
+[RDP 窗口](../src/native_session/rdp.rs)在独立 STA 中使用系统 ATL 和 RDP ActiveX 控件，固定本机地址，读回子会话模式和关闭的自动重连、剪贴板及驱动器重定向设置。仅在控件已连接、Windows 子会话活动时显示手动桌面。等待登录最长 60 秒，不重发连接；之后会话编号或连接状态变化即停止。关闭时只请求断开，不注销、不修改远程桌面策略。连接与断开效果仍需实机验收。
+
+`game_targets(scope:"native")` 在构造 Yomori 客户端前单独返回只读系统状态。不生成通道、不授予输入权，窗口工具、活动包和队列不切换后端。参见[手动打开分身](agent-quickstart.md#手动打开-windows-原生分身)。
+
 ## Yomori 对接
 
 SML 通过实时探测运行中 Yomori 主控的 `tools/list`，同时兼容**旧版租约协议**（`yomori_window_frames_open`、`yomori_window_screenshot`、`yomori_window_input`、`yomori_conditional_queue`）与**新版 10 工具协议**（`yomori_screenshot`、`yomori_frames(action="open")`、`yomori_input`、`yomori_window`、`yomori_stop`、`yomori_tasks`、`yomori_scripts`、`yomori_config`）：

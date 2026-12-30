@@ -20,6 +20,7 @@ mod journal;
 mod local_paths;
 mod modules;
 mod monitor;
+mod native_session;
 mod ocr_onnx;
 mod ocr_text;
 mod packs;
@@ -92,6 +93,11 @@ fn main() -> Result<()> {
                 serde_json::to_string_pretty(&connect::mcp_config(format.as_deref())?)?
             );
         }
+        #[cfg(windows)]
+        "native-session" => {
+            ensure!(args.next().is_none(), "native-session takes no arguments");
+            native_session::run()?;
+        }
         "yomori-launch" => {
             let timeout = match args.next() {
                 Some(raw) => Some(raw.parse::<u64>()?),
@@ -132,7 +138,7 @@ fn main() -> Result<()> {
         #[cfg(not(windows))]
         "" | "gui" | "pet" => anyhow::bail!("Desktop requires Windows; use --help"),
         "--help" | "-h" => println!(
-            "savemyliver pet | gui | install [TARGET|PATH.json] | mcp-config [FORMAT] | setup [PROJECT] [HOST] | yomori-launch [SECS] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
+            "savemyliver pet | gui | native-session (Windows) | install [TARGET|PATH.json] | mcp-config [FORMAT] | setup [PROJECT] [HOST] | yomori-launch [SECS] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
         ),
         "tools" => println!("{}", serde_json::to_string_pretty(&service::tools())?),
         "patrol-worker" => {

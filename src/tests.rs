@@ -488,6 +488,27 @@ fn daily_update_rejects_misplaced_arguments_before_contacting_yomori() {
 }
 
 #[test]
+fn native_scope_rejects_yomori_options_before_discovery() {
+    for option in [
+        json!({"channel":"a"}),
+        json!({"channel_id":"a"}),
+        json!({"auto_connect":true}),
+        json!({"include_yomori_tools":true}),
+        json!({"process_exe":"app.exe"}),
+    ] {
+        let mut args = option;
+        args["scope"] = json!("native");
+        let e = service::dispatch("game_targets", args).unwrap_err();
+        assert!(e.to_string().contains("native scope"));
+    }
+    #[cfg(not(windows))]
+    assert_eq!(
+        service::dispatch("game_targets", json!({"scope":"native"})).unwrap()["state"],
+        "unsupported"
+    );
+}
+
+#[test]
 fn full_access_tools_are_registered() {
     let names: Vec<_> = service::tools()
         .into_iter()

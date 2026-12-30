@@ -77,8 +77,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_targets",
-        "只读检查 Yomori 能力、通道状态、已登记目标（local/targets.json）与副会话窗口。传 channel/process_exe 枚举该通道可见窗口；传 scope:\"registered\" 离线查看本地登记目标；传 include_yomori_tools:true 附带 Yomori 完整工具列表。",
-        json!({"scope":{"type":"string","enum":["all","registered","windows"]},"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"include_yomori_tools":flag}),
+        "只读检查 Yomori 通道或窗口。scope:registered 离线看登记；scope:native 单独检查 Windows 原生子会话（实验性，不连接、不授权输入）。include_yomori_tools:true 附带 Yomori 工具列表。",
+        json!({"scope":{"type":"string","enum":["all","registered","windows","native"]},"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"include_yomori_tools":flag}),
         &[],
         true,
     );
@@ -604,6 +604,13 @@ fn invoke(name: &str, args: Value) -> Result<Value> {
         }
         let timeout = args.get("timeout_secs").and_then(Value::as_u64);
         return api.raw_call(tool, tool_args, timeout);
+    }
+    if name == "game_targets" && args["scope"] == "native" {
+        ensure!(
+            args.as_object().is_some_and(|a| a.len() == 1),
+            "native scope accepts no channel or connection options"
+        );
+        return crate::native_session::status();
     }
     if name == "game_targets" && args.get("scope").and_then(Value::as_str) == Some("registered") {
         return admin::targets_list();

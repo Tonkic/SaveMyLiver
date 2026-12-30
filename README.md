@@ -18,6 +18,8 @@
   <a href="docs/design.md">架构与边界</a>
 </p>
 
+**只想手动打开分身？** 在 Windows 管理器的 **设置 → 高级** 选择[打开 Windows 原生分身（实验）](docs/agent-quickstart.md#手动打开-windows-原生分身)。无需安装 Yomori 或 DesktopTwin。此入口尚未完成实机验收；AI 取图、输入、活动包和日常仍使用 Yomori。
+
 ## 30 秒上手
 
 **Windows x64 无需安装 Rust、Python 或 Git**，两种方式任选其一：

@@ -1680,6 +1680,14 @@ impl Desktop {
             });
             controls::hairline(ui);
             section(ui, "高级", icon::FADERS_HORIZONTAL, |ui| {
+                if ui.button("打开 Windows 原生分身（实验）").clicked() {
+                    self.message = match crate::native_session::launch() {
+                        Ok(()) => "请在分身窗口确认".into(),
+                        Err(e) => format!("无法打开原生分身：{e}"),
+                    };
+                }
+                caption(ui, "仅手动使用，不接管日常和活动。与主桌面共享账户及文件。");
+                controls::hairline(ui);
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("注册 AI 客户端").clicked() {
                         self.start_kind(JobKind::McpRegister, false, || {

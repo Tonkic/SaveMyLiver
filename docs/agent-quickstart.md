@@ -8,6 +8,19 @@
 
 `Connected` 只表示通道已连接。首次打开只读显存流时，如果主控明确报告显存源未就绪，SML 会短暂等待并复核原通道，最多重试 3 次。若仍返回 `D3D11_SOURCE_NOT_READY`，请确认目标通道使用显存直连，打开对应预览并保持可见。看到画面后用 `game_view` 复核，不要循环断开重连。若返回 `D3D11_OPEN_INTERRUPTED`，先检查 `STOP`、通道身份和连接状态。已有任务先查 `script_run` 的 `status`，不要重发输入或重复启动。
 
+### 手动打开 Windows 原生分身
+
+实验功能，仅供本人手动操作。需要 Windows x64、本机交互桌面、可用的远程桌面服务和系统 RDP ActiveX 10 控件，不需要 Yomori 或 DesktopTwin。分身使用当前 Windows 账户，**与主桌面共享文件和权限，不是安全沙盒**。请勿同时用其他程序创建或重连 Windows 子会话。
+
+1. 在护肝酱管理器打开 **设置 → 高级 → 打开 Windows 原生分身（实验）**。也可由本人运行 `savemyliver.exe native-session` 打开同一个确认流程。
+2. 如果系统尚未启用子会话，请先决定是否启用。这一步需要相应的管理员权限，会改变系统设置。**取消后续连接、关闭分身或退出护肝酱都不会自动撤销该设置。**
+3. 确认创建，或核对提示中的已断开会话编号后确认重连。会话不明请选 **否**。已有活动会话时回到原窗口，不强行接管。
+4. 等待标题出现 **Windows 原生分身（手动）**，确认看到了预期的桌面。关闭窗口只请求断开，不主动注销；分身内的程序可能继续运行。要结束程序，请先在分身内保存并退出。更新护肝酱前请关闭分身窗口。
+
+如需只读诊断，调用 `game_targets`，参数仅传 `{"scope":"native"}`。`enabled` 是系统开关；`state` 为 `absent`（无分身）、`active`（活动）、`disconnected`（已断开）或 `busy`（其他状态）。非 Windows 返回 `unsupported`；系统查询失败直接报错。`session_id` 是 Windows 编号，不是 `channel_id`。此查询不连接、不启用、不列窗，也不证明是护肝酱创建的分身。
+
+此入口尚未完成 Windows 实机验收。不能用于 `game_view`、`game_input`、活动或每日任务。没有共享显存帧或输入回执时，不用桌面截图、全局键鼠或其他客户端代替。
+
 ### 选择注册方式
 
 - 运行 `.\savemyliver.exe mcp-config all` 打印通用 `mcpServers` JSON（Claude Desktop、Cursor、Antigravity 等）、Claude Code CLI 命令、Codex TOML 与 PI 片段。

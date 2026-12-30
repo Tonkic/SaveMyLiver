@@ -2,7 +2,7 @@
 
 MODULES = [
     ('agent', 'Agent 接入', 'main.rs service.rs connect.rs update_gate.rs'),
-    ('session', '副会话连接', 'yomori.rs channel.rs targets.rs window_identity.rs'),
+    ('session', '副会话连接', 'yomori.rs channel.rs targets.rs window_identity.rs native_session.rs native_session/host.rs native_session/rdp.rs'),
     ('packs', '活动包管理', 'packs.rs plugins.rs bundle.rs community.rs'),
     ('scripts', '脚本交接', 'scripts.rs scripts/assist.rs scripts/skills.rs scripts/queue_policy.rs scripts/daily_start.rs scripts/daily_update.rs scripts/daily_update/contract.rs scripts/daily_update/plan.rs'),
     ('frames', '显存取帧', 'frames.rs frames/contract.rs gpu.rs'),
@@ -22,7 +22,7 @@ MODULES = [
 
 GOALS = [
     ('agent', '', '通过 CLI 和 MCP 暴露同一套工具及参数校验。'),
-    ('session', '', '连接 Yomori 独立副会话，识别通道和可用窗口。'),
+    ('session', '', '连接 Yomori 通道并识别可用窗口；独立打开 Windows 原生分身供手动使用。'),
     ('packs', '', '读取、安装与校验纯数据活动包，支持社区分发。'),
     ('scripts', 'agent session', '把控制权交给本机脚本，检查启动条件和结束状态。'),
     ('frames', 'session', '读取共享显存帧，在只读路径支持截图回退。'),
