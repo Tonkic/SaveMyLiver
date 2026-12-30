@@ -4,6 +4,7 @@ use std::process::{ChildStdin, Stdio};
 use std::thread;
 
 mod apply;
+mod priority;
 pub(crate) use apply::worker;
 
 const QUIET: Duration = Duration::from_secs(60);
@@ -99,7 +100,7 @@ struct Handoff {
     received: Instant,
 }
 
-fn prepare(ready: &Ready, channel: Channel) -> Result<Handoff> {
+fn prepare(ready: &Ready, channel: Channel, manual: bool) -> Result<Handoff> {
     let root = install_dir()?;
     ensure!(
         ready.checked.elapsed() < INTERVAL && load()? == channel,
@@ -107,7 +108,7 @@ fn prepare(ready: &Ready, channel: Channel) -> Result<Handoff> {
     );
     let single = gate::open(&root, "prepare.lock")?;
     single.try_lock().context("其他管理器正在准备更新")?;
-    apply::idle(&root)?;
+    apply::idle(&root, manual)?;
     let previous = root.join("updates/previous");
     fs::create_dir_all(&previous)?;
     ensure!(packs::plain(&previous)?.is_dir(), "备份目录无效");
@@ -126,7 +127,7 @@ fn prepare(ready: &Ready, channel: Channel) -> Result<Handoff> {
         .file_name()
         .and_then(|n| n.to_str())
         .context("更新暂存名无效")?;
-    let info = json!({"channel":channel,"digest":ready.digest,"file":file});
+    let info = json!({"channel":channel,"digest":ready.digest,"file":file,"manual":manual});
     writeln!(input, "{info}")?;
     let reply = receive(
         child.stdout.take().context("缺少更新回执")?,
@@ -161,6 +162,9 @@ pub(super) struct Restart {
     quiet_since: Instant,
     retry_at: Instant,
     immediate: bool,
+    offer: Option<priority::Busy>,
+    stopping: Option<Receiver<Result<()>>>,
+    activity: Option<(String, String, Instant)>,
     preparing: Option<Receiver<Result<Handoff>>>,
     commit: Option<ChildStdin>,
     trial: bool,
@@ -174,6 +178,9 @@ impl Restart {
             quiet_since: now,
             retry_at: now,
             immediate: false,
+            offer: None,
+            stopping: None,
+            activity: None,
             preparing: None,
             commit: None,
             trial: is_trial(),
@@ -181,18 +188,53 @@ impl Restart {
         }
     }
     pub(super) fn preparing(&self) -> bool {
-        self.preparing.is_some()
+        self.preparing.is_some() || self.stopping.is_some() || self.activity.is_some()
     }
     pub(super) fn request(&mut self) {
+        self.offer = None;
         self.immediate = true;
         self.retry_at = Instant::now();
     }
     pub(super) fn cancel(&mut self) {
+        self.offer = None;
+        self.stopping = None;
+        self.activity = None;
         self.preparing = None;
         self.commit = None;
         self.immediate = false;
         self.quiet_since = Instant::now();
         self.retry_at = self.quiet_since;
+    }
+    pub(super) fn wait_activity(&mut self, target: &str, id: &str) {
+        self.cancel();
+        self.activity = Some((target.into(), id.into(), Instant::now()));
+    }
+    pub(super) fn confirmation(&mut self, ui: &mut Ui, status: &mut String) -> bool {
+        let Some(busy) = self.offer.clone() else {
+            return false;
+        };
+        ui.label(format!(
+            "{busy}。停止将中断该分身本轮队列，未完成项不会自动重跑。"
+        ));
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(super::super::primary(ui, "停止任务并更新"))
+                .clicked()
+            {
+                self.offer = None;
+                let (tx, rx) = mpsc::channel();
+                self.stopping = Some(rx);
+                *status = "正在核对任务并等待释放…".into();
+                thread::spawn(move || {
+                    let _ = tx.send(busy.stop());
+                });
+                ui.ctx().request_repaint();
+            } else if ui.button("等待任务完成").clicked() {
+                self.cancel();
+                *status = "已保留任务，空闲后按原设置更新。".into();
+            }
+        });
+        true
     }
     fn eligible(&self, blocked: bool, paused: bool) -> bool {
         !blocked && (self.immediate || (!paused && self.quiet_since.elapsed() >= QUIET))
@@ -209,6 +251,58 @@ impl Restart {
             return true;
         }
         let Some(ready) = ready else { return false };
+        if let Some((target, id, started)) = &self.activity {
+            if started.elapsed() > Duration::from_secs(30) {
+                self.cancel();
+                *status = "等待活动结束超时，请在监控中核对。".into();
+                return false;
+            }
+            let current = crate::monitor::latest(target).ok();
+            let Some(record) =
+                current.filter(|r| r["id"].as_str() == Some(id.as_str()) && r["state"] != "stale")
+            else {
+                self.cancel();
+                *status = "活动已变化或状态不明，未更新。".into();
+                return false;
+            };
+            if blocked || record["state"] == "running" {
+                ctx.request_repaint_after(Duration::from_millis(300));
+                return false;
+            }
+            self.activity = None;
+            if !matches!(
+                record["state"].as_str(),
+                Some("confirmed" | "handoff" | "stopped")
+            ) {
+                *status = "活动未确认结束，未更新。".into();
+                return false;
+            }
+            self.request();
+        }
+        if self.offer.is_some() {
+            if blocked || ready.checked.elapsed() >= INTERVAL {
+                self.cancel();
+                *status = "任务或更新包已变化，请重新核对。".into();
+            }
+            return false;
+        }
+        if let Some(rx) = &self.stopping {
+            let result = match rx.try_recv() {
+                Ok(r) => r,
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                    return false;
+                }
+                Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("停止结果不明，请查看监控")),
+            };
+            self.stopping = None;
+            if let Err(e) = result {
+                *status = format!("更新已推迟：{e}");
+                self.cancel();
+                return false;
+            }
+            self.request();
+        }
         let (input, closing) = ctx.input(|i| (interacting(i), i.viewport().close_requested()));
         if input || blocked {
             self.quiet_since = Instant::now();
@@ -239,6 +333,7 @@ impl Restart {
                 Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("更新准备中断")),
             };
             self.preparing = None;
+            let manual = self.immediate;
             self.immediate = false;
             match result {
                 Ok(ticket) if eligible && ticket.received.elapsed() < Duration::from_secs(10) => {
@@ -247,6 +342,11 @@ impl Restart {
                 }
                 Ok(_) => *status = "更新校验已过期，请重新检查更新。".into(),
                 Err(e) => {
+                    if manual && let Some(busy) = e.downcast_ref::<priority::Busy>() {
+                        self.offer = Some(busy.clone());
+                        status.clear();
+                        return false;
+                    }
                     *status = format!("更新已推迟：{e}");
                     self.retry_at = Instant::now() + RETRY;
                 }
@@ -255,9 +355,10 @@ impl Restart {
             let ready = Arc::clone(ready);
             let (tx, rx) = mpsc::channel();
             self.preparing = Some(rx);
+            let manual = self.immediate;
             *status = "正在复核更新和任务状态…".into();
             thread::spawn(move || {
-                let _ = tx.send(prepare(&ready, channel));
+                let _ = tx.send(prepare(&ready, channel, manual));
             });
         } else if blocked && self.immediate {
             *status = "有任务或待确认操作，已推迟更新。".into();

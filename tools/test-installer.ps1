@@ -105,6 +105,29 @@ try {
     $stopFile = Join-Path $install 'STOP'
     [IO.File]::WriteAllText($stopFile,'STOP')
     Assert ((Invoke-Setup $setup $updateArgs) -ne 0) 'automatic update ignored STOP'
+    $manualArgs = $updateArgs + @('/SMLMANUAL=1')
+    $pending = Join-Path $install 'runs\rust-daily\input.test.pending'
+    [void][IO.Directory]::CreateDirectory((Split-Path $pending))
+    [IO.File]::WriteAllText($pending,'unchanged evidence')
+    Assert ((Invoke-Setup $setup $manualArgs) -ne 0) 'manual update missing coordinated locks was allowed'
+    $lockDir = Join-Path $install 'updates'
+    [void][IO.Directory]::CreateDirectory($lockDir)
+    $activity = [IO.File]::Open((Join-Path $lockDir 'activity.lock'),'OpenOrCreate','ReadWrite','ReadWrite')
+    $drain = [IO.File]::Open((Join-Path $lockDir 'drain.lock'),'OpenOrCreate','ReadWrite','ReadWrite')
+    try {
+        $activity.Lock(0,1)
+        $drain.Lock(0,1)
+        Assert ((Invoke-Setup $setup $manualArgs) -eq 0) 'manual update blocked by historical records'
+        Assert ([IO.File]::ReadAllText($stopFile) -ceq 'STOP' -and [IO.File]::ReadAllText($pending) -ceq 'unchanged evidence') 'manual update altered history'
+        $updatePending = Join-Path (Split-Path $pending) 'update-pending.json'
+        [IO.File]::WriteAllText($updatePending,'{}')
+        Assert ((Invoke-Setup $setup $manualArgs) -ne 0) 'manual update ignored outstanding configuration change'
+        Remove-Item -LiteralPath $updatePending
+    } finally {
+        $drain.Dispose()
+        $activity.Dispose()
+    }
+    Remove-Item -LiteralPath $pending
     Remove-Item -LiteralPath $stopFile
     [IO.File]::WriteAllText($config,'{}')
     $updated = Invoke-Setup $setup $updateArgs

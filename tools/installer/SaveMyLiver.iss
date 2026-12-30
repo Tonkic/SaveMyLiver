@@ -354,6 +354,8 @@ begin
   if ExpandConstant('{param:SMLUPDATE|0}') = '1' then
   begin
     Args := '-Action CheckIdle -TargetExe "' + TargetExe + '"';
+    if ExpandConstant('{param:SMLMANUAL|0}') = '1' then
+      Args := Args + ' -PreserveHistory';
     if (not RunHiddenPowerShell(HelperPath, Args, ExitCode)) or (ExitCode <> 0) then
       Result := '护肝酱仍在使用中，已推迟更新。';
     Exit;

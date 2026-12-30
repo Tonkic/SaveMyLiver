@@ -70,6 +70,33 @@
   ],
   "prompts": [
     {
+      "id": "7adaaf5aa21d4a569b6339371d4983d8",
+      "goal": "c0332b4f86084bb79af6a2a83dd958c3",
+      "text": "用户点立即更新时，请优先处理更新，别让旧的未决记录把软件卡在旧版本。任务还在跑时先让我选择停止或等待，等程序写完回执再换版本。保留原记录，不自动重跑游戏。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-30",
+      "capturedAt": "2026-12-30T14:21:41+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/update.rs",
+        "src/desktop/update/switch.rs",
+        "src/desktop/update/switch/apply.rs",
+        "src/desktop/update/switch/priority.rs",
+        "tools/installer/SaveMyLiver.iss",
+        "tools/installer/yomori-helper.ps1",
+        "tools/test-installer.ps1"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "dff550159e40438ea6517e6acf7896d7",
       "goal": "scripts",
       "text": "请让护肝酱适配新版 Yomori。输入出错后要能按分身查回执，别因为一个按键失败就卡住所有日常，也别重复操作。按实际任务看进度，遇到卡点能交接，退出前能检查奖励。脚本跑完别直接当成奖励领完。",

@@ -36,20 +36,60 @@ fn yomori_absent() -> Result<bool> {
     }
 }
 
-pub(super) fn idle(root: &Path) -> Result<bool> {
-    let state = crate::admin::state(&json!({}))?;
+fn check_records(root: &Path, manual: bool) -> Result<()> {
+    // An outstanding configuration change can still be running in the controller.
     ensure!(
-        state["markers"]
-            .as_object()
-            .is_some_and(|m| !m.is_empty() && m.values().all(|v| *v == false))
-            && crate::scripts::patrol::summaries(root)?.is_empty(),
-        "仍有巡检、停止标记或未决操作"
+        !root.join(crate::dispatch::UPDATE_PENDING).try_exists()?,
+        "每日配置正在更新或等待核对"
     );
+    for patrol in crate::scripts::patrol::summaries(root)? {
+        ensure!(
+            manual && patrol["handoff"] == true,
+            "巡检尚未结束，请在监控中核对"
+        );
+        let ch = crate::queue::id(&patrol["channel_id"])?;
+        let path = crate::dispatch::patrol_path(root, ch).with_extension("worker");
+        if path.try_exists()? {
+            ensure!(packs::plain(&path)?.is_file(), "巡检锁无效");
+            let worker = fs::OpenOptions::new().read(true).write(true).open(path)?;
+            worker.try_lock().context("巡检仍在运行，请等待退出")?;
+        }
+    }
+    if !manual {
+        ensure!(
+            !root.join("STOP").try_exists()? && !crate::dispatch::has_any_input_pending(root)?,
+            "已保留停止标记或未决输入，可选择立即更新并重启"
+        );
+        crate::dispatch::require_daily_settled(root)
+            .context("有待核对的每日记录，可选择立即更新并重启")?;
+    }
+    Ok(())
+}
+
+pub(super) fn idle(root: &Path, manual: bool) -> Result<bool> {
+    if !manual {
+        check_records(root, false)?;
+    }
     match Local::new()
         .and_then(|api| api.raw_call("yomori_status", json!({"log_lines":0}), Some(3)))
     {
-        Ok(reply) if queue_idle(&reply) => Ok(true),
-        Err(_) if yomori_absent()? => Ok(false),
+        Ok(reply) if queue_idle(&reply) => {
+            if manual {
+                check_records(root, true)?;
+            }
+            Ok(true)
+        }
+        Ok(reply) if manual && reply["structured"]["queue"]["isRunning"] == true => {
+            Err(priority::offer(&reply)
+                .context("请在监控中确认并停止任务后再更新")?
+                .into())
+        }
+        Err(_) if yomori_absent()? => {
+            if manual {
+                check_records(root, true)?;
+            }
+            Ok(false)
+        }
         _ => anyhow::bail!("队列正在运行或状态不明"),
     }
 }
@@ -60,6 +100,8 @@ struct Request {
     channel: Channel,
     digest: String,
     file: String,
+    #[serde(default)]
+    manual: bool,
 }
 
 fn package_path(dir: &Path, name: &str) -> Result<PathBuf> {
@@ -178,9 +220,20 @@ fn run() -> Result<()> {
         backups.push(verified(&previous.join(name), &hash)?);
         hashes.push((name.to_owned(), hash));
     }
-    idle(&root)?;
+    idle(&root, request.manual)?;
     let activity = gate::open(&root, "activity.lock")?;
-    activity.try_lock().context("MCP 或其他任务正在执行")?;
+    let waiting = Instant::now();
+    loop {
+        match activity.try_lock() {
+            Ok(()) => break,
+            Err(fs::TryLockError::WouldBlock)
+                if request.manual && waiting.elapsed() < Duration::from_secs(10) =>
+            {
+                thread::sleep(Duration::from_millis(150))
+            }
+            Err(e) => return Err(e).context("MCP 或其他任务正在执行"),
+        }
+    }
     let drain = gate::open(&root, "drain.lock")?;
     ensure!(load()? == request.channel, "通道已变更");
     writeln!(io::stdout(), "READY")?;
@@ -196,7 +249,7 @@ fn run() -> Result<()> {
         drain.lock()?;
         wait_released(&exe)?;
         ensure!(load()? == request.channel, "通道已变更");
-        let queue_confirmed = idle(&root)?;
+        let queue_confirmed = idle(&root, request.manual)?;
         // Record before starting setup. A rejected build cannot cause a restart loop.
         plugins::atomic(&marker, item.hash.as_bytes())?;
         attempted = true;
@@ -211,6 +264,11 @@ fn run() -> Result<()> {
                 "/SMLUPDATE=1",
             ])
             .arg(format!("/DIR={}", root.display()))
+            .arg(if request.manual {
+                "/SMLMANUAL=1"
+            } else {
+                "/SMLMANUAL=0"
+            })
             .env("SML_QUEUE_IDLE", if queue_confirmed { "1" } else { "0" })
             .status()?;
         ensure!(status.success(), "安装未完成");
@@ -253,6 +311,43 @@ mod tests {
             size: 5,
             zipped: true,
         }
+    }
+
+    #[test]
+    fn manual_install_preserves_history_and_never_confirms_it() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let pending = crate::dispatch::input_pending_path(root, Some("lane"));
+        fs::create_dir_all(pending.parent().unwrap())?;
+        for path in [
+            pending,
+            root.join("STOP"),
+            root.join("runs/rust-daily/pending.json"),
+        ] {
+            fs::write(&path, b"retain")?;
+            assert!(check_records(root, false).is_err());
+            check_records(root, true)?;
+            assert_eq!(fs::read(&path)?, b"retain");
+            fs::remove_file(path)?;
+        }
+        let patrol = crate::dispatch::patrol_path(root, "lane");
+        fs::create_dir_all(patrol.parent().unwrap())?;
+        let record = json!({"channel_id":"lane","task":"t","run_id":"run","started":1,"last_progress":1,"checked":1,"attempts":0,"seen_running":true,"reason":"ended_unverified","offset":null,"milestones":[],"recovery":null});
+        fs::write(&patrol, record.to_string())?;
+        assert!(check_records(root, false).is_err());
+        let worker = fs::File::create_new(patrol.with_extension("worker"))?;
+        worker.try_lock()?;
+        assert!(check_records(root, true).is_err());
+        drop(worker);
+        check_records(root, true)?;
+        assert_eq!(fs::read_to_string(&patrol)?, record.to_string());
+        fs::write(root.join(crate::dispatch::UPDATE_PENDING), b"{}")?;
+        assert!(check_records(root, true).is_err());
+        assert!(check_records(root, false).is_err());
+        let legacy: Request =
+            serde_json::from_value(json!({"channel":"beta","file":"file.pkg","digest":"old"}))?;
+        assert!(!legacy.manual);
+        Ok(())
     }
 
     #[test]

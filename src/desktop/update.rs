@@ -342,7 +342,7 @@ fn queue_idle(reply: &Value) -> bool {
         && s["channels"].as_array().is_some_and(|rows| {
             rows.iter().all(|r| {
                 r["queue"].is_null()
-                    || (r["queue"]["isRunning"] == false && r["queue"]["hasAbnormal"] != true)
+                    || (r["queue"]["isRunning"] == false && r["queue"]["hasAbnormal"] == false)
             })
         })
 }
@@ -420,6 +420,18 @@ impl Updates {
         std::thread::spawn(move || {
             let _ = tx.send(check(channel, standalone_pet));
         });
+    }
+
+    pub(super) fn can_stop_activity(&self) -> bool {
+        self.ready
+            .as_ref()
+            .is_some_and(|r| r.checked.elapsed() < INTERVAL)
+            && !self.restart.preparing()
+    }
+
+    pub(super) fn after_activity(&mut self, target: &str, id: &str) {
+        self.restart.wait_activity(target, id);
+        self.status = "正在等待本次活动结束，完成后复核更新。".into();
     }
 
     pub(super) fn tick(&mut self, ctx: &egui::Context, blocked: bool) -> bool {
@@ -534,11 +546,13 @@ impl Updates {
                 }
             });
             if self.ready.is_some()
+                && !self.restart.confirmation(ui, &mut self.status)
                 && ui
                     .add_enabled(
                         !self.restart.preparing(),
                         super::primary(ui, "立即更新并重启"),
                     )
+                    .on_hover_text("保留停止和未决记录，不恢复游戏操作。运行中的任务需另行确认。")
                     .clicked()
             {
                 self.restart.request();
@@ -730,6 +744,8 @@ mod tests {
         assert!(queue_idle(&reply));
         assert!(!queue_idle(&Value::Null));
         reply["structured"]["channels"][0]["queue"] = json!({"isRunning":true});
+        assert!(!queue_idle(&reply));
+        reply["structured"]["channels"][0]["queue"] = json!({"isRunning":false});
         assert!(!queue_idle(&reply));
         reply["structured"]["channels"] = json!([]);
         reply["is_error"] = json!(true);

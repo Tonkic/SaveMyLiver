@@ -4,7 +4,8 @@ param(
     [string]$OutFile,
     [string]$ZipPath,
     [string]$DestDir,
-    [string]$TargetExe
+    [string]$TargetExe,
+    [switch]$PreserveHistory
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -27,11 +28,30 @@ function Test-ExeLocked([string]$Path) {
 if ($Action -eq 'CheckIdle') {
     if (!$TargetExe -or ![IO.File]::Exists($TargetExe) -or (Test-ExeLocked $TargetExe)) { exit 1 }
     $root = Split-Path -Parent $TargetExe
-    foreach ($marker in 'STOP','runs\rust-daily\pending.json','runs\daily\pending-scope.json') {
-        if (Test-Path -LiteralPath (Join-Path $root $marker)) { exit 1 }
-    }
-    foreach ($pattern in 'runs\rust-daily\input*.pending','runs\patrol\*.json') {
-        if (Test-Path -Path (Join-Path ([WildcardPattern]::Escape($root)) $pattern)) { exit 1 }
+    if (Test-Path -LiteralPath (Join-Path $root 'runs\rust-daily\update-pending.json')) { exit 1 }
+    if (!$PreserveHistory) {
+        foreach ($marker in 'STOP','runs\rust-daily\pending.json','runs\daily\pending-scope.json') {
+            if (Test-Path -LiteralPath (Join-Path $root $marker)) { exit 1 }
+        }
+        foreach ($pattern in 'runs\rust-daily\input*.pending','runs\patrol\*.json') {
+            if (Test-Path -Path (Join-Path ([WildcardPattern]::Escape($root)) $pattern)) { exit 1 }
+        }
+    } else {
+        # Only a coordinated manual update can keep historical records. An active
+        # MCP, patrol worker or manager must have released the old executable.
+        foreach ($lock in 'activity.lock','drain.lock') {
+            $path = Join-Path $root ('updates\' + $lock)
+            if (![IO.File]::Exists($path)) { exit 1 }
+            $f = [IO.File]::Open($path,'Open','ReadWrite',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            try {
+                try { $f.Lock(0,1) } catch [IO.IOException] {
+                    if (($_.Exception.HResult -band 65535) -ne 33) { throw }
+                    continue
+                }
+                $f.Unlock(0,1)
+                exit 1
+            } finally { $f.Dispose() }
+        }
     }
     if ([Diagnostics.Process]::GetProcessesByName('Yomori').Length -gt 0 -and $env:SML_QUEUE_IDLE -ne '1') { exit 1 }
     exit 0

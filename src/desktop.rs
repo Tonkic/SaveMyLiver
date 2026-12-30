@@ -1344,24 +1344,37 @@ impl Desktop {
             ui.add_enabled_ui(self.job.is_none(), |ui| self.repair_actions(ui, r));
         }
         let pal = controls::palette(ui);
-        if r["state"] == "running"
-            && r["can_cancel"] == true
-            && r["stopping"] != true
+        let cancellable =
+            r["state"] == "running" && r["can_cancel"] == true && r["stopping"] != true;
+        let update = cancellable
+            && !self.standalone_pet
+            && self.updates.can_stop_activity()
+            && r["id"].is_string()
             && ui
-                .add(
-                    surface::Button::new(
-                        format!("{}  停止本次活动", icon::STOP),
-                        pal.danger_bg,
-                        pal.danger_hover,
-                        pal.danger,
-                        pal.danger_border,
+                .add(primary(ui, "停止本次活动并更新"))
+                .on_hover_text("等待活动安全退出后重启护肝酱，不重跑活动")
+                .clicked();
+        if update
+            || cancellable
+                && ui
+                    .add(
+                        surface::Button::new(
+                            format!("{}  停止本次活动", icon::STOP),
+                            pal.danger_bg,
+                            pal.danger_hover,
+                            pal.danger,
+                            pal.danger_border,
+                        )
+                        .sized(ui.available_width()),
                     )
-                    .sized(ui.available_width()),
-                )
-                .clicked()
+                    .clicked()
         {
             match monitor::request_stop(target_id, r) {
                 Ok(()) => {
+                    if update && let Some(id) = r["id"].as_str() {
+                        self.updates.after_activity(target_id, id);
+                        self.message = "已请求停止，等待活动结束后更新。".into();
+                    }
                     if let Some(entry) = self.runs.get_mut(target_id) {
                         entry["stopping"] = json!(true);
                     }
