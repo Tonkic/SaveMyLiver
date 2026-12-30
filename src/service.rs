@@ -807,6 +807,27 @@ fn queued_ping_cannot_hide_cancellation_or_disconnect() -> Result<()> {
     Ok(())
 }
 
+fn offline_help(v: &Value) -> bool {
+    matches!(
+        v["params"]["name"].as_str(),
+        Some("daily_update" | "exploration" | "script_run")
+    ) && v["params"]["arguments"]["action"] == "help"
+}
+
+#[test]
+fn closed_stdin_allows_script_help_but_not_default_start_or_transfer() {
+    let mut v = json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"script_run","arguments":{}}});
+    assert!(!offline_help(&v));
+    for action in ["start", "review", "handoff", "restart", "help"] {
+        v["params"]["arguments"]["action"] = json!(action);
+        assert_eq!(offline_help(&v), action == "help");
+    }
+    assert_eq!(
+        handle(&v).unwrap()["result"]["structuredContent"]["offline"],
+        true
+    );
+}
+
 pub fn serve() -> Result<()> {
     #[cfg(windows)]
     let session = crate::update_gate::Session::installed()?;
@@ -856,10 +877,7 @@ pub fn serve() -> Result<()> {
         let reply = match serde_json::from_slice::<Value>(&line) {
             Ok(v) => {
                 // Offline help also supports a one-line pipe whose stdin closes immediately.
-                let offline_help = matches!(
-                    v["params"]["name"].as_str(),
-                    Some("daily_update" | "exploration")
-                ) && v["params"]["arguments"]["action"] == "help";
+                let offline_help = offline_help(&v);
                 let response = if cancel.load(Ordering::Acquire)
                     && v["method"] == "tools/call"
                     && !offline_help
