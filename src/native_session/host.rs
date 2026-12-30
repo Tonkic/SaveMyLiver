@@ -61,10 +61,13 @@ fn child() -> Result<Child> {
         let state = (len as usize == size_of::<WTS_CONNECTSTATE_CLASS>())
             .then(|| buf.0.cast::<WTS_CONNECTSTATE_CLASS>().read_unaligned());
         WTSFreeMemory(buf.0.cast());
-        Ok(match state.context("Windows 返回的连接状态无效")? {
-            WTSActive => Child::Active(id),
-            WTSDisconnected => Child::Disconnected(id),
-            _ => Child::Busy(id),
+        let state = state.context("Windows 返回的连接状态无效")?;
+        Ok(if state == WTSActive {
+            Child::Active(id)
+        } else if state == WTSDisconnected {
+            Child::Disconnected(id)
+        } else {
+            Child::Busy(id)
         })
     }
 }
