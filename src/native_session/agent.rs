@@ -5,6 +5,7 @@ use super::{
 };
 use anyhow::{Result, ensure};
 use std::{
+    os::windows::io::{FromRawHandle, OwnedHandle},
     ptr::null_mut,
     thread,
     time::{Duration, Instant},
@@ -14,6 +15,77 @@ use windows_sys::Win32::{
     System::RemoteDesktop::*,
     UI::WindowsAndMessaging::*,
 };
+
+fn context() -> Result<(u32, u32)> {
+    let id = pipe::session(std::process::id())?;
+    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    verify(id, console)?;
+    Ok((id, console))
+}
+
+// Only ordinary double-click launches may offer the agent. A successful
+// station check alone never starts it or gives another process input rights.
+pub(crate) fn in_child() -> bool {
+    context().is_ok()
+}
+
+fn single_instance() -> Result<OwnedHandle> {
+    use windows::Win32::{
+        Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+        System::Threading::CreateMutexW,
+    };
+    let mutex = unsafe {
+        CreateMutexW(
+            None,
+            false,
+            windows::core::w!("Local\\SaveMyLiver.NativeWindowAgent"),
+        )
+    }?;
+    let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let guard = unsafe { OwnedHandle::from_raw_handle(mutex.0) };
+    ensure!(!already_running, "只读代理已打开，请回到原窗口。");
+    Ok(guard)
+}
+
+pub(crate) fn offer_agent() -> Result<()> {
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{
+            IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_YESNO, MessageBoxW,
+        },
+        core::{HSTRING, w},
+    };
+    let title = w!("护肝酱 · 桌面分身只读代理");
+    let run = || -> Result<()> {
+        let _instance = single_instance()?;
+        let (id, console) = context()?;
+        let answer = unsafe {
+            MessageBoxW(
+                None,
+                w!(
+                    "允许主桌面的护肝酱在 5 分钟内按需查看本分身的窗口清单吗？\n\n仅提供程序文件名、进程号、客户区尺寸和前台状态。不读标题、不截图、不操作键鼠。关闭代理窗口即可停止。"
+                ),
+                title,
+                MB_ICONINFORMATION | MB_YESNO | MB_DEFBUTTON2,
+            )
+        };
+        if answer != IDYES {
+            return Ok(());
+        }
+        respond(id, console)
+    };
+    run().inspect_err(|err| {
+        if in_child() {
+            unsafe {
+                MessageBoxW(
+                    None,
+                    &HSTRING::from(format!("{err:#}")),
+                    title,
+                    MB_ICONERROR,
+                );
+            }
+        }
+    })
+}
 
 fn session_info(id: u32, kind: WTS_INFO_CLASS) -> Result<Vec<u16>> {
     let mut buf = null_mut();
@@ -123,11 +195,15 @@ fn collect(id: u32, console: u32) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn serve() -> Result<()> {
-    let id = pipe::session(std::process::id())?;
-    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    let _instance = single_instance()?;
+    let (id, console) = context()?;
+    respond(id, console)
+}
+
+fn respond(id: u32, console: u32) -> Result<()> {
     verify(id, console)?;
     println!(
-        "护肝酱 · 只读列窗代理（5 分钟）。仅返回程序文件名、进程号、客户区尺寸和前台状态。按 Ctrl+C 退出。"
+        "护肝酱 · 只读列窗已开启（5 分钟）。请在主桌面首页选择「桌面分身 · 单开 → 查看窗口」。仅返回程序文件名、进程号、客户区尺寸和前台状态。按 Ctrl+C 退出。"
     );
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(300) {
@@ -138,4 +214,16 @@ pub(crate) fn serve() -> Result<()> {
         thread::sleep(Duration::from_millis(300));
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn child_agent_rejects_console_before_querying_station_or_windows() {
+    for (id, console) in [(0, 1), (1, 1), (1, 0), (u32::MAX, 1), (1, u32::MAX)] {
+        assert!(verify(id, console).is_err());
+    }
+    let guard = single_instance().unwrap();
+    assert!(single_instance().is_err());
+    drop(guard);
+    assert!(single_instance().is_ok());
 }

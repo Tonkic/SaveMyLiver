@@ -9,11 +9,16 @@ mod inventory;
 #[cfg(windows)]
 mod pipe;
 #[cfg(windows)]
-pub(crate) use agent::serve;
+pub(crate) use agent::{in_child, offer_agent, serve};
 
 #[cfg(windows)]
 pub(crate) fn windows(filter: Option<&str>) -> Result<Value> {
     inventory::inspect(filter, host::active, pipe::receive)
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_for(id: u32) -> Result<Value> {
+    inventory::inspect_bound(id, host::active, pipe::receive)
 }
 
 #[cfg(not(windows))]

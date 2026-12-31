@@ -2224,6 +2224,9 @@ impl eframe::App for Desktop {
             }
         }
         self.poll();
+        if self.page != HOME || !self.home.is_welcome() {
+            self.session.leave_home();
+        }
         if self.page == 0 {
             self.resources.tick();
         } else if self.page == HOME {

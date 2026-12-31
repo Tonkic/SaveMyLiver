@@ -136,7 +136,14 @@ fn main() -> Result<()> {
         "--version" => println!("SaveMyLiver {} (Rust)", env!("SML_DISPLAY_VERSION")),
         #[cfg(windows)]
         "" | "gui" | "pet" => {
-            let retry = args.next().as_deref() == Some("--uac-relaunch");
+            // Shortcuts use `gui`; double-clicking the executable has no args.
+            // Do not elevate or acquire the main manager lock inside a child.
+            let option = args.next();
+            if command != "pet" && option.is_none() && native_session::in_child() {
+                let _agent_activity = update_gate::activity("native-window-agent")?;
+                return native_session::offer_agent();
+            }
+            let retry = option.as_deref() == Some("--uac-relaunch");
             desktop::open(command == "pet", retry)?;
         }
         #[cfg(windows)]

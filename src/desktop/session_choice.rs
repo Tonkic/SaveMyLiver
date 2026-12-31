@@ -4,6 +4,122 @@ use anyhow::ensure;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+#[derive(Default)]
+struct Snapshot {
+    waiting: Option<Receiver<Result<Value>>>,
+    shown: Option<(Instant, Result<Value>)>,
+}
+
+impl Snapshot {
+    fn start(&mut self, id: u32, ctx: &egui::Context) {
+        if self.waiting.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.waiting = Some(rx);
+        self.shown = None;
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::native_session::windows_for(id));
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll(&mut self, id: u32) {
+        let Some(rx) = &self.waiting else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(_) => Err(anyhow::anyhow!("窗口检查中断")),
+        };
+        self.waiting = None;
+        self.shown = Some((
+            Instant::now(),
+            result.and_then(|v| {
+                ensure!(
+                    v["session_id"] == id
+                        && v["state"] == "active"
+                        && v["input_authorized"] == false
+                        && v["windows"].is_array(),
+                    "窗口清单与当前分身不符"
+                );
+                Ok(v)
+            }),
+        ));
+    }
+
+    fn show(&mut self, ui: &mut Ui, id: u32) {
+        let label = if self.waiting.is_some() {
+            "正在查询…"
+        } else if self.shown.is_some() {
+            "重新查询"
+        } else {
+            "查看窗口"
+        };
+        ui.horizontal(|ui| {
+            let width = if self.shown.is_some() {
+                (ui.available_width() - surface::GAP) / 2.
+            } else {
+                ui.available_width()
+            };
+            if ui
+                .add_enabled(self.waiting.is_none(), primary(ui, label).sized(width))
+                .clicked()
+            {
+                self.start(id, ui.ctx());
+            }
+            if self.shown.is_some()
+                && ui
+                    .add(surface::Button::secondary(ui, "收起").sized(width))
+                    .clicked()
+            {
+                self.shown = None;
+            }
+        });
+        match &self.shown {
+            Some((at, Ok(v))) => {
+                let windows = v["windows"].as_array().expect("validated inventory");
+                caption(
+                    ui,
+                    format!(
+                        "{} 个窗口 · {} 秒前查询",
+                        windows.len(),
+                        at.elapsed().as_secs()
+                    ),
+                );
+                if windows.is_empty() {
+                    caption(ui, "未发现可列出的窗口，请检查是否已最小化。");
+                }
+                for row in windows {
+                    controls::hairline(ui);
+                    let name = row["process_exe"].as_str().unwrap_or_default();
+                    ui.add(egui::Label::new(RichText::new(name).size(15.).strong()).truncate())
+                        .on_hover_text(name);
+                    let front = if row["foreground"] == true {
+                        "前台 · "
+                    } else {
+                        ""
+                    };
+                    caption(
+                        ui,
+                        format!(
+                            "{front}{} × {} · PID {}",
+                            row["size"][0], row["size"][1], row["pid"]
+                        ),
+                    );
+                }
+            }
+            Some((_, Err(e))) => {
+                ui.colored_label(controls::palette(ui).danger, format!("{e:#}"));
+                caption(ui, "请在分身内双击同一份护肝酱，确认开启只读代理后重试。");
+            }
+            None => caption(ui, "在分身内双击护肝酱，确认开启 5 分钟只读代理后查询。"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Mode {
@@ -49,6 +165,7 @@ pub(super) struct Choice {
     reading: Option<Receiver<Result<Value>>>,
     sampled: Option<Instant>,
     state: Option<Result<Value>>,
+    snapshot: Snapshot,
 }
 
 impl Choice {
@@ -61,7 +178,32 @@ impl Choice {
         self.mode == Mode::Native
     }
 
+    fn active_id(&self) -> Option<u32> {
+        let state = self.state.as_ref()?.as_ref().ok()?;
+        if state["state"] != "active" || state["enabled"] != true {
+            return None;
+        }
+        u32::try_from(state["session_id"].as_u64()?)
+            .ok()
+            .filter(|id| *id != 0 && *id != u32::MAX)
+    }
+
+    fn accept_status(&mut self, result: Result<Value>) {
+        let old = self.active_id();
+        self.state = Some(result);
+        if old.is_none() || self.active_id() != old {
+            self.snapshot = Snapshot::default();
+        }
+    }
+
+    pub(super) fn leave_home(&mut self) {
+        if self.native() {
+            self.invalidate();
+        }
+    }
+
     fn invalidate(&mut self) {
+        self.snapshot = Snapshot::default();
         self.sampled = None;
         self.state = None;
         self.reading = None;
@@ -117,7 +259,7 @@ impl Choice {
                     self.invalidate();
                 }
                 Err(e) => {
-                    self.state = Some(Err(e.into()));
+                    self.accept_status(Err(e.into()));
                     return;
                 }
                 Ok(None) => (),
@@ -130,8 +272,11 @@ impl Choice {
                 Err(_) => Err(anyhow::anyhow!("桌面分身状态检查中断")),
             };
             self.reading = None;
-            self.state = Some(result);
+            self.accept_status(result);
             self.sampled = Some(Instant::now());
+        }
+        if let Some(id) = self.active_id() {
+            self.snapshot.poll(id);
         }
         if self
             .sampled
@@ -149,7 +294,7 @@ impl Choice {
 
     fn action(&self) -> (&'static str, Option<&'static str>) {
         match self.state.as_ref() {
-            Some(Ok(v)) if v["state"] == "active" => ("已有活动分身，请使用原窗口", None),
+            _ if self.active_id().is_some() => ("分身已连接 · 只读检查", None),
             Some(Err(_)) => ("无法确认分身状态", None),
             _ if self.viewer.is_some() => ("请在分身窗口确认或等待连接", None),
             Some(Ok(v)) if v["state"] == "absent" => ("尚未打开", Some("打开桌面分身")),
@@ -186,6 +331,9 @@ impl Choice {
                     .add(primary(ui, label).sized(ui.available_width()))
                     .clicked();
             }
+            if let Some(id) = self.active_id() {
+                self.snapshot.show(ui, id);
+            }
             caption(
                 ui,
                 "实验功能，仅手动操作。与主桌面共享账户和文件。日常和活动请用 Yomori。",
@@ -201,13 +349,79 @@ impl Choice {
     #[cfg(test)]
     pub(super) fn example(&mut self, state: &str) {
         self.mode = Mode::Native;
-        self.state = Some(Ok(json!({"state":state, "enabled":true})));
+        self.accept_status(Ok(json!({"state":state, "enabled":true,"session_id":3})));
+    }
+
+    #[cfg(test)]
+    pub(super) fn example_windows(&mut self) {
+        self.example("active");
+        self.snapshot.shown = Some((
+            Instant::now(),
+            Ok(
+                json!({"session_id":3,"state":"active","input_authorized":false,"windows":[
+                    {"process_exe":"Sample.exe","pid":42,"size":[1280,720],"foreground":true},
+                    {"process_exe":"Example.exe","pid":88,"size":[960,540],"foreground":false}
+                ]}),
+            ),
+        ));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn window_list_is_on_demand_and_bound_to_visible_child() {
+        let mut choice = Choice::default();
+        choice.example("active");
+        assert!(choice.snapshot.waiting.is_none() && choice.snapshot.shown.is_none());
+        let reply =
+            || Ok(json!({"session_id":3,"state":"active","windows":[],"input_authorized":false}));
+        let (tx, rx) = mpsc::channel();
+        choice.snapshot.waiting = Some(rx);
+        tx.send(reply()).unwrap();
+        choice.snapshot.poll(3);
+        assert!(matches!(choice.snapshot.shown, Some((_, Ok(_)))));
+        choice.example("active");
+        assert!(choice.snapshot.shown.is_some());
+        choice.accept_status(Ok(json!({"state":"active","enabled":true,"session_id":4})));
+        assert!(choice.snapshot.shown.is_none());
+        for state in ["disconnected", "absent", "busy"] {
+            choice.example("active");
+            let (tx, rx) = mpsc::channel();
+            choice.snapshot.waiting = Some(rx);
+            choice.example(state);
+            assert!(tx.send(reply()).is_err());
+            assert!(choice.active_id().is_none());
+        }
+        choice.example("active");
+        choice.snapshot.shown = Some((Instant::now(), reply()));
+        choice.leave_home();
+        assert!(choice.active_id().is_none() && choice.snapshot.shown.is_none());
+    }
+
+    #[test]
+    fn wrong_session_or_closed_worker_never_displays_old_rows() {
+        let mut choice = Choice::default();
+        choice.example_windows();
+        let (tx, rx) = mpsc::channel();
+        choice.snapshot.waiting = Some(rx);
+        tx.send(Ok(
+            json!({"session_id":4,"state":"active","input_authorized":false,"windows":[]}),
+        ))
+        .unwrap();
+        choice.snapshot.poll(3);
+        assert!(matches!(choice.snapshot.shown, Some((_, Err(_)))));
+        choice.example_windows();
+        let (tx, rx) = mpsc::channel();
+        choice.snapshot.waiting = Some(rx);
+        drop(tx);
+        choice.snapshot.poll(3);
+        assert!(matches!(choice.snapshot.shown, Some((_, Err(_)))));
+        choice.accept_status(Err(anyhow::anyhow!("status unavailable")));
+        assert!(choice.snapshot.shown.is_none());
+    }
+
     #[test]
     fn home_shows_both_modes_and_only_the_selected_actions() {
         for (size, dark) in [(vec2(340., 460.), true), (vec2(420., 680.), false)] {

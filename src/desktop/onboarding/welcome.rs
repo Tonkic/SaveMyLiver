@@ -63,12 +63,13 @@ impl Desktop {
         let running = self.daily_running();
         let height = ui.available_height();
         let pal = controls::palette(ui);
-        let reserve =
-            206. + if native || self.home.games.is_empty() {
+        let reserve = if native { 265. } else { 206. }
+            + if native || self.home.games.is_empty() {
                 0.
             } else {
                 28.
-            } + if !native && self.yomori_offline {
+            }
+            + if !native && self.yomori_offline {
                 48.
             } else {
                 0.

@@ -6,6 +6,8 @@
 
 只需一个手动桌面时，可取消勾选 Yomori，安装后在首页选择[桌面分身 · 单开](docs/agent-quickstart.md#手动打开-windows-原生分身)。该功能仍在实验中。如需多个通道、每日任务或活动自动操作，请安装 Yomori，并在首页选择 **Yomori · 可多开**。管理器会记住选择，切换选项不会自动启动程序。
 
+在已经连接的 Windows 原生分身内双击护肝酱快捷方式或同一路径的程序，如果识别为活动子会话，会先询问是否开启 5 分钟的[只读列窗代理](docs/agent-quickstart.md#列出分身窗口实验)，不为此请求管理员权限，也不会再启动一份主管理器。拒绝时直接退出。
+
 1. 核对可信来源给出的 SHA-256。双击独立的 `SaveMyLiver-Setup.exe` 运行 Windows 标准安装向导（Inno Setup），按步骤点击“下一步”完成安装。若使用 `SaveMyLiver-windows-x64-installer.zip`，请完整解压再运行里面的同名 EXE。无需管理员权限、Rust、Python 或 Git。自动化场景支持标准静默参数（如 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="目录"`）。
 2. 默认安装到 `%LOCALAPPDATA%\SaveMyLiver`，可在向导中浏览更改或通过 `/DIR=` 指定目录。默认创建桌面快捷方式「护肝酱」、开始菜单快捷方式（「护肝酱 SaveMyLiver」「护肝酱 桌宠」「卸载 护肝酱 SaveMyLiver」）、注册 `AppUserModelID` 与 Windows“已安装的应用”，可直接从桌面或 Windows 搜索栏搜索“护肝酱”或“SaveMyLiver”打开。覆盖升级时，若目标目录中的旧版 `savemyliver.exe` 仍在运行，安装程序会自动仅停止该目录下的旧进程；当旧版以管理员权限运行时，交互向导会按需提示请求一次管理员授权（UAC）关闭旧版后再替换文件（无旧进程运行时不弹 UAC）。升级同时保留 `event_packs`、`.pi/mcp.json` 与用户数据，并在安装结束时自动探测合并本机已安装的 AI 宿主 MCP 配置。
 3. 向导在“选择附加任务”中默认勾选可选安装 Yomori 2.6.5 绿色版：点击“安装”后自动并发测速 [Gitee 镜像](https://gitee.com/AITNR/Yomori/releases/tag/v2.6.5) 与 GitHub 官方发布，通过 Windows 原生下载进度页优先从更快线路下载，失败时自动切换另一线路，强制核验固定 SHA-256 后解压到 `%LOCALAPPDATA%\Yomori`；已有目录自动跳过并保留原配置，不会启动、连接或修改 Yomori。静默安装默认跳过 Yomori；附加 `/INSTALLYOMORI` 才安装，可用 `/YOMORISOURCE=auto|gitee|github` 指定线路或 `/YOMORIPACKAGE="路径.zip"` 指定同一版本的官方 ZIP。上游程序与 GPLv3 许可保留在独立目录中，不随护肝酱再分发。

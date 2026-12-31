@@ -666,6 +666,13 @@ mod tests {
             false,
             &mut native,
         );
+        native.session.example_windows();
+        capture(
+            "monitor_channels_native_windows",
+            vec2(420., 680.),
+            true,
+            &mut native,
+        );
         home.daily_example(true);
         capture(
             "monitor_channels_confirm",

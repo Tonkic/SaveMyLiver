@@ -41,6 +41,19 @@ pub(super) fn station(name: &str) -> bool {
     })
 }
 
+// A UI click belongs to the session shown when it was pressed. Never open
+// the pipe for a different child, even if it is now the only active session.
+pub(super) fn inspect_bound(
+    expected: u32,
+    active: impl FnMut() -> Result<Child>,
+    receive: impl FnOnce(u32) -> Result<Vec<u8>>,
+) -> Result<Value> {
+    inspect(None, active, |id| {
+        ensure!(id == expected, "分身已变化，请刷新状态");
+        receive(id)
+    })
+}
+
 pub(super) fn inspect(
     filter: Option<&str>,
     mut active: impl FnMut() -> Result<Child>,
@@ -104,6 +117,19 @@ mod tests {
         ] {
             assert!(!station(name));
         }
+    }
+
+    #[test]
+    fn home_request_never_queries_a_replacement_session() {
+        assert!(inspect_bound(3, || Ok(Active(4)), |_| panic!("opened the wrong pipe")).is_err());
+        let out = inspect_bound(
+            3,
+            || Ok(Active(3)),
+            |_| Ok(sample().to_string().into_bytes()),
+        )
+        .unwrap();
+        assert_eq!(out["windows"][0]["process_exe"], "demo.exe");
+        assert_eq!(out["input_authorized"], false);
     }
 
     #[test]
