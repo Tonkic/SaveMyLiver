@@ -524,6 +524,28 @@ fn native_window_inventory_does_not_accept_yomori_selectors() {
 }
 
 #[test]
+fn reward_tool_never_accepts_ordinary_start_or_an_internal_lock_flag() {
+    for args in [
+        json!({"action":"start","channel_id":"a","task":"t","task_digest":"a".repeat(64),"batch_id":"abcdef012345","run_id":"b".repeat(32),"confirm_input":true}),
+        json!({"action":"recover_rewards","config_path":"private.json"}),
+    ] {
+        assert_eq!(
+            service::dispatch("script_recover", args)
+                .unwrap_err()
+                .to_string(),
+            "invalid or unknown argument"
+        );
+    }
+    assert!(
+        service::dispatch(
+            "script_run",
+            json!({"action":"start","recovery_internal":true})
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn full_access_tools_are_registered() {
     let names: Vec<_> = service::tools()
         .into_iter()
@@ -537,6 +559,7 @@ fn full_access_tools_are_registered() {
         "daily_update",
         "script_tasks",
         "script_run",
+        "script_recover",
         "script_patrol",
         "game_targets",
         "game_target",

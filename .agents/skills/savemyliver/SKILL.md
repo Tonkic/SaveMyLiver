@@ -73,6 +73,12 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 新版主控的 `run_status`、`wait_events`、`task_transfer` 可在 `game_targets` 查看。要在退出前验收，先 `script_patrol check`，再 `script_run start` 传 `wait:false`，不要同时启动巡检。以 `start_reply.batchId` 查 `run`，用 `wait_events` 等增量。`review` 预约退出验收，`handoff` 申请单项交接，参数按需查 `script_run help`。同一常驻 MCP 在 120 秒内核实当前实例、脚本已退、游戏存活和输入释放，再按双帧证据对原前台窗口单步操作。不要把 `restart` 当续跑，不以退出代替领奖证据。
 
 未决输入只用 `admin_state` 的 `input_status` 查原 `channel_id`，或 `input_request` 查原请求号；查询不到不代表没派发。不得以 `force`、全局清理或自行声明人工核实绕过阻塞。
+**每日失败也要核对领奖。** 多款游戏需逐次复核内存时，每次只交接一款完整的已审阅任务，不拆它的条件队列。切换前 `script_patrol check`，检查 `resource_guard`，不足先复核上一款的窗口、脚本退出和输入释放；仅在原授权内正常退出已完成游戏，等可提交内存实际回升再检查。不要强杀、关闭无关程序或改系统设置。
+
+脚本异常后用 `script_run run` 加 `detail:true` 核实 `diagnosis`、原实例与实际跳过项。日志只供排查，不是授权。已获补领授权、确认同一游戏日确实漏领、原实例失败或异常停止并明确退出及释放、无未决且本机配方已审阅时，主动用 `script_recover(action:"recover_rewards",channel_id,batch_id,run_id,task,task_digest,confirm_input:true)`，禁止重跑整套。用户主动停止、敏感画面、消耗或回执不明时不恢复。缺配方、资源不足或任务有变化时停下说明原因。
+
+保留 `claim_batch`，用 `script_run wait_events/run` 跟踪，并在退游戏前用 `game_wait` / `game_view` 核实所有已领档位。`reward_screen_match` 只证明本机配置的标记双帧命中。用 `script_run status` 核对 `reward_recovery_pending`；若原补领已结束但仍待恢复，核实空闲后仅带原失败实例的相同请求结清，不用补领批次发起新恢复。结果不明只读核查，报告脚本、配置恢复、实际领奖三项。勿直接改配置或用活动工具代替补领。
+
 
 1. 工具列表有 `script_patrol` 时，先读 `status` 和 `script_tasks`。按通道核对任务、阻塞和窗口，不把旧日志、其他通道或进程存活当成任务进展。只提交用户批准且已审阅的完整任务，先用 `check` 预检；仅当确认同一任务在运行、无巡检记录和阻塞时才 `attach`，不重复启动。双路分别观察，单路异常不停止另一通道。
 2. 需要巡检时，使用 `script_patrol start` 并检查 `start_reply`；正常期间由本机观察。订阅 MCP 警告或用 `wait` 等待交接。`observer_stale` 先核实后 `reconnect`，不得重新派发。无进展、脚本报错或退出都不证明已经释放输入或完成奖励。

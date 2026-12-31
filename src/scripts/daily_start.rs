@@ -36,6 +36,7 @@ impl Item {
 
 fn guards(root: &Path) -> Result<()> {
     ensure!(!root.join("STOP").try_exists()?, "已暂停");
+    claims::require_settled(root)?;
     daily_update::require_settled(root).context("请先核对上次配置")?;
     dispatch::require_daily_settled(root).context("请先核对未完成的每日任务")?;
     ensure!(
@@ -269,6 +270,13 @@ fn submit(api: &impl Backend, root: &Path, port: u16, review: &[Item]) -> Result
         "当前分身状态已变化，请重新检查"
     );
     let tasks = review.iter().map(|t| &t.id).collect::<Vec<_>>();
+    let ids: Vec<_> = tasks.iter().map(|id| id.as_str()).collect();
+    let guard = claims::preflight(root, ch, &ids, None)?;
+    ensure!(
+        guard["guard_ok"] == true,
+        "内存不足或无法采样，请核对上一个游戏已退出后重试"
+    );
+    let logs = diagnosis::baseline(root, ch, &ids);
     let req = json!({"action":"start","channel":ch,"tasks":tasks});
     // This local operation ID is not a controller request ID. Publish a complete
     // record before submission, never replacing an existing receipt.
@@ -279,6 +287,7 @@ fn submit(api: &impl Backend, root: &Path, port: u16, review: &[Item]) -> Result
     let reply = patrol::submit_start(api, req).context("启动回执待核对，勿重复启动")?;
     ensure!(reply["started"] == true, "启动回执不明，请核对原分身");
     std::fs::remove_file(marker).context("已提交，请核对未决标记")?;
+    diagnosis::save(root, ch, &reply, logs);
     Ok(
         json!({"channel_id":ch,"submitted":review.len(),"batch_id":reply["batchId"],"rewards_verified":false}),
     )

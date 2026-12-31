@@ -40,7 +40,7 @@ impl Call {
         let begin = match tool {
             "game_view" | "game_observe" | "game_wait" | "event_watch" => false,
             "game_input" | "game_align" | "game_navigate" | "event_execute" => true,
-            "script_run" | "script_patrol" => !matches!(
+            "script_run" | "script_patrol" | "script_recover" => !matches!(
                 args["action"].as_str(),
                 Some("status" | "check" | "experience")
             ),

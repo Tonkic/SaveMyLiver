@@ -40,6 +40,8 @@ struct Run {
     offset: Option<u64>,
     recovery: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    failure_class: Option<super::diagnosis::Failure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     batch_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     controller_run_id: Option<String>,
@@ -56,6 +58,7 @@ impl Run {
             reason: None,
             offset: None,
             recovery: None,
+            failure_class: None,
             batch_id: None,
             controller_run_id: None,
         }
@@ -75,6 +78,7 @@ impl Run {
         let stale = self.reason.is_none() && self.progress.stale(time);
         json!({"channel_id":self.channel_id,"task":self.task,"run_id":self.run_id,
             "batch_id":self.batch_id,"controller_run_id":self.controller_run_id,
+            "failure_class":self.failure_class, "rewards_verified":false,
             "started":self.progress.started,"last_progress":self.progress.last_progress,"checked":self.progress.checked,
             "attempts":self.attempts,"log_enabled":self.offset.is_some(),"seen_running":self.progress.seen_running,
             "reason":if stale { Some("observer_stale") } else { self.reason.as_deref() },
@@ -121,12 +125,21 @@ fn memory(root: &Path, ch: &str, task: &str) -> PathBuf {
 // Only a locally provided mapping may select a file. MCP never accepts a file path,
 // patterns or raw log query. Do not return paths, substrings or log lines to callers.
 fn log_file(root: &Path, run: &Run) -> Result<Option<File>> {
+    Ok(mapped_log(root, &run.channel_id, &run.task)?.map(|(file, _)| file))
+}
+
+pub(super) fn mapped_log(root: &Path, ch: &str, task: &str) -> Result<Option<(File, String)>> {
     let path = root.join("local/patrol.json");
     if !path.try_exists()? {
         return Ok(None);
     }
+    let meta = packs::plain(&path)?;
+    ensure!(
+        meta.is_file() && meta.len() <= 262144,
+        "invalid local patrol mapping"
+    );
     let map: Value = serde_json::from_slice(&fs::read(path)?)?;
-    let entry = &map[&run.channel_id][&run.task];
+    let entry = &map[ch][task];
     if entry.is_null() {
         return Ok(None);
     }
@@ -134,13 +147,23 @@ fn log_file(root: &Path, run: &Run) -> Result<Option<File>> {
     ensure!(
         path.is_absolute()
             && !path.to_string_lossy().starts_with(r"\\")
+            && !path.to_string_lossy().starts_with("//")
+            && !path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
             && path
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("log"))
             && packs::plain(path)?.is_file(),
         "invalid patrol log file"
     );
-    Ok(Some(File::open(path)?))
+    for dir in path.ancestors().skip(1) {
+        ensure!(packs::plain(dir)?.is_dir(), "unsafe log directory");
+    }
+    Ok(Some((
+        File::open(path)?,
+        plugins::hash(path.as_os_str().as_encoded_bytes()),
+    )))
 }
 
 fn scan(run: &mut Run, mut file: File) -> Result<(bool, Vec<String>)> {
@@ -159,20 +182,10 @@ fn scan(run: &mut Run, mut file: File) -> Result<(bool, Vec<String>)> {
         }
         consumed += line.len() as u64;
         let text = std::str::from_utf8(line)?.to_ascii_lowercase();
-        failure |= [
-            "exception stopped",
-            "unhandled exception",
-            "traceback (most recent call last)",
-            "[fatal]",
-            "无法识别当前游戏界面",
-            "任务异常停止",
-            "任务执行失败",
-            "脚本执行失败",
-            "请先进入游戏世界",
-            "please start in game world",
-        ]
-        .iter()
-        .any(|s| text.contains(s));
+        if let Some(class) = super::diagnosis::classify(&text) {
+            run.failure_class = run.failure_class.max(Some(class));
+            failure = true;
+        }
         // Use only the milestone suffix, never timestamp/PID, as a progress key.
         for prefix in [
             "任务完成：",
@@ -727,6 +740,7 @@ pub(super) fn dispatch(
     req: Value,
 ) -> Result<Value> {
     ensure!(!root.join("STOP").try_exists()?, "stopped");
+    super::claims::require_settled(root)?;
     super::daily_update::require_settled(root)?;
     if args["patrol"] != true {
         ensure!(
@@ -782,6 +796,7 @@ pub(super) fn check_lane(status: &Value, ch: &str) -> Result<()> {
 
 pub(crate) fn guard_raw(root: &Path, api: &impl Backend, args: &Value) -> Result<()> {
     super::daily_update::require_settled(root)?;
+    super::claims::require_settled(root)?;
     if !summaries(root)?.is_empty() {
         let status = api.call("yomori_status", json!({"log_lines":0}))?;
         let ch = super::resolve_optional_channel(&status, args)?
@@ -849,8 +864,9 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
         window::channel_ready(&api, ch, Access::PatrolPreflight)?;
         let input = input_pending(&root, ch)?;
         let pending = load(&root, ch)?.is_some() || input;
+        let resource = super::claims::preflight(&root, ch, &[task], None)?;
         return Ok(
-            json!({"channel_id":ch,"task":task,"unresolved":pending,"input_pending":input,"queue_check_ok":!pending,"input_locked":channel_input_locked(&status,Some(ch)),"dispatched":false}),
+            json!({"channel_id":ch,"task":task,"unresolved":pending,"input_pending":input,"queue_check_ok":!pending && resource["guard_ok"]==true,"resource_guard":resource,"input_locked":channel_input_locked(&status,Some(ch)),"dispatched":false}),
         );
     }
     if action == "experience" {

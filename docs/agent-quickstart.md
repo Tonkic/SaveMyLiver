@@ -136,7 +136,8 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `daily_update` | [搭建或更新每日任务](#搭建或更新每日任务)。从 `status` 开始；用 `help` 离线查动作和参数 | 写入需 `full`、摘要和明确确认 |
 | `script_tasks` | 每轮用 `skills:true` [发现本机脚本能力](#主动发现本机脚本能力)。不传参数时列出任务、安装项目和通道队列状态，隐藏本机路径 | 无 |
 | `script_patrol` | [按通道巡检与恢复](#脚本巡检与恢复)。等待异常或结束，跨会话查看阻塞和已复核的恢复经验 | 修改需 `full` 和 `confirm_input: true` |
-| `script_run` / `script_recover` | `script_run` 受控调用或监控 Yomori 已配置脚本（`action: start/status/wait/stop`）；`script_recover` 只在原任务已终止、队列空闲、任务摘要和本机恢复配方均匹配时临时缩减本机配置到领奖项，自动原子备份并在结束后恢复；两者都支持资源预检，不能重跑消费项 | 按需；恢复需 `full` 或 `confirm_input: true` |
+| `script_run` | 受控调用或监控 Yomori 已配置脚本。支持启动前 `pre_check`、资源检查 `resource_guard`、结束后 `post_check`、`stop_watch`、静默检测、窗口摘要和进度查询。 | 按需 |
+| `script_recover` | 按[本机配方只补领奖](#只领奖恢复)，不重启整套日常。 | `full` 和 `confirm_input:true` |
 | `guide_search` | 只读联网搜索游戏攻略/配队/装备/解谜（传 `query`，默认免 Key DuckDuckGo Lite/Wikipedia，支持宿主环境变量注入 `BOCHA_API_KEY`/`TAVILY_API_KEY`/`BRAVE_API_KEY`/`SML_SEARCH_URL`），或传 `url` 提取单个公开网页纯文本（防内网 SSRF、不绕过验证码，仅供不可信参考） | 无 |
 | `game_input` | `full` 模式：兼容新旧 Yomori 协议，直接发送单步/批量键鼠与文本动作（`click`（支持 `pre_hover_ms`）/`move`/`move_relative`/`drag`/`wheel`/`key`/`chord`（2–4 键同时按住释放）/`type`/`wait`/`raw`），v2 置前激活非前台窗口后自动短暂等待焦点稳定（`activate_settle_ms`，默认 60ms），`include_image: true` 立即返回结果画面（支持 `format`/`quality`/`max_width`/`regions`/`exclude_cursor`） | 按需 |
 | `game_align` | `full` 模式（需 Yomori 3.2.20+）：用 `color_blob` 或 `template` 定位目标，再通过 `move_relative` 对准 `reference_point`（默认客户区中心，双帧确认）。传 `calibrate: true` 测算推荐 `gain` 和 `invert`；传 `include_image: true` 附带结果画面（支持 JPEG 和 `max_width`）。 | 按需 |
@@ -408,17 +409,21 @@ MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同�
    恢复派发后改用此次返回的 **新** `start_reply.run_id`；旧 ID 不能用于下一次恢复或关闭记录。
 6. 问题确已解决且输入已释放后，用 `resolve` 传 `confirm_released: true` 和 `confirm_resolved: true` 清除本次阻塞。恢复后已核实成功且状态为 `ended_unverified` 时，另传 `verified_success: true` 保存该任务最近一次恢复检查摘要。用 `experience` 和通道、任务 ID 查询。经验只供参考，不代替新帧复核。
 
-### 只领奖恢复（`script_recover`）
+### 只领奖恢复
 
-当整套日常因为游戏崩溃、资源不足或脚本异常退出而跳过领奖时，可以使用 `script_recover`，但它不是通用重试：
+**先检查内存。** Windows 上，`script_patrol check`、`script_run start` 和首页每日提交前，分别检查可用物理内存和进程可用的提交余量。默认下限为 2048 和 4096 MiB。可在 `script_run start` 或本机配方中传 `resource_guard` 提高下限，取较高值。读数不足或不可用时，不提交。`script_run status` 展示默认或请求指定的下限，具体任务以 `check` 为准。非 Windows 没有这项采样，未指定策略的普通启动保持兼容。
 
-1. 先确认原批次已终止、通道队列空闲、输入已释放，并传原 `channel_id`、`batch_id`、`run_id`、任务 ID 和 `task_digest`。原运行证据不匹配时拒绝恢复。
-2. 资源预检默认要求至少 **2048 MB 可用物理内存**，可在请求中提高 `resource_guard.min_available_mb`，不能降低安全下限。资源不足时不启动游戏。
-3. 具体游戏的配置路径、原配置 SHA-256 和只允许修改的数组字段必须保存在用户目录 `local/reward_recovery.json`；仓库和 MCP 请求不接受原始路径或任意补丁。
-4. 恢复器只把已审阅字段缩减到领奖任务，原文件先原子备份，写入待恢复状态；任务结束、失败或进程中断后都尝试逐字节恢复。发现遗留待恢复状态时，下次调用会先恢复并停止本轮，不盲目重试。
-5. `script_recover` 的 `rewards_verified` 仍为 `false`。必须用游戏画面或可信业务报告核对活跃档位、领取状态和实际奖励；脚本成功、恢复成功和奖励到账是三件事。
+同一批次内的切换由 Yomori 控制。需要逐款检查时，按游戏分别提交已审阅的完整任务。窗口消失不代表内存已释放。核对上一款已完成、脚本已退出且输入已释放，只有本人已允许才正常关闭残留游戏。等待内存回升再预检，不强制结束进程。
 
-配方示例（仅格式示意，不能直接运行）：
+**核对失败原因。** 使用 `script_run` 的 `run` 或 `wait_events`，传 `detail:true`。映射了本机日志时，`diagnosis` 按任务返回内存、窗口丢失、崩溃、识别、业务、脚本或敏感提示。读取上次提交批次日志基线之后至查询时的新增完整行，最多 2 MiB。基线缺失时无诊断；截断、尾部摘要不匹配、超限等情况返回 `log_gap`。日志不是输入许可，也不能证明失败原因、漏领或到账。
+
+**只补领一次。** 请先核对同一游戏日确实漏领，且本机规则只保留免费的领取任务，不涉及账户切换、付费、外部命令或默认消费。不要在用户要求停止后启动。调用 `script_recover`，传 `action:"recover_rewards"`、原 `channel_id`、`batch_id`、`run_id`、任务 ID `task`、`task_digest`、`confirm_input:true`。最新实例须为 `failed` 或 `stopped`，且 `scriptExited` 和 `inputReleased` 均为 `true`。需主控支持运行实例和事件等待。队列、巡检、未决操作、摘要或权限不符合时不启动。不要在其他客户端同时编辑配置或安排定时启动。
+
+工具返回 `claim_batch` 后，保持 MCP 在线，用新批次查 `script_run wait_events` 和 `run`。在脚本关闭游戏前通过 `game_wait`、`game_view` 查看每档领取标记。可选的本机 `screen` 包含 `process_exe` 和 1–16 个 `anchors`，每项为已核实的 `region`、`sha256`，可加 `white_text` 或 `mask`。同一游戏窗口连续两张 D3D11 新帧全部匹配，且运行实例不变，才会在对应批次返回 `reward_screen_match`。未配置或未命中保持未知，`rewards_verified` 不自动置真。
+
+常驻 MCP 最多观察 15 分钟。补领批次确认终止、对应脚本已退出且队列空闲后，自动恢复原字节。核对 `script_run status` 的 `reward_recovery_pending`。若 MCP 中断或观察超时，确认补领已结束且仍待恢复时，使用**原失败实例的相同请求**结清。超时不停止脚本，未决期间不再派发。回执不明、其他内容被改动或旧格式遗留时，请[保留现场核对](evidence-memory.md#队列状态与未决标记恢复)。
+
+配置放在用户目录的 `local/reward_recovery.json`，不提交到仓库。以下示例只说明格式：
 
 ```json
 {
@@ -429,6 +434,7 @@ MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同�
       "task_id": "<task-id>",
       "config_path": "C:\\path\\to\\script-config.json",
       "config_sha256": "<64-char-config-sha256>",
+      "resource_guard": {"min_available_mb": 2048, "min_commit_mb": 8192},
       "fields": {
         "奖励任务": ["日常奖励"],
         "其他任务": [],
@@ -439,7 +445,9 @@ MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同�
 }
 ```
 
-只把确实属于领奖选择器的数组列入 `fields`；未列出的配置字段保持原样。
+只支持不含凭据的本机平面 JSON 文件（最大 256 KiB）。`fields` 必须覆盖所有任务数组，只能保留原来已选的一个领奖项，其余数组置空。标量保持原样；它们的含义和实际脚本行为须在本机审阅。路径和补丁不能通过 MCP 传入。摘要变化需重新审阅。不要将含凭据、账户或独立消费开关的配置登记为补领配方。
+
+### 巡检日志
 
 **日志可选。** 在用户数据目录的 `local/patrol.json` 中按通道和任务 ID 映射本机 UTF-8 日志，格式为 `{"CHANNEL_ID":{"TASK_ID":"本机日志的绝对路径.log"}}`。只选不含账号和凭据的任务专用日志。不要把配置放入仓库。观察器从登记时的文件末尾读取新增完整行，约每 10 秒采样一次，识别异常停止、界面无法识别和 `task completed:` 等里程碑。日志截断、增量超过 64 KiB 或无法解析时交接复核。未配置时仅依赖队列和通道信号；连续 10 分钟无可确认进展会告警，长时间自动战斗也可能触发。
 

@@ -18,12 +18,13 @@ use std::{
     time::{Duration, Instant},
 };
 mod assist;
+mod claims;
 #[cfg(any(windows, test))]
 pub(crate) mod daily_start;
 pub(crate) mod daily_update;
+mod diagnosis;
 pub(crate) mod patrol;
 mod queue_policy;
-mod recovery;
 mod skills;
 mod transfer;
 use crate::system_resources;
@@ -1467,6 +1468,7 @@ pub fn run(args: &Value) -> Result<Value> {
         );
         return Ok(
             json!({"offline":true,"start":"默认同步 300 秒，长任务显式 wait:false。用 start_reply.batchId 查询。",
+            "recovery":"每款游戏独立切换前查 script_patrol check 的 resource_guard。异常后用 run(detail:true) 核对 diagnosis、脚本和释放；只在确认漏领且有本机配方时调用 script_recover。按返回的批次等待并验收，不重启整套。",
             "run":"channel_id；可选 batch_id、run_id、detail、after_seq。按 currentRunId 确认当前实例，不使用巡检 run_id。",
             "wait_events":"channel_id + batch_id 或 run_id；after_seq 传 next_seq，timeout_ms 1..15000。只等待，不停止。",
             "transfer":"同一常驻 MCP，full，channel_id、batch_id、run_id、task ID、confirm_input:true。不要与旧巡检混用。",
@@ -1481,26 +1483,25 @@ pub fn run(args: &Value) -> Result<Value> {
     let api = Local::new()?;
     let proto = api.protocol()?;
     ensure!(proto.tasks, "Yomori yomori_tasks tool unavailable");
+    ensure!(
+        args.get("recovery_internal").is_none(),
+        "internal flags are not accepted"
+    );
     if args["action"] == "recover_rewards" {
-        return recovery::run(args);
+        ensure!(
+            full && proto.run_status && proto.wait_events && args["confirm_input"] == true,
+            "recovery needs full access, confirmed input and controller run evidence"
+        );
+        return claims::run(&root, &api, args);
     }
-    if let Some(result) = transfer::route(&root, &api, &proto, args, full)? {
+    if let Some(mut result) = transfer::route(&root, &api, &proto, args, full)? {
+        if matches!(args["action"].as_str(), Some("run" | "wait_events")) {
+            diagnosis::annotate(&root, &mut result);
+            claims::annotate(&root, &mut result);
+        }
         return Ok(result);
     }
-    if args.get("resource_guard").is_some() {
-        let guard = system_resources::Guard::from_args(args.get("resource_guard"))?;
-        let check = guard.check(system_resources::snapshot())?;
-        if check["guard_ok"] != true {
-            return Ok(json!({
-                "action": "start",
-                "started": false,
-                "input_handed_off": false,
-                "reason": "resource_guard_rejected",
-                "resource_guard": check
-            }));
-        }
-    }
-    if args.get("task_digest").is_some() && args["recovery_internal"] != true {
+    if args.get("task_digest").is_some() {
         assist::validate(args, proto.tasks_stop_script_only)?;
     }
     let action = args
@@ -1851,6 +1852,8 @@ pub fn run(args: &Value) -> Result<Value> {
                 &mut out,
             )?;
             out["action"] = json!("start");
+            out["batch_id"] = start_reply["batchId"].clone();
+            out["rewards_verified"] = json!(false);
             out["channel_id"] = json!(channel_id);
             out["started_tasks"] = json!(started_summary);
             out["input_handed_off"] = json!(true);
@@ -1892,6 +1895,8 @@ fn status_with_backend<B: Backend>(
         "action": "status",
         "channel_id": channel_id,
         "control_allowed": status["controlAllowed"] == true,
+        "resource_guard": system_resources::Guard::parse(args.get("resource_guard"))?.check(),
+        "reward_recovery_pending": claims::pending(root)?,
         "queue_idle": state == QueueState::Idle,
         "queue": state_summary(&status, state),
         "markers": {
@@ -1970,11 +1975,7 @@ where
             .context("missing tasks array from yomori_tasks")?;
         resolve_task_refs(rows, &refs, channel_filter.as_deref())?
     };
-    let (lock, _guard) = if args["recovery_internal"] == true {
-        (tempfile::tempfile()?, PathBuf::new())
-    } else {
-        dispatch::dispatch_guard_for(root, Some(&channel_id))?
-    };
+    let (lock, _guard) = dispatch::dispatch_guard_for(root, Some(&channel_id))?;
     let access = if args["patrol"] == true {
         let lane = patrol::snapshot(api, &channel_id, &resolved[0].task_id)?;
         patrol::check_lane(&lane, &channel_id)?;
@@ -2004,6 +2005,17 @@ where
         assist::verify(assist::inventory(&latest)?, args, &channel_id)?;
     }
     let task_ids: Vec<&str> = resolved.iter().map(|t| t.task_id.as_str()).collect();
+    let guard = claims::preflight(root, &channel_id, &task_ids, args.get("resource_guard"))?;
+    if guard["guard_ok"] != true {
+        let blocked = json!({"reason":"resource_guard_rejected","resource_guard":guard});
+        return Ok((
+            channel_id,
+            resolved,
+            (Value::Null, PreStartResult::Rejected(blocked)),
+            lock,
+        ));
+    }
+    let logs = diagnosis::baseline(root, &channel_id, &task_ids);
     let start_reply = patrol::dispatch(
         api,
         root,
@@ -2016,6 +2028,7 @@ where
             "tasks": task_ids
         }),
     )?;
+    diagnosis::save(root, &channel_id, &start_reply, logs);
     Ok((channel_id, resolved, (start_reply, pre_outcome), lock))
 }
 

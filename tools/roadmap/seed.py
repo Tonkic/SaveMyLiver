@@ -4,7 +4,7 @@ MODULES = [
     ('agent', 'Agent 接入', 'main.rs service.rs connect.rs update_gate.rs'),
     ('session', '副会话连接', 'yomori.rs channel.rs targets.rs window_identity.rs native_session.rs native_session/environment.rs native_session/transition.rs native_session/transition/registry.rs native_session/transition/restart.rs native_session/transition/windows_host.rs native_session/transition/windows_host/services.rs native_session/host.rs native_session/rdp.rs native_session/rdp/events.rs native_session/agent.rs native_session/inventory.rs native_session/pipe.rs'),
     ('packs', '活动包管理', 'packs.rs plugins.rs bundle.rs community.rs'),
-    ('scripts', '脚本交接', 'scripts.rs scripts/assist.rs scripts/skills.rs scripts/queue_policy.rs scripts/daily_start.rs scripts/daily_update.rs scripts/daily_update/contract.rs scripts/daily_update/plan.rs'),
+    ('scripts', '脚本交接', 'scripts.rs scripts/assist.rs scripts/skills.rs scripts/queue_policy.rs scripts/daily_start.rs scripts/daily_update.rs scripts/daily_update/contract.rs scripts/daily_update/plan.rs scripts/claims.rs scripts/claims/store.rs scripts/claims/observer.rs scripts/claims/tests.rs scripts/diagnosis.rs system_resources.rs'),
     ('frames', '显存取帧', 'frames.rs frames/contract.rs gpu.rs'),
     ('events', '活动编排', 'event.rs event/sequence.rs window/sequence.rs window/trigger.rs modules.rs modules/cursor.rs modules/simulation.rs demonstration.rs demonstration/store.rs demonstration/draft.rs'),
     ('nav', '视觉导航', 'window/navigate.rs window/align.rs'),

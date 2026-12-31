@@ -90,6 +90,9 @@ pub(super) fn route(
     let binding = Binding::parse(ch, a)?;
     let _guard = dispatch::dispatch_guard_for(root, Some(ch))?;
     daily_update::require_settled(root)?;
+    if matches!(op, "restart" | "continue" | "skip") {
+        super::claims::require_settled(root)?;
+    }
     ensure!(
         !root.join("STOP").try_exists()? && !dispatch::patrol_path(root, ch).try_exists()?,
         "STOP or unresolved patrol; do not mix owners"

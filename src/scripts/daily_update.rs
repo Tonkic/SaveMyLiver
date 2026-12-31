@@ -36,7 +36,7 @@ fn status(api: &impl Backend) -> Result<Value> {
         .map_err(|_| anyhow::anyhow!("controller unavailable"))
 }
 
-fn channels(status: &Value, channel: &str) -> Result<Vec<String>> {
+pub(super) fn channels(status: &Value, channel: &str) -> Result<Vec<String>> {
     let mut ids = vec![];
     for c in status["channels"]
         .as_array()
@@ -213,6 +213,7 @@ fn execute(api: &impl Backend, root: &Path, port: u16, args: &Value) -> Result<V
             "full access, confirm_update and digest required"
         );
         safe(root)?;
+        super::claims::require_settled(root)?;
         Some(dispatch::dispatch_guard_for(root, None)?)
     } else {
         None
