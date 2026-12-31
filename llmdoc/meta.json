@@ -1,86 +1,109 @@
 {
   "schema": "llmdoc.meta/v3",
   "baseline": {
-    "revision": "4ddc5260a262e9b0489fe36351eb451ab1064305",
-    "verifiedAt": "2026-12-31T22:42:14.119Z"
+    "revision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+    "verifiedAt": "2026-12-31T23:18:08.216Z"
   },
   "documents": {
     "daily/quick-start.mdx": {
-      "validatedRevision": "4ddc5260a262e9b0489fe36351eb451ab1064305",
-      "verifiedAt": "2026-12-31T22:42:14.119Z"
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "runtime/input-authority.mdx": {
-      "validatedRevision": "4ddc5260a262e9b0489fe36351eb451ab1064305",
-      "verifiedAt": "2026-12-31T22:42:14.119Z"
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "architecture.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "daily/configuration.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "daily/patrol.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "daily/rewards.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "desktop/manager.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "desktop/native.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "desktop/update.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "engineering/community.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "engineering/release.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "engineering/review.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "engineering/roadmap.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "events/demonstration.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "events/exploration.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "events/graphs.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "events/plugins.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "runtime/channels.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "runtime/entry.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "runtime/evidence.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "runtime/execution.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "runtime/frames.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "runtime/guides.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "runtime/recognition.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     },
     "desktop/assets.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
+      "verifiedAt": "2026-12-31T23:18:08.216Z"
     }
   },
   "convergence": {
