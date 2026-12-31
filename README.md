@@ -18,7 +18,7 @@
   <a href="docs/design.md">架构与边界</a>
 </p>
 
-**Windows 原生分身（实验，尚未完成实机验收）**：在护肝酱管理器的 **设置 → 高级** 中[手动打开分身](docs/agent-quickstart.md#手动打开-windows-原生分身)，无需安装 Yomori 或 DesktopTwin。要查看分身窗口，请先[确认客户端支持列窗，再启动只读代理](docs/agent-quickstart.md#列出分身窗口实验)。AI 取图、输入、活动包和日常仍使用 Yomori。
+**首页选择分身方式**：默认 **Yomori · 可多开**，适合多个通道、AI 操作和每日任务。只需一个手动桌面时，选 **桌面分身 · 单开**，再[打开分身](docs/agent-quickstart.md#手动打开-windows-原生分身)，无需安装 Yomori 或 DesktopTwin。桌面分身及[只读列窗](docs/agent-quickstart.md#列出分身窗口实验)仍在实验中。切换选项不会断开已有连接。
 
 ## 30 秒上手
 

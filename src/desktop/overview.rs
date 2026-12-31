@@ -643,6 +643,29 @@ mod tests {
             true,
             &mut home,
         );
+        let mut native = Desktop::initial();
+        native.page = HOME;
+        native.session.example("absent");
+        capture(
+            "monitor_channels_native",
+            vec2(420., 680.),
+            false,
+            &mut native,
+        );
+        native.session.example("disconnected");
+        capture(
+            "monitor_channels_native_compact",
+            vec2(340., 460.),
+            true,
+            &mut native,
+        );
+        native.session.example("active");
+        capture(
+            "monitor_channels_native_active",
+            vec2(340., 460.),
+            false,
+            &mut native,
+        );
         home.daily_example(true);
         capture(
             "monitor_channels_confirm",

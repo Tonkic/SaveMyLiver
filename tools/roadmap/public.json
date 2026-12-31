@@ -70,6 +70,28 @@
   ],
   "prompts": [
     {
+      "id": "b9384dedd5b24934b295c184b541fab8",
+      "goal": "session",
+      "text": "打开桌面分身时提示“不支持该请求”（错误 50），请修好。希望首页能直接选择 Yomori（可多开）或桌面分身（单开），不用再进高级设置。记住上次的选择，切换时别打断正在运行的任务。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-31",
+      "capturedAt": "2026-12-31T16:16:22+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/session_choice.rs",
+        "src/native_session/host.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "d3c9ef79b67e42d8881fc67c932f2de2",
       "goal": "session",
       "text": "继续开发护肝酱自带的 Windows 分身。希望能在分身里开启只读代理，让 AI 先看清分身中有哪些窗口，不接管键鼠，也不打扰主桌面。",

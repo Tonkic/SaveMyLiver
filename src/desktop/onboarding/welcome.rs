@@ -46,10 +46,33 @@ impl Guide {
 
 impl Desktop {
     pub(super) fn welcome(&mut self, ui: &mut Ui) {
+        match self.session.selector(ui) {
+            Ok(true) => {
+                self.home.quick = Default::default();
+                self.overview = None;
+                if !self.session.native() {
+                    self.check_yomori(true);
+                }
+                ui.ctx().request_repaint();
+            }
+            Err(e) => self.message = format!("分身选择未保存：{e}"),
+            Ok(false) => (),
+        }
+        ui.add_space(4.);
+        let native = self.session.native();
         let running = self.daily_running();
         let height = ui.available_height();
         let pal = controls::palette(ui);
-        let reserve = 206. + if self.home.games.is_empty() { 0. } else { 28. };
+        let reserve =
+            206. + if native || self.home.games.is_empty() {
+                0.
+            } else {
+                28.
+            } + if !native && self.yomori_offline {
+                48.
+            } else {
+                0.
+            };
         let room = (height - reserve).max(0.);
         let compact = room < 156.;
         let size = (room - 62.).clamp(0., 112.);
@@ -60,13 +83,37 @@ impl Desktop {
                 ui.add(egui::Image::new((avatar, vec2(size, size))));
             }
             ui.label(
-                RichText::new("游戏日常")
-                    .strong()
-                    .size(if compact { 23. } else { 28. })
-                    .color(pal.ink),
+                RichText::new(if native {
+                    "桌面分身"
+                } else {
+                    "游戏日常"
+                })
+                .strong()
+                .size(if compact { 23. } else { 28. })
+                .color(pal.ink),
             );
             ui.add_space(if compact { 4. } else { 18. });
-            self.prompt_panel(ui, running);
+            if native {
+                if let Err(e) = self.session.native_card(ui) {
+                    self.message = "无法打开桌面分身".into();
+                    self.result = Some(format!("{e:#}"));
+                    self.detail = self.result.clone();
+                }
+            } else {
+                self.prompt_panel(ui, running);
+                if self.yomori_offline
+                    && !running
+                    && ui
+                        .add_enabled(
+                            self.job.is_none(),
+                            surface::Button::secondary(ui, "启动 Yomori")
+                                .sized(ui.available_width()),
+                        )
+                        .clicked()
+                {
+                    self.launch_yomori();
+                }
+            }
         });
     }
 

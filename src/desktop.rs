@@ -24,6 +24,7 @@ mod download;
 mod onboarding;
 mod overview;
 mod resources;
+mod session_choice;
 mod surface;
 use controls::{Palette, activities, empty, game, section};
 mod pet;
@@ -419,6 +420,7 @@ struct Desktop {
     updates: update::Updates,
     page: usize,
     home: onboarding::Guide,
+    session: session_choice::Choice,
     mine: bool,
     connection: String,
     connection_detail: Option<String>,
@@ -466,6 +468,7 @@ impl Desktop {
             updates: update::Updates::new(),
             page: 0,
             home: onboarding::Guide::default(),
+            session: session_choice::Choice::default(),
             mine: false,
             connection: String::new(),
             connection_detail: None,
@@ -515,6 +518,9 @@ impl Desktop {
         s.pet_enabled = pet::enabled().unwrap_or(false);
         s.dark_mode = controls::dark_mode_enabled().unwrap_or(false);
         s.reload();
+        if let Err(e) = s.session.restore() {
+            s.message = format!("无法读取分身偏好，已显示 Yomori：{e}");
+        }
         if !s.feed.is_empty() && !s.feed.starts_with("https://") {
             match community::list(&s.feed) {
                 Ok(Value::Array(items)) => s.online = items,
@@ -1680,14 +1686,6 @@ impl Desktop {
             });
             controls::hairline(ui);
             section(ui, "高级", icon::FADERS_HORIZONTAL, |ui| {
-                if ui.button("打开 Windows 原生分身（实验）").clicked() {
-                    self.message = match crate::native_session::launch() {
-                        Ok(()) => "请在分身窗口确认".into(),
-                        Err(e) => format!("无法打开原生分身：{e}"),
-                    };
-                }
-                caption(ui, "仅手动使用，不接管日常和活动。与主桌面共享账户及文件。");
-                controls::hairline(ui);
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("注册 AI 客户端").clicked() {
                         self.start_kind(JobKind::McpRegister, false, || {
@@ -2096,7 +2094,9 @@ impl eframe::App for Desktop {
         }
         if !self.standalone_pet && self.tray.is_none() {
             self.tray = Some(tray::TrayIcon::spawn(ctx.clone(), self.pet_enabled));
-            self.check_yomori(true);
+            if !self.session.native() {
+                self.check_yomori(true);
+            }
         }
         let tray_hwnd = self.tray.as_ref().map_or(0, tray::TrayIcon::tray_hwnd);
         sync_native_window_icons(tray_hwnd);
@@ -2227,8 +2227,12 @@ impl eframe::App for Desktop {
         if self.page == 0 {
             self.resources.tick();
         } else if self.page == HOME {
-            self.refresh_overview_if_due();
-            self.check_daily_if_due(ctx);
+            if self.session.native() && self.home.is_welcome() {
+                self.session.tick(ctx);
+            } else {
+                self.refresh_overview_if_due();
+                self.check_daily_if_due(ctx);
+            }
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         let busy = self.blocks_close();

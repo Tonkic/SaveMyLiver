@@ -11,7 +11,7 @@ use std::{
         io::{FromRawHandle, OwnedHandle},
         process::CommandExt,
     },
-    process::Command,
+    process::{Child as ViewerProcess, Command, Stdio},
 };
 use windows::{
     Win32::{
@@ -25,11 +25,51 @@ use windows::{
     core::{BOOL, HSTRING, PWSTR, w},
 };
 
-pub(crate) fn launch() -> Result<()> {
-    Command::new(std::env::current_exe()?)
-        .arg("native-session")
+// The GUI may already have called FreeConsole. Never duplicate its stale
+// console handles into the viewer, including when started via UAC.
+fn viewer_command() -> Result<Command> {
+    let exe = std::env::current_exe().context("无法定位护肝酱程序")?;
+    let mut command = Command::new(&exe);
+    command
+        .current_dir(exe.parent().context("无法定位护肝酱目录")?)
         .creation_flags(CREATE_NO_WINDOW.0)
-        .spawn()?;
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(command)
+}
+
+pub(crate) fn launch() -> Result<ViewerProcess> {
+    viewer_command()?
+        .arg("native-session")
+        .spawn()
+        .context("无法创建桌面分身进程")
+}
+
+#[cfg(test)]
+#[test]
+fn viewer_launch_from_detached_manager() -> Result<()> {
+    // Only detach an isolated test process, never the runner's console. The
+    // child is this test harness in list-only mode, not a real session.
+    const PROBE: &str = "SML_TEST_DETACHED_VIEWER";
+    if let Some(marker) = std::env::var_os(PROBE) {
+        unsafe { windows::Win32::System::Console::FreeConsole() }?;
+        ensure!(viewer_command()?.arg("--list").status()?.success());
+        std::fs::write(marker, b"ok")?;
+    } else {
+        let dir = tempfile::tempdir()?;
+        let marker = dir.path().join("probe");
+        let status = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "native_session::host::viewer_launch_from_detached_manager",
+            ])
+            .env(PROBE, &marker)
+            .creation_flags(windows::Win32::System::Threading::CREATE_NEW_CONSOLE.0)
+            .status()?;
+        ensure!(status.success(), "detached viewer probe failed");
+        ensure!(std::fs::read(marker)? == b"ok");
+    }
     Ok(())
 }
 
