@@ -175,6 +175,10 @@ fn run_evidence(api: &Local, args: &Value) -> Result<Value> {
         "original run is not terminal for this task"
     );
     ensure!(
+        evidence["inputReleased"] == true && evidence["inputOwner"] != "script",
+        "input release is not confirmed for reward recovery"
+    );
+    ensure!(
         evidence["state"] == "stopped"
             || evidence["taskState"] == "stopped"
             || evidence["state"] == "failed",
@@ -190,7 +194,8 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
         full || args["confirm_input"] == true,
         "confirm_input: true required for reward recovery"
     );
-    ensure!(!root.join("STOP").try_exists()?, "stopped");
+    let channel = args["channel_id"].as_str().context("channel_id")?;
+    let _recovery_lock = dispatch::dispatch_guard_for(&root, Some(channel))?;
     if restore_orphaned(&root)? {
         return Ok(json!({
             "action": "recover_rewards",
@@ -200,6 +205,7 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
             "rewards_verified": false,
         }));
     }
+    ensure!(!root.join("STOP").try_exists()?, "stopped");
     let guard = system_resources::Guard::from_args(args.get("resource_guard"))?;
     let resource = guard.check(system_resources::snapshot())?;
     ensure!(
@@ -210,7 +216,6 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
     let proto = api.protocol()?;
     ensure!(proto.tasks, "Yomori yomori_tasks tool unavailable");
     let status = api.call("yomori_status", json!({"log_lines":0}))?;
-    let channel = args["channel_id"].as_str().context("channel_id")?;
     require_idle(&status, Some(channel))?;
     let evidence = run_evidence(&api, args)?;
     let list = api.call("yomori_tasks", json!({"action":"list","channel":channel}))?;
@@ -251,11 +256,12 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
     let mut start = json!({
         "action": "start",
         "channel_id": channel,
-        "tasks": [args["task"].clone()],
+        "task": args["task"].clone(),
         "confirm_input": true,
         "auto_connect": false,
         "wait": true,
         "timeout_secs": args.get("timeout_secs").and_then(Value::as_u64).unwrap_or(300),
+        "task_digest": args["task_digest"].clone(),
         "recovery_internal": true,
     });
     if let Some(post) = recipe.get("post_check") {

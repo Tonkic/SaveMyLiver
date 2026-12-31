@@ -434,6 +434,7 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
                         && rule["enum"]
                             .as_array()
                             .is_none_or(|items| items.iter().any(|item| item == v))
+                        && rule.get("const").is_none_or(|constant| constant == v)
                 }
                 Some("array") => v.is_array(),
                 Some("object") => v.is_object(),

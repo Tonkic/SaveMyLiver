@@ -1491,12 +1491,16 @@ pub fn run(args: &Value) -> Result<Value> {
         let guard = system_resources::Guard::from_args(args.get("resource_guard"))?;
         let check = guard.check(system_resources::snapshot())?;
         if check["guard_ok"] != true {
-            return Ok(
-                json!({"action":"start","started":false,"input_handed_off":false,"reason":"resource_guard_rejected","resource_guard":check}),
-            );
+            return Ok(json!({
+                "action": "start",
+                "started": false,
+                "input_handed_off": false,
+                "reason": "resource_guard_rejected",
+                "resource_guard": check
+            }));
         }
     }
-    if args.get("task_digest").is_some() {
+    if args.get("task_digest").is_some() && args["recovery_internal"] != true {
         assist::validate(args, proto.tasks_stop_script_only)?;
     }
     let action = args
@@ -1966,7 +1970,11 @@ where
             .context("missing tasks array from yomori_tasks")?;
         resolve_task_refs(rows, &refs, channel_filter.as_deref())?
     };
-    let (lock, _guard) = dispatch::dispatch_guard_for(root, Some(&channel_id))?;
+    let (lock, _guard) = if args["recovery_internal"] == true {
+        (tempfile::tempfile()?, PathBuf::new())
+    } else {
+        dispatch::dispatch_guard_for(root, Some(&channel_id))?
+    };
     let access = if args["patrol"] == true {
         let lane = patrol::snapshot(api, &channel_id, &resolved[0].task_id)?;
         patrol::check_lane(&lane, &channel_id)?;
