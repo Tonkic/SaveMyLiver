@@ -29,7 +29,7 @@
 
 **`OnDisconnected: 516 (0x00000204)`** 表示连接传输失败，并不证明密码错误。先检查上方的组件冲突提示；没有提示时再核对远程桌面服务和本机监听端口。普通 TCP 端口能连通，不代表 Windows 子会话能建立。请勿为此关闭防火墙或开放外网访问。
 
-如需只读诊断，调用 `game_targets`，参数仅传 `{"scope":"native"}`。`enabled` 是系统开关；`state` 为 `absent`（无分身）、`active`（活动）、`disconnected`（已断开）或 `busy`（其他状态）。非 Windows 返回 `unsupported`；系统查询失败直接报错。`session_id` 是 Windows 编号，不是 `channel_id`。此查询不连接、不启用、不列窗，也不证明是护肝酱创建的分身。
+如需只读诊断，调用 `game_targets`，参数仅传 `{"scope":"native"}`。`enabled` 是系统开关；`state` 为 `absent`（无分身）、`active`（活动）、`disconnected`（已断开）或 `busy`（其他状态）。非 Windows 返回 `unsupported`。系统查询失败通常会报错；若 `environment_phase` 为 `review_required` 且无法读取分身状态或开关，返回 `state:"unknown"` 和 `enabled:null`。这不表示没有分身或开关已关闭，请先核对服务和配置。`session_id` 是 Windows 编号，不是 `channel_id`。此查询不连接、不启用、不列窗，也不证明是护肝酱创建的分身。
 
 Windows 返回的 `rdp_provider` 仅按远程桌面服务配置的文件名分类：`termsrv`、`rdp_wrapper`、`other` 或 `unknown`，不证明运行中的组件或连接结果。`native_connect_blocker: "rdp_wrapper"` 表示暂停新建和重连，不影响已有分身的只读列窗。
 
