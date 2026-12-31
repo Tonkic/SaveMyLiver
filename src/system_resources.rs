@@ -94,13 +94,6 @@ pub(crate) fn snapshot() -> Option<Snapshot> {
     read_snapshot()
 }
 
-pub(crate) fn check_default() -> Result<Value> {
-    Guard {
-        min_available_mb: DEFAULT_MIN_AVAILABLE_MB,
-    }
-    .check(snapshot())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
