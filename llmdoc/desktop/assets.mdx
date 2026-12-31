@@ -1,0 +1,25 @@
+---
+description: 品牌素材、头像、程序图标和桌宠贴图的用途、嵌入位置及分发清单。
+kind: reference
+code:
+  paths:
+    - docs/assets/savemyliver-*.png
+    - docs/assets/savemyliver.ico
+    - docs/assets/architecture.svg
+    - assets/pets/.gitattributes
+    - assets/pets/HuGanJiang/*.json
+    - assets/pets/HuGanJiang/feat/*.png
+    - assets/pets/HuGanJiang/tex/*.png
+    - LICENSE
+    - THIRD-PARTY-ICONS.txt
+---
+
+# 品牌素材按用途核对
+
+| 要改的显示位置 | 实际入口 | 不要混淆 |
+| --- | --- | --- |
+| 用户和开发者网页 | `docs/guide/` 两页都从 `../assets/` 引用图标与头像 | 直接复用原图，操作示意可以单独绘制。README 的 `architecture.svg` 是架构图，不是品牌图标 |
+| 桌面与安装器 | `src/desktop.rs` 和 `src/desktop/onboarding/art.rs` 嵌入 `savemyliver-icon.png`；`build.rs` 和 `tools/installer/SaveMyLiver.iss` 使用 ICO | 修改一份不会自动替换另一份。游戏图标清单另在 `catalog/` |
+| 桌宠 | `src/desktop/pet.rs` 从 `assets/pets/HuGanJiang/` 嵌入 `model.json` 和按名称指定的 PNG | `tex/` 放分层与步态，`feat/` 放眼罩表情。检查模型、实际嵌入名和素材大小写，不凭 `figure.json` 推断运行时加载项 |
+
+核对 `tools/package-windows.ps1` 的分发清单，项目 `LICENSE` 与 `THIRD-PARTY-ICONS.txt` 的第三方署名分开保留。更换素材后离线核对两页的图片加载、手机宽度和路径，程序图标验证另看云端构建及安装器检查。不要提交私人制作工程或真实游戏截图。

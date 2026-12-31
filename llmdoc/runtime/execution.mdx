@@ -1,0 +1,30 @@
+---
+description: 窗口执行、直接输入和动作序列；演练、控制租约、触发条件、输入后取帧失败与交接。
+kind: architecture
+relations:
+  requires:
+    - runtime/input-authority.mdx
+    - runtime/frames.mdx
+code:
+  paths:
+    - src/window.rs
+    - src/window/direct.rs
+    - src/window/commands.rs
+    - src/window/trigger.rs
+    - src/window/sequence.rs
+    - src/window/recording.rs
+---
+
+# 窗口执行：先确认，再派发，再复核
+
+`src/window.rs` 的 `run` 分流观察、直接输入、导航和活动执行。目标、尺寸、最新帧和控制权必须指向同一副会话。`checked_window_ref` 复查窗口；`full` 也不能切到主桌面。窗口同时只能有一个输入方。
+
+| 路径 | 要保护的边界 |
+| --- | --- |
+| `window/recording.rs`、`event_watch` | 采样描述意图，演练在动作前停下；两者都不能发输入 |
+| `window/direct.rs`、`commands.rs` | 直接输入先核授权，再翻译已准许的动作；协议适配不能改投桌面或重试手势 |
+| `window/trigger.rs`、`sequence.rs` | 触发检测依赖已核实的帧，不能替代静态入口。动作共享调用者的通道锁、控制流、租约和预算；图格式见 `src/event/sequence.rs` |
+
+**定位失败。** 遇到 `post_input_capture_failed` 先核对 `input_dispatched`。已派发就保留未知结果，重新确认释放与当前画面，不补点。要区分未派发、已发未确认、释放未确认，不能统一当作可重试错误。
+
+回归看 `src/window.rs` 的 `post_input_lifecycle_stops_at_first_failure` 和 `src/window_identity.rs` 的引用轮换测试。分支和子包预算另查活动图主题。

@@ -21,9 +21,13 @@
 | 管理器、桌宠、更新 | [界面准则](ui-design.md)、[管理器](../src/desktop.rs)、[更新协调](../src/update_gate.rs)、[版本切换](../src/desktop/update/switch.rs) | 不打断输入和任务，不改用户开关；立即更新也要检查安全条件。 |
 | PR 与构建 | [交付流程](documentation-workflow.md)、[合并条件](../tools/pr_gate.py)、[产品工作流](../.github/workflows/windows-product.yml) | PR 只验证，不发布。自动审阅不是合并回执，合并也不是安装验收。 |
 
-## 用 llmdoc 查一键每日和窗口输入权
+## 先选阅读方式
 
-这是源码仓库的局部索引，不是运行依赖。没有 Node.js 时，直接在 `llmdoc/` 阅读 `.mdx` 文本。其他业务仍查上表。索引不能替代源码、测试或 [AGENTS.md](../AGENTS.md) 的授权规则。
+- **用户**：打开[一键每日图解](guide/index.html)，按首次配置或已有任务选择步骤。
+- **开发者**：打开[开发者图解](guide/developer.html)，切换每日、活动、离线推演，展开要改的模块，看入口、停止条件和回归检查。两页可在源码目录直接用浏览器打开。静态发布时保留 `guide/` 和 `assets/` 的相对位置，复用原图标和头像。
+- **编码 Agent**：从[项目总览](../llmdoc/architecture.mdx)按需查 `runtime/`、`daily/`、`events/`、`desktop/`、`engineering/`。没有 Node.js 时直接读 `.mdx` 文本。索引不是运行依赖，也不替代源码、测试和 [AGENTS.md](../AGENTS.md) 的授权规则。
+
+## 用 llmdoc 检索和检查覆盖
 
 如需检索，可在仓库根目录使用 [llmdoc 官方 CLI](https://github.com/TokenRollAI/llmdoc)（Node.js 18+，首次运行需确认下载）。不必全局安装或配置 Git 钩子。
 
@@ -34,9 +38,16 @@ npx.cmd @tokenroll/llmdoc@3.9.0 context --files src/queue/state.rs
 npx.cmd @tokenroll/llmdoc@3.9.0 show runtime/input-authority.mdx
 ```
 
-修改已索引模块时，用同一命令前缀运行 `delta`，核对相关源码、停止条件和测试入口，再更新受影响的 `.mdx` 与 `code.paths`。运行 `validate` 检查结构、`eval` 检查检索结果。仅对已复核的提交和文档刷新版本记录；不要手改 `llmdoc/meta.json`，也不要把文档版本当成实机验收。
+变更时用同一命令前缀运行 `delta`，核对实现、调用方和回归入口，按需更新 `.mdx`、`code.paths`、前置关系及受影响的 HTML。新增手写主题用 `adopt` 登记。`validate` 检查结构，`eval` 检查关键词、路径和误匹配反例。仅对已提交并复核的文档用 `fingerprint --update` 刷新版本，检查并单独提交生成的 `llmdoc/meta.json`。不手改版本记录，不提交 `.llmdoc-tmp/`。
 
-用户操作变化时，同步检查 [一键每日图解](guide/index.html) 和[安装指南](../INSTALL.md)。图解用相对路径引用 `docs/assets/` 中的原图标和头像；发布静态页面时保留 `guide/` 与 `assets/` 的相对位置。只需为操作步骤绘制示意图。
+要检查新增文件是否漏掉，用 PowerShell 在仓库根目录运行以下命令。`unmappedFiles` 应为空；否则按真实职责补充主题和检索用例。路径命中只说明能找到阅读入口，不代表逐函数审阅、测试通过或已有游戏攻略。
+
+```powershell
+$paths = @(git ls-files -- src tests tools build.rs .github/workflows event_packs examples catalog)
+$report = npx.cmd @tokenroll/llmdoc@3.9.0 context --files $paths --json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $null -eq $report.unmappedFiles) { throw '无法检查文档覆盖' }
+if ($report.unmappedFiles.Count) { $report.unmappedFiles; throw '存在未映射文件' }
+```
 
 ## 做一次小改动
 

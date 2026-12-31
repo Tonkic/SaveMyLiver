@@ -1,0 +1,17 @@
+---
+description: 客户端自动更新、空闲判定、版本切换和回滚；保护正在执行的任务、工具回执与用户历史。
+kind: architecture
+code:
+  paths:
+    - src/desktop/update.rs
+    - src/desktop/update/**/*.rs
+    - src/update_gate.rs
+---
+
+# 客户端自动更新何时允许切换
+
+1. `src/desktop/update.rs` 的 `latest`、`check`、`stage` 和 `Updates::tick` 负责通道、候选和暂存校验。下载完成不是切换许可。区分默认安装目录、便携或自定义目录、独立桌宠；不能给手动更新路径追加静默安装。
+2. `src/update_gate.rs` 协调活动、管理器与调用占用。工具回执写完前不能切换。检查持锁的工作进程，不以历史文件存在判忙，也不因用户选了立即更新而放过未知队列。
+3. `src/desktop/update/switch.rs` 与 `switch/apply.rs` 的工作进程重新核对候选、备份、独占状态和 READY/COMMIT 交接，安装后检查试启动。`restore` 只恢复已核实的程序文件，不回滚用户记录、重跑任务或解除安全标记。
+
+回归：`busy_or_unknown_queues_block_updates`、`both_install_modes_preserve_history_and_refuse_live_workers` 和 `rollback_restores_only_verified_program_files_and_pauses_bad_build`。制品来源和发布另查工程发布主题。

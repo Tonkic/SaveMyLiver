@@ -120,6 +120,8 @@ Yomori 在线时可搜索脚本目录，按方案说明比较执行范围。下�
 
 ## 文档索引
 
+**离线图解**：从源码目录打开 `docs/guide/index.html` 看用户操作，或打开 `docs/guide/developer.html` 看开发流程、源码入口和回归检查。两页可互相切换。面向 AI 的 `llmdoc/` 按模块检索，使用方法见[开发指南](docs/development.md)。
+
 个人安装、配置或使用无需提交或提 PR。项目代码开发须交付到 GitHub：负责人 `Tonkic` 提交并推送到 `main`，其他贡献者通过 PR 交付。
 
 | 想了解什么 | 文档 |

@@ -12,6 +12,75 @@
     "runtime/input-authority.mdx": {
       "validatedRevision": "4ddc5260a262e9b0489fe36351eb451ab1064305",
       "verifiedAt": "2026-12-31T22:42:14.119Z"
+    },
+    "architecture.mdx": {
+      "validatedRevision": null
+    },
+    "daily/configuration.mdx": {
+      "validatedRevision": null
+    },
+    "daily/patrol.mdx": {
+      "validatedRevision": null
+    },
+    "daily/rewards.mdx": {
+      "validatedRevision": null
+    },
+    "desktop/manager.mdx": {
+      "validatedRevision": null
+    },
+    "desktop/native.mdx": {
+      "validatedRevision": null
+    },
+    "desktop/update.mdx": {
+      "validatedRevision": null
+    },
+    "engineering/community.mdx": {
+      "validatedRevision": null
+    },
+    "engineering/release.mdx": {
+      "validatedRevision": null
+    },
+    "engineering/review.mdx": {
+      "validatedRevision": null
+    },
+    "engineering/roadmap.mdx": {
+      "validatedRevision": null
+    },
+    "events/demonstration.mdx": {
+      "validatedRevision": null
+    },
+    "events/exploration.mdx": {
+      "validatedRevision": null
+    },
+    "events/graphs.mdx": {
+      "validatedRevision": null
+    },
+    "events/plugins.mdx": {
+      "validatedRevision": null
+    },
+    "runtime/channels.mdx": {
+      "validatedRevision": null
+    },
+    "runtime/entry.mdx": {
+      "validatedRevision": null
+    },
+    "runtime/evidence.mdx": {
+      "validatedRevision": null
+    },
+    "runtime/execution.mdx": {
+      "validatedRevision": null
+    },
+    "runtime/frames.mdx": {
+      "validatedRevision": null
+    },
+    "runtime/guides.mdx": {
+      "validatedRevision": null
+    },
+    "runtime/recognition.mdx": {
+      "validatedRevision": null
+    },
+    "desktop/assets.mdx": {
+      "validatedRevision": null
     }
   },
   "convergence": {

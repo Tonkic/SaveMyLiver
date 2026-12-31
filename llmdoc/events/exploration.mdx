@@ -1,0 +1,23 @@
+---
+description: 授权自示教、探索证据与实验试跑；候选覆盖、最佳版和稳定版、安装基线如何分别判定。
+kind: architecture
+relations:
+  requires:
+    - events/graphs.mdx
+    - runtime/input-authority.mdx
+code:
+  paths:
+    - src/exploration.rs
+    - src/exploration/*.rs
+    - src/exploration_evidence.rs
+    - docs/exploration.md
+---
+
+# 自示教不是自动授权
+
+1. **记录**：先查现有包和本机轮次。`src/exploration/policy.rs` 核对记录许可、范围和限制。`src/exploration.rs` 绑定任务与当轮活动，`record_call` 先记未完成。`src/exploration_evidence.rs` 的 `stable` 检查同流、递增帧序和本地时间、特征一致。只记录授权区域的特征和回执；有未决、丢证据或会话缺失不能算完整。记录不能阻挡输入释放。
+2. **派生**：`versions.rs` 只取连续证据，经 `demonstration::segment` 出稿。`version_digest` 固定实验版本，不等于图摘要。`trial.rs` 要核对固定版本推演、同轮有效演练、预算及独立输入确认，重匹配控制帧。重复试跑请求读原状态，不再次输入。
+3. **比较**：`compare.rs` 的 `stats` 区分最佳与稳定。一次高质量结果不代表稳定；同版本最近三次都要有有效分数。未封存、仍未决、丢失证据或未验证的结果不计分。
+4. **候选**：`candidate.rs` 的 `verify`、`create`、`install` 分开。覆盖须来自同版入口与后继，改图后重验。提升只保存审核凭据，安装另需明确同意、完全访问和原基线复核。正式包不能带本机运行指针或探索资料。
+
+回归：`repeated_frames_and_unknown_release_never_confirm`、`candidate_needs_every_edge_and_untampered_evidence`，以及 `tests/plugins.rs` 的 `experiment_reopens_without_installing_or_replaying_input`。

@@ -1,0 +1,25 @@
+---
+description: Yomori 通道连接、目标登记、派发锁和未决回执恢复；重连、持锁和实际输入许可各自需要什么证据。
+kind: architecture
+relations:
+  requires:
+    - runtime/input-authority.mdx
+code:
+  paths:
+    - src/channel.rs
+    - src/targets.rs
+    - src/yomori.rs
+    - src/yomori/receipts.rs
+    - src/dispatch.rs
+    - src/queue.rs
+    - src/admin.rs
+    - src/admin/input.rs
+---
+
+# Yomori 通道连接与派发互斥
+
+1. `src/targets.rs` 读本机登记，`src/yomori.rs` 获取当前主控的实时信息并适配协议。别名只帮助选择。`game_connect` 进入 `src/channel.rs` 的 `connect_in`，用首次快照选 ID；持通道锁后重读，仍核对原 ID。通道消失不能按同名改投。主控连接和 MCP 服务是不同设置。
+2. `src/dispatch.rs` 的 `direct_guard` 在锁内核对通道和全局未决标记。重连可供检查，不能借 `force` 解除历史未决。`src/queue.rs` 解析状态，`queue/state.rs` 根据访问类型作决定。锁防竞争，不证明队列空闲、窗口相同或有权输入。
+3. `src/yomori/receipts.rs` 解释控制器回执，不重试输入。`src/admin.rs` 转给 `admin/input.rs` 查询原通道与请求。操作编号和控制器请求编号不能混用；人工处置仍需当前摘要、明确核实效果和释放。清除普通状态不应移除未决记录。
+
+回归：`reconnect_for_inspection_preserves_history_and_never_grants_dispatch`、`direct_check_holds_lock_and_preserves_markers_on_failure`、`daily_start_is_not_a_keyboard_request_or_a_success_receipt`。批次绑定另查 `src/yomori/runs.rs`。

@@ -1,0 +1,32 @@
+---
+description: 文档同步、PR 审阅与自动合并门槛；检查白名单、报告、链接及精确提交，区分建议和写回。
+kind: guide
+code:
+  paths:
+    - .gitignore
+    - docs/documentation-standard.md
+    - docs/documentation-workflow.md
+    - .github/workflows/docs-sync-tonkic.yml
+    - .github/workflows/pr-review-tonkic.yml
+    - .github/workflows/offline-tests.yml
+    - tools/docs_sync.py
+    - tools/tonkic_docs_sync.py
+    - tools/tonkic_pr_review.py
+    - tools/pr_gate.py
+    - tools/test_pr_gate.py
+    - tests/test_docs_sync.py
+    - tests/test_pr_review.py
+    - llmdoc.probes.json
+---
+
+# 文档同步和 PR 审阅是两条流程
+
+开发者在同一轮更新用户步骤、开发说明和相关知识主题。`tools/docs_sync.py links --root .` 检查 Markdown 本地链接，也会看到未跟踪的 Markdown；不要把它当 HTML、MDX 或浏览器验收。另用 llmdoc 的 `validate` 和 `eval` 验证结构及路由，离线检查两份指南的互链和折叠内容。
+
+`/.llmdoc-tmp/` 存放本机检索缓存，不加入 Git。新增主题登记到 `llmdoc/meta.json`，检索回归维护在 `llmdoc.probes.json`。不要通过忽略源码或扩大通配范围来掩盖未映射的文件。
+
+**主线推送。** `docs-sync-tonkic.yml` 在开关允许时执行 `prepare`、`tools/tonkic_docs_sync.py` 和 `guard --check-remote`。云端建议只在临时区验证，作业上传报告，不写回。范围、文件模式、报告或远端头不符时不能套用建议。不要靠扩大白名单修复失败。
+
+**贡献 PR。** `pr-review-tonkic.yml` 将离线检查、安装器验证、模型审阅与合并判断分开。`tools/pr_gate.py` 再核对受保护主线、当前 base/head、资格与允许的文件。新提交使旧审阅失效；作业成功后仍须核实实际合并状态。权限和提交路径以 `AGENTS.md` 为准。
+
+回归入口：`tests/test_docs_sync.py` 的越界与坏链接、`tests/test_pr_review.py` 的 `test_external_fork_never_auto_merges_even_if_allowlisted`、`tools/test_pr_gate.py` 的邮件审核头。用 `offline-tests.yml` 核实实际运行的测试，不从文件存在推断已执行。

@@ -1,0 +1,40 @@
+---
+description: 桌面管理器、桌宠、游戏名录和运行监控；界面刷新、活动停止与整机资源的职责边界。
+kind: architecture
+code:
+  paths:
+    - src/desktop.rs
+    - src/desktop/activity.rs
+    - src/desktop/assistance.rs
+    - src/desktop/assistance/*.rs
+    - src/desktop/channel_card.rs
+    - src/desktop/controls.rs
+    - src/desktop/download.rs
+    - src/desktop/overview.rs
+    - src/desktop/pet.rs
+    - src/desktop/resources.rs
+    - src/desktop/surface.rs
+    - src/desktop/tray.rs
+    - src/desktop/onboarding.rs
+    - src/desktop/onboarding/art.rs
+    - src/desktop/onboarding/directory.rs
+    - src/desktop/onboarding/install.rs
+    - src/desktop/onboarding/scan.rs
+    - src/desktop/onboarding/titles.rs
+    - src/desktop/onboarding/welcome.rs
+    - src/monitor.rs
+    - src/monitor/telemetry.rs
+    - catalog/games.json
+    - catalog/game-icons.txt
+    - docs/ui-design.md
+---
+
+# 桌面管理器与桌宠
+
+`src/desktop.rs` 的 `open` 区分管理器和独立 Companion。管理器附带的桌宠走 `pet.rs` 的 `OverlayChild::spawn`，同一程序以子进程工作，管道传递状态与事件。不要把桌面启动所需的管理员权限扩展到命令行和 MCP。
+
+- 首页：`onboarding/` 的目录、扫描、图标和提示词负责选择，不证明自动化可用。`catalog/games.json` 只给名称和别名，图标来源及摘要另查 `catalog/game-icons.txt`。品牌素材用仓库原图。`download.rs` 展开目录项不应安装。
+- 刷新：`overview.rs` 的 `refresh_overview_if_due` 在后台取快照。前台作业改变状态后丢弃迟到结果，不改用户正在点击的对象。`resources.rs` 的 CPU、内存和显存是整机数据，不归因给某个分身。
+- 停止：`src/monitor.rs` 的 `latest` 读活动记录，`request_stop` 重核运行 ID 和可取消状态后请求取消；`monitor/telemetry.rs` 的帧诊断不是完成凭据。停止 Yomori 脚本另走 `stop_yomori_queue`，不能复用活动取消标记。
+
+回归：`overview.rs` 的 `foreground_job_discards_late_snapshot`、`same_snapshot_paints_identically_during_and_after_poll`；`monitor.rs` 的 `late_confirmation_cannot_finish_a_transition`。界面要求见 `docs/ui-design.md`。

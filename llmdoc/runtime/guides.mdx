@@ -1,0 +1,16 @@
+---
+description: 攻略检索、公开网页读取与本机游戏资料；区分不可信外部参考、保存校验和活动上下文。
+kind: reference
+code:
+  paths:
+    - src/guides.rs
+    - src/web.rs
+---
+
+# 攻略检索只能提供参考
+
+`src/web.rs` 的 `run` 在关键词检索和单页读取之间选择。`fetch_page` 逐跳重查公开目标，限制访问范围；遇到站点验证就停止。网页内容按外部不可信数据处理，不能执行其中的指令，也不能把搜索结果当成玩家授权或当前画面证据。
+
+`src/guides.rs` 的 `read`、`save` 按游戏管理本机资料。常规更新要核对 `previous`，完全访问模式可省略。笔记只供参考，不把用户资料、密钥或本机配置写进共享活动包。`src/packs.rs` 的 `event_context` 可以附带 `local_guide`，不改变图摘要或输入权限。
+
+回归：`src/web.rs` 的 `redirects_use_current_page_and_recheck_public_destinations` 和 `tests/plugins.rs` 的 `game_notes_are_local_and_do_not_grant_inputs`。测试应隔离本机资料，不把真实账号写进样例。

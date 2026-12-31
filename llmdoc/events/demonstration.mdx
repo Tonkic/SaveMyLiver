@@ -1,0 +1,16 @@
+---
+description: 离线示教导入、时间线复核和草稿生成；区分收件摘要与记录 ID，拒绝跨证据缺口拼接。
+kind: guide
+code:
+  paths:
+    - src/demonstration.rs
+    - src/demonstration/*.rs
+---
+
+# 离线示教只转换有证据的记录
+
+- `src/demonstration.rs` 的 `parse`、`run`、`review` 约束授权、独立游戏范围和操作类型。导入需要明确的 `confirm_import`。`demonstration/store.rs` 先按原始字节摘要核对收件，规范化后产生记录 ID。后续时间线、单步和草稿查询用返回的 `record_id`，不要继续传收件 ID。
+- `draft.rs` 的 `issues` 检查窗口、动作、帧、派发和释放。缺证据时报告阻塞，不从日志推断动作或跳过缺口。`segment.rs` 可供探索复用连续片段的转换逻辑，不表示两个存储互通。
+- 草稿需要审阅，既不证明来源已实测，也不自动安装或发送输入。用户希望记录新过程时，另查授权自示教；不能把导入功能改成后台监听器。
+
+回归：`src/demonstration/tests.rs` 的 `import_review_and_simulate_without_a_controller` 与 `no_graph_across_evidence_gaps`。使用合成记录，不提交本机素材。

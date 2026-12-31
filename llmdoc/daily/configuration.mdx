@@ -1,0 +1,21 @@
+---
+description: 每日配置与技能发现：script_tasks、daily_update、脚本预设绑定、预览摘要和下载回执，区别于试跑与启动。
+kind: guide
+code:
+  paths:
+    - src/scripts/skills.rs
+    - src/scripts/daily_update.rs
+    - src/scripts/daily_update/*.rs
+    - src/desktop/onboarding/daily.rs
+    - src/desktop/onboarding/progress.rs
+---
+
+# 每日配置不启动任务
+
+先按游戏和通道查本机能力。`src/scripts.rs` 的 `list_tasks` 在 `skills:true` 时走 `skills.rs` 的 `discover`。已配置任务与可安装预设分列。`installed_preset` 要求安装信息和绑定一致；`name_only` 只是候选。即使有 `task_digest`，发现结果仍不授予输入权。
+
+`src/scripts/daily_update.rs` 的 `run` → `execute` → `plan::build`。参数查 `daily_update/contract.rs`，差异与绑定查 `plan.rs`。离线帮助和校验不证明已安装。从状态和只读预览开始；写入要完全访问、明确确认和对应预览摘要。复核受影响的所有通道与库存，先留记录再提交一项差异。新任务默认停用，不写日历，不持有第二套队列。
+
+`src/desktop/onboarding/progress.rs` 的 `same_operation` 关联原操作，不能用等待时长推算进度。下载达到 100% 不代表安装成功。回执不明时核对原记录，不重发。`onboarding/daily.rs` 的试跑另走巡检，已配好的首页启动另看 `daily_start.rs`。
+
+回归：`daily_update/tests.rs` 中的 `scoped_or_conflicting_idle_cannot_authorize_a_shared_update`、`early_failure_keeps_the_receipt_and_never_retries`、`picker_requires_exact_task_binding_not_just_a_game_name`。

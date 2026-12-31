@@ -1,0 +1,32 @@
+---
+description: Windows 安装包、测试版、正式发布与 Gitee 镜像；区分构建产物、安装验收、标签和附件同步。
+kind: guide
+code:
+  paths:
+    - build.rs
+    - Cargo.toml
+    - Cargo.lock
+    - tools/installer/*
+    - tools/Install-PI.cmd
+    - tools/package-windows.ps1
+    - tools/test-installer.ps1
+    - tools/release/*
+    - tools/gitee_mirror.py
+    - tests/test_gitee_mirror.py
+    - tests/install.rs
+    - .github/domestic-release.json
+    - .github/gitee-release-tags.txt
+    - .github/workflows/windows-product.yml
+    - .github/workflows/gitee-mirror.yml
+    - .github/workflows/gitee-mirror-on-release.yml
+    - releases/windows-x64.json
+---
+
+# 从构建到发布，逐段看证据
+
+- **安装器**：`windows-product.yml` 调用 `tools/package-windows.ps1`，按清单收集文件，用 `tools/installer/SaveMyLiver.iss` 生成安装包和校验值。新增仓库文档不会自动随包分发。`tools/test-installer.ps1` 在隔离环境验证安装、卸载和用户数据保留；`tests/install.rs` 是另一路测试。编译、打包和安装器测试只在云端。
+- **测试版**：`tools/release/dev_version.py` 派生开发编号，`build.rs` 处理显示版本和 Windows 资源。取得 `savemyliver-windows-x64-dist` 不代表正式发布或本机验证。实机只用获准来源并核实 SHA-256，不用本地编译产物覆盖运行程序。
+- **正式版**：常规开发不改版本、不打标签。`tools/release/release_plan.py` 检查草稿资格，`domestic_publish.py` 核对候选及附件。草稿与已发布 Release 分开；国内分发与测试版镜像分别查对应工作流和 `mirror_beta.py`。
+- **镜像**：`gitee-mirror-on-release.yml` 响应已发布的非草稿事件。`gitee-mirror.yml` 核验来源版本后，由 `tools/gitee_mirror.py` 的 `synchronize` 同步源码和标签；分叉时保留远端，不能强推。附件上传后还要核实匿名下载，不能只检查 Git 提交。
+
+回归：`tools/release/test_release_pipeline.py` 的 `test_domestic_candidate_rejects_checksum_tampering`、`tests/test_gitee_mirror.py` 的 `test_divergent_main_is_preserved`。已安装客户端如何等待空闲及切换版本，另查桌面更新主题。

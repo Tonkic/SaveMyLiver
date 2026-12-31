@@ -1,0 +1,23 @@
+---
+description: 活动图、子包调用和离线推演；event_run 的模拟帧、执行游标、动作序列与各层预算。
+kind: architecture
+code:
+  paths:
+    - src/event.rs
+    - src/event/sequence.rs
+    - src/modules.rs
+    - src/modules/*.rs
+    - src/packs.rs
+    - event_packs/*/graph.json
+    - examples/*.json
+---
+
+# 活动图与离线推演
+
+**先区分三层。** `src/packs.rs` 的 `read_graph_data` 读取目录中的 `graph.json`。`src/event.rs` 的 `validate` 校验单图并计算图摘要；`event/sequence.rs` 的 `validate_sequence` 要求视觉图 schema 2。图是数据，不引入可执行代码或游戏专用适配器。
+
+**复用子包。** 对照 `event_packs/reuse/graph.json` 和 `examples/reuse.json`。`src/modules.rs` 的 `Program::from_reader` 自行检查包名、固定摘要、尺寸和调用层次。同名模块只读一次，仍要核对每处引用。不允许递归。`modules/cursor.rs` 的 `permits`、`advance` 对每层检查和扣减；序列按子动作计费，返回上层不重置预算。子包终点确认后回到调用节点的后继，用新帧继续。
+
+**调试轨迹。** `modules/simulation.rs` 的 `replay` 和 `simulate` 只消费给定命中，内联单图不查外部子包。重复帧 ID 看 `invalid_frame`，非唯一命中看 `unknown_or_ambiguous`，意外后继看 `unexpected_state`。终点须连续两帧一致，缺帧不能补猜。推演不输入，也不证明实际领奖。实机窗口和演练另查运行时帧流主题。
+
+回归：`schema_and_budget_are_not_optional`、`replay_fits_both_maximum_budgets_and_root_confirmation`。活动数据的映射指向共用格式，不是每个游戏的实测攻略。

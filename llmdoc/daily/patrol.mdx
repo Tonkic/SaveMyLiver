@@ -1,0 +1,26 @@
+---
+description: 脚本巡检、运行实例、独立辅助与输入交接；script_run 和 script_patrol 如何判断进展、停止和恢复。
+kind: architecture
+relations:
+  requires:
+    - runtime/input-authority.mdx
+code:
+  paths:
+    - src/scripts.rs
+    - src/scripts/assist.rs
+    - src/scripts/transfer.rs
+    - src/scripts/queue_policy.rs
+    - src/scripts/patrol.rs
+    - src/scripts/patrol/policy.rs
+    - src/yomori/runs.rs
+---
+
+# 脚本巡检不拥有输入
+
+**先认运行实例。** `src/scripts.rs` 处理已审阅任务。`assist.rs` 校验独立辅助范围；只要独立战斗就不要启动整套每日。`transfer.rs` 的 `route` 配合 `src/yomori/runs.rs` 绑定主控批次与运行身份，不从队列徽标重建批次。交接失败不重提任务。
+
+**观察和派发分开。** `patrol.rs` 的 `run` 区分预检、挂接与启动。`check` 不派发，`start` 和 `resume` 要完全访问和输入确认。`worker` 按通道采样；`patrol/policy.rs` 的 `Progress::observe` 只从时间和观察结果判断。另一路前进不能重置本路停滞计时。STOP 或观察缺口不能当作已释放。
+
+**判断结束。** `queue_policy.rs` 的 `observe_queue` 先要见过目标运行，再看到无异常空闲。`can_recover` 比并行派发更严格。接管前核实原通道、运行 ID 和输入释放，解决记录不能代替停止，队列结束不证明已领奖。只补领奖另查补领主题。
+
+回归从 `src/scripts.rs` 的 `idle_and_other_channels_do_not_prove_completion`、`foreign_idle_and_conflicting_task_ids_never_confirm_handoff` 和 `patrol.rs` 的观察锁测试开始。

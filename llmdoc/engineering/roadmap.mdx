@@ -1,0 +1,18 @@
+---
+description: 开发路线图、提示词归档、静态导出与架构检查；区分功能前置关系、源码引用和禁止依赖。
+kind: guide
+code:
+  paths:
+    - docs/roadmap.md
+    - tools/roadmap/*
+    - tools/check_architecture.py
+    - tools/test_architecture.py
+---
+
+# 开发路线图和架构检查
+
+先判断要改数据、展示还是依赖约束。`tools/roadmap/seed.py` 管功能、模块和规则索引；`architecture.py` 的 `describe` 描述源码引用。`app.js`、`map.js`、`architecture.js` 分别配合主页、关系图和架构视图。功能 DAG 是前置关系，不是调用顺序或测试通过证据。
+
+- 归档：`tools/roadmap/record.py` 的 `finish` 比对开发基线及指定文件的净变化。纯文档不建记录。私有资料不进入公开快照，不能手改旧请求或从 Git 逆推原文。`server.py` 是本机工作台；`export_static.py` 供社区构建导出，不能把工作台数据整目录发布。
+- 约束：`python -B tools/check_architecture.py --show` 看引用位置。`violations` 同时检查双向依赖、过期例外、受保护方向和多跳环。即使没有环也可能违规；让业务规则接收所需数据，而不是新增历史例外。
+- 回归：在 `tools/roadmap/test_roadmap.py` 找 `test_private_goal_and_module_stay_local_after_resync`，在 `tools/test_architecture.py` 找 `test_protected_directions_even_without_cycle`。归档输入另见 `tools/roadmap/test_capture.py`。

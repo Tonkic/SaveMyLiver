@@ -1,0 +1,23 @@
+---
+description: 活动包安装、社区订阅、归档校验、修复候选与回滚；区分归档摘要、图摘要和本机启用版本。
+kind: guide
+relations:
+  requires:
+    - events/graphs.mdx
+code:
+  paths:
+    - src/community.rs
+    - src/bundle.rs
+    - src/plugins.rs
+    - src/repair.rs
+    - tests/plugins.rs
+    - docs/plugins.md
+---
+
+# 活动包安装与修复
+
+1. `src/community.rs` 的 `fetch` 按索引 ID 和归档 SHA-256 取件，核实文件字节、清单身份和版本、图中的活动名称、游戏和日期。归档校验值不是图摘要，也不是用户审批。
+2. `src/bundle.rs` 的 `Bundle::decode` 检查成员，`program` 验证依赖闭包。拒绝额外路径、缺失子包与摘要冲突。`src/plugins.rs` 的 `from_state` 在安装状态和随附包间选择；修改走 `transaction`、`install_checked` 等入口，受锁和版本检查保护。不得手改 `active.json` 绕开安装。
+3. `src/repair.rs` 的 `stage` 需要匹配最新慢系统交接和原图。候选仍未安装，`checked_candidate` 在提升前复核基线；原图已变就停。自示教的实验凭据另走 `src/exploration/candidate.rs`。任何安装都不授予实机输入权。
+
+回归：`tests/plugins.rs` 中 `bundled_modules_are_pinned_and_extra_paths_rejected`、`community_checks_the_published_name`、`repair_is_bound_to_original_and_can_roll_back`。这些隔离 CLI 测试不代替场景验收。发布端查社区目录构建主题。

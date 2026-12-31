@@ -1,0 +1,30 @@
+---
+description: 视觉识别、像素锚点、OCR、只读等待、视角对准与小地图导航；双帧条件和坐标换算。
+kind: architecture
+relations:
+  requires:
+    - runtime/frames.mdx
+code:
+  paths:
+    - src/analysis.rs
+    - src/analysis/benchmark.rs
+    - src/analysis_tests.rs
+    - src/anchors.rs
+    - src/recognition.rs
+    - src/ocr_onnx.rs
+    - src/ocr_text.rs
+    - src/window/align.rs
+    - src/window/navigate.rs
+    - src/window/recognition_tests.rs
+    - src/window/wait.rs
+---
+
+# 视觉识别和导航是两层决策
+
+**先查输入数据。** `src/analysis.rs` 的 `analyze` 与 `analysis/benchmark.rs` 比较识别方法，不控制窗口。`src/anchors.rs` 检查遮罩与像素摘要。点击用窗口坐标，遮罩相对识别区；不能盖住点击点，也不能混用白字模式。
+
+**再查坐标和时间。** `src/ocr_text.rs` 的 `OcrLine` 保留裁剪内文本框和匹配文本；`src/ocr_onnx.rs` 是推理后端。`src/recognition.rs` 的 `recognize_ocr_with_engine` 选择引擎，上层做双帧判定与窗口坐标换算。检查是否重复加偏移。静态成立须来自递增的新帧，不能重复使用同一帧或靠固定延时。
+
+**最后查执行。** `src/window/wait.rs` 只等条件，不发键鼠。`align.rs` 做目标对准，`navigate.rs` 管转向、小地图与信标接近。到达一次和另一种停止条件一次不能合成确认；必须连续满足同一条件，等待复核期间不继续移动。识别命中也不能替代窗口输入许可。
+
+回归：`analysis_returns_auto_mask_and_method_scores`、`beacon_needs_two_consecutive_hits_of_the_same_condition` 及 `src/window/recognition_tests.rs` 的合成用例。

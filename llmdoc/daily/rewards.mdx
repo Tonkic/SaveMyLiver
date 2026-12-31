@@ -1,0 +1,22 @@
+---
+description: 只补领奖、内存预检与故障诊断；失败实例绑定、配置备份、回执不明和逐字节恢复。
+kind: guide
+relations:
+  requires:
+    - daily/patrol.mdx
+code:
+  paths:
+    - src/scripts/recovery.rs
+    - src/scripts/claims.rs
+    - src/scripts/claims/*.rs
+    - src/scripts/diagnosis.rs
+    - src/system_resources.rs
+---
+
+# 只补领奖不能变成重跑日常
+
+1. 先确认确实漏领。`src/scripts.rs` 的 `recover_rewards` 与 `claims.rs` 的 `run` 核实完全访问和明确确认。绑定原通道、批次、实例与任务，要求最新失败或停止实例已退出、输入已释放、队列可用。`diagnosis.rs` 的日志只能辅助判断。
+2. `claims::preflight` 和 `src/system_resources.rs` 的 `Guard` 同时检查宿主物理内存和提交余量。资源不足或无法采样时停止，不自动关窗或结束进程。共享的启动预检本身不等于授权补领。
+3. 核对本机审阅配方与配置摘要，参见 `recovery.rs` 和 `claims/store.rs`。请求只指明任务，不提供任意路径或补丁。先备份、留一次性回执，限定为单个领奖任务。`claims/observer.rs` 只等待和恢复；回执丢失或任务仍在运行时不能覆盖配置或再次派发。安全结束后恢复原字节，再单独核对奖励。
+
+回归查 `src/scripts/claims/tests.rs`：`stopped_is_not_release_and_idle_is_not_claim_exit`、`no_restore_or_dispatch_on_lost_receipt_or_live_claim` 和 `crash_backup_is_exclusive_and_restores_exact_bytes_after_reformatting`。不要提交个人配方或运行证据。
