@@ -1,5 +1,6 @@
 //! The interactive viewer is a separate instance of the installed application.
 use super::{
+    environment,
     policy::{Child, child_id},
     rdp,
 };
@@ -113,7 +114,7 @@ fn child() -> Result<Child> {
 }
 
 pub(crate) fn status() -> Result<Value> {
-    Ok(child()?.report(enabled()?))
+    Ok(environment::configured().append_to(child()?.report(enabled()?)))
 }
 
 pub(super) fn active() -> Result<Child> {
@@ -158,6 +159,7 @@ fn open() -> Result<()> {
         }
         _ => anyhow::bail!("已有活动或正在切换的子会话，请在原窗口处理"),
     };
+    environment::configured().check()?;
     if !enabled()? {
         ensure!(
             target == Child::Absent,
@@ -169,6 +171,7 @@ fn open() -> Result<()> {
             return Ok(());
         }
         console()?;
+        environment::configured().check()?;
         ensure!(
             child()? == target && !enabled()?,
             "系统状态已变化，未修改设置"
@@ -186,6 +189,7 @@ fn open() -> Result<()> {
     rdp::show(
         || {
             console()?;
+            environment::configured().check()?;
             target.check_start(enabled()?, child()?)
         },
         || {

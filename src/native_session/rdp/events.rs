@@ -173,6 +173,11 @@ impl Subscription {
             let detail = code
                 .map(|n| format!("{n} (0x{n:08X})"))
                 .unwrap_or_else(|| "无原因码".to_owned());
+            if *event == 4 && *code == Some(516) {
+                anyhow::bail!(
+                    "RDP {name}：{detail}。无法建立本机 RDP 传输连接。请在首页刷新并检查 RDP Wrapper 冲突、远程桌面服务和监听端口。此错误不能证明密码有误，请勿反复重连。"
+                );
+            }
             anyhow::bail!("RDP {name}：{detail}");
         }
         Ok(())

@@ -659,6 +659,13 @@ mod tests {
             true,
             &mut native,
         );
+        native.session.example_wrapper("absent");
+        capture(
+            "monitor_channels_native_conflict",
+            vec2(340., 460.),
+            false,
+            &mut native,
+        );
         native.session.example("active");
         capture(
             "monitor_channels_native_active",

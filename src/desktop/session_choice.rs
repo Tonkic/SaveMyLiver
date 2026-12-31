@@ -292,11 +292,22 @@ impl Choice {
         }
     }
 
+    fn wrapper_conflict(&self) -> bool {
+        self.state
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .is_some_and(|v| {
+                v["native_connect_blocker"] == "rdp_wrapper"
+                    && matches!(v["state"].as_str(), Some("absent" | "disconnected"))
+            })
+    }
+
     fn action(&self) -> (&'static str, Option<&'static str>) {
         match self.state.as_ref() {
             _ if self.active_id().is_some() => ("分身已连接 · 只读检查", None),
             Some(Err(_)) => ("无法确认分身状态", None),
             _ if self.viewer.is_some() => ("请在分身窗口确认或等待连接", None),
+            _ if self.wrapper_conflict() => ("检测到 RDP Wrapper", None),
             Some(Ok(v)) if v["state"] == "absent" => ("尚未打开", Some("打开桌面分身")),
             Some(Ok(v)) if v["state"] == "disconnected" && v["enabled"] == true => {
                 ("分身已断开", Some("重新连接"))
@@ -326,6 +337,17 @@ impl Choice {
                     self.invalidate();
                 }
             });
+            if self.wrapper_conflict() {
+                ui.colored_label(
+                    controls::palette(ui).danger,
+                    "原生分身可能连接超时（516），已暂停连接。",
+                );
+                caption(
+                    ui,
+                    "要保留多开，请选择上方的 Yomori。恢复系统原生服务可能影响多开，护肝酱不会自动修改。",
+                );
+                return;
+            }
             if let Some(label) = action {
                 launch = ui
                     .add(primary(ui, label).sized(ui.available_width()))
@@ -344,6 +366,12 @@ impl Choice {
             self.invalidate();
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn example_wrapper(&mut self, state: &str) {
+        self.mode = Mode::Native;
+        self.accept_status(Ok(json!({"state":state,"enabled":true,"session_id":3,"native_connect_blocker":"rdp_wrapper"})));
     }
 
     #[cfg(test)]
@@ -370,6 +398,22 @@ impl Choice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wrapper_blocks_only_new_connections_and_clears_on_refresh() {
+        let mut choice = Choice::default();
+        for state in ["absent", "disconnected"] {
+            choice.example_wrapper(state);
+            assert!(choice.wrapper_conflict());
+            assert!(choice.action().1.is_none());
+            choice.example(state);
+            assert!(choice.action().1.is_some());
+        }
+        choice.example_wrapper("active");
+        assert!(!choice.wrapper_conflict());
+        assert_eq!(choice.active_id(), Some(3));
+        assert!(choice.action().1.is_none());
+    }
+
     #[test]
     fn window_list_is_on_demand_and_bound_to_visible_child() {
         let mut choice = Choice::default();

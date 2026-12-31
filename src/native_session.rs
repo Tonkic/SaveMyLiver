@@ -5,6 +5,8 @@ use serde_json::Value;
 #[cfg(windows)]
 mod agent;
 #[cfg(any(windows, test))]
+mod environment;
+#[cfg(any(windows, test))]
 mod inventory;
 #[cfg(windows)]
 mod pipe;

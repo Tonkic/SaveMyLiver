@@ -70,6 +70,29 @@
   ],
   "prompts": [
     {
+      "id": "1f61d5756a8b48c0bc14c9099256b613",
+      "goal": "session",
+      "text": "桌面分身经常卡在正在连接，最后报 RDP OnDisconnected 516。希望能提前识别已知的远程桌面组件冲突，直接提示原因和替代方式，不要一直等到超时，也别自动改系统设置或影响多开。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-31",
+      "capturedAt": "2026-12-31T18:42:05+08:00",
+      "codeFiles": [
+        "src/desktop/overview.rs",
+        "src/desktop/session_choice.rs",
+        "src/native_session.rs",
+        "src/native_session/environment.rs",
+        "src/native_session/host.rs",
+        "src/native_session/rdp/events.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "647903c25d9f476b811278c46c0db4a0",
       "goal": "session",
       "text": "护肝酱打开桌面分身时，RDP 在 Connect 这一步报错 0x80020009，窗口随即关闭。请参考 DesktopTwin 修复这个问题。如果连接仍失败，希望能看到具体原因，不要反复自动重连。",

@@ -192,6 +192,8 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 管理器启动桌面分身时固定使用程序所在目录，标准输入、输出和错误流均不继承管理器的控制台句柄。窗口进程存在时不重复启动；进程启动成功不代表已连接。真实连接仍需本人确认。
 
+[服务配置预检](../src/native_session/environment.rs)只读 `TermService` 的 `ServiceDll`，不展开环境变量、不加载 DLL、不输出路径。文件名忽略大小写精确匹配 `rdpwrap.dll` 时，在首页和 `game_targets(scope:"native")` 标明冲突。独立分身进程在确认前、启用子会话前及调用 `Connect` 前复核。未识别的组件不判为 RDP Wrapper，也不表示连接已就绪。检查不更改服务、计划任务或防火墙，不影响 Yomori 或现有子会话。`OnDisconnected` 原因码 516 单独提供传输排障提示，不据此推断具体组件或认证失败。
+
 管理器用相同的可执行文件启动独立的 `native-session` 窗口进程，沿用安装版的更新活动锁。[会话入口](../src/native_session/host.rs)检查本机控制台和同桌面单实例，分别确认系统启用和创建或重连。[状态规则](../src/native_session.rs)区分无会话、已断开、活动和其他状态；连接前重查，重连后仍须匹配原编号。单实例锁不能阻止第三方程序并发连接。
 
 [RDP 窗口](../src/native_session/rdp.rs)在独立 STA 中使用系统 ATL 和 RDP ActiveX 控件。优先创建 11，无法创建可用的 COM 实例时才尝试 10。连接前订阅[控件事件](../src/native_session/rdp/events.rs)，处理窗口初始化消息，配置 32 位色深、本机回环地址、系统 RDP 端口和 CredSSP。仅读取系统端口，不改注册表或远程桌面策略，不读取账号凭据。复核子会话模式及关闭的自动重连、剪贴板和驱动器重定向。
