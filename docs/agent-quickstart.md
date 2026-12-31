@@ -21,9 +21,11 @@
 
 #### 列出分身窗口（实验）
 
-1. 分身内的代理与主桌面的 MCP 服务须使用同一 Windows 账户，从同一路径运行 `savemyliver.exe`。在**分身内**打开 PowerShell，默认安装时运行 `& "$env:LOCALAPPDATA\SaveMyLiver\savemyliver.exe" native-window-agent`。只读代理最多运行 5 分钟，按 **Ctrl+C** 可提前退出。不要在主桌面运行此命令。
-2. 在主桌面通过已连接的 SML MCP 调用 `game_targets`，传 `{"scope":"native_windows"}`。可另传 `process_exe`，例如 `"notepad.exe"`，只返回匹配的程序。不要传通道、自动连接或 Yomori 参数。若宿主还不接受新参数，重新加载 SML 工具或重启宿主。
-3. 查看 `windows` 中的程序文件名、进程号、客户区尺寸和前台状态。代理跳过最小化、不可见、无法核实进程或尺寸的窗口。结果不含标题、路径、图像或可操作的窗口引用。空列表不证明程序未运行。
+1. 在 AI 客户端的 SML 工具清单中查看 `game_targets` 的 `scope` 可选值。应同时包含 `native` 和 `native_windows`。若只看到 `all`、`registered` 和 `windows`，请核对客户端配置的程序路径，重新加载 SML 工具或重启客户端。安装包更新不代表当前会话已刷新工具清单。
+2. 在主桌面通过 SML MCP 调用 `game_targets`，传 `{"scope":"native"}`。确认 `state` 为 `active`，且分身是你要检查的桌面。
+3. 分身内的代理与主桌面的 MCP 服务须使用同一 Windows 账户，从同一路径运行 `savemyliver.exe`。在**分身内**打开 PowerShell，默认安装时运行 `& "$env:LOCALAPPDATA\SaveMyLiver\savemyliver.exe" native-window-agent`。非默认安装时，将引号内的路径替换为主桌面 MCP 配置中的完整可执行文件路径。代理最多运行 5 分钟，按 **Ctrl+C** 可提前退出。不要在主桌面运行此命令。
+4. 在主桌面通过 SML MCP 调用 `game_targets`，传 `{"scope":"native_windows"}`。可另传 `process_exe`，例如 `"notepad.exe"`，只返回匹配的程序。不要传通道、自动连接或 Yomori 参数。
+5. 查看 `windows` 中的程序文件名、进程号、客户区尺寸和前台状态。代理跳过最小化、不可见、无法核实进程或尺寸的窗口。结果不含标题、路径、图像或可操作的窗口引用。空列表不证明程序未运行。
 
 查询失败时先用 `scope:"native"` 确认分身为 `active`，再检查代理是否仍在运行。身份不符、会话改变或清单超限时，不返回部分结果，不改查主桌面或 Yomori。升级前先停止代理并关闭分身窗口。
 
