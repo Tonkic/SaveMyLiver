@@ -3,14 +3,6 @@ use super::*;
 use egui::{Align2, FontId, Sense, Stroke};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-const ACCENTS: [Color32; 5] = [
-    Color32::from_rgb(22, 131, 116),
-    Color32::from_rgb(57, 130, 65),
-    Color32::from_rgb(70, 84, 172),
-    Color32::from_rgb(42, 112, 163),
-    Color32::from_rgb(136, 80, 155),
-];
-
 pub(super) fn gauge(ui: &mut Ui, monitor: &resources::Monitor) {
     let pal = controls::palette(ui);
     let [cpu, memory, dedicated] = monitor.usage;
@@ -87,91 +79,149 @@ pub(super) fn gauge(ui: &mut Ui, monitor: &resources::Monitor) {
     }
 }
 
-fn header(ui: &mut Ui, index: usize, name: &str, task: Option<&Value>) {
-    let accent = ACCENTS[index % ACCENTS.len()];
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(
-        rect,
-        egui::CornerRadius {
-            nw: 16,
-            ne: 16,
-            sw: 0,
-            se: 0,
-        },
-        accent,
-    );
-    let white = Color32::WHITE;
-    p.text(
-        rect.left_center() + vec2(24., 0.),
-        Align2::CENTER_CENTER,
-        icon::MONITOR,
-        FontId::proportional(21.),
-        white,
-    );
-    let meta = ["progress", "elapsed"]
+fn progress(task: &Value) -> String {
+    ["progress", "elapsed"]
         .into_iter()
         .filter_map(|key| {
-            let text = task?[key].as_str()?.trim();
+            let text = task[key].as_str()?.trim();
             (!text.is_empty() && text != "-").then_some(text)
         })
         .collect::<Vec<_>>()
-        .join("  ·  ");
-    let fit = |text: &str, size, width| {
+        .join("  ·  ")
+}
+
+// One focus target for the name, metadata and ellipsis. Stop/connect live outside it.
+pub(super) fn details_row(ui: &mut Ui, width: f32, name: &str, meta: &str) -> egui::Response {
+    let pal = controls::palette(ui);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 44.), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            format!("查看通道详情：{name} {meta}"),
+        )
+    });
+    let hover = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.hovered() || response.has_focus(),
+        0.12,
+    );
+    let p = ui.painter();
+    let face = rect.shrink(3.);
+    let fill = if response.is_pointer_button_down_on() {
+        pal.control_gray
+    } else {
+        pal.card_bg.lerp_to_gamma(pal.active_tint, hover)
+    };
+    p.rect_filled(face, surface::RADIUS, fill);
+    if response.has_focus() {
+        p.rect_stroke(
+            face,
+            surface::RADIUS,
+            Stroke::new(1.5_f32, pal.link_blue),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let fit = |text: &str, size, width, color| {
         let mut job = egui::text::LayoutJob::simple_singleline(
             text.to_owned(),
             FontId::proportional(size),
-            white,
+            color,
         );
         job.wrap.max_width = width;
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         p.layout_job(job)
     };
-    let info = fit(&meta, 14., rect.width() * 0.5);
-    let title = fit(name, 16., rect.width() - info.size().x - 65.);
+    let info = fit(meta, 14., rect.width() * 0.5, pal.muted);
+    let title = fit(name, 16., (width - info.size().x - 66.).max(1.), pal.ink);
     p.galley(
-        rect.left_center() + vec2(43., -0.5 * title.size().y),
+        rect.left_center() + vec2(14., -0.5 * title.size().y),
         title,
-        white,
+        pal.ink,
     );
     p.galley(
-        rect.right_center() - vec2(14. + info.size().x, 0.5 * info.size().y),
+        rect.right_center() - vec2(44. + info.size().x, 0.5 * info.size().y),
         info,
-        white,
+        pal.muted,
     );
-    response.on_hover_text(format!("{name}  {meta}"));
+    p.text(
+        rect.right_center() - vec2(22., 0.),
+        Align2::CENTER_CENTER,
+        icon::DOTS_THREE,
+        FontId::proportional(18.),
+        pal.muted.lerp_to_gamma(pal.link_blue, hover),
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub(super) fn details(channel: &Value, name: &str, task: Option<&Value>) -> String {
+    let dims = match (channel["width"].as_u64(), channel["height"].as_u64()) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => format!("{w}×{h}"),
+        _ => String::new(),
+    };
+    overview::details(
+        name,
+        channel["id"].as_str().unwrap_or_default(),
+        &dims,
+        task,
+        &assistance::channel_window_lines(channel),
+        &assistance::channel_enabled_task_names(channel),
+    )
 }
 
 impl Desktop {
     pub(super) fn ready_card(&mut self, ui: &mut Ui, index: usize, channel: &Value) -> bool {
         let id = channel["id"].as_str().unwrap_or_default();
         let name = assistance::channel_label(channel, index);
-        let task = channel.get("running_task").filter(|v| v.is_object());
+        let uncertain = channel["task_uncertain"] == true;
+        let task = channel
+            .get("running_task")
+            .filter(|v| v.is_object() && !uncertain);
         let run = self.runs.get(id).cloned();
+        let meta = match task {
+            Some(task) => progress(task),
+            None if uncertain || run.as_ref().is_some_and(|r| !activity::compact(r)) => {
+                String::new()
+            }
+            None => "暂无任务".into(),
+        };
         let pal = controls::palette(ui);
         let mut stop = false;
         egui::Frame::new()
             .corner_radius(16)
             .fill(pal.card_bg)
-            .shadow(surface::shadow(pal, 2))
+            .stroke(Stroke::new(1_f32, pal.border.gamma_multiply(0.6)))
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
+                let width = ui.available_width();
+                ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 0.;
-                header(ui, index, &name, task);
+                if details_row(ui, width, &name, &meta)
+                    .on_hover_text(format!("{name}  {meta}\n查看窗口与已启用日常"))
+                    .clicked()
+                {
+                    self.detail = Some(details(channel, &name, task));
+                }
+                if task.is_none() && !uncertain && run.is_none() {
+                    return;
+                }
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .inner_margin(egui::Margin {
+                        left: 14,
+                        right: 12,
+                        top: 0,
+                        bottom: 10,
+                    })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 5.;
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.;
-                            if let Some(task) = task {
+                        if let Some(task) = task {
+                            ui.horizontal(|ui| {
                                 let title = task["name"]
                                     .as_str()
                                     .filter(|s| !s.trim().is_empty())
                                     .unwrap_or("队列任务");
-                                let width = (ui.available_width() - 126.).max(60.);
+                                let width = (ui.available_width() - 86.).max(60.);
                                 controls::left_label(
                                     ui,
                                     width,
@@ -179,54 +229,9 @@ impl Desktop {
                                     RichText::new(title).size(17.).strong().color(pal.ink),
                                 )
                                 .on_hover_text(title);
-                            } else if channel["task_uncertain"] == true {
-                                controls::pill(
-                                    ui,
-                                    Some(icon::WARNING_CIRCLE),
-                                    "任务待确认",
-                                    pal.orange_bg,
-                                    pal.launch_orange,
-                                );
-                            } else if let Some(r) = run.as_ref().filter(|r| !activity::compact(r)) {
-                                let label = if r["state"] != "running" {
-                                    "活动需关注"
-                                } else if r["mode"] == "event_watch" {
-                                    "只读演练"
-                                } else {
-                                    "活动运行中"
-                                };
-                                caption(ui, label);
-                            } else {
-                                caption(ui, "暂无运行任务");
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if controls::icon_btn(
-                                        ui,
-                                        icon::DOTS_THREE,
-                                        "通道详情 · 窗口与日常",
-                                        true,
-                                    ) {
-                                        let dims = match (
-                                            channel["width"].as_u64(),
-                                            channel["height"].as_u64(),
-                                        ) {
-                                            (Some(w), Some(h)) if w > 0 && h > 0 => {
-                                                format!("{w}×{h}")
-                                            }
-                                            _ => String::new(),
-                                        };
-                                        self.detail = Some(overview::details(
-                                            &name,
-                                            id,
-                                            &dims,
-                                            task,
-                                            &assistance::channel_window_lines(channel),
-                                            &assistance::channel_enabled_task_names(channel),
-                                        ));
-                                    }
-                                    if task.is_some() {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
                                         stop = controls::action_pill(
                                             ui,
                                             format!("{} 停止", icon::STOP),
@@ -238,15 +243,25 @@ impl Desktop {
                                         )
                                         .on_hover_text("停止此通道的任务")
                                         .clicked();
-                                    }
-                                },
+                                    },
+                                );
+                            });
+                        } else if uncertain {
+                            controls::pill(
+                                ui,
+                                Some(icon::WARNING_CIRCLE),
+                                "任务待确认",
+                                pal.orange_bg,
+                                pal.launch_orange,
                             );
-                        });
+                        }
                         if task.is_some_and(|t| t["type"] == "wrapper") {
                             caption(ui, "进程退出后释放队列");
                         }
                         if let Some(run) = run {
-                            controls::hairline(ui);
+                            if task.is_some() || uncertain {
+                                controls::hairline(ui);
+                            }
                             self.sml_run_inline(ui, id, &run);
                         }
                     });

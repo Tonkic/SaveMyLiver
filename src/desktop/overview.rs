@@ -181,6 +181,88 @@ mod tests {
     }
 
     #[test]
+    fn channel_row_opens_details_without_stopping_the_task() {
+        let task = json!({"id":"one", "name":"星海一号", "running_task":{
+            "name":"每日实训", "progress":"2 / 4", "elapsed":"00:18:42"
+        }});
+        for (size, dark) in [(vec2(340., 460.), true), (vec2(420., 680.), false)] {
+            let ctx = egui::Context::default();
+            theme_mode(&ctx, dark);
+            let mut app = Desktop::initial();
+            let render = |app: &mut Desktop, channel: &Value, events| {
+                let mut stop = false;
+                let out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            stop = app.ready_card(ui, 0, channel);
+                        });
+                    },
+                );
+                (out, stop)
+            };
+            let (out, _) = render(&mut app, &task, vec![]);
+            let center = |label: &str| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => {
+                            Some(t.pos + t.galley.size() * 0.5)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {label}"))
+            };
+            let name = center("星海一号");
+            let meta = center("2 / 4  ·  00:18:42");
+            let dots = center(icon::DOTS_THREE);
+            let stop = center(&format!("{} 停止", icon::STOP));
+            assert!(name.x < meta.x && meta.x < dots.x && dots.x < size.x);
+            assert!((name.y - dots.y).abs() < 1.5 && stop.y > name.y + 30.);
+            for pos in [name, meta, dots, stop] {
+                let button = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let (_, pressed) = render(
+                    &mut app,
+                    &task,
+                    vec![egui::Event::PointerMoved(pos), button(true)],
+                );
+                assert!(!pressed && app.detail.is_none());
+                let (_, stopped) = render(&mut app, &task, vec![button(false)]);
+                assert_eq!(stopped, pos == stop);
+                if pos != stop {
+                    assert!(app.detail.take().unwrap().contains("每日实训"));
+                }
+                assert!(app.detail.is_none() && app.job.is_none());
+            }
+            let mut idle = json!({"id":"one", "name":"星海一号"});
+            for uncertain in [false, true] {
+                idle["task_uncertain"] = json!(uncertain);
+                if uncertain {
+                    idle["running_task"] = task["running_task"].clone();
+                }
+                let (out, _) = render(&mut app, &idle, vec![]);
+                let has = |label: &str| {
+                    out.shapes.iter().any(|s| {
+                        matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(label))
+                    })
+                };
+                assert_eq!(has("暂无任务"), !uncertain);
+                assert_eq!(has("任务待确认"), uncertain);
+                assert!(!has("停止") && !has("每日实训"));
+            }
+        }
+    }
+
+    #[test]
     fn same_snapshot_paints_identically_during_and_after_poll() {
         for size in [vec2(340., 460.), vec2(420., 680.)] {
             let mut app = Desktop::initial();
@@ -787,6 +869,12 @@ mod tests {
             &mut cards,
         );
         capture("monitor_channels_dark", vec2(420., 715.), true, &mut cards);
+        capture(
+            "monitor_channels_compact",
+            vec2(340., 460.),
+            false,
+            &mut cards,
+        );
 
         let running_state = json!({
             "control_allowed": true,

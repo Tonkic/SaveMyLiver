@@ -70,6 +70,25 @@
   ],
   "prompts": [
     {
+      "id": "4e3fadb85c314d27bdeaf4d1a24275af",
+      "goal": "monitor",
+      "text": "参考 de-ai-ui-design 优化护肝酱的监控页。让人一眼看出哪些通道在跑、哪些需要处理，点通道标题就能看详情，别让查看详情误触连接或停止。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-01",
+      "capturedAt": "2027-01-01T04:53:30+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/channel_card.rs",
+        "src/desktop/overview.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "6dd3224fcdfc4d6dafbece609eaaceb8",
       "goal": "scripts",
       "text": "上次操作没收到回复，不该让下一次无关的操作也跟着卡住。请保留旧记录，按现在的实际占用判断能不能切换环境、更新和使用其他分身。能自动查清的就自己查，不要重复执行，也不要让我逐条清理历史或多点确认框。",

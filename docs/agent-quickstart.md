@@ -321,7 +321,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 - **只看进度时显式传 `action:"status"`。** `script_run` 省略动作时按 `start` 处理，默认等待。同步启动和 `wait` 默认等 300 秒，超时会尝试停止脚本（`stop_on_timeout:true`）。长任务优先用[脚本巡检](#脚本巡检与恢复)；`script_patrol` 的 `wait` 超时只返回状态。
 - 对持续循环运行的辅助脚本（例如自动战斗或日常），可向 `script_run` 传入 `pre_check`（启动前显存双帧校验 `reject_if` / `require`）、`post_check`（脚本自然结束后核验是否出现假完成/仍停在登录页）、`stall_timeout_secs`（画面静默卡死早停/告警，可选 `stop_on_stall`）、可组合多规则 `stop_watch`（支持同时合并 `pack`、`packs`、`conditions`、`region`+`sha256`、`color_blob` 与 `ocr`（建议传小框 `region` 或 `ocr_scale: 2`）；设 `stop_on_match: false` 可仅返回 `stop_watch_alert` 而不杀游戏，便于登录/更新弹窗人工接管）、`stop_script_only: true`（在支持的 Yomori 上仅停脚本进程尽量保留游戏窗口）及 `timeout_secs`；结束/停止时自动附带 `remaining_windows`，`status` 同步返回 `active_windows`、`input_locked`、脱敏 `recent_logs` 且支持 `include_image: true` 一次查看状态与画面。
 - 脚本内部选项、手工包装脚本和日历规则仍在主控或第三方脚本中管理。Agent 不直连 Yomori 或用原始透传绕过 SML 的任务交接。
-- 护肝酱桌面端“监控”页以只读方式实时呈现各通道状态、前台窗口及 Yomori 当前运行任务（运行中提供紧急停止入口），并承载 SML 声明式活动包的运行与 AI 慢系统修复。
+- 在护肝酱桌面端打开 **监控**，查看通道状态和 Yomori 当前任务。选择通道标题行或 **…**，查看窗口摘要和已启用日常。查看详情不会连接通道或停止任务。要停止单个通道的任务，选择任务旁的 **停止**，不要选上方的 **停止队列**。此页也提供活动包运行记录和 AI 修复入口。
 
 ### 按运行实例查看进度和预约退出验收
 

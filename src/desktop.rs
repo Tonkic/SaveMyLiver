@@ -1224,6 +1224,15 @@ impl Desktop {
         let busy = self.job.is_some();
         let queue_banner = assistance::queue_banner(self.connection_state.as_ref());
         let ready = assistance::ready_channel_ids(self.connection_state.as_ref());
+        let show_summary = self.launching
+            || self.connecting
+            || self.checking
+            || self.yomori_offline
+            || ready.is_empty()
+            || self
+                .connection_state
+                .as_ref()
+                .is_some_and(|s| s["control_allowed"] != true);
         let mut launch_clicked = false;
         let mut refresh_clicked = false;
         let mut detail_clicked = false;
@@ -1231,16 +1240,16 @@ impl Desktop {
         egui::Frame::new().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 5.;
-                let (chip_bg, chip_fg, chip_text) = if self.yomori_offline {
-                    (pal.danger_bg, pal.danger, "离线")
-                } else if queue_banner.is_some() {
-                    (pal.orange_bg, pal.launch_orange, "队列中")
-                } else if !ready.is_empty() {
-                    (pal.green_bg, pal.green, "Yomori")
+                if self.yomori_offline {
+                    controls::status_chip(ui, pal.danger_bg, pal.danger, "离线");
                 } else {
-                    (pal.surface, pal.muted, "等待连接")
-                };
-                controls::status_chip(ui, chip_bg, chip_fg, chip_text);
+                    let status = if show_summary {
+                        "Yomori".to_owned()
+                    } else {
+                        format!("{} 个通道就绪", ready.len())
+                    };
+                    ui.label(RichText::new(status).size(15.).color(pal.ink));
+                }
                 let mode = if self.full_access {
                     RichText::new(format!("{} 完全访问", icon::SHIELD_WARNING))
                         .color(pal.launch_orange)
@@ -1264,16 +1273,7 @@ impl Desktop {
                     }
                 });
             });
-            if self.launching
-                || self.connecting
-                || self.checking
-                || self.yomori_offline
-                || ready.is_empty()
-                || self
-                    .connection_state
-                    .as_ref()
-                    .is_some_and(|s| s["control_allowed"] != true)
-            {
+            if show_summary {
                 caption(
                     ui,
                     if self.connection.is_empty() {
@@ -1286,8 +1286,8 @@ impl Desktop {
             if let Some(banner) = &queue_banner {
                 ui.add_space(6.);
                 egui::Frame::new()
-                    .fill(pal.danger_bg)
-                    .stroke(egui::Stroke::new(1_f32, pal.danger_border))
+                    .fill(pal.card_bg)
+                    .stroke(egui::Stroke::new(1_f32, pal.border))
                     .corner_radius(12)
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
@@ -1298,7 +1298,7 @@ impl Desktop {
                                 ui,
                                 w,
                                 34.,
-                                RichText::new(banner).size(14.).color(pal.danger).strong(),
+                                RichText::new(banner).size(14.).color(pal.ink),
                             )
                             .on_hover_text(banner);
                             ui.with_layout(
@@ -1307,7 +1307,7 @@ impl Desktop {
                                     if controls::action_pill(
                                         ui,
                                         format!("{} 停止队列", icon::STOP),
-                                        pal.card_bg,
+                                        pal.danger_bg,
                                         pal.danger_hover,
                                         pal.danger,
                                         Some(pal.danger_border),
@@ -1514,70 +1514,47 @@ impl Desktop {
             for (index, c) in &offline_channels {
                 let id = c["id"].as_str().unwrap_or_default().to_owned();
                 let name = assistance::channel_label(c, *index);
-                let dims = match (c["width"].as_u64(), c["height"].as_u64()) {
-                    (Some(w), Some(h)) if w > 0 && h > 0 => format!("{w}×{h}"),
-                    _ => String::new(),
-                };
-                let windows = assistance::channel_window_lines(c);
-                let enabled_tasks = assistance::channel_enabled_task_names(c);
                 let state = if c["state"] == "Connected" {
                     "连接中"
                 } else {
                     "未连接"
                 };
                 ui.push_id(&id, |ui| {
-                    controls::card(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.;
-                            let (dot_r, _) =
-                                ui.allocate_exact_size(vec2(10., 32.), egui::Sense::hover());
-                            ui.painter().circle_filled(dot_r.center(), 4., pal.steel);
-                            let right_reserve = if can_connect { 112. } else { 42. };
-                            let width = (ui.available_width() - right_reserve).max(60.);
-                            controls::left_label(
-                                ui,
-                                width,
-                                32.,
-                                RichText::new(&name).size(15.5).color(pal.muted),
-                            )
-                            .on_hover_text(format!("{name} · {id} · {state}"));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if controls::icon_btn(
+                    egui::Frame::new()
+                        .fill(pal.card_bg)
+                        .corner_radius(16)
+                        .stroke(egui::Stroke::new(1_f32, pal.border.gamma_multiply(0.6)))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.;
+                                let reserve = if can_connect { 86. } else { 0. };
+                                let width = (ui.available_width() - reserve).max(100.);
+                                let meta = if can_connect { "" } else { state };
+                                if channel_card::details_row(ui, width, &name, meta)
+                                    .on_hover_text(format!(
+                                        "{name} · {id} · {state}\n查看窗口与已启用日常"
+                                    ))
+                                    .clicked()
+                                {
+                                    self.detail = Some(channel_card::details(c, &name, None));
+                                }
+                                if can_connect
+                                    && controls::outlined_pill(
                                         ui,
-                                        icon::DOTS_THREE,
-                                        "通道详情 · 窗口与日常",
+                                        if state == "连接中" {
+                                            state
+                                        } else {
+                                            "连接"
+                                        },
                                         true,
-                                    ) {
-                                        self.detail = Some(overview::details(
-                                            &name,
-                                            &id,
-                                            &dims,
-                                            None,
-                                            &windows,
-                                            &enabled_tasks,
-                                        ));
-                                    }
-                                    if can_connect
-                                        && controls::outlined_pill(
-                                            ui,
-                                            if state == "连接中" {
-                                                state
-                                            } else {
-                                                "连接"
-                                            },
-                                            true,
-                                            !busy,
-                                        )
-                                        .clicked()
-                                    {
-                                        connect_channel = Some(id.clone());
-                                    }
-                                },
-                            );
+                                        !busy,
+                                    )
+                                    .clicked()
+                                {
+                                    connect_channel = Some(id.clone());
+                                }
+                            });
                         });
-                    });
                 });
                 ui.add_space(6.);
             }
