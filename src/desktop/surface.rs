@@ -7,6 +7,11 @@ pub(super) const INLINE: f32 = 34.;
 pub(super) const ICON: f32 = 32.;
 pub(super) const TILE: f32 = 68.;
 pub(super) const GAP: f32 = 8.;
+pub(super) const HALF_GAP: f32 = GAP * 0.5;
+pub(super) const NAV_ITEM: f32 = 44.;
+pub(super) const BODY: f32 = 16.;
+pub(super) const CAPTION: f32 = 14.;
+pub(super) const GLYPH: f32 = 20.;
 pub(super) const RADIUS: u8 = 12;
 
 pub(super) fn shadow(pal: Palette, lift: u8) -> egui::epaint::Shadow {
@@ -128,12 +133,12 @@ impl Button {
     pub(super) fn sized(mut self, width: f32) -> Self {
         self.width = Some(width);
         self.height = CONTROL;
-        self.font = 16.;
+        self.font = BODY;
         self
     }
     pub(super) fn tool(ui: &Ui, symbol: &str) -> Self {
         let mut button = Self::secondary(ui, symbol).sized(CONTROL);
-        button.font = 20.;
+        button.font = GLYPH;
         button
     }
 }

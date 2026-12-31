@@ -355,7 +355,9 @@ mod tests {
                 app.yomori_offline = true;
                 let ctx = egui::Context::default();
                 theme_mode(&ctx, dark);
+                let mut anchor = None;
                 for frame in 0..3 {
+                    app.yomori_offline = frame != 1;
                     let out = ctx.run(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -386,11 +388,25 @@ mod tests {
                                 _ => None,
                             })
                             .unwrap_or_else(|| panic!("missing {label} at {size:?} frame {frame}"));
+                        if label == "一键每日" {
+                            assert_eq!(*anchor.get_or_insert(center), center);
+                        }
                         assert!(
                             clip.contains(center),
                             "{label}: {center:?} outside {clip:?} at {size:?} frame {frame}"
                         );
                     }
+                    let has = |label: &str| {
+                        out.shapes.iter().any(|s| {
+                        matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label && s.clip_rect.contains(t.pos + t.galley.size() * 0.5))
+                    })
+                    };
+                    assert_eq!(has("启动 Yomori"), app.yomori_offline);
+                    assert!(has(if app.yomori_offline {
+                        "未连接 Yomori"
+                    } else {
+                        "正在检查每日配置…"
+                    }));
                     assert!(app.job.is_none());
                 }
             }

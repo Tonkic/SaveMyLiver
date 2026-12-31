@@ -155,8 +155,8 @@ pub(super) fn list_panel(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(pal.card_bg)
         .stroke(Stroke::new(1_f32, pal.border.gamma_multiply(0.6)))
-        .corner_radius(14)
-        .inner_margin(egui::Margin::symmetric(12, 5))
+        .corner_radius(surface::RADIUS)
+        .inner_margin(egui::Margin::symmetric(12, 4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             body(ui);
@@ -243,13 +243,38 @@ pub(super) fn game_heading(ui: &mut Ui, name: &str) {
     });
 }
 
-/// Compact section heading for Monitor and Settings.
+/// Compact section heading for Monitor.
 pub(super) fn group_heading(ui: &mut Ui, text: &str) {
     let pal = palette(ui);
     ui.horizontal(|ui| {
         ui.add_space(4.);
         ui.label(RichText::new(text).size(14.).strong().color(pal.muted));
     });
+}
+
+/// Use a text-height heading, not a button-height row, above each settings group.
+pub(super) fn settings_heading(ui: &mut Ui, title: &str, detail: Option<&str>) {
+    let pal = palette(ui);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::hover());
+    let label = ui.painter().text(
+        rect.left_center() + vec2(surface::HALF_GAP, 0.),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(surface::CAPTION),
+        pal.muted,
+    );
+    if let Some(detail) = detail {
+        let left = label.right_center() + vec2(surface::GAP, 0.);
+        single_line(
+            ui,
+            left,
+            rect.right() - left.x,
+            detail,
+            surface::CAPTION,
+            pal.muted,
+        );
+        response.on_hover_text(detail);
+    }
 }
 
 /// Strictly left-aligned truncated label inside a bounded horizontal slot (never centered!).
@@ -496,7 +521,7 @@ pub(super) fn glyph(symbol: &'static str) -> egui::Button<'static> {
 
 pub(super) fn nav_item(ui: &mut Ui, width: f32, symbol: &str, name: &str, active: bool) -> bool {
     let pal = palette(ui);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 46.), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, surface::NAV_ITEM), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,
@@ -512,38 +537,100 @@ pub(super) fn nav_item(ui: &mut Ui, width: f32, symbol: &str, name: &str, active
         0.12,
     );
     let p = ui.painter();
-    let hover_rect = rect.shrink2(vec2(3., 2.));
-    p.rect_filled(
-        hover_rect,
-        surface::RADIUS,
-        pal.nav_bg.lerp_to_gamma(pal.surface, hover),
-    );
-    if t > 0.0 {
-        let bar = Rect::from_center_size(rect.center_top() - vec2(0., 3.), vec2(28. * t, 3.));
-        p.rect_filled(bar, 2., pal.link_blue.gamma_multiply(t));
+    let fill = pal
+        .nav_bg
+        .lerp_to_gamma(pal.surface, hover)
+        .lerp_to_gamma(pal.active_tint, t);
+    p.rect_filled(rect, surface::RADIUS, fill);
+    if t > 0. {
+        let marker = Rect::from_center_size(rect.center_bottom() - vec2(0., 3.), vec2(22. * t, 2.));
+        p.rect_filled(marker, 1., pal.link_blue.gamma_multiply(t));
+    }
+    if response.has_focus() {
+        p.rect_stroke(
+            rect,
+            surface::RADIUS,
+            Stroke::new(1.5_f32, pal.link_blue),
+            egui::StrokeKind::Inside,
+        );
     }
     let color = pal
         .muted
         .lerp_to_gamma(pal.ink, hover)
         .lerp_to_gamma(pal.link_blue, t);
-    ui.painter().text(
-        rect.center() + vec2(0., -9.),
-        Align2::CENTER_CENTER,
-        symbol,
-        FontId::proportional(20.),
+    let label = p.layout_no_wrap(
+        name.to_owned(),
+        FontId::proportional(surface::CAPTION),
         color,
     );
-    ui.painter().text(
-        rect.center() + vec2(0., 11.),
+    let gap = surface::HALF_GAP;
+    let left = rect.center() - vec2((surface::GLYPH + gap + label.size().x) * 0.5, 0.);
+    p.text(
+        left + vec2(surface::GLYPH * 0.5, 0.),
         Align2::CENTER_CENTER,
-        name,
-        FontId::proportional(14.),
+        symbol,
+        FontId::proportional(surface::GLYPH),
+        color,
+    );
+    p.galley(
+        left + vec2(surface::GLYPH + gap, -label.size().y * 0.5),
+        label,
         color,
     );
     response
-        .on_hover_text(name)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
+}
+
+#[test]
+fn navigation_keeps_the_same_target_when_selected_or_pressed() {
+    for width in [340., 420.] {
+        let ctx = egui::Context::default();
+        super::theme(&ctx);
+        let frame = |active, events| {
+            let mut hit = false;
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 460.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let tab = (width - 24. - 3. * surface::HALF_GAP) / 4.;
+                        hit = nav_item(ui, tab, icon::HOUSE, "首页", active);
+                    });
+                },
+            );
+            let bounds = |name: &str| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == name => {
+                            Some(Rect::from_min_size(t.pos, t.galley.size()))
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            (hit, bounds(icon::HOUSE), bounds("首页"))
+        };
+        let (_, icon, name) = frame(false, vec![]);
+        assert!(icon.right() < name.left() && (icon.center().y - name.center().y).abs() < 1.5);
+        for pos in [icon.center(), name.center()] {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Default::default(),
+            };
+            assert_eq!(
+                frame(false, vec![egui::Event::PointerMoved(pos), press(true)]),
+                (false, icon, name)
+            );
+            assert_eq!(frame(true, vec![press(false)]), (true, icon, name));
+        }
+    }
 }
 
 pub(super) fn toggle(
@@ -554,7 +641,8 @@ pub(super) fn toggle(
 ) -> Option<Result<Value>> {
     let pal = palette(ui);
     let id = ui.make_persistent_id(("settings-toggle", title));
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), surface::CONTROL), Sense::click());
     row_feedback(ui, &resp);
     let mut resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let result = resp.clicked().then(|| save(!*value));
@@ -570,7 +658,7 @@ pub(super) fn toggle(
         rect.left_center() + vec2(6., 0.),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(16.),
+        FontId::proportional(surface::BODY),
         pal.ink,
     );
     let center = rect.right_center() - vec2(30., 0.);
@@ -591,7 +679,8 @@ pub(super) fn section(ui: &mut Ui, title: &str, glyph: &str, body: impl FnOnce(&
     let pal = palette(ui);
     let id = ui.make_persistent_id(title);
     let mut open = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), surface::CONTROL), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() {
         open = !open;
@@ -603,14 +692,14 @@ pub(super) fn section(ui: &mut Ui, title: &str, glyph: &str, body: impl FnOnce(&
         rect.left_center() + vec2(14., 0.),
         Align2::CENTER_CENTER,
         glyph,
-        FontId::proportional(20.),
+        FontId::proportional(surface::GLYPH),
         pal.ink,
     );
     p.text(
         rect.left_center() + vec2(38., 0.),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(16.),
+        FontId::proportional(surface::BODY),
         pal.ink,
     );
     let t = ui.ctx().animate_bool_with_time(id.with("open"), open, 0.16);

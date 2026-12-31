@@ -387,7 +387,11 @@ fn primary(ui: &Ui, text: impl Into<String>) -> surface::Button {
 }
 fn caption(ui: &mut Ui, text: impl Into<String>) {
     let pal = controls::palette(ui);
-    ui.label(RichText::new(text.into()).size(14.).color(pal.muted));
+    ui.label(
+        RichText::new(text.into())
+            .size(surface::CAPTION)
+            .color(pal.muted),
+    );
 }
 fn targets() -> Result<Vec<String>> {
     let path = packs::home()?.join("local/targets.json");
@@ -1544,9 +1548,10 @@ impl Desktop {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
-        controls::group_heading(ui, "自动化与权限");
+        ui.spacing_mut().item_spacing.y = surface::HALF_GAP;
+        controls::settings_heading(ui, "自动化与权限", None);
         controls::list_panel(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.;
+            ui.spacing_mut().item_spacing.y = 1.;
             if let Some(result) = controls::toggle(
                 ui,
                 "中断时交给 AI",
@@ -1565,9 +1570,9 @@ impl Desktop {
                 self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
         });
-        controls::group_heading(ui, "外观与桌宠");
+        controls::settings_heading(ui, "外观与桌宠", None);
         controls::list_panel(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.;
+            ui.spacing_mut().item_spacing.y = 1.;
             if let Some(result) = controls::toggle(
                 ui,
                 "桌面小人（2D 桌宠）",
@@ -1594,9 +1599,9 @@ impl Desktop {
             }
         });
         self.updates.show(ui, self.standalone_pet);
-        controls::group_heading(ui, "工具与接入");
+        controls::settings_heading(ui, "工具与接入", None);
         controls::list_panel(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.;
+            ui.spacing_mut().item_spacing.y = 1.;
             section(ui, "辅助脚本", icon::STACK, |ui| self.scripts(ui));
             controls::hairline(ui);
             section(ui, "插件打包", icon::PACKAGE, |ui| {
@@ -1754,8 +1759,8 @@ impl Desktop {
         }
 
         egui::TopBottomPanel::bottom("nav")
-            // Reserve the 46-point controls and both margins before the first layout pass.
-            .exact_height(58.)
+            // Reserve both margins before the first layout pass.
+            .exact_height(surface::NAV_ITEM + 12.)
             .frame(
                 egui::Frame::new()
                     .fill(pal.nav_bg)
@@ -1768,6 +1773,7 @@ impl Desktop {
                     egui::Stroke::new(1_f32, pal.border.gamma_multiply(0.55)),
                 );
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = surface::HALF_GAP;
                     let width = (ui.available_width() - 3. * ui.spacing().item_spacing.x) / 4.;
                     for i in [HOME, 0, 1, 2] {
                         let (symbol, name) = if i == HOME {

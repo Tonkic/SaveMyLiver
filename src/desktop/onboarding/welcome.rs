@@ -58,34 +58,24 @@ impl Desktop {
             Err(e) => self.message = format!("分身选择未保存：{e}"),
             Ok(false) => (),
         }
-        ui.add_space(4.);
+        ui.add_space(surface::HALF_GAP);
         let native = self.session.native();
         let running = self.daily_running();
         let height = ui.available_height();
-        let pal = controls::palette(ui);
-        // Keep the actions anchored when the background check finds Yomori offline.
-        let reserve = if native { 298. } else { 254. };
-        let room = (height - reserve).max(0.);
-        let compact = room < 156.;
-        let size = (room - 62.).clamp(0., 112.);
-        let avatar = self.brand_avatar(ui.ctx()).id();
         ui.vertical_centered(|ui| {
-            ui.add_space(((room - size - 68.) * 0.4).max(0.));
-            if size >= 48. {
-                ui.add(egui::Image::new((avatar, vec2(size, size))));
-            }
-            ui.label(
-                RichText::new(if native {
-                    "桌面分身"
-                } else {
-                    "游戏日常"
-                })
-                .strong()
-                .size(if compact { 23. } else { 28. })
-                .color(pal.ink),
-            );
-            ui.add_space(if compact { 4. } else { 18. });
             if native {
+                let size = (height - 360.).clamp(0., 88.);
+                if size >= 48. {
+                    let avatar = self.brand_avatar(ui.ctx()).id();
+                    ui.add(egui::Image::new((avatar, vec2(size, size))));
+                }
+                ui.label(
+                    RichText::new("桌面分身")
+                        .strong()
+                        .size(22.)
+                        .color(controls::palette(ui).ink),
+                );
+                ui.add_space(surface::HALF_GAP);
                 if self.job.is_some() && matches!(self.job_kind, JobKind::Environment) {
                     ui.spinner();
                     ui.label("正在切换环境，请核对系统确认框并等待结果。");
@@ -109,6 +99,8 @@ impl Desktop {
                     }
                 }
             } else {
+                // Leave the same room for the launch button before and after detection.
+                ui.add_space(((height - 328.) * 0.45).clamp(0., 96.));
                 self.prompt_panel(ui, running);
                 if self.yomori_offline
                     && !running
@@ -142,6 +134,10 @@ impl Desktop {
     fn prompt_panel(&mut self, ui: &mut Ui, running: bool) {
         controls::card(ui, |ui| {
             let pal = controls::palette(ui);
+            if self.home.is_welcome() && ui.ctx().screen_rect().height() >= 560. {
+                ui.spacing_mut().item_spacing.y = surface::GAP * 2.;
+            }
+            let ready = self.daily_header(ui, running);
             ui.horizontal(|ui| {
                 let width = (ui.available_width() - surface::CONTROL - surface::GAP).max(0.);
                 let (rect, choose) =
@@ -187,7 +183,7 @@ impl Desktop {
                     at + vec2(21., 0.),
                     egui::Align2::CENTER_CENTER,
                     icon::GAME_CONTROLLER,
-                    egui::FontId::proportional(21.),
+                    egui::FontId::proportional(surface::GLYPH),
                     pal.link_blue,
                 );
                 let multiple = games.len() > 1;
@@ -197,7 +193,7 @@ impl Desktop {
                     at + vec2(40., 0.),
                     width - 40. - reserve,
                     title,
-                    16.,
+                    surface::BODY,
                     pal.ink,
                 );
                 if multiple {
@@ -205,7 +201,7 @@ impl Desktop {
                         rect.right_center() - vec2(32., 0.),
                         egui::Align2::RIGHT_CENTER,
                         format!("{} 款", games.len()),
-                        egui::FontId::proportional(14.),
+                        egui::FontId::proportional(surface::CAPTION),
                         pal.muted,
                     );
                 }
@@ -226,7 +222,7 @@ impl Desktop {
                 }
                 self.more_actions(ui);
             });
-            self.daily_actions(ui, running);
+            self.daily_actions(ui, running, ready);
             self.home.copy_feedback(ui);
         });
     }

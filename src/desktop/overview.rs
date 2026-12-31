@@ -100,6 +100,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_keep_permissions_and_update_controls_in_view() {
+        for size in [vec2(340., 460.), vec2(420., 680.), vec2(440., 680.)] {
+            for dark in [false, true] {
+                let ctx = egui::Context::default();
+                theme_mode(&ctx, dark);
+                let mut app = Desktop::initial();
+                app.page = 2;
+                app.dark_mode = dark;
+                app.updates = update::Updates::preview();
+                let frame = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    },
+                    |ctx| app.panel(ctx),
+                );
+                let visible = |label: &str| {
+                    let (rect, clip) = frame
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == label => Some((
+                                egui::Rect::from_min_size(t.pos, t.galley.size()),
+                                s.clip_rect,
+                            )),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {label} at {size:?}"));
+                    assert!(
+                        clip.expand(1.).contains_rect(rect),
+                        "{label} at {size:?}: {rect:?} outside {clip:?}"
+                    );
+                    rect
+                };
+                for label in [
+                    "中断时交给 AI",
+                    "完全访问模式（免审批）",
+                    "深色外观",
+                    "检查更新",
+                ] {
+                    visible(label);
+                }
+                if size.y >= 680. {
+                    assert!(visible("辅助脚本").bottom() < visible("插件打包").top());
+                    assert!(visible("高级").bottom() < visible("首页").top());
+                }
+                assert!(app.job.is_none() && app.confirm.is_none());
+            }
+        }
+    }
+
+    #[test]
     fn three_separate_resource_rings_above_tasks_in_both_themes() {
         for size in [vec2(340., 460.), vec2(420., 680.)] {
             for dark in [false, true] {
@@ -944,6 +996,7 @@ mod tests {
 
         let mut set_app = Desktop::initial();
         set_app.page = 2;
+        set_app.updates = update::Updates::preview();
         set_app.full_access = true;
         set_app.compatibility = true;
         for (suffix, size, dark) in sizes {

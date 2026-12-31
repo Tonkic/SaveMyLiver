@@ -70,6 +70,34 @@
   ],
   "prompts": [
     {
+      "id": "e3adcb5b9b214ef5bbabdac81404a940",
+      "goal": "scripts",
+      "text": "继续优化护肝酱桌面界面。首页把角色和每日任务放在一起，底部导航要一眼看清当前页。统一按钮、文字和间距，让默认窗口能看到设置里的常用入口，别藏起权限和重启提示。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-01",
+      "capturedAt": "2027-01-01T05:45:22+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/controls.rs",
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/quick.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/surface.rs",
+        "src/desktop/update.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "agent",
+        "c0332b4f86084bb79af6a2a83dd958c3"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "4d073e0c3dd74693bb9864acd0b4cfa3",
       "goal": "scripts",
       "text": "我想让每日脚本失败后不要漏领奖。能不能在确认原任务已结束、资源足够、任务和配置摘要都没变时，只临时执行已审阅的领奖任务，完成后自动恢复原配置；如果无法确认就停下，不要重跑送礼、刷体力或其他消费项。",

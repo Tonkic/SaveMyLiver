@@ -505,17 +505,25 @@ impl Updates {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn preview() -> Self {
+        let mut updates = Self::initial(Ok(Channel::Stable), None, false);
+        updates.status = "已是所选通道的最新版本".into();
+        updates
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui, standalone_pet: bool) {
-        controls::group_heading(ui, "软件更新");
+        let sha = BUILD.and_then(|s| s.get(..8)).unwrap_or("未知提交");
+        let kind = match KIND {
+            Some("beta") => "测试版",
+            Some("stable") => "正式版",
+            _ => "源码版",
+        };
+        let display = env!("SML_DISPLAY_VERSION");
+        let version = format!("当前 {kind} {display} · {sha}");
+        controls::settings_heading(ui, "软件更新", Some(&version));
         controls::list_panel(ui, |ui| {
-            let sha = BUILD.and_then(|s| s.get(..8)).unwrap_or("未知提交");
-            let kind = match KIND {
-                Some("beta") => "测试版",
-                Some("stable") => "正式版",
-                _ => "源码版",
-            };
-            let display = env!("SML_DISPLAY_VERSION");
-            caption(ui, format!("当前 {kind} {display} · {sha}"));
+            ui.spacing_mut().item_spacing.y = super::surface::HALF_GAP;
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().interact_size.y = super::surface::INLINE;
                 for (channel, name) in [(Channel::Stable, "正式版"), (Channel::Beta, "测试版")]

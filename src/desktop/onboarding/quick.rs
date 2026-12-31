@@ -154,26 +154,57 @@ impl Desktop {
         (format!("已绑定并启用 {ready} 项"), true)
     }
 
-    pub(super) fn daily_actions(&mut self, ui: &mut Ui, running: bool) {
+    pub(super) fn daily_header(&mut self, ui: &mut Ui, running: bool) -> bool {
         let (summary, ready) = if running {
             ("队列运行中".to_owned(), false)
         } else {
             self.daily_status()
         };
         let pal = controls::palette(ui);
+        let landing = self.home.is_welcome();
+        let large =
+            landing && ui.available_width() >= 320. && ui.ctx().screen_rect().height() >= 560.;
         ui.horizontal(|ui| {
+            let height = if large {
+                88.
+            } else if landing {
+                56.
+            } else {
+                surface::ICON
+            };
             let width = ui.available_width() - surface::ICON - surface::GAP;
-            controls::left_label(
+            let (rect, status) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+            let mut left = rect.left_center();
+            if large {
+                let avatar = self.brand_avatar(ui.ctx()).id();
+                let image = egui::Rect::from_min_size(rect.min, vec2(height, height));
+                ui.painter().image(
+                    avatar,
+                    image,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+                left.x = image.right() + surface::GAP;
+            }
+            if landing {
+                ui.painter().text(
+                    left - vec2(0., 13.),
+                    egui::Align2::LEFT_CENTER,
+                    "游戏日常",
+                    egui::FontId::proportional(if large { 26. } else { 22. }),
+                    pal.ink,
+                );
+                left.y += 15.;
+            }
+            controls::single_line(
                 ui,
-                width,
-                surface::ICON,
-                RichText::new(&summary).size(14.).color(if ready {
-                    pal.link_blue
-                } else {
-                    pal.muted
-                }),
-            )
-            .on_hover_text(&summary);
+                left,
+                rect.right() - left.x,
+                &summary,
+                surface::CAPTION,
+                if ready { pal.link_blue } else { pal.muted },
+            );
+            status.on_hover_text(&summary);
             let idle = self.job.is_none() && self.home.quick.reading.is_none();
             if controls::icon_btn(
                 ui,
@@ -185,6 +216,10 @@ impl Desktop {
                 self.last_overview = Instant::now() - Duration::from_secs(5);
             }
         });
+        ready
+    }
+
+    pub(super) fn daily_actions(&mut self, ui: &mut Ui, running: bool, ready: bool) {
         ui.horizontal(|ui| {
             let width = (ui.available_width() - surface::GAP) * 0.5;
             let run = if running {
