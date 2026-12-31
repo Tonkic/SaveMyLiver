@@ -359,7 +359,7 @@ fn pause(stop: &Path, ms: u64) -> Result<()> {
 
 fn batch_error(error: anyhow::Error, completed: usize) -> anyhow::Error {
     if commands::settled_failure(&error) {
-        return error.context(format!("direct input interrupted; completed={completed}"));
+        return anyhow::anyhow!("direct input interrupted; completed={completed}; {error}");
     }
     anyhow::anyhow!(
         "direct input interrupted; completed={completed}; verify delivery and release, then recheck the target: {error}"
@@ -1416,6 +1416,72 @@ mod tests {
             .map(|c| c["action"].as_str().unwrap().to_owned())
             .collect();
         assert_eq!(names, vec!["acquire", "key_down", "key_up", "close"]);
+    }
+
+    #[test]
+    fn late_receipt_stops_batch_and_only_retires_a_verified_marker() -> Result<()> {
+        struct LostReply {
+            calls: RefCell<Vec<String>>,
+            released: bool,
+        }
+        impl Backend for LostReply {
+            fn can_check_lost_input(&self, _: &anyhow::Error) -> bool {
+                true
+            }
+            fn call(&self, name: &str, args: Value) -> Result<Value> {
+                self.calls.borrow_mut().push(name.to_owned());
+                if name == "yomori_input" {
+                    anyhow::bail!("lost reply");
+                }
+                assert_eq!(name, "yomori_status");
+                assert_eq!(args["view"], "input_request");
+                Ok(
+                    json!({"request_id":args["request_id"],"channel_id":"ch1","success":true,
+                    "delivery":"dispatched","dispatch_attempted":true,"dispatched":1,
+                    "released":true,"held":0,"release_verified":self.released,"retry_safe":false,
+                    "results":[{"index":0,"status":"succeeded"}]}),
+                )
+            }
+        }
+        for released in [true, false] {
+            let tmp = tempfile::tempdir()?;
+            let marker = tmp.path().join("input.ch1.pending");
+            let mock = LostReply {
+                calls: RefCell::default(),
+                released,
+            };
+            let proto = crate::yomori::Protocol {
+                input_commands: true,
+                input_request: true,
+                input_v2: true,
+                ..Default::default()
+            };
+            let actions = vec![
+                DirectAction::Key {
+                    key: "Space".into(),
+                    hold_ms: 95
+                };
+                2
+            ];
+            let err = run_actions_v2(
+                &mock,
+                &marker,
+                &tmp.path().join("STOP"),
+                &channel_target([0, 0]),
+                &proto,
+                &actions,
+                || unreachable!(),
+            )
+            .unwrap_err();
+            assert_eq!(*mock.calls.borrow(), ["yomori_input", "yomori_status"]);
+            assert_eq!(
+                err.to_string()
+                    .contains("dispatch confirmed after lost reply"),
+                released
+            );
+            assert_eq!(marker.exists(), !released);
+        }
+        Ok(())
     }
 
     #[test]

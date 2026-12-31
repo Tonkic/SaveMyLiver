@@ -398,6 +398,20 @@ mod tests {
         mark_local(root, &mut items)?;
         assert!(items[0].blocked.is_none());
         assert!(items[1].blocked.is_some());
+        for global in [
+            "runs/rust-daily/input.pending",
+            "runs/rust-daily/pending.json",
+            "runs/daily/pending-scope.json",
+            dispatch::UPDATE_PENDING,
+        ] {
+            let path = root.join(global);
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::write(&path, b"history")?;
+            assert!(submit(&api, root, 23100, &items[..1]).is_err());
+            assert_eq!(std::fs::read(&path)?, b"history");
+            std::fs::remove_file(path)?;
+        }
+        assert!(api.writes.borrow().is_empty());
         submit(&api, root, 23100, &items[..1])?;
         assert_eq!(api.writes.borrow().len(), 1);
         assert_eq!(std::fs::metadata(other)?.len(), 0);
