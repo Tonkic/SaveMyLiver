@@ -2,7 +2,7 @@
 use super::{
     environment,
     policy::{Child, child_id},
-    rdp,
+    rdp, transition,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -82,7 +82,7 @@ fn enabled() -> Result<bool> {
     Ok(value.as_bool())
 }
 
-fn child() -> Result<Child> {
+pub(super) fn child() -> Result<Child> {
     let mut id = u32::MAX;
     let query = if unsafe { WTSGetChildSessionId(&mut id) }.as_bool() {
         Ok(id)
@@ -114,7 +114,13 @@ fn child() -> Result<Child> {
 }
 
 pub(crate) fn status() -> Result<Value> {
-    Ok(environment::configured().append_to(child()?.report(enabled()?)))
+    let mut result = environment::configured().append_to(child()?.report(enabled()?));
+    let phase = transition::phase().context("无法确认桌面分身环境状态")?;
+    result["environment_phase"] = Value::from(phase.label());
+    if phase.allow_open().is_err() {
+        result["native_connect_blocker"] = Value::from(phase.label());
+    }
+    Ok(result)
 }
 
 pub(super) fn active() -> Result<Child> {
@@ -134,7 +140,7 @@ fn confirm(text: &str) -> bool {
     }
 }
 
-fn console() -> Result<()> {
+pub(super) fn console() -> Result<()> {
     let mut current = 0;
     unsafe { ProcessIdToSessionId(std::process::id(), &mut current) }?;
     ensure!(
@@ -144,13 +150,23 @@ fn console() -> Result<()> {
     Ok(())
 }
 
-fn open() -> Result<()> {
-    console()?;
+pub(super) fn reserve_viewer() -> Result<OwnedHandle> {
     // Use existence, not mutex ownership. Close our handle on every exit path.
     let mutex = unsafe { CreateMutexW(None, false, w!("Local\\SaveMyLiver.NativeSession")) }?;
     let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    let _guard = unsafe { OwnedHandle::from_raw_handle(mutex.0) };
-    ensure!(!existed, "原生分身窗口已打开或正在连接");
+    let guard = unsafe { OwnedHandle::from_raw_handle(mutex.0) };
+    ensure!(!existed, "分身窗口正在使用或正在切换环境");
+    Ok(guard)
+}
+
+fn check_environment() -> Result<()> {
+    transition::phase()?.allow_open()?;
+    environment::configured().check()
+}
+
+fn open() -> Result<()> {
+    console()?;
+    let _guard = reserve_viewer()?;
     let target = child()?;
     let action = match target {
         Child::Absent => "创建 Windows 子会话".to_owned(),
@@ -159,7 +175,7 @@ fn open() -> Result<()> {
         }
         _ => anyhow::bail!("已有活动或正在切换的子会话，请在原窗口处理"),
     };
-    environment::configured().check()?;
+    check_environment()?;
     if !enabled()? {
         ensure!(
             target == Child::Absent,
@@ -171,7 +187,7 @@ fn open() -> Result<()> {
             return Ok(());
         }
         console()?;
-        environment::configured().check()?;
+        check_environment()?;
         ensure!(
             child()? == target && !enabled()?,
             "系统状态已变化，未修改设置"
@@ -189,7 +205,7 @@ fn open() -> Result<()> {
     rdp::show(
         || {
             console()?;
-            environment::configured().check()?;
+            check_environment()?;
             target.check_start(enabled()?, child()?)
         },
         || {

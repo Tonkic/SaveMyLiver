@@ -416,6 +416,8 @@ mod tests {
         assert!(!app.blocks_close());
         app.job_kind = JobKind::StopQueue;
         assert!(app.blocks_close());
+        app.job_kind = JobKind::Environment;
+        assert!(app.blocks_close());
     }
 
     #[test]
@@ -663,6 +665,20 @@ mod tests {
         capture(
             "monitor_channels_native_conflict",
             vec2(340., 460.),
+            false,
+            &mut native,
+        );
+        native.session.example_transition("backed_up");
+        capture(
+            "monitor_channels_native_restore",
+            vec2(340., 460.),
+            true,
+            &mut native,
+        );
+        native.session.example_transition("restart_required");
+        capture(
+            "monitor_channels_native_restart",
+            vec2(420., 680.),
             false,
             &mut native,
         );

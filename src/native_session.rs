@@ -10,8 +10,12 @@ mod environment;
 mod inventory;
 #[cfg(windows)]
 mod pipe;
+#[cfg(any(windows, test))]
+mod transition;
 #[cfg(windows)]
 pub(crate) use agent::{in_child, offer_agent, serve};
+#[cfg(windows)]
+pub(crate) use transition::{Direction, request as request_transition};
 
 #[cfg(windows)]
 pub(crate) fn windows(filter: Option<&str>) -> Result<Value> {

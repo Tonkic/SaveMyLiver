@@ -406,6 +406,7 @@ fn targets() -> Result<Vec<String>> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum JobKind {
     General,
+    Environment,
     CheckYomori,
     LaunchYomori,
     ConnectChannel,
@@ -663,6 +664,23 @@ impl Desktop {
         self.job = None;
         self.job_kind = JobKind::General;
         match kind {
+            JobKind::Environment => {
+                self.session.refresh_environment();
+                match result {
+                    Ok(v) if v["changed"] == true => {
+                        self.message = "配置已保存，请重启 Windows".into();
+                    }
+                    Ok(v) if v["changed"] == false => self.message = "已取消，配置未更改".into(),
+                    other => {
+                        self.message = "环境切换未确认，请查看详情".into();
+                        self.result = Some(match other {
+                            Err(e) => format!("{e:#}"),
+                            Ok(_) => "未取得有效回执，请刷新核对，不要重复提交。".into(),
+                        });
+                        self.detail = self.result.clone();
+                    }
+                }
+            }
             JobKind::Setup(action) => self.setup_reply(action, result),
             JobKind::DailyStart => self.daily_started(result),
             JobKind::CheckYomori => {

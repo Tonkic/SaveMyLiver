@@ -95,10 +95,22 @@ impl Desktop {
             );
             ui.add_space(if compact { 4. } else { 18. });
             if native {
-                if let Err(e) = self.session.native_card(ui) {
-                    self.message = "无法打开桌面分身".into();
-                    self.result = Some(format!("{e:#}"));
-                    self.detail = self.result.clone();
+                let allow_change = !self.standalone_pet
+                    && self.job.is_none()
+                    && self.confirm.is_none()
+                    && !running;
+                match self.session.native_card(ui, allow_change) {
+                    Ok(Some(direction)) if allow_change => {
+                        self.start_kind(JobKind::Environment, false, move || {
+                            crate::native_session::request_transition(direction)
+                        });
+                    }
+                    Ok(_) => (),
+                    Err(e) => {
+                        self.message = "无法打开桌面分身".into();
+                        self.result = Some(format!("{e:#}"));
+                        self.detail = self.result.clone();
+                    }
                 }
             } else {
                 self.prompt_panel(ui, running);

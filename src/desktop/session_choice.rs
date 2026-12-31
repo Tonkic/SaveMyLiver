@@ -292,6 +292,27 @@ impl Choice {
         }
     }
 
+    fn phase(&self) -> Option<&str> {
+        self.state.as_ref()?.as_ref().ok()?["environment_phase"].as_str()
+    }
+
+    fn transition(&self) -> Option<crate::native_session::Direction> {
+        use crate::native_session::Direction;
+        let state = self.state.as_ref()?.as_ref().ok()?;
+        if self.viewer.is_some() || state["state"] != "absent" {
+            return None;
+        }
+        match self.phase()? {
+            "original" if self.wrapper_conflict() => Some(Direction::Native),
+            "backed_up" if state["rdp_provider"] == "termsrv" => Some(Direction::Restore),
+            _ => None,
+        }
+    }
+
+    pub(super) fn refresh_environment(&mut self) {
+        self.invalidate();
+    }
+
     fn wrapper_conflict(&self) -> bool {
         self.state
             .as_ref()
@@ -307,6 +328,8 @@ impl Choice {
             _ if self.active_id().is_some() => ("分身已连接 · 只读检查", None),
             Some(Err(_)) => ("无法确认分身状态", None),
             _ if self.viewer.is_some() => ("请在分身窗口确认或等待连接", None),
+            _ if self.phase() == Some("restart_required") => ("配置已保存 · 待重启", None),
+            _ if self.phase() == Some("conflict") => ("配置与备份不一致", None),
             _ if self.wrapper_conflict() => ("检测到 RDP Wrapper", None),
             Some(Ok(v)) if v["state"] == "absent" => ("尚未打开", Some("打开桌面分身")),
             Some(Ok(v)) if v["state"] == "disconnected" && v["enabled"] == true => {
@@ -317,7 +340,13 @@ impl Choice {
         }
     }
 
-    pub(super) fn native_card(&mut self, ui: &mut Ui) -> Result<()> {
+    pub(super) fn native_card(
+        &mut self,
+        ui: &mut Ui,
+        allow_change: bool,
+    ) -> Result<Option<crate::native_session::Direction>> {
+        use crate::native_session::Direction;
+        let mut change = None;
         let (status, action) = self.action();
         let mut launch = false;
         controls::card(ui, |ui| {
@@ -337,6 +366,25 @@ impl Choice {
                     self.invalidate();
                 }
             });
+            if self.active_id().is_none() {
+                match self.phase() {
+                    Some("restart_required") => {
+                        caption(
+                            ui,
+                            "请保存工作并重启 Windows 后再检查。仅重启护肝酱不会生效。",
+                        );
+                        return;
+                    }
+                    Some("conflict") => {
+                        caption(
+                            ui,
+                            "已保留备份，请由管理员核对远程桌面配置。不会覆盖现有设置。",
+                        );
+                        return;
+                    }
+                    _ => (),
+                }
+            }
             if self.wrapper_conflict() {
                 ui.colored_label(
                     controls::palette(ui).danger,
@@ -344,8 +392,22 @@ impl Choice {
                 );
                 caption(
                     ui,
-                    "要保留多开，请选择上方的 Yomori。恢复系统原生服务可能影响多开，护肝酱不会自动修改。",
+                    "要保留多开，请选择上方的 Yomori。改用原生环境后，依赖此组件的多开将不可用。",
                 );
+                if self.transition() == Some(Direction::Native) {
+                    if ui
+                        .add_enabled(
+                            allow_change,
+                            primary(ui, "备份并切换到原生环境…").sized(ui.available_width()),
+                        )
+                        .clicked()
+                    {
+                        change = Some(Direction::Native);
+                    }
+                    caption(ui, "需本人确认，重启 Windows 后生效。");
+                } else {
+                    caption(ui, "请先注销分身。非标准配置需管理员处理。");
+                }
                 return;
             }
             if let Some(label) = action {
@@ -356,6 +418,23 @@ impl Choice {
             if let Some(id) = self.active_id() {
                 self.snapshot.show(ui, id);
             }
+            if self.phase() == Some("backed_up") {
+                if self.transition() == Some(Direction::Restore) {
+                    if ui
+                        .add_enabled(
+                            allow_change,
+                            surface::Button::secondary(ui, "恢复原多开配置…")
+                                .sized(ui.available_width()),
+                        )
+                        .clicked()
+                    {
+                        change = Some(Direction::Restore);
+                    }
+                    caption(ui, "已保留本机备份。恢复后需重启 Windows。");
+                } else {
+                    caption(ui, "已保留多开配置。要恢复，请先在分身内保存工作并注销。");
+                }
+            }
             caption(
                 ui,
                 "实验功能，仅手动操作。与主桌面共享账户和文件。日常和活动请用 Yomori。",
@@ -365,13 +444,19 @@ impl Choice {
             self.viewer = Some(crate::native_session::launch()?);
             self.invalidate();
         }
-        Ok(())
+        Ok(change)
+    }
+
+    #[cfg(test)]
+    pub(super) fn example_transition(&mut self, phase: &str) {
+        self.mode = Mode::Native;
+        self.accept_status(Ok(json!({"state":"absent","enabled":true,"rdp_provider":"termsrv","environment_phase":phase})));
     }
 
     #[cfg(test)]
     pub(super) fn example_wrapper(&mut self, state: &str) {
         self.mode = Mode::Native;
-        self.accept_status(Ok(json!({"state":state,"enabled":true,"session_id":3,"native_connect_blocker":"rdp_wrapper"})));
+        self.accept_status(Ok(json!({"state":state,"enabled":true,"session_id":3,"native_connect_blocker":"rdp_wrapper","rdp_provider":"rdp_wrapper","environment_phase":"original"})));
     }
 
     #[cfg(test)]
@@ -398,6 +483,65 @@ impl Choice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switching_and_restoring_have_different_home_buttons() {
+        for (phase, label) in [
+            ("original", "备份并切换到原生环境…"),
+            ("backed_up", "恢复原多开配置…"),
+            ("restart_required", "配置已保存 · 待重启"),
+        ] {
+            let mut app = Desktop::initial();
+            app.page = HOME;
+            if phase == "original" {
+                app.session.example_wrapper("absent");
+            } else {
+                app.session.example_transition(phase);
+            }
+            let ctx = egui::Context::default();
+            theme_mode(&ctx, false);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(340., 460.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.panel(ctx),
+            );
+            let has = |text: &str| {
+                output.shapes.iter().any(
+                    |shape| matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()==text),
+                )
+            };
+            assert!(has(label), "missing {label}");
+            assert_eq!(has("打开桌面分身"), phase == "backed_up");
+            assert!(app.job.is_none());
+        }
+    }
+
+    #[test]
+    fn only_safe_home_states_offer_a_separate_confirmed_transition() {
+        use crate::native_session::Direction;
+        let mut choice = Choice::default();
+        choice.example_wrapper("absent");
+        assert_eq!(choice.transition(), Some(Direction::Native));
+        for state in ["disconnected", "active", "busy"] {
+            choice.example_wrapper(state);
+            assert!(choice.transition().is_none());
+        }
+        for phase in ["restart_required", "conflict"] {
+            choice.accept_status(Ok(json!({"state":"absent","environment_phase":phase})));
+            assert!(choice.action().1.is_none() && choice.transition().is_none());
+        }
+        choice.accept_status(Ok(
+            json!({"state":"absent","rdp_provider":"termsrv","environment_phase":"backed_up"}),
+        ));
+        assert_eq!(choice.transition(), Some(Direction::Restore));
+        choice.refresh_environment();
+        assert!(choice.transition().is_none());
+    }
+
     #[test]
     fn wrapper_blocks_only_new_connections_and_clears_on_refresh() {
         let mut choice = Choice::default();

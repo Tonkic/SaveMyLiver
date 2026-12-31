@@ -194,6 +194,10 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 [服务配置预检](../src/native_session/environment.rs)只读 `TermService` 的 `ServiceDll`，不展开环境变量、不加载 DLL、不输出路径。文件名忽略大小写精确匹配 `rdpwrap.dll` 时，在首页和 `game_targets(scope:"native")` 标明冲突。独立分身进程在确认前、启用子会话前及调用 `Connect` 前复核。未识别的组件不判为 RDP Wrapper，也不表示连接已就绪。检查不更改服务、计划任务或防火墙，不影响 Yomori 或现有子会话。`OnDisconnected` 原因码 516 单独提供传输排障提示，不据此推断具体组件或认证失败。
 
+[环境切换规则](../src/native_session/transition.rs)独立于首页偏好。仅管理器能发起，且必须经本机默认选否的系统确认框。[运行检查](../src/native_session/transition/windows_host.rs)要求默认安装路径、管理员、本机控制台、无其他用户会话和分身、Yomori 已退出、远程桌面服务模块与当前配置一致。标准组件和配置文件必须可读且不经过重解析点。检测到系统任务目录根下的 `RDP Wrapper Autoupdate` 文件时拒绝，不枚举或更改其他计划任务。外部管理工具不受本机锁约束。
+
+[配置事务](../src/native_session/transition/registry.rs)只接受特定的 `REG_EXPAND_SZ` 原配置和 Windows 原生配置。切出时在同一服务参数键保存 `SaveMyLiver.Original.v1`（原配置、类型和原 DLL 与 INI 的组合 SHA-256），不保存组件副本。恢复必须匹配备份，不把备份内容当作路径使用。提交前复核并回读，恢复时同一事务移除已使用的备份。`SaveMyLiver.PendingRestart.v1` 是随系统重启清除的易失子键。待重启或备份冲突时不允许再切换或建立原生连接。没有事务支持时停止，不降级为分步写入。配置状态不证明服务已启动或原生连接成功。真实系统切换与恢复仍需单独验收。
+
 管理器用相同的可执行文件启动独立的 `native-session` 窗口进程，沿用安装版的更新活动锁。[会话入口](../src/native_session/host.rs)检查本机控制台和同桌面单实例，分别确认系统启用和创建或重连。[状态规则](../src/native_session.rs)区分无会话、已断开、活动和其他状态；连接前重查，重连后仍须匹配原编号。单实例锁不能阻止第三方程序并发连接。
 
 [RDP 窗口](../src/native_session/rdp.rs)在独立 STA 中使用系统 ATL 和 RDP ActiveX 控件。优先创建 11，无法创建可用的 COM 实例时才尝试 10。连接前订阅[控件事件](../src/native_session/rdp/events.rs)，处理窗口初始化消息，配置 32 位色深、本机回环地址、系统 RDP 端口和 CredSSP。仅读取系统端口，不改注册表或远程桌面策略，不读取账号凭据。复核子会话模式及关闭的自动重连、剪贴板和驱动器重定向。

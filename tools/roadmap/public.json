@@ -70,6 +70,33 @@
   ],
   "prompts": [
     {
+      "id": "9aed28cc0e3641b686bff2128f297616",
+      "goal": "session",
+      "text": "希望在护肝酱里切换原有多开环境和 Windows 原生桌面分身。先检查并备份，让我看清影响后自己确认，需要时能恢复原配置。切换首页选项别改系统，也别自动停止服务或重启电脑。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-31",
+      "capturedAt": "2026-12-31T19:12:02+08:00",
+      "codeFiles": [
+        "Cargo.toml",
+        "src/desktop.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/session_choice.rs",
+        "src/native_session.rs",
+        "src/native_session/host.rs",
+        "src/native_session/transition.rs",
+        "src/native_session/transition/registry.rs",
+        "src/native_session/transition/windows_host.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "1f61d5756a8b48c0bc14c9099256b613",
       "goal": "session",
       "text": "桌面分身经常卡在正在连接，最后报 RDP OnDisconnected 516。希望能提前识别已知的远程桌面组件冲突，直接提示原因和替代方式，不要一直等到超时，也别自动改系统设置或影响多开。",
