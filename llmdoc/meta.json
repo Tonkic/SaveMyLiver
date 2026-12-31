@@ -1,15 +1,17 @@
 {
   "schema": "llmdoc.meta/v3",
   "baseline": {
-    "revision": "e1b1f3a07768b59eaed499045f852fa1efcfb8b5",
-    "verifiedAt": "2026-12-31T22:41:23Z"
+    "revision": "4ddc5260a262e9b0489fe36351eb451ab1064305",
+    "verifiedAt": "2026-12-31T22:42:14.119Z"
   },
   "documents": {
     "daily/quick-start.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "4ddc5260a262e9b0489fe36351eb451ab1064305",
+      "verifiedAt": "2026-12-31T22:42:14.119Z"
     },
     "runtime/input-authority.mdx": {
-      "validatedRevision": null
+      "validatedRevision": "4ddc5260a262e9b0489fe36351eb451ab1064305",
+      "verifiedAt": "2026-12-31T22:42:14.119Z"
     }
   },
   "convergence": {
