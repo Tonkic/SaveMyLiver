@@ -63,17 +63,8 @@ impl Desktop {
         let running = self.daily_running();
         let height = ui.available_height();
         let pal = controls::palette(ui);
-        let reserve = if native { 298. } else { 206. }
-            + if native || self.home.games.is_empty() {
-                0.
-            } else {
-                28.
-            }
-            + if !native && self.yomori_offline {
-                48.
-            } else {
-                0.
-            };
+        // Keep the actions anchored when the background check finds Yomori offline.
+        let reserve = if native { 298. } else { 254. };
         let room = (height - reserve).max(0.);
         let compact = room < 156.;
         let size = (room - 62.).clamp(0., 112.);
@@ -156,8 +147,23 @@ impl Desktop {
                 let (rect, choose) =
                     ui.allocate_exact_size(vec2(width, surface::CONTROL), egui::Sense::click());
                 let choose = choose.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let games = &self.home.games;
+                let names = games.join("、");
+                let title = if games.is_empty() {
+                    "选择游戏"
+                } else {
+                    names.as_str()
+                };
                 choose.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "选择游戏")
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        ui.is_enabled(),
+                        if games.is_empty() {
+                            "选择游戏".to_owned()
+                        } else {
+                            format!("选择游戏：{names}")
+                        },
+                    )
                 });
                 let p = ui.painter();
                 let tint = if choose.is_pointer_button_down_on() {
@@ -184,20 +190,23 @@ impl Desktop {
                     egui::FontId::proportional(21.),
                     pal.link_blue,
                 );
-                p.text(
+                let multiple = games.len() > 1;
+                let reserve = if multiple { 84. } else { 32. };
+                controls::single_line(
+                    ui,
                     at + vec2(40., 0.),
-                    egui::Align2::LEFT_CENTER,
-                    "选择游戏",
-                    egui::FontId::proportional(16.),
+                    width - 40. - reserve,
+                    title,
+                    16.,
                     pal.ink,
                 );
-                if !self.home.games.is_empty() {
+                if multiple {
                     p.text(
                         rect.right_center() - vec2(32., 0.),
                         egui::Align2::RIGHT_CENTER,
-                        format!("{} 款", self.home.games.len()),
+                        format!("{} 款", games.len()),
                         egui::FontId::proportional(14.),
-                        pal.link_blue,
+                        pal.muted,
                     );
                 }
                 p.text(
@@ -207,18 +216,16 @@ impl Desktop {
                     egui::FontId::proportional(15.),
                     pal.muted,
                 );
+                let choose = if games.is_empty() {
+                    choose
+                } else {
+                    choose.on_hover_text(format!("选择游戏\n{names}"))
+                };
                 if choose.clicked() {
                     self.home.reset(Step::Games);
                 }
                 self.more_actions(ui);
             });
-            if !self.home.games.is_empty() {
-                let names = self.home.games.join("、");
-                ui.add(
-                    egui::Label::new(RichText::new(&names).size(14.).color(pal.muted)).truncate(),
-                )
-                .on_hover_text(names);
-            }
             self.daily_actions(ui, running);
             self.home.copy_feedback(ui);
         });
@@ -240,14 +247,20 @@ impl Desktop {
             egui::PopupCloseBehavior::CloseOnClick,
             |ui| {
                 ui.set_width(140.);
-                ui.spacing_mut().interact_size.y = surface::INLINE;
-                if ui.button("查看提示词").clicked() {
+                let item = |ui: &mut Ui, text: &str| {
+                    ui.add_sized(
+                        vec2(ui.available_width(), surface::INLINE),
+                        egui::Button::new(text),
+                    )
+                    .clicked()
+                };
+                if item(ui, "查看提示词") {
                     self.detail = Some(setup_prompt(&self.home.games));
                 }
-                if ui.button("手动配置").clicked() {
+                if item(ui, "手动配置") {
                     self.home.reset(Step::Environment);
                 }
-                if ui.button("接入与确认").clicked() {
+                if item(ui, "接入与确认") {
                     self.detail = Some("把提示词发给支持本地 MCP 的 AI，允许它安装可信第三方脚本，并在分身为每款游戏试跑一次。试跑会实际操作游戏。\n\n找不到工具？在「设置 → 高级」注册 AI 客户端并重启客户端，或复制通用 MCP 配置。\n\n新任务默认停用。登录并核对脚本选项和资源预算，在 Yomori 启用后点首页圆箭头刷新。已启用不代表已跑通。「一键每日」仅提交你确认的分身和任务，无需 AI。".into());
                 }
             },

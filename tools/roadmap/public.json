@@ -70,6 +70,33 @@
   ],
   "prompts": [
     {
+      "id": "cee585eb4721423098a4919c2ded457e",
+      "goal": "packs",
+      "text": "继续用 de-ai-ui-design 优化护肝酱首页、设置和社区。选完游戏别让按钮跳位，把权限和外观设置分开。社区同款游戏的活动放到一起，直接写明安装或更新，查看详情别触发下载。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-01",
+      "capturedAt": "2027-01-01T05:09:30+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/controls.rs",
+        "src/desktop/download.rs",
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/update.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts",
+        "agent"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "4e3fadb85c314d27bdeaf4d1a24275af",
       "goal": "monitor",
       "text": "参考 de-ai-ui-design 优化护肝酱的监控页。让人一眼看出哪些通道在跑、哪些需要处理，点通道标题就能看详情，别让查看详情误触连接或停止。",

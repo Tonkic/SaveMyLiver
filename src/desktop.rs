@@ -911,50 +911,37 @@ impl Desktop {
                 (game(a) == "未分类", game(a)).cmp(&(game(b) == "未分类", game(b)))
             });
         }
-        let mut group = "";
-        for row in &rows {
+        activity_list(ui, &rows, scripts, |ui, row| {
             let id = row["pack"].as_str().unwrap_or_default();
             let name = row["activity_name"].as_str();
-            if group != game(row) {
-                group = game(row);
-                controls::game_heading(ui, group);
-            }
             let expanded = self.expanded.as_deref() == Some(id);
-            let sub = if let Some(date) = row["start_date"].as_str() {
-                format!("{date} 开始")
-            } else if row["installed"] == true {
-                format!("v{}", row["version"].as_str().unwrap_or_default())
-            } else if row["visual"] == true {
-                "窗口活动".into()
+            let kind = if row["visual"] == true {
+                "窗口活动"
             } else {
-                "离线回放".into()
+                "离线回放"
             };
-            controls::card(ui, |ui| {
-                if card_row_header(
-                    ui,
-                    if row["visual"] == true {
-                        icon::MONITOR
-                    } else {
-                        icon::PACKAGE
-                    },
-                    name.unwrap_or(id),
-                    &sub,
-                    expanded,
-                ) {
-                    self.expanded = (!expanded).then(|| id.to_owned());
+            let sub = if let Some(date) = row["start_date"].as_str() {
+                format!("{kind} · {date} 开始")
+            } else if let Some(version) =
+                row["version"].as_str().filter(|_| row["installed"] == true)
+            {
+                format!("{kind} · v{version}")
+            } else {
+                kind.into()
+            };
+            let width = ui.available_width();
+            if card_row_header(ui, width, name.unwrap_or(id), &sub, expanded) {
+                self.expanded = (!expanded).then(|| id.to_owned());
+            }
+            if self.expanded.as_deref() == Some(id) {
+                ui.spacing_mut().item_spacing.y = surface::GAP;
+                if !scripts {
+                    caption(ui, id);
                 }
-                if self.expanded.as_deref() == Some(id) {
-                    controls::hairline(ui);
-                    ui.push_id(id, |ui| {
-                        if !scripts {
-                            caption(ui, id);
-                        }
-                        self.actions(ui, id, row);
-                    });
-                }
-            });
-            ui.add_space(4.);
-        }
+                self.actions(ui, id, row);
+                ui.add_space(4.);
+            }
+        });
     }
     fn no_activities(&self, ui: &mut Ui) {
         if !self.filter.trim().is_empty() {
@@ -972,7 +959,12 @@ impl Desktop {
                 "从「发现」安装后就能在这里查看",
             );
         } else {
-            empty(ui, icon::COMPASS, "暂无活动", "可以在下方选择其他社区来源");
+            empty(
+                ui,
+                icon::COMPASS,
+                "暂无活动",
+                "获取官方目录，或更换社区来源",
+            );
         }
     }
     fn actions(&mut self, ui: &mut Ui, id: &str, row: &Value) {
@@ -1074,7 +1066,6 @@ impl Desktop {
         });
     }
     fn community(&mut self, ui: &mut Ui) {
-        let pal = controls::palette(ui);
         if ui
             .ctx()
             .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K))
@@ -1119,66 +1110,16 @@ impl Desktop {
                 });
             }
         }
-        let mut group = "";
-        for item in &items {
-            if group != game(item) {
-                group = game(item);
-                controls::game_heading(ui, group);
-            }
-            let name = item["activity_name"].as_str().unwrap_or_default();
+        activity_list(ui, &items, false, |ui, item| {
             let id = item["id"].as_str().unwrap_or_default();
-            let hash = item["sha256"].as_str().unwrap_or_default();
             let local = self.rows.iter().find(|r| r["pack"] == id);
-            let version = |v: &Value| {
-                v["version"]
-                    .as_str()
-                    .and_then(|s| semver::Version::parse(s).ok())
-            };
-            let action = match local {
-                None => "安装",
-                Some(r) if version(item) > version(r) => "更新",
-                _ => "已安装",
-            };
-            ui.push_id(id, |ui| {
-                let expanded = self.expanded.as_deref() == Some(id);
-                let date = item["start_date"]
-                    .as_str()
-                    .map(|d| format!("{d} 开始"))
-                    .unwrap_or_else(|| "日期未公布".into());
-                controls::card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let right_w = if action == "已安装" { 68. } else { 54. };
-                        let row_w = (ui.available_width() - right_w - 8.).max(100.);
-                        ui.allocate_ui(vec2(row_w, 46.), |ui| {
-                            if card_row_header(ui, icon::CALENDAR, name, &date, expanded) {
-                                self.expanded = (!expanded).then(|| id.to_owned());
-                            }
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if action == "已安装" {
-                                controls::status_chip(ui, pal.green_bg, pal.green, action);
-                            } else if download::button(ui, action) {
-                                self.plugin(
-                                    "fetch",
-                                    vec![self.feed.clone(), id.into(), hash.into()],
-                                );
-                            }
-                        });
-                    });
-                    if self.expanded.as_deref() == Some(id) {
-                        controls::hairline(ui);
-                        caption(
-                            ui,
-                            format!("{id} · v{}", item["version"].as_str().unwrap_or_default()),
-                        );
-                        ui.add(egui::Label::new(RichText::new(hash).monospace()).wrap());
-                    }
-                });
-            });
-            ui.add_space(4.);
-        }
-        ui.add_space(10.);
-        controls::card(ui, |ui| {
+            if download::row(ui, item, local, &mut self.expanded) {
+                let hash = item["sha256"].as_str().unwrap_or_default();
+                self.plugin("fetch", vec![self.feed.clone(), id.into(), hash.into()]);
+            }
+        });
+        ui.add_space(8.);
+        controls::list_panel(ui, |ui| {
             section(ui, "社区来源", icon::GLOBE, |ui| {
                 caption(ui, "仅安装可信来源的活动");
                 if ui
@@ -1603,7 +1544,8 @@ impl Desktop {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
-        controls::card(ui, |ui| {
+        controls::group_heading(ui, "自动化与权限");
+        controls::list_panel(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.;
             if let Some(result) = controls::toggle(
                 ui,
@@ -1622,7 +1564,10 @@ impl Desktop {
             ) {
                 self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
-            controls::hairline(ui);
+        });
+        controls::group_heading(ui, "外观与桌宠");
+        controls::list_panel(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
             if let Some(result) = controls::toggle(
                 ui,
                 "桌面小人（2D 桌宠）",
@@ -1648,11 +1593,9 @@ impl Desktop {
                 self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
         });
-        ui.add_space(6.);
         self.updates.show(ui, self.standalone_pet);
-        ui.add_space(6.);
         controls::group_heading(ui, "工具与接入");
-        controls::card(ui, |ui| {
+        controls::list_panel(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.;
             section(ui, "辅助脚本", icon::STACK, |ui| self.scripts(ui));
             controls::hairline(ui);
@@ -1661,7 +1604,9 @@ impl Desktop {
                     ui.label("版本");
                     ui.add(egui::TextEdit::singleline(&mut self.edit_version).desired_width(120.));
                 });
-                if ui.button("选择根图…").clicked()
+                if ui
+                    .add(surface::Button::secondary(ui, "选择根图…"))
+                    .clicked()
                     && let Some(p) = rfd::FileDialog::new()
                         .add_filter("graph.json", &["json"])
                         .pick_file()
@@ -1687,13 +1632,18 @@ impl Desktop {
             });
             controls::hairline(ui);
             section(ui, "高级", icon::FADERS_HORIZONTAL, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("注册 AI 客户端").clicked() {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = surface::GAP;
+                    let action = |ui: &mut Ui, text: &str| {
+                        ui.add(surface::Button::secondary(ui, text).sized(ui.available_width()))
+                            .clicked()
+                    };
+                    if action(ui, "注册 AI 客户端") {
                         self.start_kind(JobKind::McpRegister, false, || {
                             connect::install_target(None)
                         });
                     }
-                    if ui.button("复制通用 MCP 配置").clicked() {
+                    if action(ui, "复制通用 MCP 配置") {
                         match connect::mcp_config(Some("standard"))
                             .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
                         {
@@ -1704,7 +1654,7 @@ impl Desktop {
                             Err(e) => self.message = e.to_string(),
                         }
                     }
-                    if ui.button("复制全套 MCP 片段").clicked() {
+                    if action(ui, "复制全套 MCP 片段") {
                         match connect::mcp_config(Some("all"))
                             .and_then(|v| Ok(serde_json::to_string_pretty(&v)?))
                         {
@@ -1715,7 +1665,7 @@ impl Desktop {
                             Err(e) => self.message = e.to_string(),
                         }
                     }
-                    if ui.button("为项目配置 MCP…").clicked()
+                    if action(ui, "为项目配置 MCP…")
                         && let Some(p) = rfd::FileDialog::new().pick_folder()
                     {
                         self.start_kind(JobKind::McpRegister, false, move || connect::setup(&p));
@@ -2022,52 +1972,55 @@ impl Desktop {
         }
     }
 }
-fn card_row_header(ui: &mut Ui, glyph: &str, title: &str, sub: &str, expanded: bool) -> bool {
-    let pal = controls::palette(ui);
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 44.), egui::Sense::click());
-    let p = ui.painter();
-    let hover = ui.ctx().animate_bool_with_time(
-        resp.id.with("hover"),
-        resp.hovered() || resp.has_focus(),
-        0.12,
-    );
-    if hover > 0.01 {
-        p.rect_filled(
-            rect.expand(4.),
-            10.,
-            Color32::TRANSPARENT.lerp_to_gamma(pal.surface, hover),
-        );
+
+// Callers sort by game first. The settings page already supplies its own panel.
+fn activity_list(
+    ui: &mut Ui,
+    rows: &[Value],
+    scripts: bool,
+    mut render: impl FnMut(&mut Ui, &Value),
+) {
+    for group in rows.chunk_by(|a, b| game(a) == game(b)) {
+        controls::game_heading(ui, game(&group[0]));
+        let mut body = |ui: &mut Ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            for (index, item) in group.iter().enumerate() {
+                if index > 0 {
+                    controls::hairline(ui);
+                }
+                let id = item["pack"]
+                    .as_str()
+                    .or_else(|| item["id"].as_str())
+                    .unwrap_or_default();
+                ui.push_id(id, |ui| render(ui, item));
+            }
+        };
+        if scripts {
+            body(ui);
+        } else {
+            controls::list_panel(ui, body);
+        }
     }
-    let mid = rect.left_center();
-    p.circle_filled(mid + vec2(17., 0.), 16., pal.surface);
+}
+
+fn card_row_header(ui: &mut Ui, width: f32, title: &str, sub: &str, expanded: bool) -> bool {
+    let pal = controls::palette(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 52.), egui::Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            format!("{title}，{sub}"),
+        )
+    });
+    controls::row_feedback(ui, &resp);
+    let mid = rect.left_center() + vec2(6., 0.);
+    let text_width = rect.width() - 34.;
+    controls::single_line(ui, mid - vec2(0., 10.), text_width, title, 16., pal.ink);
+    controls::single_line(ui, mid + vec2(0., 11.), text_width, sub, 14., pal.muted);
+    let p = ui.painter();
     p.text(
-        mid + vec2(17., 0.),
-        egui::Align2::CENTER_CENTER,
-        glyph,
-        egui::FontId::proportional(17.),
-        pal.link_blue,
-    );
-    let text = p.with_clip_rect(egui::Rect::from_min_max(
-        rect.min + vec2(40., 0.),
-        egui::pos2((rect.right() - 24.).max(rect.left() + 60.), rect.bottom()),
-    ));
-    text.text(
-        mid + vec2(42., -9.),
-        egui::Align2::LEFT_CENTER,
-        title,
-        egui::FontId::proportional(15.),
-        pal.ink,
-    );
-    text.text(
-        mid + vec2(42., 10.),
-        egui::Align2::LEFT_CENTER,
-        sub,
-        egui::FontId::proportional(12.5),
-        pal.muted,
-    );
-    p.text(
-        rect.right_center() - vec2(8., 0.),
+        rect.right_center() - vec2(12., 0.),
         egui::Align2::CENTER_CENTER,
         if expanded {
             icon::CARET_DOWN
@@ -2078,7 +2031,7 @@ fn card_row_header(ui: &mut Ui, glyph: &str, title: &str, sub: &str, expanded: b
         pal.muted,
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(title)
+        .on_hover_text(format!("{title}\n{sub}"))
         .clicked()
 }
 impl eframe::App for Desktop {

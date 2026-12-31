@@ -905,31 +905,54 @@ mod tests {
         );
         capture("02_monitor_running", vec2(440., 680.), false, &mut run_app);
 
+        // The preview artifact only exports monitor_channels_*.png.
         let mut comm_app = Desktop::initial();
         comm_app.page = 1;
         comm_app.mine = false;
         comm_app.online = vec![
             json!({"id": "zzz-knight-curtain", "activity_name": "骑士帷幕限时活动", "game_name": "绝区零", "start_date": "2026-04-10", "version": "1.0.0", "sha256": "c".repeat(64)}),
             json!({"id": "hsr-currency-war", "activity_name": "货币战争活动指引", "game_name": "崩坏：星穹铁道", "start_date": "2026-04-02", "version": "1.1.0", "sha256": "d".repeat(64)}),
+            json!({"id": "sample-new", "activity_name":"探索挑战与限时任务第二阶段", "game_name":"绝区零", "start_date":"2026-04-12", "version":"1.0.0", "sha256":"e".repeat(64)}),
+            json!({"id": "sample-update", "activity_name":"街区委托", "game_name":"绝区零", "version":"1.2.0", "sha256":"f".repeat(64)}),
         ];
         comm_app.rows = app.rows.clone();
+        comm_app.rows.push(json!({"pack":"sample-update", "activity_name":"街区委托", "game_name":"绝区零", "installed":true, "version":"1.0.0"}));
         comm_app.targets = assistance::merge_targets(&[], Some(&live_state));
         comm_app.target = "ch1".into();
-        capture(
-            "03_community_discover",
-            vec2(440., 680.),
-            false,
-            &mut comm_app,
-        );
+        let sizes = [
+            ("", vec2(420., 680.), false),
+            ("_dark", vec2(420., 680.), true),
+            ("_compact", vec2(340., 460.), false),
+        ];
+        for (suffix, size, dark) in sizes {
+            capture(
+                &format!("monitor_channels_community{suffix}"),
+                size,
+                dark,
+                &mut comm_app,
+            );
+        }
 
         comm_app.mine = true;
         comm_app.expanded = Some("zzz-knight-curtain".into());
-        capture("04_community_mine", vec2(440., 680.), false, &mut comm_app);
+        capture(
+            "monitor_channels_mine",
+            vec2(420., 680.),
+            false,
+            &mut comm_app,
+        );
 
         let mut set_app = Desktop::initial();
         set_app.page = 2;
         set_app.full_access = true;
         set_app.compatibility = true;
-        capture("05_settings", vec2(440., 680.), false, &mut set_app);
+        for (suffix, size, dark) in sizes {
+            capture(
+                &format!("monitor_channels_settings{suffix}"),
+                size,
+                dark,
+                &mut set_app,
+            );
+        }
     }
 }

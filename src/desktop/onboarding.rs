@@ -399,11 +399,10 @@ mod tests {
 
     #[test]
     fn narrow_home_keeps_game_picker_and_more_menu_separate() {
-        for target in ["选择游戏", icon::DOTS_THREE] {
+        for target in ["16 款", icon::DOTS_THREE] {
             let mut app = Desktop::initial();
             app.page = HOME;
             app.home.directory.example();
-            app.home.games = (1..=16).map(|i| format!("长名称示例游戏{i}")).collect();
             let ctx = egui::Context::default();
             theme_mode(&ctx, true);
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(340., 460.));
@@ -434,10 +433,14 @@ mod tests {
                     .unwrap_or_else(|| panic!("missing {label}"))
             };
             let _ = frame(&mut app, vec![]);
+            let before = frame(&mut app, vec![]);
+            let original = bounds(&before, "一键每日");
+            app.home.games = (1..=16).map(|i| format!("长名称示例游戏{i}")).collect();
             let out = frame(&mut app, vec![]);
             assert!(bounds(&out, "16 款").right() < bounds(&out, icon::DOTS_THREE).left());
-            assert!(bounds(&out, "选择游戏").bottom() < bounds(&out, "复制提示词").top());
+            assert!(bounds(&out, "16 款").bottom() < bounds(&out, "复制提示词").top());
             let run = bounds(&out, "一键每日");
+            assert_eq!(run, original, "selecting games must not shift the actions");
             let copy = bounds(&out, "复制提示词");
             assert!(run.right() < copy.left() && (run.center().y - copy.center().y).abs() < 3.);
             let pos = bounds(&out, target).center();
@@ -449,7 +452,7 @@ mod tests {
             };
             let _ = frame(&mut app, vec![egui::Event::PointerMoved(pos), button(true)]);
             let _ = frame(&mut app, vec![button(false)]);
-            if target == "选择游戏" {
+            if target == "16 款" {
                 assert_eq!(app.home.step, Step::Games);
             } else {
                 let _ = frame(&mut app, vec![]);

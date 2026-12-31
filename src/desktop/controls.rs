@@ -149,6 +149,65 @@ pub(super) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
         });
 }
 
+/// A single flat surface for related rows. Nested script lists use the parent surface.
+pub(super) fn list_panel(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let pal = palette(ui);
+    egui::Frame::new()
+        .fill(pal.card_bg)
+        .stroke(Stroke::new(1_f32, pal.border.gamma_multiply(0.6)))
+        .corner_radius(14)
+        .inner_margin(egui::Margin::symmetric(12, 5))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            body(ui);
+        });
+}
+
+pub(super) fn row_feedback(ui: &Ui, response: &egui::Response) {
+    let pal = palette(ui);
+    let hover = ui.ctx().animate_bool_with_time(
+        response.id.with("row-hover"),
+        response.hovered() || response.has_focus(),
+        0.12,
+    );
+    let rect = response.rect;
+    if response.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, 8., pal.control_gray);
+    } else if hover > 0.01 {
+        ui.painter()
+            .rect_filled(rect, 8., pal.card_bg.lerp_to_gamma(pal.surface, hover));
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            8.,
+            Stroke::new(1.5_f32, pal.link_blue),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+pub(super) fn single_line(
+    ui: &Ui,
+    left: egui::Pos2,
+    width: f32,
+    text: &str,
+    size: f32,
+    color: Color32,
+) {
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text.to_owned(),
+        FontId::proportional(size),
+        color,
+    );
+    job.wrap.max_width = width.max(1.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let line = ui.painter().layout_job(job);
+    ui.painter()
+        .galley(left - vec2(0., line.size().y * 0.5), line, color);
+}
+
 /// Compact 1px hairline divider without egui's oversized separator padding.
 pub(super) fn hairline(ui: &mut Ui) {
     let pal = palette(ui);
@@ -165,26 +224,23 @@ pub(super) fn game_heading(ui: &mut Ui, name: &str) {
     let pal = palette(ui);
     ui.add_space(8.);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 9.;
-        let (badge, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
-        let (glyph, fill, ink) = if name == "未分类" {
-            (icon::FOLDER, pal.control_gray, pal.muted)
-        } else {
-            (icon::GAME_CONTROLLER, pal.active_tint, pal.link_blue)
-        };
-        ui.painter().rect_filled(badge, 10., fill);
+        ui.spacing_mut().item_spacing.x = 6.;
+        let (badge, _) = ui.allocate_exact_size(vec2(24., 24.), Sense::hover());
         ui.painter().text(
             badge.center(),
             Align2::CENTER_CENTER,
-            glyph,
-            FontId::proportional(22.),
-            ink,
+            if name == "未分类" {
+                icon::FOLDER
+            } else {
+                icon::GAME_CONTROLLER
+            },
+            FontId::proportional(20.),
+            pal.muted,
         );
-        let title = RichText::new(name).size(20.).strong().color(pal.ink);
+        let title = RichText::new(name).size(18.).strong().color(pal.ink);
         ui.add(egui::Label::new(title).truncate())
             .on_hover_text(name);
     });
-    ui.add_space(2.);
 }
 
 /// Compact section heading for Monitor and Settings.
@@ -499,22 +555,25 @@ pub(super) fn toggle(
     let pal = palette(ui);
     let id = ui.make_persistent_id(("settings-toggle", title));
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
-    let changed = resp
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked();
-    let result = changed.then(|| save(!*value));
+    row_feedback(ui, &resp);
+    let mut resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let result = resp.clicked().then(|| save(!*value));
     if matches!(result, Some(Ok(_))) {
         *value = !*value;
+        resp.mark_changed();
     }
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, title)
+    });
     let p = ui.painter();
     p.text(
-        rect.left_center(),
+        rect.left_center() + vec2(6., 0.),
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(16.),
         pal.ink,
     );
-    let center = rect.right_center() - vec2(24., 0.);
+    let center = rect.right_center() - vec2(30., 0.);
     let t = ui.ctx().animate_bool_with_time(id, *value, 0.16);
     let t = t * t * (3. - 2. * t);
     p.rect_filled(
@@ -539,18 +598,7 @@ pub(super) fn section(ui: &mut Ui, title: &str, glyph: &str, body: impl FnOnce(&
         ui.data_mut(|d| d.insert_temp(id, open));
     }
     let p = ui.painter();
-    let hover = ui.ctx().animate_bool_with_time(
-        id.with("hover"),
-        response.hovered() || response.has_focus(),
-        0.12,
-    );
-    if hover > 0.01 {
-        p.rect_filled(
-            rect,
-            10.,
-            Color32::TRANSPARENT.lerp_to_gamma(pal.surface, hover),
-        );
-    }
+    row_feedback(ui, &response);
     p.text(
         rect.left_center() + vec2(14., 0.),
         Align2::CENTER_CENTER,
@@ -583,11 +631,12 @@ pub(super) fn search(ui: &mut Ui, query: &mut String) {
     let pal = palette(ui);
     egui::Frame::new()
         .fill(pal.card_bg)
-        .shadow(surface::shadow(pal, 1))
+        .stroke(Stroke::new(1_f32, pal.border))
         .corner_radius(surface::RADIUS)
-        .inner_margin(egui::Margin::symmetric(14, 4))
+        .inner_margin(egui::Margin::symmetric(13, 3))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.spacing_mut().interact_size.y = surface::ICON;
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(icon::MAGNIFYING_GLASS)
@@ -601,16 +650,7 @@ pub(super) fn search(ui: &mut Ui, query: &mut String) {
                         .frame(false)
                         .desired_width((ui.available_width() - 40.).max(50.)),
                 );
-                if !query.is_empty()
-                    && ui
-                        .add(
-                            egui::Button::new(icon::X_CIRCLE)
-                                .frame(false)
-                                .min_size(vec2(surface::ICON, surface::ICON)),
-                        )
-                        .on_hover_text("清空搜索")
-                        .clicked()
-                {
+                if !query.is_empty() && icon_btn(ui, icon::X_CIRCLE, "清空搜索", true) {
                     query.clear();
                     edit.request_focus();
                 }
@@ -744,6 +784,7 @@ fn search_accepts_text_and_clears_with_one_click() {
     let ctx = egui::Context::default();
     super::theme(&ctx);
     let mut query = String::new();
+    let mut heights = Vec::new();
     let mut render = |events| {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(340., 460.))),
@@ -751,7 +792,11 @@ fn search_accepts_text_and_clears_with_one_click() {
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| search(ui, &mut query));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let start = ui.cursor().top();
+                search(ui, &mut query);
+                heights.push(ui.cursor().top() - start);
+            });
         });
         query.clone()
     };
@@ -768,6 +813,8 @@ fn search_accepts_text_and_clears_with_one_click() {
     };
     render(vec![egui::Event::PointerMoved(pos), press(true)]);
     assert_eq!(render(vec![press(false)]), "");
+    render(vec![]);
+    assert!(heights.iter().all(|h| (h - heights[0]).abs() < 0.5));
 }
 
 #[test]
@@ -793,12 +840,12 @@ fn settings_switches_are_independent_and_commit_only_on_success() {
         values
     };
     frame(vec![], false);
-    for (y, fail, expected) in [
-        (77., false, [true, true]),
-        (30., true, [true, true]),
-        (30., false, [false, true]),
+    for (x, y, fail, expected) in [
+        (300., 77., false, [true, true]),
+        (22., 30., true, [true, true]),
+        (22., 30., false, [false, true]),
     ] {
-        let pos = egui::pos2(300., y);
+        let pos = egui::pos2(x, y);
         let press = |pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,

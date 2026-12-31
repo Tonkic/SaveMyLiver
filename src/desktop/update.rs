@@ -507,7 +507,7 @@ impl Updates {
 
     pub(super) fn show(&mut self, ui: &mut Ui, standalone_pet: bool) {
         controls::group_heading(ui, "软件更新");
-        controls::card(ui, |ui| {
+        controls::list_panel(ui, |ui| {
             let sha = BUILD.and_then(|s| s.get(..8)).unwrap_or("未知提交");
             let kind = match KIND {
                 Some("beta") => "测试版",
@@ -574,7 +574,9 @@ impl Updates {
             {
                 ui.label(notice);
             }
-            ui.label(&self.status);
+            if !self.status.is_empty() {
+                ui.label(&self.status);
+            }
             if self.channel == Channel::Stable && KIND == Some("beta") {
                 ui.hyperlink_to(
                     "查看正式版",
