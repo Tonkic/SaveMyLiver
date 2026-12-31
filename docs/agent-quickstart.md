@@ -21,11 +21,11 @@
 
 #### 列出分身窗口（实验）
 
-1. 确认主桌面与分身使用同一 Windows 账户和同一份安装程序。在**分身内**打开 PowerShell，运行 `& "$env:LOCALAPPDATA\SaveMyLiver\savemyliver.exe" native-window-agent`。只读代理最多运行 5 分钟，按 **Ctrl+C** 可提前退出。不要在主桌面运行此命令。
+1. 分身内的代理与主桌面的 MCP 服务须使用同一 Windows 账户，从同一路径运行 `savemyliver.exe`。在**分身内**打开 PowerShell，默认安装时运行 `& "$env:LOCALAPPDATA\SaveMyLiver\savemyliver.exe" native-window-agent`。只读代理最多运行 5 分钟，按 **Ctrl+C** 可提前退出。不要在主桌面运行此命令。
 2. 在主桌面通过已连接的 SML MCP 调用 `game_targets`，传 `{"scope":"native_windows"}`。可另传 `process_exe`，例如 `"notepad.exe"`，只返回匹配的程序。不要传通道、自动连接或 Yomori 参数。若宿主还不接受新参数，重新加载 SML 工具或重启宿主。
 3. 查看 `windows` 中的程序文件名、进程号、客户区尺寸和前台状态。代理跳过最小化、不可见、无法核实进程或尺寸的窗口。结果不含标题、路径、图像或可操作的窗口引用。空列表不证明程序未运行。
 
-代理未启动、身份不符、会话改变或清单超限时，本次查询失败，不改查主桌面或 Yomori。升级前先停止代理并关闭分身窗口。
+查询失败时先用 `scope:"native"` 确认分身为 `active`，再检查代理是否仍在运行。身份不符、会话改变或清单超限时，不返回部分结果，不改查主桌面或 Yomori。升级前先停止代理并关闭分身窗口。
 
 此入口尚未完成 Windows 实机验收。不能用于 `game_view`、`game_input`、活动或每日任务。没有共享显存帧或输入回执时，不用桌面截图、全局键鼠或其他客户端代替。
 
@@ -88,7 +88,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `event_record` | 逐站采集 4 张观察帧，按调用方给出的 `action` 生成待审活动草稿（附光标遮挡静态审计 `warnings`）；不监听输入、不执行输入 | 无 |
 | `event_handoff` | `target` 返回最近一次运行和最多五步。传 `include_image: true` 获取当前画面，可加 `region` 或 `full_resolution: true`。读取同进程的 `cache_frames` 历史帧（最多 8 帧）时，传 `include_image: true`、`run_id`（最近的 `run.id`）和 `run.frame_ring` 中标为 `cached: true` 的 `frame`，不要传 `region` 或 `if_changed_since` | 按需 |
 | `yomori_launch` | 检查主控是否在线；未启动时从标准路径拉起 `Yomori.exe`（遇 `ERROR_ELEVATION_REQUIRED` 时通过系统 `ShellExecuteW("runas")` 弹出标准 UAC 授权）并等待回环 MCP 就绪 | 无 |
-| `game_targets` | 只读能力探测、通道状态、本地已登记目标（`scope: "registered"` 可离线查看）；传 `channel`/`process_exe` 枚举副会话窗口；传 `include_yomori_tools: true` 附带 Yomori 工具列表 | 无 |
+| `game_targets` | 只读能力探测、通道状态、本地已登记目标（`scope: "registered"` 可离线查看）；传 `channel`/`process_exe` 枚举副会话窗口；传 `include_yomori_tools: true` 附带 Yomori 工具列表。原生分身可单独[查状态](#手动打开-windows-原生分身)（`native`）或[列窗](#列出分身窗口实验)（`native_windows`） | 无 |
 | `game_target` | `full` 模式：管理 `local/targets.json` 目标别名（`action: "save" \| "remove"`） | 无 |
 | `game_connect` | 按需连接已有通道（支持 `target`、`channel` 名称/ID、`channel_id`）；`full` 模式支持重连及 `disconnect: true`。选定通道后会在锁内复核原 ID 和状态。若通道已被替换或连接超时，先用 `game_targets` 重新核对，不要反复提交请求 | 无 |
 | `yomori_call` | `full` 模式：极薄透传调用本机 Yomori 任意 MCP 工具（如 `yomori_tasks`、`yomori_scripts`）并返回完整响应 | 按需 |

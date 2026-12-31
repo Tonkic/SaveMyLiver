@@ -194,7 +194,7 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 `game_targets(scope:"native")` 在构造 Yomori 客户端前单独返回只读系统状态。不生成通道、不授予输入权，窗口工具、活动包和队列不切换后端。参见[手动打开分身](agent-quickstart.md#手动打开-windows-原生分身)。
 
-`game_targets(scope:"native_windows")` 单独请求[窗口清单](../src/native_session/inventory.rs)。主端前后核对本机控制台、子会话开关及活动编号。[分身内的只读代理](../src/native_session/agent.rs)由本人启动，检查非控制台、会话名特征和连接状态。会话名只是额外限制，不能代替主端的 Windows 子会话编号。代理只在[本机单向管道](../src/native_session/pipe.rs)双方核对会话、进程路径与用户身份后枚举本会话窗口。主端最多等 3 秒，单次接收至多 64 KiB、128 个窗口；按进程名过滤前先校验整份清单。代理不接收命令，不实现截图或输入。真实跨会话通信仍待实机验证。
+`game_targets(scope:"native_windows")` 单独请求[窗口清单](../src/native_session/inventory.rs)。主端前后核对本机控制台、子会话开关及活动编号。[分身内的只读代理](../src/native_session/agent.rs)由本人启动，检查非控制台、会话名特征和连接状态。会话名只是额外限制，不能代替主端的 Windows 子会话编号。[本机单向管道](../src/native_session/pipe.rs)两端各自核对对端的会话、进程路径与用户身份。主端的管道连接和读取共用 3 秒期限。整份清单不得超过 64 KiB 或 128 个窗口，超限报错，不截断；按进程名过滤前先校验整份清单。代理不接收命令，不实现截图或输入。真实跨会话通信仍待实机验证。
 
 ## Yomori 对接
 

@@ -18,7 +18,7 @@
   <a href="docs/design.md">架构与边界</a>
 </p>
 
-**Windows 原生分身（实验）**：在护肝酱管理器的 **设置 → 高级** 选择[打开 Windows 原生分身](docs/agent-quickstart.md#手动打开-windows-原生分身)，无需安装 Yomori 或 DesktopTwin。支持手动使用，也可在分身内启动[只读列窗代理](docs/agent-quickstart.md#列出分身窗口实验)。跨会话功能尚待实机验收；AI 取图、输入、活动包和日常仍使用 Yomori。
+**Windows 原生分身（实验，尚未完成实机验收）**：在护肝酱管理器的 **设置 → 高级** 中[手动打开分身](docs/agent-quickstart.md#手动打开-windows-原生分身)，无需安装 Yomori 或 DesktopTwin。如果 `game_targets` 已列出 `native_windows`，可在活动分身内启动[只读列窗代理](docs/agent-quickstart.md#列出分身窗口实验)。AI 取图、输入、活动包和日常仍使用 Yomori。
 
 ## 30 秒上手
 
