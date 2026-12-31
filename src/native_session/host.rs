@@ -114,8 +114,19 @@ pub(super) fn child() -> Result<Child> {
 }
 
 pub(crate) fn status() -> Result<Value> {
-    let mut result = environment::configured().append_to(child()?.report(enabled()?));
     let phase = transition::phase().context("无法确认桌面分身环境状态")?;
+    let report = match child().and_then(|child| Ok(child.report(enabled()?))) {
+        Ok(report) => report,
+        Err(_) if phase == transition::Phase::Review => {
+            // WTS may be unavailable during an interrupted service restart.
+            let mut unknown = Child::Absent.report(false);
+            unknown["state"] = Value::from("unknown");
+            unknown["enabled"] = Value::Null;
+            unknown
+        }
+        Err(e) => return Err(e),
+    };
+    let mut result = environment::configured().append_to(report);
     result["environment_phase"] = Value::from(phase.label());
     if phase.allow_open().is_err() {
         result["native_connect_blocker"] = Value::from(phase.label());

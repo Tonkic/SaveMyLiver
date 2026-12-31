@@ -1,5 +1,6 @@
-//! Manager-only verification. Does not start/stop services or log anyone off.
-use super::{Direction, registry};
+//! Manager-only, locally confirmed changes. Never log users off or reboot Windows.
+mod services;
+use super::{Activation, Direction, registry};
 use crate::native_session::{host, policy::Child};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -12,7 +13,7 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::{Path, PathBuf},
-    ptr::{null, null_mut},
+    ptr::null_mut,
 };
 use windows::{
     Win32::{
@@ -87,7 +88,74 @@ fn no_controller() -> Result<()> {
     Ok(())
 }
 
-fn no_other_sessions() -> Result<()> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Disconnected {
+    id: u32,
+    logon: i64,
+    disconnected: i64,
+}
+
+fn disconnected(id: u32) -> Result<Disconnected> {
+    let mut raw = null_mut();
+    let mut bytes = 0;
+    ensure!(
+        unsafe {
+            WTSQuerySessionInformationW(null_mut(), id, WTSSessionInfo, &mut raw, &mut bytes)
+        } != 0
+            && !raw.is_null(),
+        "无法核实断开会话的身份"
+    );
+    // Only keep the session number and timestamps, never account names.
+    let info = unsafe {
+        let info = (bytes as usize == size_of::<WTSINFOW>())
+            .then(|| raw.cast::<WTSINFOW>().read_unaligned());
+        WTSFreeMemory(raw.cast());
+        info.context("会话信息不完整")?
+    };
+    ensure!(
+        info.SessionId == id
+            && info.State == WTSDisconnected
+            && info.LogonTime > 0
+            && info.DisconnectTime >= info.LogonTime,
+        "无法确认断开会话的登录或断开时间"
+    );
+    Ok(Disconnected {
+        id,
+        logon: info.LogonTime,
+        disconnected: info.DisconnectTime,
+    })
+}
+
+fn collect_sessions(
+    console: u32,
+    rows: &[WTS_SESSION_INFOW],
+    query: impl Fn(u32) -> Result<Disconnected>,
+) -> Result<Vec<Disconnected>> {
+    let mut other = Vec::new();
+    let mut present = false;
+    for row in rows {
+        let id = row.SessionId;
+        if id == console {
+            ensure!(!present && row.State == WTSActive, "主桌面不在活动状态");
+            present = true;
+        } else if id != 0 && row.State != WTSListen {
+            ensure!(
+                id != u32::MAX && row.State == WTSDisconnected,
+                "有其他活动、切换中或未知的会话，请先保存工作并核对"
+            );
+            other.push(query(id)?);
+        }
+    }
+    other.sort_unstable();
+    ensure!(
+        present && other.windows(2).all(|pair| pair[0].id != pair[1].id),
+        "无法核实登录会话"
+    );
+    Ok(other)
+}
+
+fn checked_sessions(root: &Path) -> Result<Vec<Disconnected>> {
+    idle(root)?;
     host::console()?;
     ensure!(
         host::child()? == Child::Absent,
@@ -103,20 +171,11 @@ fn no_other_sessions() -> Result<()> {
     );
     // WTS owns the array. Never inspect account names or station strings.
     let list = unsafe { std::slice::from_raw_parts(rows, count as usize) };
-    let safe = list
-        .iter()
-        .any(|s| s.SessionId == console && s.State == WTSActive)
-        && list
-            .iter()
-            .all(|s| s.SessionId == 0 || s.SessionId == console || s.State == WTSListen);
+    let result = collect_sessions(console, list, disconnected);
     unsafe {
         WTSFreeMemory(rows.cast());
     }
-    ensure!(
-        safe,
-        "仍有其他登录、断开或正在切换的会话。请先保存工作并由本人注销，再重试。"
-    );
-    Ok(())
+    result
 }
 
 struct Service(SC_HANDLE);
@@ -127,34 +186,9 @@ impl Drop for Service {
         }
     }
 }
-fn service_pid() -> Result<u32> {
-    unsafe {
-        let scm = OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT);
-        ensure!(!scm.is_null(), "无法连接本机服务管理器");
-        let scm = Service(scm);
-        let service = OpenServiceW(scm.0, w!("TermService").0, SERVICE_QUERY_STATUS);
-        ensure!(!service.is_null(), "无法查询远程桌面服务");
-        let service = Service(service);
-        let mut state = SERVICE_STATUS_PROCESS::default();
-        let mut bytes = 0;
-        ensure!(
-            QueryServiceStatusEx(
-                service.0,
-                SC_STATUS_PROCESS_INFO,
-                (&mut state as *mut SERVICE_STATUS_PROCESS).cast(),
-                size_of::<SERVICE_STATUS_PROCESS>() as u32,
-                &mut bytes
-            ) != 0
-                && state.dwCurrentState == SERVICE_RUNNING
-                && state.dwProcessId != 0,
-            "远程桌面服务未运行或正在切换，请先核对"
-        );
-        Ok(state.dwProcessId)
-    }
-}
 
-fn verify_runtime(action: Direction, original: &Path, system: &Path) -> Result<()> {
-    let pid = service_pid()?;
+fn verify_runtime(expect_wrapper: bool, original: &Path, system: &Path) -> Result<()> {
+    let pid = services::pid()?;
     let modules = snapshot(TH32CS_SNAPMODULE, pid)?;
     let raw = modules.as_raw_handle();
     let mut entry = MODULEENTRY32W {
@@ -185,10 +219,10 @@ fn verify_runtime(action: Direction, original: &Path, system: &Path) -> Result<(
     }
     ensure!(
         unsafe { GetLastError() } == ERROR_NO_MORE_FILES
-            && service_pid()? == pid
+            && services::pid()? == pid
             && native
-            && wrapper == (action == Direction::Native),
-        "运行中的服务与配置不一致，请核对是否已重启 Windows"
+            && wrapper == expect_wrapper,
+        "远程桌面服务实际加载的组件与预期不一致，请由管理员核对"
     );
     Ok(())
 }
@@ -237,7 +271,7 @@ fn checked_files(action: Direction) -> Result<CheckedFiles> {
         }
         files.push(file);
     }
-    verify_runtime(action, &dll, &inbox)?;
+    verify_runtime(action == Direction::Native, &dll, &inbox)?;
     Ok(CheckedFiles {
         _files: files,
         digest: hash.finalize().into(),
@@ -245,7 +279,10 @@ fn checked_files(action: Direction) -> Result<CheckedFiles> {
 }
 
 fn idle(root: &Path) -> Result<()> {
-    ensure!(!root.join("STOP").try_exists()?, "停止标记已开启，未切换");
+    ensure!(
+        !root.join("STOP").try_exists()?,
+        "停止标记已开启，请核对当前状态"
+    );
     crate::dispatch::require_update_settled(root)?;
     crate::dispatch::require_daily_settled(root)?;
     ensure!(
@@ -253,41 +290,80 @@ fn idle(root: &Path) -> Result<()> {
             && !crate::dispatch::has_any_input_pending(root)?,
         "有未核实的输入回执。请先在原通道核对效果和释放，不能通过切换环境解除阻塞。"
     );
-    no_controller()?;
-    no_other_sessions()
+    ensure!(
+        crate::scripts::patrol::summaries(root)?.is_empty(),
+        "有巡检或交接待处理，请在监控中核对"
+    );
+    no_controller()
 }
 
-pub(crate) fn request(action: Direction) -> Result<Value> {
+fn confirm(message: &str) -> bool {
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(message),
+            w!("护肝酱 · 确认更改系统环境"),
+            MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2,
+        ) == IDYES
+    }
+}
+
+fn approve(
+    action: Direction,
+    mode: Activation,
+    sessions: &[Disconnected],
+    ask: impl Fn(&str) -> bool,
+) -> bool {
+    if !sessions.is_empty() {
+        let ids = sessions
+            .iter()
+            .map(|s| s.id.to_string())
+            .collect::<Vec<_>>()
+            .join("、");
+        if !ask(&format!(
+            "还有已断开的 Windows 会话（编号 {ids}）。断开不等于注销。重启服务或电脑可能中断这些会话中的程序，丢失未保存的工作。\n\n已与所有用户确认、保存工作，并接受中断风险？"
+        )) {
+            return false;
+        }
+    }
+    let effect = match action {
+        Direction::Native => {
+            "备份并切换到原生环境？依赖 RDP Wrapper 的多开将不可用。请保留原组件及配置文件，以便恢复。"
+        }
+        Direction::Restore => {
+            "恢复原多开配置？将重新使用原有第三方组件，暂停 Windows 原生桌面分身连接。"
+        }
+    };
+    let method = match mode {
+        Activation::Service => {
+            "立即重启远程桌面服务 TermService 及原本运行的 UmRdpService，远程桌面将暂时中断。失败时可能再次重启服务以恢复原配置。不会重启电脑。"
+        }
+        Activation::Reboot => {
+            "仅保存配置，不主动停启服务。请稍后手动重启 Windows。若服务提前重启，新配置可能提前生效。"
+        }
+    };
+    ask(&format!(
+        "{effect}\n\n{method}\n\n这会影响整台电脑的所有用户。已保存所有工作，确认继续？"
+    ))
+}
+
+pub(crate) fn request(action: Direction, mode: Activation) -> Result<Value> {
     ensure!(
         unsafe { IsUserAnAdmin() }.as_bool(),
         "请从管理员权限的护肝酱管理器操作"
     );
     let root = crate::update_gate::install_dir().context("环境切换仅限默认目录的安装版")?;
     let _viewer = host::reserve_viewer()?;
-    idle(&root)?;
+    let sessions = checked_sessions(&root)?;
+    registry::phase()?.allow_open()?;
     let before = registry::read()?;
-    let digest = checked_files(action)?.digest;
-    before.next(action, &digest)?;
-    let effect = match action {
-        Direction::Native => {
-            "备份当前多开配置并改用 Windows 原生远程桌面服务？\n\n重启后依赖 RDP Wrapper 的多开将不可用。请保留原组件及其配置文件，以便恢复。"
-        }
-        Direction::Restore => {
-            "恢复本机备份的原多开配置？\n\n重启后会恢复使用原有第三方组件，Windows 原生桌面分身将暂停使用。"
-        }
-    };
-    let message = HSTRING::from(format!(
-        "{effect}\n\n这是整台电脑的系统更改，影响所有用户。请保存工作并确认没有其他人使用远程桌面。不会立即结束程序或重启。完成后须自行重启 Windows。"
-    ));
-    let answer = unsafe {
-        MessageBoxW(
-            None,
-            &message,
-            w!("护肝酱 · 确认更改系统环境"),
-            MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2,
-        )
-    };
-    if answer != IDYES {
+    let files = checked_files(action)?;
+    before.next(action, &files.digest)?;
+    let controls = (mode == Activation::Service)
+        .then(services::Controls::open)
+        .transpose()
+        .context("无法安全重启服务，请核对详情；也可另选手动重启 Windows")?;
+    if !approve(action, mode, &sessions, confirm) {
         return Ok(json!({"changed":false}));
     }
     // Acquire the exclusive application lock only after the user decides.
@@ -295,11 +371,31 @@ pub(crate) fn request(action: Direction) -> Result<Value> {
     activity
         .try_lock()
         .context("有请求、任务或更新进行中，请稍后再试")?;
-    idle(&root)?;
-    let files = checked_files(action)?;
-    ensure!(files.digest == digest, "确认期间组件发生变化，未切换");
-    registry::commit(&before, action, &files.digest, || idle(&root))?;
-    Ok(json!({"changed":true}))
+    let check = || -> Result<()> {
+        ensure!(
+            checked_sessions(&root)? == sessions,
+            "确认后登录会话已变化，未切换"
+        );
+        if let Some(c) = &controls {
+            c.check_original()?;
+        }
+        Ok(())
+    };
+    check()?;
+    let locked = checked_files(action)?;
+    ensure!(
+        locked.digest == files.digest,
+        "确认期间组件发生变化，未切换"
+    );
+    let receipt = registry::commit(&before, action, &locked.digest, controls.is_some(), check)?;
+    match (controls, receipt) {
+        (Some(c), Some(r)) => {
+            c.apply(r, action, &root, &sessions)?;
+            Ok(json!({"changed":true,"activation":"service_verified"}))
+        }
+        (None, None) => Ok(json!({"changed":true,"activation":"restart_required"})),
+        _ => anyhow::bail!("配置回执与生效方式不符，请由管理员核对，不要重复提交"),
+    }
 }
 
 #[cfg(test)]
@@ -319,4 +415,87 @@ fn input_markers_stop_before_any_system_checks_and_are_not_removed() -> Result<(
         assert_eq!(std::fs::read(path)?, b"unchanged");
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn only_identified_disconnected_sessions_can_be_confirmed() -> Result<()> {
+    let row = |id, state| WTS_SESSION_INFOW {
+        SessionId: id,
+        State: state,
+        ..Default::default()
+    };
+    let snapshot = |id| {
+        Ok(Disconnected {
+            id,
+            logon: 10,
+            disconnected: 20,
+        })
+    };
+    let active = row(1, WTSActive);
+    let other = row(3, WTSDisconnected);
+    let sessions = collect_sessions(
+        1,
+        &[active, other, row(0, WTSDisconnected), row(22, WTSListen)],
+        snapshot,
+    )?;
+    assert_eq!(sessions, [snapshot(3)?]);
+    assert_eq!(collect_sessions(1, &[other, active], snapshot)?, sessions);
+    for (logon, disconnected) in [(11, 20), (10, 21)] {
+        assert_ne!(
+            collect_sessions(1, &[active, other], |id| Ok(Disconnected {
+                id,
+                logon,
+                disconnected
+            }))?,
+            sessions
+        );
+    }
+    for state in [
+        WTSActive,
+        WTSConnected,
+        WTSConnectQuery,
+        WTSIdle,
+        WTSReset,
+        WTSDown,
+    ] {
+        assert!(collect_sessions(1, &[active, row(3, state)], snapshot).is_err());
+    }
+    assert!(collect_sessions(1, &[other], snapshot).is_err());
+    assert!(collect_sessions(1, &[active, other, other], snapshot).is_err());
+    assert!(collect_sessions(1, &[active, other], |_| anyhow::bail!("unknown")).is_err());
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn risk_consent_does_not_replace_the_system_confirmation() {
+    let sessions = [Disconnected {
+        id: 3,
+        logon: 1,
+        disconnected: 2,
+    }];
+    for (mode, method) in [
+        (Activation::Service, "立即重启远程桌面服务"),
+        (Activation::Reboot, "仅保存配置"),
+    ] {
+        for answers in [[false, true], [true, false], [true, true]] {
+            let calls = std::cell::Cell::new(0);
+            let approved = approve(Direction::Native, mode, &sessions, |message| {
+                let index = calls.get();
+                assert!(message.contains(if index == 0 {
+                    "断开不等于注销"
+                } else {
+                    method
+                }));
+                calls.set(index + 1);
+                answers[index]
+            });
+            assert_eq!(approved, answers[0] && answers[1]);
+            assert_eq!(calls.get(), if answers[0] { 2 } else { 1 });
+        }
+        assert!(approve(Direction::Restore, mode, &[], |message| message
+            .contains(method)
+            && message.contains("恢复原多开配置")));
+    }
 }

@@ -194,9 +194,13 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 [服务配置预检](../src/native_session/environment.rs)只读 `TermService` 的 `ServiceDll`，不展开环境变量、不加载 DLL、不输出路径。文件名忽略大小写精确匹配 `rdpwrap.dll` 时，在首页和 `game_targets(scope:"native")` 标明冲突。独立分身进程在确认前、启用子会话前及调用 `Connect` 前复核。未识别的组件不判为 RDP Wrapper，也不表示连接已就绪。检查不更改服务、计划任务或防火墙，不影响 Yomori 或现有子会话。`OnDisconnected` 原因码 516 单独提供传输排障提示，不据此推断具体组件或认证失败。
 
-[环境切换规则](../src/native_session/transition.rs)独立于首页偏好。仅管理器能发起，且必须经本机默认选否的系统确认框。[运行检查](../src/native_session/transition/windows_host.rs)要求默认安装路径、管理员、本机控制台、无其他用户会话和分身、Yomori 已退出、远程桌面服务模块与当前配置一致。标准组件和配置文件必须可读且不经过重解析点。检测到系统任务目录根下的 `RDP Wrapper Autoupdate` 文件时拒绝，不枚举或更改其他计划任务。外部管理工具不受本机锁约束。
+[环境切换规则](../src/native_session/transition.rs)独立于首页偏好。仅管理器能发起，系统确认框默认选否。[运行检查](../src/native_session/transition/windows_host.rs)要求默认安装路径、管理员、本机活动控制台、无原生分身、Yomori 已退出、无停止标记、未决输入、每日记录和巡检交接。其他普通会话只接受已断开且登录和断开时间可核实的会话，另行提示中断风险。确认后、提交前和停止服务前复核编号和时间，不保存用户名。原服务模块须与配置一致，标准文件不得经过重解析点。检测到系统任务目录根下的 `RDP Wrapper Autoupdate` 文件时拒绝，不枚举或更改其他计划任务。外部管理工具不受本机锁约束。
 
-[配置事务](../src/native_session/transition/registry.rs)只接受特定的 `REG_EXPAND_SZ` 原配置和 Windows 原生配置。切出时在同一服务参数键保存 `SaveMyLiver.Original.v1`（原配置、类型和原 DLL 与 INI 的组合 SHA-256），不保存组件副本。恢复必须匹配备份，不把备份内容当作路径使用。提交前复核并回读，恢复时同一事务移除已使用的备份。`SaveMyLiver.PendingRestart.v1` 是随系统重启清除的易失子键。待重启或备份冲突时不允许再切换或建立原生连接。没有事务支持时停止，不降级为分步写入。配置状态不证明服务已启动或原生连接成功。真实系统切换与恢复仍需单独验收。
+[配置事务](../src/native_session/transition/registry.rs)只接受固定的 `REG_EXPAND_SZ` 原配置和 Windows 原生配置。切出时在服务参数键保存 `SaveMyLiver.Original.v1`（原配置、类型和原 DLL 与 INI 的组合 SHA-256），不保存组件副本。恢复须匹配备份，不把备份内容当作路径，恢复事务同时移除备份。没有事务支持时停止。手动模式只提交并回读，易失子键 `SaveMyLiver.PendingRestart.v1` 随系统重启清除。立即模式在子键内写入本次随机 `Operation`，结果未核实时显示 `review_required`。待重启、待核对或备份冲突时不允许再切换或建立原生连接。
+
+默认由[服务控制器](../src/native_session/transition/windows_host/services.rs)检查服务权限、配置、进程和依赖。只停止原本运行的 `UmRdpService` 和 `TermService`，按相反顺序启动；其他活动依赖不自动处理。不强杀进程，不更改启动类型。主服务停止期间不依赖 WTS 判断能否启动本次停止的服务。恢复后核对会话、依赖、服务进程、`termsrv.dll` 和 `rdpwrap.dll` 的实际加载情况，再按本次凭据移除标记。
+
+[失败处理](../src/native_session/transition/restart.rs)只在本次凭据和配置仍匹配时尝试一次回滚。服务控制请求被接受不等于完成。启停状态不明、进程不符、前置依赖变更或未运行时不盲目派发。目标服务已启动时，先复核会话并安全停止本次启动的实例，再恢复原配置、服务和依赖并验证组件。最终标记提交不明时不重复重启。离线测试仅使用模拟流程和临时用户注册表键；真实服务往返切换和原生分身登录须单独验收。
 
 管理器用相同的可执行文件启动独立的 `native-session` 窗口进程，沿用安装版的更新活动锁。[会话入口](../src/native_session/host.rs)检查本机控制台和同桌面单实例，分别确认系统启用和创建或重连。[状态规则](../src/native_session.rs)区分无会话、已断开、活动和其他状态；连接前重查，重连后仍须匹配原编号。单实例锁不能阻止第三方程序并发连接。
 

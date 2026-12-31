@@ -63,7 +63,7 @@ impl Desktop {
         let running = self.daily_running();
         let height = ui.available_height();
         let pal = controls::palette(ui);
-        let reserve = if native { 265. } else { 206. }
+        let reserve = if native { 298. } else { 206. }
             + if native || self.home.games.is_empty() {
                 0.
             } else {
@@ -95,14 +95,19 @@ impl Desktop {
             );
             ui.add_space(if compact { 4. } else { 18. });
             if native {
+                if self.job.is_some() && matches!(self.job_kind, JobKind::Environment) {
+                    ui.spinner();
+                    ui.label("正在切换环境，请核对系统确认框并等待结果。");
+                    return;
+                }
                 let allow_change = !self.standalone_pet
                     && self.job.is_none()
                     && self.confirm.is_none()
                     && !running;
                 match self.session.native_card(ui, allow_change) {
-                    Ok(Some(direction)) if allow_change => {
+                    Ok(Some((direction, activation))) if allow_change => {
                         self.start_kind(JobKind::Environment, false, move || {
-                            crate::native_session::request_transition(direction)
+                            crate::native_session::request_transition(direction, activation)
                         });
                     }
                     Ok(_) => (),

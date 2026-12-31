@@ -682,6 +682,13 @@ mod tests {
             false,
             &mut native,
         );
+        native.session.example_transition("review_required");
+        capture(
+            "monitor_channels_native_review",
+            vec2(340., 460.),
+            true,
+            &mut native,
+        );
         native.session.example("active");
         capture(
             "monitor_channels_native_active",

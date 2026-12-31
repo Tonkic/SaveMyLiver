@@ -70,6 +70,34 @@
   ],
   "prompts": [
     {
+      "id": "63c147959b2b403e8ffd53f36ca79084",
+      "goal": "session",
+      "text": "在多开环境和原生桌面分身之间切换时，每次都重启电脑太麻烦。希望默认只重启远程桌面服务，也能选稍后手动重启电脑。切换前让我确认会影响哪些会话，不要自动注销用户。切换后检查实际生效的组件，失败时在安全条件下恢复原配置。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-31",
+      "capturedAt": "2026-12-31T20:49:27+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/session_choice.rs",
+        "src/native_session.rs",
+        "src/native_session/host.rs",
+        "src/native_session/transition.rs",
+        "src/native_session/transition/registry.rs",
+        "src/native_session/transition/restart.rs",
+        "src/native_session/transition/windows_host.rs",
+        "src/native_session/transition/windows_host/services.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "9aed28cc0e3641b686bff2128f297616",
       "goal": "session",
       "text": "希望在护肝酱里切换原有多开环境和 Windows 原生桌面分身。先检查并备份，让我看清影响后自己确认，需要时能恢复原配置。切换首页选项别改系统，也别自动停止服务或重启电脑。",

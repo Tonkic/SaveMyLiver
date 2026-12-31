@@ -4,13 +4,14 @@ use anyhow::{Result, ensure};
 
 #[cfg(windows)]
 mod registry;
+mod restart;
 #[cfg(windows)]
 mod windows_host;
 #[cfg(windows)]
 pub(crate) use windows_host::request;
 #[cfg(windows)]
 pub(super) fn phase() -> Result<Phase> {
-    Ok(registry::read()?.phase())
+    registry::phase()
 }
 
 const ORIGINAL: &str = r"%ProgramFiles%\RDP Wrapper\rdpwrap.dll";
@@ -23,10 +24,19 @@ pub(crate) enum Direction {
     Restore,
 }
 
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Activation {
+    #[default]
+    Service,
+    Reboot,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Phase {
     Original,
     BackedUp,
+    Review,
     Restart,
     Conflict,
     Unmanaged,
@@ -90,12 +100,17 @@ impl Phase {
             Self::Original => "original",
             Self::BackedUp => "backed_up",
             Self::Restart => "restart_required",
+            Self::Review => "review_required",
             Self::Conflict => "conflict",
             Self::Unmanaged => "unmanaged",
         }
     }
 
     pub(super) fn allow_open(self) -> Result<()> {
+        ensure!(
+            self != Self::Review,
+            "上次服务切换未确认，请在本机核对服务和配置，不要重复提交"
+        );
         ensure!(
             self != Self::Restart,
             "环境配置已保存，请先重启 Windows，再检查桌面分身"
@@ -121,6 +136,8 @@ mod tests {
     #[test]
     fn only_the_original_files_round_trip_across_two_restarts() {
         let source = original();
+        assert_eq!(Phase::Review.label(), "review_required");
+        assert!(Phase::Review.allow_open().is_err());
         assert_eq!(source.phase().label(), "original");
         assert!(source.next(Direction::Restore, &[1; 32]).is_err());
         let mut native = source.next(Direction::Native, &[1; 32]).unwrap();

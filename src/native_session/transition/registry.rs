@@ -1,5 +1,5 @@
 //! One registry transaction: backup + exact provider value + volatile restart fence.
-use super::{Direction, NATIVE, ORIGINAL, Profile};
+use super::{Direction, NATIVE, ORIGINAL, Phase, Profile};
 use anyhow::{Context, Result, ensure};
 use std::{
     io,
@@ -16,6 +16,7 @@ const PARAMETERS: &str = r"SYSTEM\CurrentControlSet\Services\TermService\Paramet
 const PROVIDER: &str = "ServiceDll";
 const BACKUP: &str = "SaveMyLiver.Original.v1";
 const PENDING: &str = "SaveMyLiver.PendingRestart.v1";
+const OWNER: &str = "Operation";
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()
@@ -92,6 +93,7 @@ impl Key {
     }
 }
 
+#[derive(Clone)]
 struct Store {
     root: HKEY,
     key: Vec<u16>,
@@ -106,6 +108,10 @@ impl Store {
     }
 
     fn read(&self) -> Result<Profile> {
+        Ok(self.inspect()?.0)
+    }
+
+    fn inspect(&self) -> Result<(Profile, Option<Vec<u8>>)> {
         let mut raw = null_mut();
         success(unsafe {
             RegOpenKeyExW(self.root, self.key.as_ptr(), 0, KEY_QUERY_VALUE, &mut raw)
@@ -122,11 +128,11 @@ impl Store {
             )
         };
         if result == ERROR_FILE_NOT_FOUND {
-            return key.profile(false);
+            return Ok((key.profile(false)?, None));
         }
         success(result)?;
-        drop(Key(pending));
-        key.profile(true)
+        let marker = Key(pending);
+        Ok((key.profile(true)?, marker.value(OWNER, REG_BINARY)?))
     }
 
     fn commit(
@@ -134,32 +140,46 @@ impl Store {
         before: &Profile,
         action: Direction,
         digest: &[u8; 32],
+        immediate: bool,
         final_check: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<Option<Receipt>> {
         let after = before.next(action, digest)?;
+        let owner = immediate.then(|| uuid::Uuid::new_v4().into_bytes());
+        self.transaction(|tx| {
+            self.stage(tx, before, &after, owner.as_ref())?;
+            final_check()
+        })?;
+        let (actual, tag) = self
+            .inspect()
+            .context("已提交但无法回读，请由管理员核对，不要重复提交")?;
+        ensure!(
+            actual == after && tag.as_deref() == owner.as_ref().map(|id| id.as_slice()),
+            "提交后配置不一致，请由管理员核对，不要重复提交"
+        );
+        Ok(owner.map(|id| Receipt {
+            store: self.clone(),
+            id,
+            original: before.clone(),
+            current: after,
+        }))
+    }
+
+    fn transaction(&self, run: impl FnOnce(HANDLE) -> Result<()>) -> Result<()> {
         // The last transaction handle closing without a commit rolls back staging.
         let raw = unsafe { CreateTransaction(null_mut(), null_mut(), 0, 0, 0, 15000, null()) };
         if raw == INVALID_HANDLE_VALUE || raw.is_null() {
             return Err(io::Error::last_os_error()).context("系统不支持本次事务，未切换");
         }
         let tx = unsafe { OwnedHandle::from_raw_handle(raw) };
-        self.stage(tx.as_raw_handle(), before, &after)?;
-        final_check()?;
+        run(tx.as_raw_handle())?;
         if unsafe { CommitTransaction(tx.as_raw_handle()) } == 0 {
             return Err(io::Error::last_os_error())
                 .context("事务提交未确认，请刷新核对，不要重复提交");
         }
-        let actual = self
-            .read()
-            .context("已提交但无法回读，请由管理员核对，不要重复提交")?;
-        ensure!(
-            actual == after,
-            "提交后配置不一致，请在重启前由管理员核对，不要重复提交"
-        );
         Ok(())
     }
 
-    fn stage(&self, tx: HANDLE, before: &Profile, after: &Profile) -> Result<()> {
+    fn open_tx(&self, tx: HANDLE) -> Result<Key> {
         let mut raw = null_mut();
         let rights = KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
         success(unsafe {
@@ -174,7 +194,17 @@ impl Store {
             )
         })
         .context("无法在事务中打开远程桌面配置")?;
-        let key = Key(raw);
+        Ok(Key(raw))
+    }
+
+    fn stage(
+        &self,
+        tx: HANDLE,
+        before: &Profile,
+        after: &Profile,
+        owner: Option<&[u8; 16]>,
+    ) -> Result<()> {
+        let key = self.open_tx(tx)?;
         ensure!(
             key.profile(false)? == *before,
             "确认后配置或备份已变化，未切换"
@@ -188,7 +218,7 @@ impl Store {
                 0,
                 null(),
                 REG_OPTION_VOLATILE,
-                KEY_QUERY_VALUE,
+                KEY_QUERY_VALUE | KEY_SET_VALUE,
                 null(),
                 &mut pending,
                 &mut disposition,
@@ -197,8 +227,15 @@ impl Store {
             )
         })
         .context("无法创建待重启标记，未切换")?;
-        let _pending = Key(pending);
+        let marker = Key(pending);
         ensure!(disposition == REG_CREATED_NEW_KEY, "已有变更待重启，未切换");
+        if let Some(id) = owner {
+            marker.set(OWNER, REG_BINARY, id)?;
+        }
+        Self::write(&key, after)
+    }
+
+    fn write(key: &Key, after: &Profile) -> Result<()> {
         // Bytes from the backup are compared, never interpreted as a path.
         match (after.setting, &after.backup) {
             (Some(Direction::Native), Some(saved)) => {
@@ -220,6 +257,80 @@ impl Store {
     }
 }
 
+pub(super) struct Receipt {
+    store: Store,
+    id: [u8; 16],
+    original: Profile,
+    current: Profile,
+}
+
+impl Receipt {
+    pub(super) fn verify(&self) -> Result<()> {
+        let (profile, id) = self.store.inspect()?;
+        ensure!(
+            profile == self.current && id.as_deref() == Some(self.id.as_slice()),
+            "切换记录或服务配置已变化，请由管理员核对"
+        );
+        Ok(())
+    }
+
+    fn checked_key(&self, tx: HANDLE) -> Result<Key> {
+        let key = self.store.open_tx(tx)?;
+        let mut raw = null_mut();
+        success(unsafe {
+            RegOpenKeyTransactedW(
+                key.0,
+                wide(PENDING).as_ptr(),
+                0,
+                KEY_QUERY_VALUE,
+                &mut raw,
+                tx,
+                null(),
+            )
+        })?;
+        let marker = Key(raw);
+        ensure!(
+            marker.value(OWNER, REG_BINARY)?.as_deref() == Some(self.id.as_slice())
+                && key.profile(true)? == self.current,
+            "环境已变化，不覆盖外部设置"
+        );
+        Ok(key)
+    }
+
+    pub(super) fn revert(&mut self) -> Result<()> {
+        let mut prior = self.original.clone();
+        prior.pending = true;
+        self.store.transaction(|tx| {
+            let key = self.checked_key(tx)?;
+            Store::write(&key, &prior)
+        })?;
+        self.current = prior;
+        self.verify()
+    }
+
+    pub(super) fn finish(&self) -> Result<()> {
+        self.store.transaction(|tx| {
+            let key = self.checked_key(tx)?;
+            success(unsafe {
+                RegDeleteKeyTransactedW(key.0, wide(PENDING).as_ptr(), 0, 0, tx, null())
+            })
+        })?;
+        let mut expected = self.current.clone();
+        expected.pending = false;
+        ensure!(self.store.read()? == expected, "环境切换最终回读不一致");
+        Ok(())
+    }
+}
+
+pub(super) fn phase() -> Result<Phase> {
+    let (profile, owner) = Store::system().inspect()?;
+    Ok(if owner.is_some() {
+        Phase::Review
+    } else {
+        profile.phase()
+    })
+}
+
 pub(super) fn read() -> Result<Profile> {
     Store::system().read()
 }
@@ -227,9 +338,10 @@ pub(super) fn commit(
     before: &Profile,
     action: Direction,
     digest: &[u8; 32],
+    immediate: bool,
     check: impl FnOnce() -> Result<()>,
-) -> Result<()> {
-    Store::system().commit(before, action, digest, check)
+) -> Result<Option<Receipt>> {
+    Store::system().commit(before, action, digest, immediate, check)
 }
 
 #[cfg(test)]
@@ -261,24 +373,50 @@ fn temporary_user_key_rolls_back_then_round_trips() -> Result<()> {
         let before = store.read()?;
         let digest = [42; 32];
         let err = store
-            .commit(&before, Direction::Native, &digest, || {
+            .commit(&before, Direction::Native, &digest, false, || {
                 anyhow::bail!("late refusal")
             })
-            .unwrap_err();
+            .err()
+            .context("expected late refusal")?;
         ensure!(err.to_string() == "late refusal", "{err:#}");
         assert!(store.read()? == before);
-        store.commit(&before, Direction::Native, &digest, || Ok(()))?;
+        let mut receipt = store
+            .commit(&before, Direction::Native, &digest, true, || Ok(()))?
+            .unwrap();
+        receipt.verify()?;
+        assert!(store.read()?.pending);
+        key.set(PROVIDER, REG_EXPAND_SZ, &data("external"))?;
+        assert!(receipt.revert().is_err());
+        assert!(receipt.finish().is_err());
+        assert_eq!(key.value(PROVIDER, REG_EXPAND_SZ)?, Some(data("external")));
+        key.set(PROVIDER, REG_EXPAND_SZ, &data(NATIVE))?;
+        receipt.revert()?;
+        receipt.finish()?;
+        assert!(store.read()? == before);
+        let active = store
+            .commit(&before, Direction::Native, &digest, true, || Ok(()))?
+            .unwrap();
+        assert!(receipt.finish().is_err());
+        active.verify()?;
+        active.finish()?;
+        let current = store.read()?;
+        let restored = store
+            .commit(&current, Direction::Restore, &digest, true, || Ok(()))?
+            .unwrap();
+        restored.finish()?;
+        assert!(store.read()? == before);
+        store.commit(&before, Direction::Native, &digest, false, || Ok(()))?;
         assert!(store.read()?.pending);
         // A full reboot removes the volatile marker. Simulate that ONLY in HKCU.
         success(unsafe { RegDeleteKeyW(key.0, wide(PENDING).as_ptr()) })?;
         let native = store.read()?;
         assert!(
             store
-                .commit(&native, Direction::Restore, &[0; 32], || Ok(()))
+                .commit(&native, Direction::Restore, &[0; 32], false, || Ok(()))
                 .is_err()
         );
         assert!(store.read()? == native);
-        store.commit(&native, Direction::Restore, &digest, || Ok(()))?;
+        store.commit(&native, Direction::Restore, &digest, false, || Ok(()))?;
         success(unsafe { RegDeleteKeyW(key.0, wide(PENDING).as_ptr()) })?;
         assert!(store.read()? == before);
         Ok(())

@@ -1,5 +1,6 @@
 //! Home preference only: switching never connects, disconnects, or routes input.
 use super::*;
+use crate::native_session::{Activation, Direction};
 use anyhow::ensure;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -161,6 +162,7 @@ impl Mode {
 #[derive(Default)]
 pub(super) struct Choice {
     mode: Mode,
+    activation: Activation,
     viewer: Option<std::process::Child>,
     reading: Option<Receiver<Result<Value>>>,
     sampled: Option<Instant>,
@@ -296,8 +298,7 @@ impl Choice {
         self.state.as_ref()?.as_ref().ok()?["environment_phase"].as_str()
     }
 
-    fn transition(&self) -> Option<crate::native_session::Direction> {
-        use crate::native_session::Direction;
+    fn transition(&self) -> Option<Direction> {
         let state = self.state.as_ref()?.as_ref().ok()?;
         if self.viewer.is_some() || state["state"] != "absent" {
             return None;
@@ -328,6 +329,7 @@ impl Choice {
             _ if self.active_id().is_some() => ("分身已连接 · 只读检查", None),
             Some(Err(_)) => ("无法确认分身状态", None),
             _ if self.viewer.is_some() => ("请在分身窗口确认或等待连接", None),
+            _ if self.phase() == Some("review_required") => ("服务切换待核对", None),
             _ if self.phase() == Some("restart_required") => ("配置已保存 · 待重启", None),
             _ if self.phase() == Some("conflict") => ("配置与备份不一致", None),
             _ if self.wrapper_conflict() => ("检测到 RDP Wrapper", None),
@@ -340,12 +342,27 @@ impl Choice {
         }
     }
 
+    fn activation_choice(&mut self, ui: &mut Ui, enabled: bool) {
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut self.activation, Activation::Service, "重启服务");
+                ui.radio_value(&mut self.activation, Activation::Reboot, "手动重启电脑");
+            });
+        });
+        caption(
+            ui,
+            match self.activation {
+                Activation::Service => "需本人确认。远程桌面会短暂中断。",
+                Activation::Reboot => "仅保存配置，稍后自行重启 Windows。",
+            },
+        );
+    }
+
     pub(super) fn native_card(
         &mut self,
         ui: &mut Ui,
         allow_change: bool,
-    ) -> Result<Option<crate::native_session::Direction>> {
-        use crate::native_session::Direction;
+    ) -> Result<Option<(Direction, Activation)>> {
         let mut change = None;
         let (status, action) = self.action();
         let mut launch = false;
@@ -368,6 +385,13 @@ impl Choice {
             });
             if self.active_id().is_none() {
                 match self.phase() {
+                    Some("review_required") => {
+                        caption(
+                            ui,
+                            "请管理员核对远程桌面服务、组件和配置。不要重复提交或直接重启。",
+                        );
+                        return;
+                    }
                     Some("restart_required") => {
                         caption(
                             ui,
@@ -395,6 +419,7 @@ impl Choice {
                     "要保留多开，请选择上方的 Yomori。改用原生环境后，依赖此组件的多开将不可用。",
                 );
                 if self.transition() == Some(Direction::Native) {
+                    self.activation_choice(ui, allow_change);
                     if ui
                         .add_enabled(
                             allow_change,
@@ -404,7 +429,6 @@ impl Choice {
                     {
                         change = Some(Direction::Native);
                     }
-                    caption(ui, "需本人确认，重启 Windows 后生效。");
                 } else {
                     caption(ui, "请先注销分身。非标准配置需管理员处理。");
                 }
@@ -420,6 +444,7 @@ impl Choice {
             }
             if self.phase() == Some("backed_up") {
                 if self.transition() == Some(Direction::Restore) {
+                    self.activation_choice(ui, allow_change);
                     if ui
                         .add_enabled(
                             allow_change,
@@ -430,7 +455,6 @@ impl Choice {
                     {
                         change = Some(Direction::Restore);
                     }
-                    caption(ui, "已保留本机备份。恢复后需重启 Windows。");
                 } else {
                     caption(ui, "已保留多开配置。要恢复，请先在分身内保存工作并注销。");
                 }
@@ -444,7 +468,7 @@ impl Choice {
             self.viewer = Some(crate::native_session::launch()?);
             self.invalidate();
         }
-        Ok(change)
+        Ok(change.map(|direction| (direction, self.activation)))
     }
 
     #[cfg(test)]
@@ -489,6 +513,7 @@ mod tests {
             ("original", "备份并切换到原生环境…"),
             ("backed_up", "恢复原多开配置…"),
             ("restart_required", "配置已保存 · 待重启"),
+            ("review_required", "服务切换待核对"),
         ] {
             let mut app = Desktop::initial();
             app.page = HOME;
@@ -498,7 +523,7 @@ mod tests {
                 app.session.example_transition(phase);
             }
             let ctx = egui::Context::default();
-            theme_mode(&ctx, false);
+            theme_mode(&ctx, matches!(phase, "backed_up" | "review_required"));
             let output = ctx.run(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -516,13 +541,21 @@ mod tests {
             };
             assert!(has(label), "missing {label}");
             assert_eq!(has("打开桌面分身"), phase == "backed_up");
+            for method in ["重启服务", "手动重启电脑"] {
+                assert_eq!(
+                    has(method),
+                    matches!(phase, "original" | "backed_up"),
+                    "{phase}: {method}"
+                );
+            }
+            assert_eq!(app.session.activation, Activation::Service);
             assert!(app.job.is_none());
         }
     }
 
     #[test]
     fn only_safe_home_states_offer_a_separate_confirmed_transition() {
-        use crate::native_session::Direction;
+        assert_eq!(Activation::default(), Activation::Service);
         let mut choice = Choice::default();
         choice.example_wrapper("absent");
         assert_eq!(choice.transition(), Some(Direction::Native));
@@ -530,7 +563,7 @@ mod tests {
             choice.example_wrapper(state);
             assert!(choice.transition().is_none());
         }
-        for phase in ["restart_required", "conflict"] {
+        for phase in ["restart_required", "review_required", "conflict"] {
             choice.accept_status(Ok(json!({"state":"absent","environment_phase":phase})));
             assert!(choice.action().1.is_none() && choice.transition().is_none());
         }
@@ -540,6 +573,33 @@ mod tests {
         assert_eq!(choice.transition(), Some(Direction::Restore));
         choice.refresh_environment();
         assert!(choice.transition().is_none());
+    }
+
+    #[test]
+    fn environment_results_require_an_explicit_outcome() {
+        for (reply, expected) in [
+            (
+                json!({"changed":true,"activation":"service_verified"}),
+                "已生效",
+            ),
+            (
+                json!({"changed":true,"activation":"restart_required"}),
+                "重启 Windows",
+            ),
+            (json!({"changed":false}), "已取消"),
+            (json!({"changed":true}), "未确认"),
+            (json!({"changed":true,"activation":"unexpected"}), "未确认"),
+        ] {
+            let mut app = Desktop::initial();
+            let (tx, rx) = mpsc::channel();
+            app.job = Some(rx);
+            app.job_kind = JobKind::Environment;
+            tx.send(Ok(reply)).unwrap();
+            app.poll();
+            assert!(app.message.contains(expected));
+            assert_eq!(app.detail.is_some(), expected == "未确认");
+            assert!(!app.blocks_close());
+        }
     }
 
     #[test]
