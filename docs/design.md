@@ -198,6 +198,8 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 [本机单向管道](../src/native_session/pipe.rs)的 `send` 先用 `peer` 核对主端会话、进程路径和用户身份，再调用 `collect` 枚举窗口。主端的 `read` 在读取清单前对代理做相应核验。管道连接和读取共用 3 秒期限。整份清单不得超过 64 KiB 或 128 个窗口，超限报错，不截断；按进程名过滤前先校验整份清单。代理不接收命令，不实现截图或输入。真实跨会话通信仍待实机验证。
 
+静态核对（`03a95ba` 至 `bba9c9b`，以下源码未变）：`src/service.rs` 第 81 行的 `scope.enum` 包含 `all`、`registered`、`windows`、`native`、`native_windows`；第 699 行的 `tools/list` 返回 `tools()`。`src/native_session/pipe.rs` 第 89 行的 `peer` 校验进程、会话和用户，`send` 第 225 行执行 `peer(&pipe, console, false)?`，第 226 行才执行 `collect()?`；`read` 第 170 行执行 `peer(&pipe, id, true)?`，第 176 行才调用 `ReadFile`。这只能证明程序声明和调用顺序，不能证明客户端已刷新或实机连接成功。
+
 ## Yomori 对接
 
 SML 通过实时探测运行中 Yomori 主控的 `tools/list`，同时兼容**旧版租约协议**（`yomori_window_frames_open`、`yomori_window_screenshot`、`yomori_window_input`、`yomori_conditional_queue`）与**新版 10 工具协议**（`yomori_screenshot`、`yomori_frames(action="open")`、`yomori_input`、`yomori_window`、`yomori_stop`、`yomori_tasks`、`yomori_scripts`、`yomori_config`）：

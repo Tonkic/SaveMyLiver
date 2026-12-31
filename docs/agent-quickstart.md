@@ -21,7 +21,7 @@
 
 #### 列出分身窗口（实验）
 
-1. 在 AI 客户端的 SML 工具清单中查看 `game_targets` 的 `scope` 可选值。应同时包含 `native` 和 `native_windows`。若只看到 `all`、`registered` 和 `windows`，请核对客户端配置的程序路径，重新加载 SML 工具或重启客户端。安装包更新不代表当前会话已刷新工具清单。
+1. 在 AI 客户端的 SML 工具清单中查看 `game_targets` 的 `scope` 可选值。应同时包含 `native` 和 `native_windows`。若缺少任一值，请核对客户端配置的程序路径，重新加载 SML 工具或重启客户端。在当前会话重新检查，两个值都出现后再继续；否则停止，不启动代理。
 2. 在主桌面通过 SML MCP 调用 `game_targets`，传 `{"scope":"native"}`。确认 `state` 为 `active`，且分身是你要检查的桌面。
 3. 分身内的代理与主桌面的 MCP 服务须使用同一 Windows 账户，从同一路径运行 `savemyliver.exe`。在**分身内**打开 PowerShell，默认安装时运行 `& "$env:LOCALAPPDATA\SaveMyLiver\savemyliver.exe" native-window-agent`。非默认安装时，将引号内的路径替换为主桌面 MCP 配置中的完整可执行文件路径。代理最多运行 5 分钟，按 **Ctrl+C** 可提前退出。不要在主桌面运行此命令。
 4. 在主桌面通过 SML MCP 调用 `game_targets`，传 `{"scope":"native_windows"}`。可另传 `process_exe`，例如 `"notepad.exe"`，只返回匹配的程序。不要传通道、自动连接或 Yomori 参数。
