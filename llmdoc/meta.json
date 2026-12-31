@@ -1,0 +1,21 @@
+{
+  "schema": "llmdoc.meta/v3",
+  "baseline": {
+    "revision": "e1b1f3a07768b59eaed499045f852fa1efcfb8b5",
+    "verifiedAt": "2026-12-31T22:41:23Z"
+  },
+  "documents": {
+    "daily/quick-start.mdx": {
+      "validatedRevision": null
+    },
+    "runtime/input-authority.mdx": {
+      "validatedRevision": null
+    }
+  },
+  "convergence": {
+    "capturedAt": "2026-12-31T22:41:23Z",
+    "source": "init",
+    "documentCount": 2,
+    "totalEstimatedTokens": 493
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schema": "llmdoc.probes/v1",
+  "concept": [
+    { "query": "一键每日", "expectOwner": "daily/quick-start.mdx", "maxRank": 1 },
+    { "query": "窗口输入权", "expectOwner": "runtime/input-authority.mdx", "maxRank": 1 }
+  ],
+  "file": [
+    { "path": "src/scripts/daily_start.rs", "expectOwner": "daily/quick-start.mdx", "expectRequires": ["runtime/input-authority.mdx"] },
+    { "path": "src/desktop/onboarding/quick.rs", "expectOwner": "daily/quick-start.mdx" },
+    { "path": "docs/guide/index.html", "expectOwner": "daily/quick-start.mdx" },
+    { "path": "src/queue/state.rs", "expectOwner": "runtime/input-authority.mdx" },
+    { "path": "src/window_identity.rs", "expectOwner": "runtime/input-authority.mdx" }
+  ],
+  "negative": [
+    { "path": "src/desktop/onboarding/daily.rs", "forbidOwner": "daily/quick-start.mdx" }
+  ]
+}
