@@ -406,3 +406,36 @@ fn picker_requires_exact_task_binding_not_just_a_game_name() -> Result<()> {
     assert!(plan::catalog_games(&json!({"hasMore":true,"projects":[]}), None).is_err());
     Ok(())
 }
+
+#[test]
+fn historical_input_does_not_block_preview_or_an_independent_binding() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    repair::configure_access_mode_in(root, "full")?;
+    let api = Fake::new();
+    api.status.borrow_mut()["channels"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"two"}));
+    let other = dispatch::input_pending_path(root, Some("two"));
+    fs::create_dir_all(other.parent().unwrap())?;
+    fs::write(&other, b"history")?;
+    let call = |args: Value| execute(&api, root, 23100, &args);
+    let shared = call(preview())?;
+    assert!(call(approve(preview(), &shared)).is_err());
+    api.inventory.borrow_mut()["entries"] = json!([entry()]);
+    let own = dispatch::input_pending_path(root, Some("one"));
+    fs::write(&own, [])?;
+    let scoped = call(preview())?;
+    assert_eq!(scoped["change"], "task_create");
+    let req = approve(preview(), &scoped);
+    assert!(call(req.clone()).is_err());
+    fs::remove_file(own)?;
+    let busy = dispatch::dispatch_lock_for(root, Some("two"))?;
+    assert!(call(req.clone()).is_err());
+    drop(busy);
+    assert!(api.writes.borrow().is_empty());
+    assert_eq!(call(req)?["verified"], true);
+    assert_eq!(fs::read(other)?, b"history");
+    Ok(())
+}

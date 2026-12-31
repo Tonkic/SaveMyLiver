@@ -19,6 +19,9 @@ fn input_client() -> &'static str {
 
 pub trait Backend {
     fn call(&self, name: &str, args: Value) -> Result<Value>;
+    fn can_check_lost_input(&self, _error: &anyhow::Error) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -904,6 +907,11 @@ pub fn launch_controller(timeout_secs: Option<u64>) -> Result<Value> {
     }
 }
 impl Backend for Local {
+    fn can_check_lost_input(&self, error: &anyhow::Error) -> bool {
+        self.protocol_cache.get().is_some_and(|p| p.input_request)
+            && (error.is::<reqwest::Error>() || error.is::<std::io::Error>())
+    }
+
     fn call(&self, name: &str, args: Value) -> Result<Value> {
         let result = self.rpc("tools/call", json!({"name":name,"arguments":args}))?;
         if result.get("isError").is_some_and(|v| v != false) {

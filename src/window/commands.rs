@@ -6,20 +6,20 @@ use anyhow::bail;
 use uuid::Uuid;
 
 #[derive(Debug)]
-struct NotSent(String);
-impl std::fmt::Display for NotSent {
+struct Settled(&'static str, Value);
+impl std::fmt::Display for Settled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "not dispatched; release verified; check target: {}",
-            self.0
+            "{}; release verified; recheck target, do not replay: {}",
+            self.0, self.1
         )
     }
 }
-impl std::error::Error for NotSent {}
+impl std::error::Error for Settled {}
 
-pub(super) fn rejected(error: &anyhow::Error) -> bool {
-    error.is::<NotSent>()
+pub(super) fn settled_failure(error: &anyhow::Error) -> bool {
+    error.is::<Settled>()
 }
 
 pub(super) struct Request {
@@ -66,24 +66,16 @@ impl Request {
     }
 
     pub(super) fn mark(&self, path: &Path) -> Result<()> {
-        let mut file = File::create_new(path)?;
-        let result = (|| -> Result<()> {
-            if let Some((id, cost)) = &self.expected {
-                serde_json::to_writer(
-                    &mut file,
-                    &json!({"format":1,"channel_id":self.args["channel_id"],"request_id":id,"cost":cost}),
-                )?;
-            }
-            Ok(file.sync_all()?)
-        })();
-        drop(file);
-        if result.is_err() {
-            let _ = fs::remove_file(path);
-        }
-        result
+        let record = if let Some((id, cost)) = &self.expected {
+            json!({"format":1,"channel_id":self.args["channel_id"],"request_id":id,"cost":cost})
+        } else {
+            json!({"format":2,"kind":"stateless","channel_id":self.args["channel"]})
+        };
+        crate::dispatch::record_pending(path, record)
     }
 
     pub(super) fn send(self, api: &impl Backend) -> Result<Value> {
+        let channel = self.args["channel_id"].as_str().map(str::to_owned);
         let mut reply = match api.call("yomori_input", self.args) {
             Ok(r) => r,
             Err(e) => {
@@ -91,7 +83,20 @@ impl Request {
                     && let Some(r) = e.downcast_ref::<receipts::Refusal>()
                     && receipts::classify(&r.0, id, *cost, false) == Delivery::Rejected
                 {
-                    return Err(NotSent(receipts::summary(&r.0).to_string()).into());
+                    return Err(Settled("not dispatched", receipts::summary(&r.0)).into());
+                }
+                // Only recover a missing transport reply. Never reinterpret a
+                // contradictory response or continue the original batch on a late reply.
+                if let (Some((id, cost)), Some(ch)) = (&self.expected, channel)
+                    && api.can_check_lost_input(&e)
+                    && let Ok(r) = receipts::query(api, &ch, id)
+                {
+                    let outcome = match receipts::classify(&r, id, *cost, false) {
+                        Delivery::Sent => "dispatch confirmed after lost reply",
+                        Delivery::Rejected => "not dispatched",
+                        Delivery::Unknown => return Err(e),
+                    };
+                    return Err(Settled(outcome, receipts::summary(&r)).into());
                 }
                 return Err(e);
             }
@@ -342,6 +347,67 @@ mod tests {
             let result = request.send(&mock);
             assert_eq!(result.is_ok(), fault == "ok");
             assert_eq!(mock.1.get(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lost_reply_checks_once_without_replay_or_continuation() -> Result<()> {
+        struct Lost<'a>(&'a str, Cell<usize>, std::cell::RefCell<Value>);
+        impl Backend for Lost<'_> {
+            fn can_check_lost_input(&self, _: &anyhow::Error) -> bool {
+                true
+            }
+            fn call(&self, name: &str, args: Value) -> Result<Value> {
+                let n = self.1.get();
+                self.1.set(n + 1);
+                if n == 0 {
+                    assert_eq!(name, "yomori_input");
+                    self.2.replace(args["request_id"].clone());
+                    bail!("lost")
+                }
+                assert_eq!(name, "yomori_status");
+                assert_eq!(
+                    args,
+                    json!({"view":"input_request","channel":"a","request_id":*self.2.borrow()})
+                );
+                let mut reply = json!({"request_id":args["request_id"],"success":true,"delivery":"dispatched","dispatch_attempted":true,"dispatched":1,"released":true,"held":0,"release_verified":true,"retry_safe":false,"results":[{"index":0,"status":"succeeded"}]});
+                match self.0 {
+                    "sent"=>(),
+                    "rejected"=>return Err(receipts::Refusal(json!({"request_id":args["request_id"],"success":false,"delivery":"not_dispatched","dispatch_attempted":false,"dispatched":0,"released":true,"held":0,"release_verified":true,"retry_safe":false,"results":[{"index":0,"status":"skipped"}],"error":"INPUT_TARGET"})).into()),
+                    "missing"=>bail!("unavailable"),
+                    "request"=>reply["request_id"]=json!("other"),
+                    "channel"=>reply["channel_id"]=json!("other"),
+                    "pending"=>reply["state"]=json!("pending"),
+                    _=>reply["release_verified"]=json!(false),
+                }
+                Ok(reply)
+            }
+        }
+        for outcome in [
+            "sent",
+            "rejected",
+            "missing",
+            "request",
+            "channel",
+            "pending",
+            "unreleased",
+        ] {
+            let mock = Lost(outcome, Cell::new(0), std::cell::RefCell::default());
+            let request = Request::prepare(
+                true,
+                "a",
+                None,
+                None,
+                [0, 0],
+                &json!({"channel":"a","action":"move","x":2,"y":3}),
+            )?;
+            let error = request.send(&mock).unwrap_err();
+            assert_eq!(
+                settled_failure(&error),
+                matches!(outcome, "sent" | "rejected")
+            );
+            assert_eq!(mock.1.get(), 2);
         }
         Ok(())
     }

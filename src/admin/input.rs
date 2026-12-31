@@ -7,26 +7,6 @@ use crate::{
     yomori::receipts::{self, Delivery},
 };
 
-fn query(api: &impl Backend, ch: &str, id: &str) -> Result<Value> {
-    ensure!(receipts::request_id(id), "invalid request_id");
-    let res = api.call(
-        "yomori_status",
-        json!({"view":"input_request","channel":ch,"request_id":id}),
-    );
-    let r = match res {
-        Ok(r) => r,
-        Err(e) => match e.downcast_ref::<receipts::Refusal>() {
-            Some(r) => r.0.clone(),
-            None => return Err(e),
-        },
-    };
-    ensure!(
-        r["request_id"] == id,
-        "input query returned another request"
-    );
-    Ok(r)
-}
-
 fn fingerprint(ch: &str, path: &Path) -> Result<(String, Vec<u8>)> {
     let meta = packs::plain(path)?;
     ensure!(meta.is_file() && meta.len() <= 4096, "invalid input marker");
@@ -98,7 +78,7 @@ pub(super) fn run(root: &Path, api: &impl Backend, args: &Value) -> Result<Value
     let ch = queue::id(&args["channel_id"])?;
     ensure!(ch.len() <= 64, "unsupported channel key");
     if lookup {
-        let r = query(api, ch, queue::id(&args["request_id"])?)?;
+        let r = receipts::query(api, ch, queue::id(&args["request_id"])?)?;
         return Ok(
             json!({"channel_id":ch,"receipt":receipts::summary(&r),"dispatched_by_query":false}),
         );
@@ -135,39 +115,80 @@ pub(super) fn run(root: &Path, api: &impl Backend, args: &Value) -> Result<Value
     } else {
         let marker: Value =
             serde_json::from_slice(&bytes).context("invalid input record; leave it intact")?;
-        let cost = marker["cost"]
-            .as_u64()
-            .filter(|n| (1..=2).contains(n))
-            .context("invalid input cost")?;
-        ensure!(
-            marker["format"] == 1 && marker["channel_id"] == ch,
-            "marker scope mismatch"
-        );
-        let id = queue::id(&marker["request_id"])?;
-        ensure!(receipts::request_id(id), "invalid stored request");
-        out["request_id"] = json!(id);
-        match query(api, ch, id) {
-            Ok(r) => {
-                let kind = receipts::classify(&r, id, cost, false);
-                proven = kind != Delivery::Unknown;
-                manual = r["state"] == "unknown"
-                    && r["delivery"] == "unknown"
-                    && r["release_verified"] == false;
-                out["receipt"] = receipts::summary(&r);
-                out["next"] = json!(if proven {
-                    "verify_effect_then_resolve"
-                } else if manual {
-                    "manual_review"
-                } else {
-                    "keep_pending"
-                });
-                if proven {
-                    out["release_verified"] = json!(true);
-                    out["delivery"] = r["delivery"].clone();
+        if marker["format"] == 2 {
+            ensure!(
+                marker["channel_id"] == ch
+                    && marker["created_at"].is_u64()
+                    && marker["operation_id"]
+                        .as_str()
+                        .is_some_and(receipts::request_id)
+                    && marker.get("request_id").is_none(),
+                "invalid local input record; leave it intact"
+            );
+            match marker["kind"].as_str() {
+                Some("daily_start") => {
+                    let tasks = marker["task_ids"]
+                        .as_array()
+                        .context("missing daily task ids")?;
+                    ensure!(
+                        (1..=16).contains(&tasks.len())
+                            && tasks.iter().all(|id| queue::id(id).is_ok()),
+                        "invalid daily tasks"
+                    );
+                    out["task_ids"] = marker["task_ids"].clone();
                 }
+                Some("lease") => {
+                    let generation = &marker["session_generation"];
+                    if generation.is_u64() || generation.as_str().is_some_and(queue::token) {
+                        out["session_generation"] = generation.clone();
+                    }
+                }
+                Some("stateless" | "post_dispatch") => (),
+                _ => bail!("unknown input record; leave it intact"),
             }
-            Err(_) => {
-                out["next"] = json!("query_unavailable");
+            for field in ["kind", "operation_id", "created_at"] {
+                out[field] = marker[field].clone();
+            }
+            manual = true;
+        } else {
+            let cost = marker["cost"]
+                .as_u64()
+                .filter(|n| (1..=2).contains(n))
+                .context("invalid input cost")?;
+            ensure!(
+                marker["format"] == 1 && marker["channel_id"] == ch,
+                "marker scope mismatch"
+            );
+            let id = queue::id(&marker["request_id"])?;
+            ensure!(receipts::request_id(id), "invalid stored request");
+            out["request_id"] = json!(id);
+            out["kind"] = json!("command");
+            if marker["created_at"].is_u64() {
+                out["created_at"] = marker["created_at"].clone();
+            }
+            match receipts::query(api, ch, id) {
+                Ok(r) => {
+                    let kind = receipts::classify(&r, id, cost, false);
+                    proven = kind != Delivery::Unknown;
+                    manual = r["state"] == "unknown"
+                        && r["delivery"] == "unknown"
+                        && r["release_verified"] == false;
+                    out["receipt"] = receipts::summary(&r);
+                    out["next"] = json!(if proven {
+                        "verify_effect_then_resolve"
+                    } else if manual {
+                        "manual_review"
+                    } else {
+                        "keep_pending"
+                    });
+                    if proven {
+                        out["release_verified"] = json!(true);
+                        out["delivery"] = r["delivery"].clone();
+                    }
+                }
+                Err(_) => {
+                    out["next"] = json!("query_unavailable");
+                }
             }
         }
     }
@@ -203,6 +224,27 @@ mod tests {
                 json!({"controlAllowed":true,"queue":{"isRunning":false,"hasAbnormal":false},"channels":[{"id":"a","state":"Connected","agentOnline":true,"mcpReady":true}]}),
             )
         }
+    }
+    #[test]
+    fn daily_start_is_not_a_keyboard_request_or_a_success_receipt() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let path = dispatch::input_pending_path(root, Some("a"));
+        fs::create_dir_all(path.parent().unwrap())?;
+        let record = json!({"format":2,"kind":"daily_start","channel_id":"a","operation_id":ID,"created_at":123,"task_ids":["task1"]});
+        fs::write(&path, record.to_string())?;
+        let api = Mock(Value::Null);
+        let read = json!({"action":"input_status","channel_id":"a"});
+        let info = run(root, &api, &read)?;
+        assert_eq!(info["kind"], "daily_start");
+        assert_eq!(info["operation_id"], ID);
+        assert_eq!(info["task_ids"], record["task_ids"]);
+        assert!(info.get("request_id").is_none());
+        assert_eq!(info["delivery"], "unknown");
+        assert_eq!(info["release_verified"], false);
+        assert_eq!(info["retry_safe"], false);
+        assert_eq!(fs::read_to_string(&path)?, record.to_string());
+        Ok(())
     }
     #[test]
     fn recovery_is_scoped_and_bound_to_current_record() -> Result<()> {

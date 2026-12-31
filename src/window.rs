@@ -476,7 +476,7 @@ impl<B: Backend> Input<'_, B> {
                 Ok(reply)
             }
             Err(err) => {
-                if commands::rejected(&err) {
+                if commands::settled_failure(&err) {
                     self.uncertain = false;
                     fs::remove_file(self.guard)?;
                 } else if v2.has_stop_tool {
@@ -495,13 +495,15 @@ impl<B: Backend> Input<'_, B> {
             return Ok(());
         }
         if self.lease.is_none() {
-            let marker = File::create_new(self.guard)?;
+            let mut record = json!({"format":2,"kind":"lease","channel_id":m["channelId"]});
+            if m["sessionGeneration"].is_u64()
+                || m["sessionGeneration"].as_str().is_some_and(queue::token)
+            {
+                record["session_generation"] = m["sessionGeneration"].clone();
+            }
+            crate::dispatch::record_pending(self.guard, record)?;
             // Before the first RPC, a local failure cannot imply uncertain delivery.
-            let ready = marker
-                .sync_all()
-                .map_err(anyhow::Error::from)
-                .and_then(|_| fresh(m));
-            drop(marker);
+            let ready = fresh(m);
             if let Err(error) = ready {
                 fs::remove_file(self.guard)?;
                 return Err(error);
@@ -676,12 +678,17 @@ fn with_input_mode<B: Backend, T>(
         if !input.uncertain {
             fs::remove_file(guard)?;
         }
-    } else if input.uncertain && input.v2.is_some() && !guard.try_exists()? {
+    } else if input.uncertain
+        && let Some(v2) = input.v2
+        && !guard.try_exists()?
+    {
         if let Some(parent) = guard.parent() {
             fs::create_dir_all(parent)?;
         }
-        let marker = File::create_new(guard)?;
-        marker.sync_all()?;
+        crate::dispatch::record_pending(
+            guard,
+            json!({"format":2,"kind":"post_dispatch","channel_id":v2.channel_id}),
+        )?;
     }
     result
 }
@@ -1284,16 +1291,15 @@ pub(crate) fn run_program(
     }
     let (_lock, guard) = if read_only {
         (None, input_pending_path(&root, Some(&t.channel_id)))
-    } else if full && !live {
+    } else if !live {
+        // A watch holds the lane for a consistent snapshot, never the right to send input.
         (
             Some(dispatch_lock_for(&root, Some(&t.channel_id))?),
             input_pending_path(&root, Some(&t.channel_id)),
         )
     } else {
         let (lock, guard) = dispatch_guard_for(&root, Some(&t.channel_id))?;
-        if live {
-            crate::dispatch::require_update_settled(&root)?;
-        }
+        crate::dispatch::require_update_settled(&root)?;
         (Some(lock), guard)
     };
     if !live && !read_only {
@@ -2695,6 +2701,8 @@ fn v2_with_input_mode_recreates_guard_when_uncertain() {
         guard.exists(),
         "input.pending must be recreated when v2 run exits uncertain"
     );
+    let marker: Value = serde_json::from_slice(&fs::read(&guard).unwrap()).unwrap();
+    assert_eq!(marker["kind"], "post_dispatch");
 }
 
 pub(crate) fn scale_minimap_spec(

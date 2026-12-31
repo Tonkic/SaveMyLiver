@@ -3,8 +3,7 @@
 mod policy;
 use super::{ResolvedTask, channel_input_locked, queue_policy::Lane, require_idle};
 use crate::{
-    dispatch::dispatch_guard_for,
-    packs, plugins,
+    dispatch, packs, plugins,
     queue::{self, Access, QueueState, channel_queue, queue_state},
     repair, window,
     yomori::{Backend, Local},
@@ -795,6 +794,19 @@ pub(crate) fn guard_raw(root: &Path, api: &impl Backend, args: &Value) -> Result
     Ok(())
 }
 
+// Observing or closing a patrol never dispatches or resolves a game input.
+fn observer_lock(root: &Path, ch: &str) -> Result<File> {
+    let lock = dispatch::dispatch_lock_for(root, Some(ch))?;
+    ensure!(!root.join("STOP").try_exists()?, "stopped");
+    dispatch::require_update_settled(root)?;
+    Ok(lock)
+}
+
+fn input_pending(root: &Path, ch: &str) -> Result<bool> {
+    Ok(dispatch::input_pending_path(root, None).try_exists()?
+        || dispatch::input_pending_path(root, Some(ch)).try_exists()?)
+}
+
 pub(crate) fn run(args: &Value) -> Result<Value> {
     let root = packs::home()?;
     let action = args["action"].as_str().context("action required")?;
@@ -830,15 +842,15 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
     let task = queue::id(&args["task"])?;
     if action == "check" {
         let api = Local::new()?;
-        let _guard = dispatch_guard_for(&root, Some(ch))?;
-        ensure!(!root.join("STOP").try_exists()?, "stopped");
-        super::daily_update::require_settled(&root)?;
+        let _guard = observer_lock(&root, ch)?;
+        dispatch::require_daily_settled(&root)?;
         let status = snapshot(&api, ch, task)?;
         check_lane(&status, ch)?;
         window::channel_ready(&api, ch, Access::PatrolPreflight)?;
-        let pending = load(&root, ch)?.is_some();
+        let input = input_pending(&root, ch)?;
+        let pending = load(&root, ch)?.is_some() || input;
         return Ok(
-            json!({"channel_id":ch,"task":task,"unresolved":pending,"queue_check_ok":!pending,"input_locked":channel_input_locked(&status,Some(ch)),"dispatched":false}),
+            json!({"channel_id":ch,"task":task,"unresolved":pending,"input_pending":input,"queue_check_ok":!pending,"input_locked":channel_input_locked(&status,Some(ch)),"dispatched":false}),
         );
     }
     if action == "experience" {
@@ -866,7 +878,7 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
         }
         return super::run(&request);
     }
-    let _dispatch = dispatch_guard_for(&root, Some(ch))?;
+    let _dispatch = observer_lock(&root, ch)?;
     let _guard = lock(&root, ch, "update")?;
     if action == "attach" {
         let api = Local::new()?;
@@ -934,6 +946,7 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
                 "verify resolution first"
             );
             let verified = run.reason.as_deref() == Some("ended_unverified")
+                && !input_pending(&root, ch)?
                 && run.recovery.is_some()
                 && args["verified_success"] == true;
             if verified {
@@ -1069,6 +1082,24 @@ mod tests {
         assert!(!serde_json::to_string(&run)?.contains("private"));
         f.set_len(0)?;
         assert!(scan(&mut run, File::open(&path)?).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn observer_locks_do_not_grant_input_or_clear_pending() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let path = dispatch::input_pending_path(root, Some("a"));
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(&path, b"unconfirmed")?;
+        let guard = observer_lock(root, "a")?;
+        assert!(input_pending(root, "a")? && !input_pending(root, "b")?);
+        assert!(observer_lock(root, "a").is_err());
+        drop(guard);
+        assert!(dispatch::dispatch_guard_for(root, Some("a")).is_err());
+        fs::write(root.join("STOP"), [])?;
+        assert!(observer_lock(root, "a").is_err());
+        assert_eq!(fs::read(path)?, b"unconfirmed");
         Ok(())
     }
 

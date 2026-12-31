@@ -131,22 +131,8 @@ pub fn checked_candidate(pin: &Value) -> Result<(Bundle, String)> {
 }
 pub fn check_ready() -> Result<()> {
     ensure!(enabled()?, "slow repair is disabled");
-    let home = packs::home()?;
-    for marker in [
-        "STOP",
-        "runs/rust-daily/input.pending",
-        "runs/rust-daily/pending.json",
-        "runs/daily/pending-scope.json",
-    ] {
-        ensure!(
-            !home.join(marker).try_exists()?,
-            "stopped or unresolved operation"
-        );
-    }
-    ensure!(
-        !crate::dispatch::has_any_input_pending(&home)?,
-        "stopped or unresolved operation"
-    );
+    // Editing a candidate or checking a read-only preview grants no input.
+    ensure!(!packs::home()?.join("STOP").try_exists()?, "stopped");
     Ok(())
 }
 pub(crate) fn max_budget(full: bool) -> usize {

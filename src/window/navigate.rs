@@ -1099,7 +1099,7 @@ fn dispatch_key_hold_v2(
             Ok(json!({"action":"key", "key":normalize_key_v2(key), "hold_ms":hold_ms}))
         }
         Err(err) => {
-            if commands::rejected(&err) {
+            if commands::settled_failure(&err) {
                 fs::remove_file(guard)?;
             } else if has_stop {
                 let _ = api.call(

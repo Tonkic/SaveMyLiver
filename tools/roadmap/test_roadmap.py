@@ -148,6 +148,8 @@ class RoadmapTests(unittest.TestCase):
         edges = {(e['source'], e['target']) for e in graph['edges']}
         for adapter in ('admin', 'channel', 'repair'):
             self.assertNotIn((adapter, 'window'), edges)
+        self.assertNotIn(('repair', 'dispatch'), edges)
+        for adapter in ('admin', 'channel'):
             self.assertIn((adapter, 'dispatch'), edges)
         for ring in graph['cycles']:
             self.assertEqual(ring[0], ring[-1])

@@ -358,6 +358,9 @@ fn pause(stop: &Path, ms: u64) -> Result<()> {
 }
 
 fn batch_error(error: anyhow::Error, completed: usize) -> anyhow::Error {
+    if commands::settled_failure(&error) {
+        return error.context(format!("direct input interrupted; completed={completed}"));
+    }
     anyhow::anyhow!(
         "direct input interrupted; completed={completed}; verify delivery and release, then recheck the target: {error}"
     )
@@ -708,7 +711,7 @@ pub(crate) fn run_actions_v2<B: Backend>(
                 Ok(reply)
             }
             Err(err) => {
-                if commands::rejected(&err) {
+                if commands::settled_failure(&err) {
                     fs::remove_file(guard)?;
                 } else if proto.stop_v2 {
                     let _ = api.call(

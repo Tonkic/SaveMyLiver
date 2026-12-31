@@ -122,6 +122,9 @@ fn repair_is_bound_to_original_and_can_roll_back() {
     fs::write(home.join("STOP"), b"").unwrap();
     run(home, &stage, false);
     fs::remove_file(home.join("STOP")).unwrap();
+    let history = home.join("runs/rust-daily/input.other.pending");
+    fs::create_dir_all(history.parent().unwrap()).unwrap();
+    fs::write(&history, b"unresolved").unwrap();
     let proposal = call(&stage);
     assert_eq!(proposal["input_authorized"], false);
     let handoff = || call(&["call", "event_handoff", r#"{"target":"mock"}"#])["run"].clone();
@@ -152,6 +155,7 @@ fn repair_is_bound_to_original_and_can_roll_back() {
     assert_eq!(handoff()["proposal"], proposal["candidate"]);
     assert_eq!(call(&promote)["digest"], proposal["watch"]["digest"]);
     assert_eq!(call(&["plugin", "rollback", "example"])["digest"], digest);
+    assert_eq!(fs::read(history).unwrap(), b"unresolved");
 }
 
 #[test]

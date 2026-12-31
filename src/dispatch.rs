@@ -33,6 +33,27 @@ pub(crate) fn input_pending_path(root: &Path, channel_id: Option<&str>) -> PathB
     }
 }
 
+// Only store caller-selected metadata, never a command payload. Publish after
+// syncing so a crash cannot leave an empty marker that looks like legacy input.
+pub(crate) fn record_pending(path: &Path, mut record: serde_json::Value) -> Result<()> {
+    record["created_at"] = serde_json::json!(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs()
+    );
+    if record["format"] == 2 {
+        record["operation_id"] = serde_json::json!(uuid::Uuid::new_v4().simple().to_string());
+    }
+    let mut file = tempfile::NamedTempFile::new_in(
+        path.parent()
+            .ok_or_else(|| anyhow::anyhow!("missing marker directory"))?,
+    )?;
+    serde_json::to_writer(&mut file, &record)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(path)?;
+    Ok(())
+}
+
 pub(crate) fn list_input_pending_paths(root: &Path) -> Result<Vec<PathBuf>> {
     let dir = root.join("runs/rust-daily");
     let mut paths = Vec::new();
@@ -125,6 +146,21 @@ pub(crate) fn direct_guard(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publish_never_clobbers_an_existing_outcome() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("input.a.pending");
+        let record = serde_json::json!({"kind":"lease","format":2,"channel_id":"a"});
+        record_pending(&path, record.clone())?;
+        let bytes = fs::read(&path)?;
+        let saved: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(saved["kind"], "lease");
+        assert!(saved["created_at"].is_u64() && saved["operation_id"].is_string());
+        assert!(record_pending(&path, record).is_err());
+        assert_eq!(fs::read(&path)?, bytes);
+        Ok(())
+    }
 
     #[test]
     fn dispatch_requires_idle_and_no_pending() {

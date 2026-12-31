@@ -20,7 +20,7 @@
 | 本机有哪些脚本能力？ | Agent 每轮先按游戏和通道查询。目录将已配置任务与安装预设分列，复用每日配置的入口校验。社区目录只补充游戏名，不能授予执行权。 | [技能目录](../src/scripts/skills.rs) `discover`、`cards` 和[预设绑定](../src/scripts/daily_update/plan.rs) `binding` |
 | 能否单独运行辅助脚本？ | 名称只筛选候选；按通道、任务 ID 和配置摘要复核，沿用交接锁、入口检查与停止监控。 | [独立脚本](../src/scripts/assist.rs) `validate`、`verify` 与[交接](../src/scripts.rs) `start_checked` |
 | 如何复盘上次卡点？ | 工具调用、活动执行和巡检各自提交脱敏证据。本机轮转记录只用于排查，不参与授权、恢复或输入。 | [记录与摘要](../src/journal.rs) `Call`、`archive`、`recall` 和[轮转](../src/journal/store.rs) |
-| 何时可以换版本？ | 管理器提出更新，更新进程复核来源和实际占用。调用必须写完回执；手动更新可保留历史标记，不授予游戏输入权。 | [软件更新](#软件更新)和[请求协调](../src/update_gate.rs) `Session` |
+| 何时可以换版本？ | 管理器提出更新，更新进程复核来源和实际占用。调用必须写完回执；保留历史标记，不授予游戏输入权。 | [软件更新](#软件更新)和[请求协调](../src/update_gate.rs) `Session` |
 
 **例子：点击后没拿到下一帧。** 如果回执是 `input_dispatched: true`、`reason: "post_input_capture_failed"`，含义是“已经派发，结果未知”。先看[运行证据](evidence-memory.md)，重新确认输入释放和最新画面，不自动补点。要理解这条规则，不必先读显存纹理如何重建。
 
@@ -112,7 +112,7 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 [更新协调器](../src/desktop/update/switch.rs)区分窗口通知与实际操作。单纯移动或移出指针、焦点变化和截图回执不会重置空闲时间或取消准备。按住鼠标、点击、按键、滚动等交互以及托盘和桌宠命令仍会打断准备。关闭管理器时丢弃未提交的交接；任务或待确认操作、界面交互和校验过期分别提示。
 
-管理器在后台准备切换。手动请求通过原交接管道携带 `manual`，缺省为自动。自动更新遇到停止标记、未决输入、历史每日或巡检记录时推迟；手动更新可保留这些记录，但巡检须已交接且没有工作进程持锁。未结算的每日配置变更仍会阻塞。两条路径都检查全局和分身队列、程序文件与活动锁，不以清理标记代替退出。安装器仅在协调更新模式下接受 `/SMLMANUAL=1`，并核对活动锁与退出锁。安装不会清除记录或重新派发动作。
+管理器在后台准备切换。手动请求通过原交接管道携带 `manual`，缺省为自动。自动更新遇到 `STOP` 推迟。两条路径都保留历史输入、每日和巡检记录，检查实际派发锁、巡检工作锁、全局和分身队列、程序文件与活动锁。尚未核实结束的每日配置变更仍会阻塞。安装器在协调更新中保留历史记录时须核对活动锁与退出锁。安装不会清除记录或重新派发动作。
 
 [手动更新的停止确认](../src/desktop/update/switch/priority.rs)只针对主控可核实的单个分身。用户确认后再次核对原批次、任务和实例，只提交一次该分身的脚本停止请求。停止操作按通道执行，并非原子地按实例停止；切换任务或回执不明时不继续安装。可取消的活动复用原运行编号，等终态落盘。停止请求和等待均不自动重启任务。
 
@@ -194,7 +194,7 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 [服务配置预检](../src/native_session/environment.rs)只读 `TermService` 的 `ServiceDll`，不展开环境变量、不加载 DLL、不输出路径。文件名忽略大小写精确匹配 `rdpwrap.dll` 时，在首页和 `game_targets(scope:"native")` 标明冲突。独立分身进程在确认前、启用子会话前及调用 `Connect` 前复核。未识别的组件不判为 RDP Wrapper，也不表示连接已就绪。检查不更改服务、计划任务或防火墙，不影响 Yomori 或现有子会话。`OnDisconnected` 原因码 516 单独提供传输排障提示，不据此推断具体组件或认证失败。
 
-[环境切换规则](../src/native_session/transition.rs)独立于首页偏好。仅管理器能发起，系统确认框默认选否。[运行检查](../src/native_session/transition/windows_host.rs)要求默认安装路径、管理员、本机活动控制台、无原生分身、Yomori 已退出、无停止标记、未决输入、每日记录和巡检交接。其他普通会话只接受已断开且登录和断开时间可核实的会话，另行提示中断风险。确认后、提交前和停止服务前复核编号和时间，不保存用户名。原服务模块须与配置一致，标准文件不得经过重解析点。检测到系统任务目录根下的 `RDP Wrapper Autoupdate` 文件时拒绝，不枚举或更改其他计划任务。外部管理工具不受本机锁约束。
+[环境切换规则](../src/native_session/transition.rs)独立于首页偏好。仅管理器能发起，系统确认框默认选否。[运行检查](../src/native_session/transition/windows_host.rs)要求默认安装路径、管理员、本机活动控制台、无原生分身、Yomori 已退出、无停止标记和未结束的每日配置变更。通过[活动锁和派发检查](../src/update_gate.rs)复核当前请求、派发和巡检是否仍占用，不把历史输入、每日或巡检文件当成正在运行的任务，不改变原通道的派发和恢复条件。其他普通会话只接受已断开且登录和断开时间可核实的会话，另行提示中断风险。确认后、提交前和停止服务前复核编号和时间，不保存用户名。原服务模块须与配置一致，标准文件不得经过重解析点。检测到系统任务目录根下的 `RDP Wrapper Autoupdate` 文件时拒绝，不枚举或更改其他计划任务。外部管理工具不受本机锁约束。
 
 [配置事务](../src/native_session/transition/registry.rs)只接受固定的 `REG_EXPAND_SZ` 原配置和 Windows 原生配置。切出时在服务参数键保存 `SaveMyLiver.Original.v1`（原配置、类型和原 DLL 与 INI 的组合 SHA-256），不保存组件副本。恢复须匹配备份，不把备份内容当作路径，恢复事务同时移除备份。没有事务支持时停止。手动模式只提交并回读，易失子键 `SaveMyLiver.PendingRestart.v1` 随系统重启清除。立即模式在子键内写入本次随机 `Operation`，结果未核实时显示 `review_required`。待重启、待核对或备份冲突时不允许再切换或建立原生连接。
 
@@ -225,7 +225,7 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 SML 通过实时探测运行中 Yomori 主控的 `tools/list`，同时兼容**旧版租约协议**（`yomori_window_frames_open`、`yomori_window_screenshot`、`yomori_window_input`、`yomori_conditional_queue`）与**新版 10 工具协议**（`yomori_screenshot`、`yomori_frames(action="open")`、`yomori_input`、`yomori_window`、`yomori_stop`、`yomori_tasks`、`yomori_scripts`、`yomori_config`）：
 
 - **抓帧、显存优先、零 Token 等待与动态目标解析**：[帧源](../src/frames.rs) 默认使用 `transport: "auto"`。在 Windows 上支持新版 `yomori_frames(action="open")` 时，优先走 **D3D11 零拷贝共享显存帧流**（自动从返回结果读取 `adapterLuid` 初始化 [显存读取器](../src/gpu.rs)）。只有未启用严格模式的 `auto` 兼容客户端才可能在只读观察失败时改用 `yomori_screenshot`。项目配置要求 D3D11；实机操作遇到取帧失败时停止，不允许截图回退。活动执行（`event_watch` / `event_execute`）、观察（`game_observe`）、只读等待（`game_wait`）以及给 Agent 看图的 `game_view`（含局部 `region` 裁剪、多 ROI `regions` 拼图与可选 `exclude_cursor` 透传）均优先走显存读回——其中 `game_view` 从显存读回后在本机采用双线性缩放（Triangle）和快速 PNG 或纯 Rust JPEG（`image` `jpeg` 特性，`format: "jpeg"`、`quality: 30..=95`、`max_width: 160..=3840`）编码返回并附带平均亮度 `mean_luma`。`game_wait` 在本机显存帧流内轮询 `not_black`、`stable`、`changed`、`anchor`（`pack`/`packs`/`region+sha256`）、`color_blob` 或 `ocr_contains`（支持 `ocr_scale: 1 | 2`，返回像素及 `[0..1]` 比例坐标），轮询间隔 `poll_ms` 支持 50–15000 毫秒、超时 `timeout_secs` 支持 1–600 秒（等待休眠按 ≤ 250 毫秒切片检查 `STOP`），经 `confirm_frames`（默认 2 帧）确认后返回，不消耗模型中间截图轮次，传 `include_image: true` 可复用最终整帧或按指定参数返回图像。`game_observe` 另支持 `regions` 一次双帧批量采样 1–32 个区域、大区域/全屏 OCR 定位及 `auto: true` 多帧分析；执行器通过 `Cursor::step_area` 与 `Source::set_area` 动态缩小每步显存拷贝矩形。所有窗口工具均支持免 `local/targets.json` 直接按 `channel`（名称或 ID）与可选 `process_exe` 解析目标并通过 `yomori_window(action="list")` 自动获取客户区坐标和尺寸。
-- **输入与安全释放**：v1 继续使用独占租约与控制帧。旧 `action` 使用桌面坐标；`commands` 每个动作绑定原目标和独立请求号，按客户区坐标派发。常驻 MCP 在进程内保留随机调用方标识，不在日志、响应或未决文件中保存它。[回执判断](../src/yomori/receipts.rs)核对请求、投递数、逐项结果和释放。明确未派发且已释放时中止批次，不重放。其他不明结果保留记录，按[原通道和摘要](../src/admin/input.rs)复核。输入后按原规则归还并重开显存流。
+- **输入与安全释放**：v1 继续使用独占租约与控制帧。旧 `action` 使用桌面坐标；`commands` 每个动作绑定原目标和独立请求号，按客户区坐标派发。常驻 MCP 在进程内保留随机调用方标识，不在日志、响应或未决文件中保存它。[回执判断](../src/yomori/receipts.rs)核对请求、投递数、逐项结果和释放。传输失败且主控支持查询时，用同一调用方只读回查原请求一次。已确认完整派发或明确未派发且已释放时结束批次，不重放；游戏效果仍需观察。其他不明结果保留记录，按[原通道和摘要](../src/admin/input.rs)复核。输入后按原规则归还并重开显存流。
 - **窗口身份**：列窗时用 `window_id` 和 `window_generation` 复核生命周期，`expires_in_ms` 只证明当前列出的引用有效期，不续期。直接输入保留最初的 `window_ref`。缺少新版字段的主控仍使用原身份规则。身份、前台、唯一性或客户区变化时不改投桌面。
 - **任务实例和交接**：[运行证据](../src/yomori/runs.rs)区分批次、当前实例、选中的历史实例和本地巡检编号。[交接入口](../src/scripts/transfer.rs)在通道锁内复核任务摘要、控制权、实例和状态。受理不授予输入权。只在同进程、同实例、有效交接期内，复核脚本退出、游戏存活、输入释放和前台窗口后才可单步操作。交接不修改日历和资源配置，也不代表领奖成功。
 - **职责边界、脚本交接与主控拉起**：副会话通道、每日脚本安装与任务队列配置全部归口 Yomori 主控；未启动主控时可通过 `yomori_launch` 自动从标准安装路径拉起。SML 专注声明式活动自动化与活动包社区，不维护第二套每日配置或脚本预设；除 `game_targets(include_yomori_tools:true)` / `yomori_call` 透传外，提供 [脚本交接](../src/scripts.rs)（`script_tasks` 只读枚举并隐藏本机路径，`script_run` 仅允许按任务 ID/名称/序号调用 Yomori 中已配置的任务），在移交输入前按 `channel_id` 核查 `STOP`、`input.<channel_id>.pending`（兼容旧版全局 `input.pending`）与通道级独占 `dispatch.<channel_id>.lock`，支持启动前显存双帧 `pre_check`、结束后 `post_check`（核验假完成）、超时自动停止、`stop_script_only`（向支持的主控透传以尽量保留游戏窗口）、画面静默卡死检测（`stall_timeout_secs` / `stop_on_stall` / `stall_threshold`）、可组合多规则只读 D3D11 显存双帧 `stop_watch`（支持 `stop_on_match: false` 仅返回 `stop_watch_alert` 不杀脚本，OCR 支持 `ocr_scale`），在结束/停止时附带 `remaining_windows`，并在 `status` 中附带 `active_windows`、`input_locked`、脱敏 `recent_logs` 及可选 `include_image: true` 一次取图。
@@ -241,7 +241,7 @@ SML 默认使用 `standard` 模式，活动执行前核对目标批准的摘要�
 
 用户开启 `full`（完全访问模式）后，SML 放权给用户和已接入的 Agent：
 - 普通活动可省略 `digest` 和 `confirm_input`、直接运行修复候选，最多 512 步、最长 600 秒。实验试跑和动作序列要求图摘要、显式确认和控制租约，不能关闭循环保护（`ignore_loop`）。实验试跑另须核对版本、演练凭据和一次性试跑编号。
-- `daily_update` 把可复用的项目与预设 ID 和本机通道分开。写入前获取全局与各通道派发锁，重新计算库存摘要，核对队列空闲和未决标记。目标通道沿用脚本派发的空闲判断。共享脚本可能影响其他通道，其他通道也须有自己的空闲证据或未指定归属的全局空闲报告。写入后回读；无回执时保留本机交接记录，禁止重复提交。锁只约束参与协议的 SML 客户端。Yomori 的脚本写入接口没有原子比较并交换保证，外部编辑、定时启动和检查后到写入前的竞态仍需避免。参见[首次搭建与增量更新](agent-quickstart.md#搭建或更新每日任务)。
+- `daily_update` 把可复用的项目与预设 ID 和本机通道分开。写入前获取全局与各通道派发锁，重新计算库存摘要，核对队列空闲。绑定变更只检查全局和本通道未决输入，共享脚本变更检查所有通道。其他通道须有自己的空闲证据或未指定归属的全局空闲报告。写入后回读；无回执时保留本机交接记录，禁止重复提交。锁只约束参与协议的 SML 客户端。Yomori 的脚本写入接口没有原子比较并交换保证，外部编辑、定时启动和检查后到写入前的竞态仍需避免。参见[首次搭建与增量更新](agent-quickstart.md#搭建或更新每日任务)。
 - `yomori_call` 是主控透传接口。Agent 不用它取图、发送输入或调度每日队列。通过 `script_tasks` 核对任务，用 `script_run` 或 `script_patrol` 受控交接。
 - [直接输入](../src/window/direct.rs)在派发前检查整批动作的协议要求。v1 分步按下和逆序释放组合键；v2 优先发送原生 `keys` 数组，不支持时使用 `+` 组合键。v2 置前后默认等待 `activate_settle_ms` 60 毫秒（可设 0–500）；若绑定进程，每次发送前都要复核唯一可见前台窗口、原引用、身份及客户区，批次中不重新绑定。纯通道请求不自动选择窗口。`move_relative` 需 Yomori 3.2.20+ 声明支持，不指定 `button` 时不隐式按键。
 - `game_input` 在新输入前检查 `STOP`，本地等待每次最多休眠 100 毫秒。停止不阻断释放和关闭租约，也不撤销已经派发的请求。仅本地中断且派发与释放均已确认时不保留本次未决标记。动作及附图参数见[工具手册](agent-quickstart.md#判断当前通道能否输入)。

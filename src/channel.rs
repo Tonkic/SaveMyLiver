@@ -141,11 +141,10 @@ fn connect_in(
     } else {
         choose(&initial, channel_id)?
     };
-    let _lock = if full {
-        dispatch::dispatch_lock_for(root, Some(&selected))?
-    } else {
-        dispatch::dispatch_guard_for(root, Some(&selected))?.0
-    };
+    // Connecting for inspection is not an input dispatch. Keep the record and
+    // take the same live lock so a connection cannot race an active writer.
+    let _lock = dispatch::dispatch_lock_for(root, Some(&selected))?;
+    ensure!(!root.join("STOP").try_exists()?, "stopped");
 
     let current = snapshot()?;
     let before = bound_channel(&current, &selected)?;
@@ -214,16 +213,50 @@ mod tests {
                 |_| panic!("unexpected dispatch"),
             )
             .unwrap_err();
+            assert_eq!(reads, 2);
+            assert_eq!(error.to_string(), "snapshot unavailable");
             if blocked {
-                assert_eq!(reads, 1);
-                assert_eq!(error.to_string(), "unresolved operation");
                 assert_eq!(std::fs::read(&pending)?, b"pending");
                 std::fs::remove_file(&pending)?;
-            } else {
-                assert_eq!(reads, 2);
-                assert_eq!(error.to_string(), "snapshot unavailable");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn reconnect_for_inspection_preserves_history_and_never_grants_dispatch() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        repair::configure_access_mode_in(root, "standard")?;
+        let path = dispatch::input_pending_path(root, Some("a"));
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(&path, [])?;
+        let mut snapshots = [snapshot(false), snapshot(false), snapshot(true)].into_iter();
+        let info = connect_in(
+            root,
+            1,
+            &json!({"channel_id":"a"}),
+            || Ok(snapshots.next().unwrap()),
+            |req| {
+                assert_eq!(req, json!({"channel":"a","disconnect":false}));
+                Ok(Value::Null)
+            },
+        )?;
+        assert_eq!(info["connected"], true);
+        assert!(dispatch::dispatch_guard_for(root, Some("a")).is_err());
+        assert_eq!(std::fs::metadata(path)?.len(), 0);
+        let active = dispatch::dispatch_lock_for(root, Some("a"))?;
+        assert!(
+            connect_in(
+                root,
+                1,
+                &json!({}),
+                || Ok(snapshot(false)),
+                |_| panic!("in use")
+            )
+            .is_err()
+        );
+        drop(active);
         Ok(())
     }
 

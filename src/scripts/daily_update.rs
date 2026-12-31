@@ -72,14 +72,13 @@ fn channels(status: &Value, channel: &str) -> Result<Vec<String>> {
 use crate::dispatch::UPDATE_PENDING as PENDING;
 pub(super) use crate::dispatch::require_update_settled as require_settled;
 
-pub(super) fn safe(root: &Path) -> Result<()> {
+fn safe(root: &Path) -> Result<()> {
     ensure!(
         !root.join("STOP").try_exists()?
-            && !dispatch::has_any_input_pending(root)?
             && !root.join("runs/rust-daily/pending.json").try_exists()?
             && !root.join("runs/daily/pending-scope.json").try_exists()?
             && patrol::summaries(root)?.is_empty(),
-        "STOP, pending input or unresolved patrol"
+        "STOP, pending daily operation or unresolved patrol"
     );
     Ok(())
 }
@@ -234,7 +233,9 @@ fn execute(api: &impl Backend, root: &Path, port: u16, args: &Value) -> Result<V
     let mut guards = vec![];
     if write {
         for id in &ids {
-            guards.push(dispatch::dispatch_guard_for(root, Some(id))?);
+            // All active writers exclude installation, but a historical receipt
+            // only concerns the lanes that this change can affect.
+            guards.push(dispatch::dispatch_lock_for(root, Some(id))?);
         }
     }
     let inventory = scripts(api, json!({"action":"installed"}))?;
@@ -260,6 +261,15 @@ fn execute(api: &impl Backend, root: &Path, port: u16, args: &Value) -> Result<V
         "inventory changed during preflight; preview again"
     );
     safe(root)?;
+    let binding = matches!(view["change"].as_str(), Some("task_create" | "task_update"));
+    ensure!(
+        if binding {
+            !dispatch::input_pending_path(root, Some(ch)).try_exists()?
+        } else {
+            !dispatch::has_any_input_pending(root)?
+        },
+        "pending input on an affected channel"
+    );
     // A repeated preview can have the same digest. A resolution must not be reusable.
     let receipt = plugins::hash(uuid::Uuid::new_v4().as_bytes());
     let mut record = json!({"port":port,"digest":receipt,"channel_id":ch,"recipe":args["recipe"],

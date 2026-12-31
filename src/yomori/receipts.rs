@@ -9,6 +9,29 @@ pub(crate) fn request_id(id: &str) -> bool {
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
+// Recovery is a status lookup on the same backend, never another input call.
+pub(crate) fn query(api: &impl super::Backend, ch: &str, id: &str) -> anyhow::Result<Value> {
+    anyhow::ensure!(request_id(id), "invalid request_id");
+    let r = match api.call(
+        "yomori_status",
+        json!({"view":"input_request","channel":ch,"request_id":id}),
+    ) {
+        Ok(r) => r,
+        Err(e) => match e.downcast_ref::<Refusal>() {
+            Some(r) => r.0.clone(),
+            None => return Err(e),
+        },
+    };
+    anyhow::ensure!(
+        r["request_id"] == id
+            && ["channel_id", "channelId"]
+                .iter()
+                .all(|key| r.get(*key).is_none_or(|v| v == ch)),
+        "input query returned another request or channel"
+    );
+    Ok(r)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Delivery {
     Sent,

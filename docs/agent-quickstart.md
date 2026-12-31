@@ -37,7 +37,7 @@ Windows 返回的 `rdp_provider` 仅按远程桌面服务配置的文件名分�
 
 **实验功能，影响整台电脑的所有用户。** 仅限在本机主桌面以管理员权限运行默认目录安装的管理器。切到原生环境后，依赖 RDP Wrapper 的多开将不可用。只能远程登录或不能接受中断时，请勿操作。
 
-1. 保存所有人的工作，停止任务并处理巡检交接。在原通道核实输入效果和释放，确认没有未决输入、每日任务或每日配置变更，再退出 Yomori 主控。有未决记录时，按[恢复说明](evidence-memory.md#队列状态与未决标记恢复)核对，不要删除记录。
+1. 保存所有人的工作，停止正在运行的任务，等待输入释放、巡检退出和每日配置变更结束，再退出 Yomori 主控。旧输入、每日或巡检记录本身不要求清理。切换环境不结清原来的操作，也不允许重发；回到原通道操作时，请按[恢复说明](evidence-memory.md#队列状态与未决标记恢复)核对。
 2. 如果有原生分身，在分身内保存工作并**注销**。其他活动或状态不明的会话会阻止切换。其他普通会话若已断开且能核实身份，可以不先注销，但要另行确认风险。**断开不等于注销，重启服务也可能中断程序、丢失未保存的工作。** 不确定时选 **否**。
 3. 在 **首页 → 桌面分身 · 单开** 选择生效方式，再选 **备份并切换到原生环境…**。核对本机确认框，确定后选 **是**。任一步选 **否** 都不会提交。切换期间不要启动任务、连接会话或改动远程桌面设置。
    - **重启服务**（默认）：立即重启远程桌面服务 `TermService`，并恢复原本运行的依赖服务 `UmRdpService`。远程桌面会暂时中断。看到 **环境已生效，已核实服务和组件** 后，无需重启电脑。刷新后选择 **打开桌面分身**。这不代表登录已成功。
@@ -271,7 +271,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
    ```
 
 4. 核对 `change`、原预设 `before_preset`、开关和目标范围。`download` 从主控目录下载缺失脚本；`task_create` 新建停用任务；`task_update` 调整入口或预设并保留原开关。仅在本人明确要求升级托管脚本时，在预览中加 `update_from`，值为当前完整版本。`update` 影响共享该项目的其他通道，先核对 `project_tasks`。不自动升级自行导入的脚本。
-5. 仅在确认这一步后，保留原参数，将 `action` 改为 `apply`，再加返回的 `digest` 和 `confirm_update:true`。写入需要已有 `full` 权限。队列忙、状态不明、存在未决输入或巡检、摘要改变时停止。不要同时在主控编辑。一次只写一项，不会启动脚本。
+5. 仅在确认这一步后，保留原参数，将 `action` 改为 `apply`，再加返回的 `digest` 和 `confirm_update:true`。写入需要已有 `full` 权限。预览不因旧输入记录停止。创建或修改任务绑定只检查全局和目标通道的未决输入；下载或更新共享脚本仍检查所有通道。队列忙、状态不明、存在巡检、派发锁被占用或摘要改变时停止。不要同时在主控编辑。一次只写一项，不会启动脚本。
 6. 每步完成后，去掉 `update_from`、摘要和确认参数，重新 `preview`。空库存通常依次返回 `download`、`task_create`、`none`。旧任务可能直接返回 `task_update` 或 `none`。`none` 表示绑定一致，不表示已启用或执行成功。由本人核对登录、脚本内部设置、资源预算和完整队列后再决定是否启用。运行参见[脚本巡检与恢复](#脚本巡检与恢复)。
 
 有未决记录时，`status` 的 `operation_status` 是主控返回的已识别阶段，`download_percent` 是 0 至 100 的整数。缺失或无效的值显示为 `null`。进度不是结果，`running` 也可能表示排队、安装或正在取消。`manual_required` 表示需要在主控手动处理，不算安装成功。
@@ -401,7 +401,7 @@ MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同�
 
 1. 用 `script_tasks` 核对完整任务和 `channel_id`。先调用 `script_patrol` 的 `status` 检查未解决的阻塞。不要靠重新启动绕过阻塞。以下操作都使用该工具。
 2. 先用 `{"action":"check","channel_id":"CHANNEL_ID","task":"TASK_ID"}` 核对队列前提，不派发输入。将占位符替换为本机 ID。`input_locked` 是通道诊断值，不证明脚本占用或释放。确认任务可启动后，将 `action` 改为 `start` 并加 `confirm_input: true`。每条已连接通道一次提交一个已审阅任务，双路分别调用。另一通道运行时须能确认队列归属及目标通道任务空闲。任务已在运行时用 `attach`，不能确认身份时停止。`start_reply.run_id` 用于后续交接，启动回执不代表脚本执行成功。
-   `check` 返回 `unresolved: true` 或 `queue_check_ok: false` 时，停止启动流程，改用 `status` 核对原任务和阻塞原因。即使预检通过，也不表示允许直接操作游戏。
+   `check` 返回 `unresolved: true` 或 `queue_check_ok: false` 时，停止启动流程，改用 `status` 核对原任务。`input_pending:true` 表示本通道或全局输入仍待核对。可以继续观察、记录交接，并在确认脚本已退出、输入已释放后结束巡检。结束巡检不会结清输入记录；有未决输入时不保存成功经验。即使预检通过，也不表示允许直接操作游戏。
 3. 用 `{"action":"wait","timeout_secs":600}` 等任一通道需要交接，或指定 `channel_id`。超时范围 1–3600 秒，超时不停止脚本。支持 MCP 日志的宿主可设置 `logging/setLevel` 为 `warning`，接收 `script_patrol` 的 `notifications/message`。通知不保证宿主会唤起模型；不支持时使用 `wait`。正常巡检不请求模型，也不上传截图。
 4. `handoff` 只表示需要复核。用 `script_run status` 查看该通道的窗口，必要时加 `include_image: true`。`ended_unverified` 不代表领取成功。`observer_stale` 表示超过 45 秒没有更新，可用 `reconnect` 仅重启观察器。`block` 记录人工交接，不停止脚本。后续修改均需 `full`、`confirm_input: true`、原通道和任务 ID 及当前 `run_id`。
 5. 如获授权，仅对异常通道请求 `script_run stop`，指定 `stop_script_only: true`。不支持时不会回退为更大范围的停止。复查脚本进程确已退出、队列空闲、输入已释放且无未决标记，才可操作。登录、付费、未知界面交给用户。确认恢复后，用 `resume` 传 `confirm_released: true` 和 `pre_check.require`，后者只含已核验的 `process_exe`、`region`、`sha256`。匹配两帧后重新交还同一任务，最多两次；不是从脚本内部断点继续。

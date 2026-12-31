@@ -119,16 +119,21 @@ try {
         $drain.Lock(0,1)
         Assert ((Invoke-Setup $setup $manualArgs) -eq 0) 'manual update blocked by historical records'
         Assert ([IO.File]::ReadAllText($stopFile) -ceq 'STOP' -and [IO.File]::ReadAllText($pending) -ceq 'unchanged evidence') 'manual update altered history'
+        Assert ((Invoke-Setup $setup $updateArgs) -ne 0) 'automatic update ignored STOP during handoff'
+        Remove-Item -LiteralPath $stopFile
+        Assert ((Invoke-Setup $setup $updateArgs) -eq 0) 'coordinated automatic update blocked by historical input'
+        Assert ([IO.File]::ReadAllText($pending) -ceq 'unchanged evidence') 'automatic update altered history'
         $updatePending = Join-Path (Split-Path $pending) 'update-pending.json'
         [IO.File]::WriteAllText($updatePending,'{}')
         Assert ((Invoke-Setup $setup $manualArgs) -ne 0) 'manual update ignored outstanding configuration change'
+        Assert ((Invoke-Setup $setup $updateArgs) -ne 0) 'automatic update ignored outstanding configuration change'
         Remove-Item -LiteralPath $updatePending
     } finally {
         $drain.Dispose()
         $activity.Dispose()
     }
+    Assert ((Invoke-Setup $setup $updateArgs) -ne 0) 'history was accepted without coordinated locks'
     Remove-Item -LiteralPath $pending
-    Remove-Item -LiteralPath $stopFile
     [IO.File]::WriteAllText($config,'{}')
     $updated = Invoke-Setup $setup $updateArgs
     Assert ($updated -eq 0 -and [IO.File]::ReadAllText($config) -ceq '{}') 'idle update failed or rewrote MCP config'

@@ -37,6 +37,36 @@ pub(crate) fn open(root: &Path, name: &str) -> Result<fs::File> {
         .open(path)?)
 }
 
+// Probe existing writers, not their on-disk history. Call again under the
+// installation's exclusive activity lock before committing maintenance.
+pub(crate) fn require_dispatch_idle(root: &Path) -> Result<()> {
+    for (folder, prefix, suffix) in [
+        ("runs/rust-daily", "dispatch.", ".lock"),
+        ("runs/patrol", "", ".worker"),
+    ] {
+        let dir = root.join(folder);
+        if !dir.try_exists()? {
+            continue;
+        }
+        ensure!(local_paths::plain(&dir)?.is_dir(), "任务目录无效");
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let name = name.to_ascii_lowercase();
+            if !name.starts_with(prefix) || !name.ends_with(suffix) {
+                continue;
+            }
+            ensure!(local_paths::plain(&path)?.is_file(), "任务锁无效");
+            let lock = fs::OpenOptions::new().read(true).write(true).open(&path)?;
+            lock.try_lock()
+                .context("有操作或巡检正在进行，请等待结束")?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn activity(command: &str) -> Result<Option<fs::File>> {
     // The manager arbitrates its own jobs. Its overlay is reaped before commit.
     if matches!(

@@ -35,8 +35,33 @@ impl Item {
 }
 
 fn guards(root: &Path) -> Result<()> {
+    ensure!(!root.join("STOP").try_exists()?, "已暂停");
     daily_update::require_settled(root).context("请先核对上次配置")?;
-    daily_update::safe(root).context("已暂停或有未决操作，请先核对")
+    dispatch::require_daily_settled(root).context("请先核对未完成的每日任务")?;
+    ensure!(
+        !dispatch::input_pending_path(root, None).try_exists()?,
+        "全局输入待核对"
+    );
+    Ok(())
+}
+
+fn lane_block(root: &Path, ch: &str) -> Result<Option<&'static str>> {
+    Ok(
+        if dispatch::input_pending_path(root, Some(ch)).try_exists()? {
+            Some("此分身上次操作待核对")
+        } else if dispatch::patrol_path(root, ch).try_exists()? {
+            Some("此分身有巡检或交接")
+        } else {
+            None
+        },
+    )
+}
+
+fn mark_local(root: &Path, items: &mut [Item]) -> Result<()> {
+    for item in items.iter_mut().filter(|i| i.blocked.is_none()) {
+        item.blocked = lane_block(root, &item.channel)?;
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -52,7 +77,9 @@ pub(crate) fn check() -> Result<Vec<Item>> {
     let root = packs::home()?;
     guards(&root)?;
     let api = local()?;
-    inspect(&api, api.port).context("无法核对任务，请检查 Yomori")
+    let mut items = inspect(&api, api.port).context("无法核对任务，请检查 Yomori")?;
+    mark_local(&root, &mut items)?;
+    Ok(items)
 }
 
 fn inspect(api: &impl Backend, port: u16) -> Result<Vec<Item>> {
@@ -171,6 +198,10 @@ fn submit(api: &impl Backend, root: &Path, port: u16, review: &[Item]) -> Result
     let (_lock, marker) =
         dispatch::dispatch_guard_for(root, Some(ch)).context("请先核对未决操作或运行中的任务")?;
     guards(root)?;
+    ensure!(
+        lane_block(root, ch)?.is_none(),
+        "请核对当前分身的操作或巡检"
+    );
     ensure!(repair::is_full_access_in(root)?, "启动需要完全访问");
     let latest = inspect(api, port).context("未能复核任务，未启动")?;
     let selected: Vec<_> = latest
@@ -233,9 +264,18 @@ fn submit(api: &impl Backend, root: &Path, port: u16, review: &[Item]) -> Result
     require_idle(&status, Some(ch)).context("队列状态已变化")?;
     ensure!(repair::is_full_access_in(root)?, "访问权限已变化");
     guards(root)?;
-    let req = json!({"action":"start","channel":ch,"tasks":review.iter().map(|t|&t.id).collect::<Vec<_>>()});
-    // A lost response must survive a restart. Only remove our own marker on a positive receipt.
-    std::fs::File::create_new(&marker)?;
+    ensure!(
+        lane_block(root, ch)?.is_none(),
+        "当前分身状态已变化，请重新检查"
+    );
+    let tasks = review.iter().map(|t| &t.id).collect::<Vec<_>>();
+    let req = json!({"action":"start","channel":ch,"tasks":tasks});
+    // This local operation ID is not a controller request ID. Publish a complete
+    // record before submission, never replacing an existing receipt.
+    dispatch::record_pending(
+        &marker,
+        json!({"format":2,"kind":"daily_start","channel_id":ch,"task_ids":tasks}),
+    )?;
     let reply = patrol::submit_start(api, req).context("启动回执待核对，勿重复启动")?;
     ensure!(reply["started"] == true, "启动回执不明，请核对原分身");
     std::fs::remove_file(marker).context("已提交，请核对未决标记")?;
@@ -345,6 +385,28 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn history_only_blocks_the_affected_lane_not_the_whole_picker() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        repair::configure_access_mode_in(root, "full")?;
+        let api = Fake::new();
+        let mut items = inspect(&api, 23100)?;
+        items[1].channel = "two".into();
+        let other = dispatch::input_pending_path(root, Some("two"));
+        std::fs::create_dir_all(other.parent().unwrap())?;
+        std::fs::write(&other, [])?;
+        mark_local(root, &mut items)?;
+        assert!(items[0].blocked.is_none());
+        assert!(items[1].blocked.is_some());
+        submit(&api, root, 23100, &items[..1])?;
+        assert_eq!(api.writes.borrow().len(), 1);
+        assert_eq!(std::fs::metadata(other)?.len(), 0);
+        std::fs::write(dispatch::input_pending_path(root, Some("one")), [])?;
+        assert!(submit(&api, root, 23100, &items[..1]).is_err());
+        assert_eq!(api.writes.borrow().len(), 1);
+        Ok(())
+    }
+    #[test]
     fn lost_receipt_blocks_another_launch() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
@@ -359,6 +421,13 @@ mod tests {
         }
         assert_eq!(api.writes.borrow().len(), 1);
         assert!(dispatch::has_any_input_pending(root)?);
+        let record = std::fs::read(dispatch::input_pending_path(root, Some("one")))?;
+        let saved: Value = serde_json::from_slice(&record)?;
+        assert_eq!(saved["kind"], "daily_start");
+        assert_eq!(saved["channel_id"], "one");
+        assert_eq!(saved["task_ids"], json!(["A"]));
+        assert!(saved["created_at"].as_u64().is_some());
+        assert!(!saved.to_string().contains("private"));
         Ok(())
     }
 }

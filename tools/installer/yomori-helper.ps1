@@ -29,16 +29,14 @@ if ($Action -eq 'CheckIdle') {
     if (!$TargetExe -or ![IO.File]::Exists($TargetExe) -or (Test-ExeLocked $TargetExe)) { exit 1 }
     $root = Split-Path -Parent $TargetExe
     if (Test-Path -LiteralPath (Join-Path $root 'runs\rust-daily\update-pending.json')) { exit 1 }
-    if (!$PreserveHistory) {
-        foreach ($marker in 'STOP','runs\rust-daily\pending.json','runs\daily\pending-scope.json') {
-            if (Test-Path -LiteralPath (Join-Path $root $marker)) { exit 1 }
-        }
-        foreach ($pattern in 'runs\rust-daily\input*.pending','runs\patrol\*.json') {
-            if (Test-Path -Path (Join-Path ([WildcardPattern]::Escape($root)) $pattern)) { exit 1 }
-        }
-    } else {
-        # Only a coordinated manual update can keep historical records. An active
-        # MCP, patrol worker or manager must have released the old executable.
+    if (!$PreserveHistory -and (Test-Path -LiteralPath (Join-Path $root 'STOP'))) { exit 1 }
+    # History is not a running process. Retain it under the same coordinated
+    # activity/drain handoff for either update mode, without resolving it.
+    $coordinated = $PreserveHistory.IsPresent
+    foreach ($pattern in 'runs\rust-daily\input*.pending','runs\patrol\*.json','runs\rust-daily\pending.json','runs\daily\pending-scope.json') {
+        if (Test-Path -Path (Join-Path ([WildcardPattern]::Escape($root)) $pattern)) { $coordinated = $true }
+    }
+    if ($coordinated) {
         foreach ($lock in 'activity.lock','drain.lock') {
             $path = Join-Path $root ('updates\' + $lock)
             if (![IO.File]::Exists($path)) { exit 1 }

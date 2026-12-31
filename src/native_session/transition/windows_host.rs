@@ -278,22 +278,19 @@ fn checked_files(action: Direction) -> Result<CheckedFiles> {
     })
 }
 
-fn idle(root: &Path) -> Result<()> {
+fn maintenance_ready(root: &Path) -> Result<()> {
     ensure!(
         !root.join("STOP").try_exists()?,
         "停止标记已开启，请核对当前状态"
     );
     crate::dispatch::require_update_settled(root)?;
-    crate::dispatch::require_daily_settled(root)?;
-    ensure!(
-        !crate::dispatch::input_pending_path(root, None).try_exists()?
-            && !crate::dispatch::has_any_input_pending(root)?,
-        "有未核实的输入回执。请先在原通道核对效果和释放，不能通过切换环境解除阻塞。"
-    );
-    ensure!(
-        crate::scripts::patrol::summaries(root)?.is_empty(),
-        "有巡检或交接待处理，请在监控中核对"
-    );
+    // This changes no input permission. Historical outcomes remain untouched,
+    // including ones that still prevent dispatch on their original channel.
+    crate::update_gate::require_dispatch_idle(root)
+}
+
+fn idle(root: &Path) -> Result<()> {
+    maintenance_ready(root)?;
     no_controller()
 }
 
@@ -400,20 +397,33 @@ pub(crate) fn request(action: Direction, mode: Activation) -> Result<Value> {
 
 #[cfg(test)]
 #[test]
-fn input_markers_stop_before_any_system_checks_and_are_not_removed() -> Result<()> {
+fn maintenance_preserves_history_and_refuses_live_dispatch() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
     for channel in [None, Some("example")] {
-        let root = tempfile::tempdir()?;
-        let path = crate::dispatch::input_pending_path(root.path(), channel);
+        let path = crate::dispatch::input_pending_path(root, channel);
         std::fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, b"unchanged")?;
-        assert!(
-            idle(root.path())
-                .unwrap_err()
-                .to_string()
-                .contains("未核实的输入")
-        );
+        let live = crate::dispatch::dispatch_lock_for(root, channel)?;
+        assert!(maintenance_ready(root).is_err());
+        drop(live);
+        maintenance_ready(root)?;
         assert_eq!(std::fs::read(path)?, b"unchanged");
+        assert!(crate::dispatch::dispatch_guard_for(root, channel).is_err());
     }
+    for file in ["STOP", crate::dispatch::UPDATE_PENDING] {
+        let path = root.join(file);
+        std::fs::write(&path, [])?;
+        assert!(maintenance_ready(root).is_err());
+        std::fs::remove_file(path)?;
+    }
+    let worker = crate::dispatch::patrol_path(root, "example").with_extension("worker");
+    std::fs::create_dir_all(worker.parent().unwrap())?;
+    let live = File::create_new(&worker)?;
+    live.try_lock()?;
+    assert!(maintenance_ready(root).is_err());
+    drop(live);
+    maintenance_ready(root)?;
     Ok(())
 }
 

@@ -683,7 +683,7 @@ pub(super) fn dispatch_relative_v2(
             Ok(json!({"action":"move_relative", "dx":dx, "dy":dy, "button":opts.button}))
         }
         Err(err) => {
-            if commands::rejected(&err) {
+            if commands::settled_failure(&err) {
                 fs::remove_file(guard)?;
             } else if has_stop {
                 let _ = api.call(

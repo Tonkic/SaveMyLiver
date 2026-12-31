@@ -42,28 +42,11 @@ fn check_records(root: &Path, manual: bool) -> Result<()> {
         !root.join(crate::dispatch::UPDATE_PENDING).try_exists()?,
         "每日配置正在更新或等待核对"
     );
-    for patrol in crate::scripts::patrol::summaries(root)? {
-        ensure!(
-            manual && patrol["handoff"] == true,
-            "巡检尚未结束，请在监控中核对"
-        );
-        let ch = crate::queue::id(&patrol["channel_id"])?;
-        let path = crate::dispatch::patrol_path(root, ch).with_extension("worker");
-        if path.try_exists()? {
-            ensure!(packs::plain(&path)?.is_file(), "巡检锁无效");
-            let worker = fs::OpenOptions::new().read(true).write(true).open(path)?;
-            worker.try_lock().context("巡检仍在运行，请等待退出")?;
-        }
-    }
-    if !manual {
-        ensure!(
-            !root.join("STOP").try_exists()? && !crate::dispatch::has_any_input_pending(root)?,
-            "已保留停止标记或未决输入，可选择立即更新并重启"
-        );
-        crate::dispatch::require_daily_settled(root)
-            .context("有待核对的每日记录，可选择立即更新并重启")?;
-    }
-    Ok(())
+    ensure!(
+        manual || !root.join("STOP").try_exists()?,
+        "已暂停自动更新，可选择立即更新并重启"
+    );
+    gate::require_dispatch_idle(root)
 }
 
 pub(super) fn idle(root: &Path, manual: bool) -> Result<bool> {
@@ -314,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_install_preserves_history_and_never_confirms_it() -> Result<()> {
+    fn both_install_modes_preserve_history_and_refuse_live_workers() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         let pending = crate::dispatch::input_pending_path(root, Some("lane"));
@@ -325,7 +308,10 @@ mod tests {
             root.join("runs/rust-daily/pending.json"),
         ] {
             fs::write(&path, b"retain")?;
-            assert!(check_records(root, false).is_err());
+            assert_eq!(
+                check_records(root, false).is_err(),
+                path == root.join("STOP")
+            );
             check_records(root, true)?;
             assert_eq!(fs::read(&path)?, b"retain");
             fs::remove_file(path)?;
@@ -334,12 +320,17 @@ mod tests {
         fs::create_dir_all(patrol.parent().unwrap())?;
         let record = json!({"channel_id":"lane","task":"t","run_id":"run","started":1,"last_progress":1,"checked":1,"attempts":0,"seen_running":true,"reason":"ended_unverified","offset":null,"milestones":[],"recovery":null});
         fs::write(&patrol, record.to_string())?;
-        assert!(check_records(root, false).is_err());
+        check_records(root, false)?;
         let worker = fs::File::create_new(patrol.with_extension("worker"))?;
         worker.try_lock()?;
         assert!(check_records(root, true).is_err());
+        assert!(check_records(root, false).is_err());
         drop(worker);
         check_records(root, true)?;
+        check_records(root, false)?;
+        let active = crate::dispatch::dispatch_lock_for(root, Some("lane"))?;
+        assert!(check_records(root, true).is_err() && check_records(root, false).is_err());
+        drop(active);
         assert_eq!(fs::read_to_string(&patrol)?, record.to_string());
         fs::write(root.join(crate::dispatch::UPDATE_PENDING), b"{}")?;
         assert!(check_records(root, true).is_err());
