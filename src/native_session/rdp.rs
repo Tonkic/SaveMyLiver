@@ -1,7 +1,10 @@
 //! STA-only RDP ActiveX viewer. No remote server, credentials or input API.
+mod events;
 use anyhow::{Context, Result, ensure};
+use events::Subscription;
 use std::{
     ffi::c_void,
+    mem::ManuallyDrop,
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
@@ -9,7 +12,7 @@ use windows::{
     Win32::System::{
         Com::{
             DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT,
-            DISPPARAMS, IDispatch,
+            DISPPARAMS, EXCEPINFO, IDispatch,
         },
         LibraryLoader::{
             GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -20,8 +23,13 @@ use windows::{
     core::{BSTR, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, s, w},
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    UI::WindowsAndMessaging::*,
+    Foundation::{DISP_E_EXCEPTION, ERROR_FILE_NOT_FOUND, HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn, UpdateWindow},
+    System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW},
+    UI::{
+        Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled},
+        WindowsAndMessaging::*,
+    },
 };
 
 // IMsRdpExtendedSettings (mstscax.dll) is IUnknown-based, not IDispatch.
@@ -53,6 +61,79 @@ fn child_only(client: &IDispatch) -> Result<()> {
     Ok(())
 }
 
+// Windows returns DISP_E_EXCEPTION for many unrelated control failures.
+// The caller owns all three BSTRs, including deferred exception data.
+#[derive(Default)]
+struct Exception(EXCEPINFO);
+
+impl Drop for Exception {
+    fn drop(&mut self) {
+        unsafe {
+            ManuallyDrop::drop(&mut self.0.bstrDescription);
+            ManuallyDrop::drop(&mut self.0.bstrSource);
+            ManuallyDrop::drop(&mut self.0.bstrHelpFile);
+        }
+    }
+}
+
+impl Exception {
+    fn detail(&mut self, outer: HRESULT) -> String {
+        if outer.0 != DISP_E_EXCEPTION {
+            return String::new();
+        }
+        if let Some(fill) = self.0.pfnDeferredFillIn.take() {
+            // Only the synchronous control that filled EXCEPINFO supplies this callback.
+            let _ = unsafe { fill(&mut self.0) };
+        }
+        let mut details = vec![];
+        if self.0.scode != 0 {
+            details.push(format!("HRESULT 0x{:08X}", self.0.scode));
+        }
+        if self.0.wCode != 0 {
+            details.push(format!("错误码 {}", self.0.wCode));
+        }
+        let description = self.0.bstrDescription.to_string();
+        if !description.trim().is_empty() {
+            details.push(
+                description
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(320)
+                    .collect(),
+            );
+        }
+        if details.is_empty() {
+            return "（控件未提供内部原因）".into();
+        }
+        format!("（{}）", details.join("；"))
+    }
+}
+
+fn local_port() -> Result<i32> {
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp").0,
+            w!("PortNumber").0,
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&mut value as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    if status == ERROR_FILE_NOT_FOUND {
+        return Ok(3389);
+    }
+    ensure!(
+        status == 0 && size == 4 && (1..=65535).contains(&value),
+        "无法确认本机 RDP 端口（Windows {status}）"
+    );
+    Ok(value as i32)
+}
+
 struct Client(IDispatch);
 impl Client {
     fn invoke(
@@ -72,6 +153,8 @@ impl Client {
             params.cNamedArgs = 1;
         }
         let mut out = VARIANT::default();
+        let mut exception = Exception::default();
+        let result = (flags == DISPATCH_PROPERTYGET).then_some(&mut out as *mut VARIANT);
         // All variants and the property name live through these synchronous calls.
         unsafe {
             self.0
@@ -84,11 +167,14 @@ impl Client {
                     0,
                     flags,
                     &params,
-                    Some(&mut out),
-                    None,
+                    result,
+                    Some(&mut exception.0),
                     None,
                 )
-                .with_context(|| format!("RDP 调用失败：{name}"))?;
+                .map_err(|e| {
+                    let detail = exception.detail(e.code());
+                    anyhow::anyhow!("RDP 调用失败：{name}{detail}：{e}")
+                })?;
         }
         Ok(out)
     }
@@ -103,10 +189,23 @@ impl Client {
     }
 
     fn configure(&self) -> Result<()> {
+        ensure!(
+            i32::try_from(&self.get("Connected")?)? == 0,
+            "RDP 控件已有连接"
+        );
+        let port = local_port()?;
         self.set("Server", "127.0.0.1")?;
         self.set("DesktopWidth", 1920i32)?;
         self.set("DesktopHeight", 1080i32)?;
+        self.set("ColorDepth", 32i32)?;
         let advanced = Self(IDispatch::try_from(&self.get("AdvancedSettings7")?)?);
+        advanced.set("RDPPort", port)?;
+        advanced.set("EnableCredSspSupport", true)?;
+        ensure!(
+            i32::try_from(&advanced.get("RDPPort")?)? == port
+                && bool::try_from(&advanced.get("EnableCredSspSupport")?)?,
+            "未能确认 RDP 端口或 CredSSP 配置"
+        );
         advanced.set("SmartSizing", true)?;
         for name in ["EnableAutoReconnect", "RedirectClipboard", "RedirectDrives"] {
             advanced.set(name, false)?;
@@ -143,6 +242,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 0
             }
             WM_CLOSE => {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 1);
                 // Leave destruction until after Disconnect and COM cleanup.
                 PostQuitMessage(0);
                 0
@@ -152,7 +252,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
 }
 
-fn viewer() -> Result<(Viewer, HWND, Client)> {
+fn viewer() -> Result<(Viewer, HWND, Client, u8)> {
     type Init = unsafe extern "system" fn() -> i32;
     type Control = unsafe extern "system" fn(HWND, *mut *mut c_void) -> HRESULT;
     // Keep ATL loaded for the life of this dedicated viewer process: it registers
@@ -191,35 +291,86 @@ fn viewer() -> Result<(Viewer, HWND, Client)> {
         let view = Viewer(parent);
         let mut area = RECT::default();
         ensure!(GetClientRect(parent, &mut area) != 0, "无法读取窗口大小");
-        // MsRdpClient10NotSafeForScripting. The only target is the local child.
-        let child = CreateWindowExW(
-            0,
-            w!("AtlAxWin").0,
-            w!("{8B918B82-7985-4C24-89DF-C33AD2BBFBCD}").0,
-            WS_CHILD | WS_CLIPSIBLINGS,
-            0,
-            0,
-            area.right,
-            area.bottom,
-            parent,
-            std::ptr::without_provenance_mut(1),
-            instance,
-            null(),
-        );
-        ensure!(!child.is_null(), "无法创建系统远程桌面控件");
-        let mut raw = null_mut();
-        get(child, &mut raw).ok()?;
-        ensure!(!raw.is_null(), "系统未返回远程桌面控件");
-        // AtlAxGetControl returns an owned IUnknown reference.
-        let client = Client(IUnknown::from_raw(raw).cast()?);
-        Ok((view, child, client))
+        // Only activation may fall back. Never try another client after Connect.
+        for (version, clsid) in [
+            (11, w!("{A0C63C30-F08D-4AB4-907C-34905D770C7D}")),
+            (10, w!("{8B918B82-7985-4C24-89DF-C33AD2BBFBCD}")),
+        ] {
+            let child = CreateWindowExW(
+                0,
+                w!("AtlAxWin").0,
+                clsid.0,
+                WS_CHILD | WS_CLIPSIBLINGS | WS_VISIBLE,
+                0,
+                0,
+                area.right,
+                area.bottom,
+                parent,
+                std::ptr::without_provenance_mut(1),
+                instance,
+                null(),
+            );
+            if child.is_null() {
+                continue;
+            }
+            let mut raw = null_mut();
+            if get(child, &mut raw).is_ok() && !raw.is_null() {
+                // AtlAxGetControl transfers one owned IUnknown reference.
+                let unknown = IUnknown::from_raw(raw);
+                if let Ok(client) = unknown.cast::<IDispatch>() {
+                    return Ok((view, child, Client(client), version));
+                }
+            }
+            ensure!(DestroyWindow(child) != 0, "无法释放未就绪的 RDP 控件");
+        }
+        anyhow::bail!("无法创建系统远程桌面控件（RDP 11 / 10）")
     }
+}
+
+// Activate the hosted OCX before connecting. Keep its pixels clipped and the
+// child disabled until both the control and WTS confirm the expected session.
+fn prepare(parent: HWND, child: HWND) -> Result<()> {
+    const READY: u32 = WM_APP + 42;
+    unsafe {
+        let clip = CreateRectRgn(0, 0, 0, 0);
+        ensure!(!clip.is_null(), "无法创建连接遮罩");
+        if SetWindowRgn(child, clip, 0) == 0 {
+            DeleteObject(clip);
+            anyhow::bail!("无法保护连接中的分身画面");
+        }
+        // Windows now owns the region. Pump pending activation messages once.
+        ShowWindow(parent, SW_SHOWNORMAL);
+        UpdateWindow(parent);
+        EnableWindow(child, 0);
+        ensure!(
+            PostMessageW(parent, READY, 0, 0) != 0,
+            "无法初始化 RDP 消息循环"
+        );
+        let mut msg = MSG::default();
+        loop {
+            ensure!(
+                GetMessageW(&mut msg, null_mut(), 0, 0) > 0,
+                "分身窗口已关闭或初始化失败"
+            );
+            if msg.hwnd == parent && msg.message == READY {
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        ensure!(
+            IsWindowVisible(child) != 0 && IsWindowEnabled(child) == 0,
+            "RDP 控件未就绪"
+        );
+    }
+    Ok(())
 }
 
 fn pump(
     parent: HWND,
     child: HWND,
     client: &Client,
+    events: &Subscription,
     verify: impl Fn() -> Result<Option<u32>>,
 ) -> Result<()> {
     let start = Instant::now();
@@ -237,6 +388,7 @@ fn pump(
         }
         if msg.hwnd == parent && msg.message == WM_TIMER && msg.wParam == 1 {
             let connected = i32::try_from(&client.get("Connected")?)?;
+            events.check()?;
             if let Some(id) = session {
                 ensure!(
                     connected == 1 && verify()? == Some(id),
@@ -247,7 +399,7 @@ fn pump(
                     start.elapsed() < Duration::from_secs(60),
                     "连接超时，未自动重试"
                 );
-                if connected == 2 {
+                if connected == 2 || (connected == 0 && events.connecting()) {
                     continue;
                 }
                 ensure!(
@@ -260,7 +412,11 @@ fn pump(
                 session = Some(id);
                 unsafe {
                     SetWindowTextW(parent, w!("护肝酱 · Windows 原生分身（手动）").0);
-                    ShowWindow(child, SW_SHOW);
+                    ensure!(
+                        SetWindowRgn(child, null_mut(), 1) != 0,
+                        "无法显示已确认的分身"
+                    );
+                    EnableWindow(child, 1);
                 }
             }
         } else {
@@ -280,14 +436,28 @@ pub(super) fn show(
         OleInitialize(None)?;
     }
     let result = (|| {
-        let (window, child, client) = viewer()?;
-        client.configure()?;
-        unsafe {
-            ShowWindow(window.0, SW_SHOWNORMAL);
-        }
+        let (window, child, client, version) = viewer()?;
+        let events = Subscription::subscribe(&client.0).context("无法订阅 RDP 连接事件")?;
+        prepare(window.0, child)?;
+        client
+            .configure()
+            .with_context(|| format!("RDP {version} 初始化失败"))?;
+        events.check()?;
         check()?;
-        client.invoke("Connect", DISPATCH_METHOD, None)?;
-        let result = pump(window.0, child, &client, verify);
+        // A COM call during setup may synchronously dispatch WM_CLOSE.
+        if unsafe { GetWindowLongPtrW(window.0, GWLP_USERDATA) } != 0 {
+            return Ok(());
+        }
+        if let Err(error) = client.invoke("Connect", DISPATCH_METHOD, None) {
+            let reason = events
+                .check()
+                .err()
+                .map(|e| format!("；{e}"))
+                .unwrap_or_default();
+            return Err(error.context(format!("RDP {version} 未能发起子会话连接{reason}")));
+        }
+        let result = pump(window.0, child, &client, &events, verify)
+            .with_context(|| format!("RDP {version} 子会话已停止"));
         let disconnect = client.invoke("Disconnect", DISPATCH_METHOD, None);
         result?;
         disconnect.context("未确认断开，请检查 Windows 子会话状态")?;
@@ -313,5 +483,26 @@ fn configure_local_control_without_connecting() {
         error.to_string(),
         "offline stop before Connect",
         "{error:#}"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn automation_exception_preserves_deferred_control_error() {
+    unsafe extern "system" fn fill(ptr: *mut EXCEPINFO) -> HRESULT {
+        let info = unsafe { &mut *ptr };
+        info.scode = 0x80070057u32 as i32;
+        info.bstrDescription = ManuallyDrop::new(BSTR::from("配置无效"));
+        HRESULT(0)
+    }
+    let mut exception = Exception::default();
+    exception.0.pfnDeferredFillIn = Some(fill);
+    let detail = exception.detail(HRESULT(DISP_E_EXCEPTION));
+    assert!(detail.contains("0x80070057") && detail.contains("配置无效"));
+    assert!(exception.0.pfnDeferredFillIn.is_none());
+    assert!(
+        Exception::default()
+            .detail(HRESULT(DISP_E_EXCEPTION))
+            .contains("未提供")
     );
 }

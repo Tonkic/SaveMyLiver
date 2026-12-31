@@ -70,6 +70,26 @@
   ],
   "prompts": [
     {
+      "id": "647903c25d9f476b811278c46c0db4a0",
+      "goal": "session",
+      "text": "护肝酱打开桌面分身时，RDP 在 Connect 这一步报错 0x80020009，窗口随即关闭。请参考 DesktopTwin 修复这个问题。如果连接仍失败，希望能看到具体原因，不要反复自动重连。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-31",
+      "capturedAt": "2026-12-31T17:34:29+08:00",
+      "codeFiles": [
+        "Cargo.toml",
+        "src/native_session/rdp.rs",
+        "src/native_session/rdp/events.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "6d181143d62b4dfbabe3bcd0337aab84",
       "goal": "session",
       "text": "请实测并完善护肝酱的桌面分身。希望不敲命令也能在分身里确认开启只读代理，在主桌面首页查看窗口。分身换了或断开后别再显示旧清单，不要自动操作键鼠。",
