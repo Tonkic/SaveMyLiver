@@ -77,8 +77,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_targets",
-        "只读检查 Yomori 通道或窗口。scope:registered 离线看登记；scope:native 单独检查 Windows 原生子会话（实验性，不连接、不授权输入）。include_yomori_tools:true 附带 Yomori 工具列表。",
-        json!({"scope":{"type":"string","enum":["all","registered","windows","native"]},"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"include_yomori_tools":flag}),
+        "只读检查 Yomori 通道或窗口。scope:registered 离线看登记；native 查 Windows 原生分身状态；native_windows 通过分身内手动启动的只读代理列窗，可选 process_exe（实验性，不授权输入）。include_yomori_tools:true 附带 Yomori 工具列表。",
+        json!({"scope":{"type":"string","enum":["all","registered","windows","native","native_windows"]},"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"include_yomori_tools":flag}),
         &[],
         true,
     );
@@ -604,6 +604,15 @@ fn invoke(name: &str, args: Value) -> Result<Value> {
         }
         let timeout = args.get("timeout_secs").and_then(Value::as_u64);
         return api.raw_call(tool, tool_args, timeout);
+    }
+    if name == "game_targets" && args["scope"] == "native_windows" {
+        ensure!(
+            args.as_object().is_some_and(|a| a
+                .keys()
+                .all(|k| matches!(k.as_str(), "scope" | "process_exe"))),
+            "native windows accept only process_exe"
+        );
+        return crate::native_session::windows(args["process_exe"].as_str());
     }
     if name == "game_targets" && args["scope"] == "native" {
         ensure!(

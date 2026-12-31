@@ -76,6 +76,12 @@ pub(crate) fn status() -> Result<Value> {
     Ok(child()?.report(enabled()?))
 }
 
+pub(super) fn active() -> Result<Child> {
+    console()?;
+    ensure!(enabled()?, "Windows 子会话功能未启用");
+    child()
+}
+
 fn confirm(text: &str) -> bool {
     unsafe {
         MessageBoxW(

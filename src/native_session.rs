@@ -3,6 +3,25 @@ use anyhow::Result;
 use serde_json::Value;
 
 #[cfg(windows)]
+mod agent;
+#[cfg(any(windows, test))]
+mod inventory;
+#[cfg(windows)]
+mod pipe;
+#[cfg(windows)]
+pub(crate) use agent::serve;
+
+#[cfg(windows)]
+pub(crate) fn windows(filter: Option<&str>) -> Result<Value> {
+    inventory::inspect(filter, host::active, pipe::receive)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn windows(_filter: Option<&str>) -> Result<Value> {
+    anyhow::bail!("native windows require Windows")
+}
+
+#[cfg(windows)]
 mod host;
 #[cfg(windows)]
 mod rdp;

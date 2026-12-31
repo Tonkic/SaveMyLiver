@@ -70,6 +70,35 @@
   ],
   "prompts": [
     {
+      "id": "d3c9ef79b67e42d8881fc67c932f2de2",
+      "goal": "session",
+      "text": "继续开发护肝酱自带的 Windows 分身。希望能在分身里开启只读代理，让 AI 先看清分身中有哪些窗口，不接管键鼠，也不打扰主桌面。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2026-12-31",
+      "capturedAt": "2026-12-31T10:27:22+08:00",
+      "codeFiles": [
+        "Cargo.toml",
+        "src/main.rs",
+        "src/native_session.rs",
+        "src/native_session/agent.rs",
+        "src/native_session/host.rs",
+        "src/native_session/inventory.rs",
+        "src/native_session/pipe.rs",
+        "src/service.rs",
+        "src/tests.rs",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "agent"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "548b0e11d7174429ac3adb811bfe88d0",
       "goal": "session",
       "text": "希望护肝酱不用安装 Yomori 或 DesktopTwin，也能直接打开 Windows 原生分身。先让我能手动创建或重连分身、查看状态，别抢正在用的会话，也别打断已有的日常任务。",

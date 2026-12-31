@@ -509,6 +509,21 @@ fn native_scope_rejects_yomori_options_before_discovery() {
 }
 
 #[test]
+fn native_window_inventory_does_not_accept_yomori_selectors() {
+    for option in [
+        json!({"auto_connect":false}),
+        json!({"channel":"demo"}),
+        json!({"channel_id":"3"}),
+        json!({"include_yomori_tools":true}),
+    ] {
+        let mut args = option;
+        args["scope"] = json!("native_windows");
+        let err = service::dispatch("game_targets", args).unwrap_err();
+        assert!(err.to_string().contains("native windows accept only"));
+    }
+}
+
+#[test]
 fn full_access_tools_are_registered() {
     let names: Vec<_> = service::tools()
         .into_iter()

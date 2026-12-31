@@ -19,6 +19,14 @@
 
 如需只读诊断，调用 `game_targets`，参数仅传 `{"scope":"native"}`。`enabled` 是系统开关；`state` 为 `absent`（无分身）、`active`（活动）、`disconnected`（已断开）或 `busy`（其他状态）。非 Windows 返回 `unsupported`；系统查询失败直接报错。`session_id` 是 Windows 编号，不是 `channel_id`。此查询不连接、不启用、不列窗，也不证明是护肝酱创建的分身。
 
+#### 列出分身窗口（实验）
+
+1. 确认主桌面与分身使用同一 Windows 账户和同一份安装程序。在**分身内**打开 PowerShell，运行 `& "$env:LOCALAPPDATA\SaveMyLiver\savemyliver.exe" native-window-agent`。只读代理最多运行 5 分钟，按 **Ctrl+C** 可提前退出。不要在主桌面运行此命令。
+2. 在主桌面通过已连接的 SML MCP 调用 `game_targets`，传 `{"scope":"native_windows"}`。可另传 `process_exe`，例如 `"notepad.exe"`，只返回匹配的程序。不要传通道、自动连接或 Yomori 参数。若宿主还不接受新参数，重新加载 SML 工具或重启宿主。
+3. 查看 `windows` 中的程序文件名、进程号、客户区尺寸和前台状态。代理跳过最小化、不可见、无法核实进程或尺寸的窗口。结果不含标题、路径、图像或可操作的窗口引用。空列表不证明程序未运行。
+
+代理未启动、身份不符、会话改变或清单超限时，本次查询失败，不改查主桌面或 Yomori。升级前先停止代理并关闭分身窗口。
+
 此入口尚未完成 Windows 实机验收。不能用于 `game_view`、`game_input`、活动或每日任务。没有共享显存帧或输入回执时，不用桌面截图、全局键鼠或其他客户端代替。
 
 ### 选择注册方式

@@ -2,7 +2,7 @@
 
 MODULES = [
     ('agent', 'Agent 接入', 'main.rs service.rs connect.rs update_gate.rs'),
-    ('session', '副会话连接', 'yomori.rs channel.rs targets.rs window_identity.rs native_session.rs native_session/host.rs native_session/rdp.rs'),
+    ('session', '副会话连接', 'yomori.rs channel.rs targets.rs window_identity.rs native_session.rs native_session/host.rs native_session/rdp.rs native_session/agent.rs native_session/inventory.rs native_session/pipe.rs'),
     ('packs', '活动包管理', 'packs.rs plugins.rs bundle.rs community.rs'),
     ('scripts', '脚本交接', 'scripts.rs scripts/assist.rs scripts/skills.rs scripts/queue_policy.rs scripts/daily_start.rs scripts/daily_update.rs scripts/daily_update/contract.rs scripts/daily_update/plan.rs'),
     ('frames', '显存取帧', 'frames.rs frames/contract.rs gpu.rs'),
