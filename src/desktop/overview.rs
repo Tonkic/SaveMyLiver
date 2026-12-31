@@ -762,6 +762,7 @@ mod tests {
 
         let mut home = Desktop::initial();
         home.page = HOME;
+        home.session.example_yomori();
         home.yomori_offline = true;
         capture("monitor_channels_home", vec2(420., 680.), false, &mut home);
         home.yomori_offline = false;

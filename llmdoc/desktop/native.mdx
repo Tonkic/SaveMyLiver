@@ -10,10 +10,12 @@ code:
 
 # Windows 原生分身是手动桌面
 
-`src/desktop/session_choice.rs` 选择模式；启动另走 `native_session::launch` → `host.rs` 的 `open` → `rdp::show`。启用和连接分别确认。共享账户和文件，不是隔离沙盒；关查看器是断开，不是主动注销。原生功能仍按实验边界描述。
+`src/desktop/session_choice.rs` 优先读取已保存的选择，无偏好时默认选中桌面分身。启动另走 `native_session::launch` → `host.rs` 的 `open` → `rdp::show`。启用和连接分别确认。共享账户和文件，不是隔离沙盒；关查看器是断开，不是主动注销。原生功能仍按实验边界描述。
 
 **列窗只读。** `src/native_session.rs` 的 `windows_for` 先核实活动会话。分身内手动确认 `agent.rs` 的限时代理，经 `pipe.rs` 传回精简窗口清单。会话不一致、代理关闭或工作线程退出时，不再展示旧行。不能据此取帧、输入或替代 Yomori。
 
 **环境切换影响整机。** `environment.rs` 检测环境，`transition/` 处理备份、恢复与服务切换。管理员确认后，`transition/windows_host.rs` 加锁重查，再看实际服务验证或等待重启的状态。待核对时不要重复提交；普通标签切换不能触发服务修改。
+
+**排查拒绝访问。** 在本机管理员终端运行 `savemyliver.exe native-check`，只核对 `TermService` 实际组件和配置。`transition/windows_host/modules.rs` 限定服务宿主，在快照拒绝访问时仅用临时线程令牌重试。`runtime_verified` 不表示已切换或已登录。回归见 `module_check_retries_only_access_denied_and_never_assumes_success`。
 
 回归：`native_status_is_not_an_input_channel` 和 `wrong_session_or_closed_worker_never_displays_old_rows`。实机验收与合成测试分开记录，不能用开发检查重启用户服务。

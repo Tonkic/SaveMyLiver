@@ -352,6 +352,7 @@ mod tests {
             for dark in [false, true] {
                 let mut app = Desktop::initial();
                 app.page = HOME;
+                app.session.example_yomori();
                 app.yomori_offline = true;
                 let ctx = egui::Context::default();
                 theme_mode(&ctx, dark);
@@ -418,6 +419,7 @@ mod tests {
         for target in ["16 款", icon::DOTS_THREE] {
             let mut app = Desktop::initial();
             app.page = HOME;
+            app.session.example_yomori();
             app.home.directory.example();
             let ctx = egui::Context::default();
             theme_mode(&ctx, true);
@@ -487,6 +489,7 @@ mod tests {
         for step in [Step::Welcome, Step::Handoff, Step::Environment] {
             let mut app = Desktop::initial();
             app.page = HOME;
+            app.session.example_yomori();
             app.home.step = step;
             if step != Step::Welcome {
                 app.home.games = vec!["示例游戏".into()];

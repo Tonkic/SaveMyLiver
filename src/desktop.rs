@@ -524,7 +524,7 @@ impl Desktop {
         s.dark_mode = controls::dark_mode_enabled().unwrap_or(false);
         s.reload();
         if let Err(e) = s.session.restore() {
-            s.message = format!("无法读取分身偏好，已显示 Yomori：{e}");
+            s.message = format!("无法读取分身偏好，已显示桌面分身：{e}");
         }
         if !s.feed.is_empty() && !s.feed.starts_with("https://") {
             match community::list(&s.feed) {

@@ -392,6 +392,7 @@ impl Desktop {
 impl Desktop {
     pub(in crate::desktop) fn daily_example(&mut self, review: bool) {
         self.page = HOME;
+        self.session.example_yomori();
         self.full_access = true;
         self.connection_state = Some(
             json!({"control_allowed":true,"queue_running":false,"channels":[{"id":"ch1","state":"Connected","ready":true,"online":true}]}),

@@ -44,7 +44,7 @@ Name: "zhcn"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式（护肝酱）"; GroupDescription: "快捷方式："
-Name: "yomori"; Description: "下载并安装 Yomori 2.6.5 绿色版（自动测速 Gitee / GitHub，校验 SHA-256）"; GroupDescription: "可选组件（用于实机操作游戏）："; Check: ShouldShowYomoriTask
+Name: "yomori"; Description: "下载并安装 Yomori 2.6.5 绿色版（自动测速 Gitee / GitHub，校验 SHA-256）"; GroupDescription: "可选组件（多开、每日任务和游戏自动化）："; Flags: unchecked; Check: ShouldShowYomoriTask
 
 [Files]
 Source: "{#StageDir}\savemyliver.exe"; DestDir: "{app}"; Flags: ignoreversion

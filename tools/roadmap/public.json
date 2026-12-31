@@ -70,6 +70,34 @@
   ],
   "prompts": [
     {
+      "id": "4d85b3bd150e41308b94799435306f3d",
+      "goal": "session",
+      "text": "切换到桌面分身时提示无法核对进程状态、拒绝访问，请修好这个问题，让我能先检查运行环境而不用重启服务。首次使用默认选桌面分身，Yomori 按需安装，已有选择要保留。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-01",
+      "capturedAt": "2027-01-01T07:27:48+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/quick.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/session_choice.rs",
+        "src/main.rs",
+        "src/native_session.rs",
+        "src/native_session/transition.rs",
+        "src/native_session/transition/windows_host.rs",
+        "src/native_session/transition/windows_host/modules.rs",
+        "tools/installer/SaveMyLiver.iss",
+        "tools/roadmap/seed.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "e3adcb5b9b214ef5bbabdac81404a940",
       "goal": "scripts",
       "text": "继续优化护肝酱桌面界面。首页把角色和每日任务放在一起，底部导航要一眼看清当前页。统一按钮、文字和间距，让默认窗口能看到设置里的常用入口，别藏起权限和重启提示。",

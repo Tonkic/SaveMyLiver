@@ -95,6 +95,11 @@ fn main() -> Result<()> {
             );
         }
         #[cfg(windows)]
+        "native-check" => {
+            ensure!(args.next().is_none(), "native-check takes no arguments");
+            println!("{}", native_session::check_runtime()?);
+        }
+        #[cfg(windows)]
         "native-session" => {
             ensure!(args.next().is_none(), "native-session takes no arguments");
             native_session::run()?;
@@ -154,7 +159,7 @@ fn main() -> Result<()> {
         #[cfg(not(windows))]
         "" | "gui" | "pet" => anyhow::bail!("Desktop requires Windows; use --help"),
         "--help" | "-h" => println!(
-            "savemyliver pet | gui | native-session | native-window-agent (Windows child only) | install [TARGET|PATH.json] | mcp-config [FORMAT] | setup [PROJECT] [HOST] | yomori-launch [SECS] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
+            "savemyliver pet | gui | native-check (Windows, read only) | native-session | native-window-agent (Windows child only) | install [TARGET|PATH.json] | mcp-config [FORMAT] | setup [PROJECT] [HOST] | yomori-launch [SECS] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
         ),
         "tools" => println!("{}", serde_json::to_string_pretty(&service::tools())?),
         "patrol-worker" => {

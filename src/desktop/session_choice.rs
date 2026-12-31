@@ -124,8 +124,8 @@ impl Snapshot {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Mode {
-    #[default]
     Yomori,
+    #[default]
     Native,
 }
 
@@ -224,8 +224,8 @@ impl Choice {
             ui.spacing_mut().item_spacing.x = surface::GAP;
             let width = (ui.available_width() - surface::GAP) * 0.5;
             for (mode, label) in [
-                (Mode::Yomori, "Yomori · 可多开"),
                 (Mode::Native, "桌面分身 · 单开"),
+                (Mode::Yomori, "Yomori · 可多开"),
             ] {
                 let selected = self.mode == mode;
                 let pal = controls::palette(ui);
@@ -472,6 +472,12 @@ impl Choice {
     }
 
     #[cfg(test)]
+    pub(super) fn example_yomori(&mut self) {
+        self.mode = Mode::Yomori;
+        self.invalidate();
+    }
+
+    #[cfg(test)]
     pub(super) fn example_transition(&mut self, phase: &str) {
         self.mode = Mode::Native;
         self.accept_status(Ok(json!({"state":"absent","enabled":true,"rdp_provider":"termsrv","environment_phase":phase})));
@@ -678,9 +684,12 @@ mod tests {
             let mut app = Desktop::initial();
             app.page = HOME;
             app.yomori_offline = true;
-            for native in [false, true] {
+            assert!(app.session.native());
+            for native in [true, false] {
                 if native {
                     app.session.example("absent");
+                } else {
+                    app.session.example_yomori();
                 }
                 let mut render = || {
                     ctx.run(
@@ -706,8 +715,8 @@ mod tests {
                         _ => None,
                     })
                 };
-                let left = label("Yomori · 可多开").unwrap();
-                let right = label("桌面分身 · 单开").unwrap();
+                let left = label("桌面分身 · 单开").unwrap();
+                let right = label("Yomori · 可多开").unwrap();
                 assert!(
                     left.right() < right.left() && (left.center().y - right.center().y).abs() < 2.
                 );
@@ -723,6 +732,9 @@ mod tests {
     fn selection_is_persistent_and_does_not_start_or_reuse_a_session() -> Result<()> {
         let root = tempfile::tempdir()?;
         let mut choice = Choice::default();
+        assert_eq!(Mode::read(root.path())?, Mode::Native);
+        assert!(choice.native() && !root.path().join("local").exists());
+        choice.select(root.path(), Mode::Yomori)?;
         assert_eq!(Mode::read(root.path())?, Mode::Yomori);
         choice.select(root.path(), Mode::Native)?;
         assert_eq!(Mode::read(root.path())?, Mode::Native);

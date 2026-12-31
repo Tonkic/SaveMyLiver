@@ -1,4 +1,5 @@
 //! Manager-only, locally confirmed changes. Never log users off or reboot Windows.
+mod modules;
 mod services;
 use super::{Activation, Direction, registry};
 use crate::native_session::{host, policy::Child};
@@ -56,16 +57,17 @@ fn original_dir() -> Result<PathBuf> {
     Ok(PathBuf::from(dir?).join("RDP Wrapper"))
 }
 
-fn snapshot(flags: u32, pid: u32) -> Result<OwnedHandle> {
+fn snapshot(flags: u32, pid: u32) -> io::Result<OwnedHandle> {
     let raw = unsafe { CreateToolhelp32Snapshot(flags, pid) };
     if raw == INVALID_HANDLE_VALUE || raw.is_null() {
-        return Err(io::Error::last_os_error()).context("无法核对进程状态");
+        return Err(io::Error::last_os_error());
     }
     Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
 fn no_controller() -> Result<()> {
-    let processes = snapshot(TH32CS_SNAPPROCESS, 0)?;
+    let processes =
+        snapshot(TH32CS_SNAPPROCESS, 0).context("无法列出本机进程以检查 Yomori 是否已退出")?;
     let mut entry = PROCESSENTRY32W {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
@@ -187,10 +189,9 @@ impl Drop for Service {
     }
 }
 
-fn verify_runtime(expect_wrapper: bool, original: &Path, system: &Path) -> Result<()> {
-    let pid = services::pid()?;
-    let modules = snapshot(TH32CS_SNAPMODULE, pid)?;
-    let raw = modules.as_raw_handle();
+fn verify_runtime(expect_wrapper: bool, original: &Path, system: &Path) -> Result<bool> {
+    let snapshot = modules::capture()?;
+    let raw = snapshot.modules.as_raw_handle();
     let mut entry = MODULEENTRY32W {
         dwSize: size_of::<MODULEENTRY32W>() as u32,
         ..Default::default()
@@ -219,12 +220,28 @@ fn verify_runtime(expect_wrapper: bool, original: &Path, system: &Path) -> Resul
     }
     ensure!(
         unsafe { GetLastError() } == ERROR_NO_MORE_FILES
-            && services::pid()? == pid
+            && services::pid()? == snapshot.pid
             && native
             && wrapper == expect_wrapper,
         "远程桌面服务实际加载的组件与预期不一致，请由管理员核对"
     );
-    Ok(())
+    Ok(snapshot.retried)
+}
+
+/// Read-only CLI probe. No service control, user-provided targets or writes.
+pub(crate) fn check_runtime() -> Result<Value> {
+    host::console()?;
+    let before = registry::read()?;
+    let wrapper = before.setting.context("无法识别 TermService 的标准配置")? == Direction::Restore;
+    let retried = verify_runtime(
+        wrapper,
+        &original_dir()?.join("rdpwrap.dll"),
+        &system_dir()?.join("termsrv.dll"),
+    )?;
+    ensure!(registry::read()? == before, "核验期间远程桌面配置已变化");
+    Ok(
+        json!({"runtime_verified":true,"rdp_provider":if wrapper {"rdp_wrapper"} else {"termsrv"},"admin_retry":retried,"changed":false}),
+    )
 }
 
 struct CheckedFiles {

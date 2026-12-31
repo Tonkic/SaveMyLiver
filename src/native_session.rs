@@ -15,7 +15,7 @@ mod transition;
 #[cfg(windows)]
 pub(crate) use agent::{in_child, offer_agent, serve};
 #[cfg(windows)]
-pub(crate) use transition::{Activation, Direction, request as request_transition};
+pub(crate) use transition::{Activation, Direction, check_runtime, request as request_transition};
 
 #[cfg(windows)]
 pub(crate) fn windows(filter: Option<&str>) -> Result<Value> {

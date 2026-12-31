@@ -8,7 +8,7 @@ mod restart;
 #[cfg(windows)]
 mod windows_host;
 #[cfg(windows)]
-pub(crate) use windows_host::request;
+pub(crate) use windows_host::{check_runtime, request};
 #[cfg(windows)]
 pub(super) fn phase() -> Result<Phase> {
     registry::phase()
