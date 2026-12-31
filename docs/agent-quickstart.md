@@ -136,7 +136,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `daily_update` | [搭建或更新每日任务](#搭建或更新每日任务)。从 `status` 开始；用 `help` 离线查动作和参数 | 写入需 `full`、摘要和明确确认 |
 | `script_tasks` | 每轮用 `skills:true` [发现本机脚本能力](#主动发现本机脚本能力)。不传参数时列出任务、安装项目和通道队列状态，隐藏本机路径 | 无 |
 | `script_patrol` | [按通道巡检与恢复](#脚本巡检与恢复)。等待异常或结束，跨会话查看阻塞和已复核的恢复经验 | 修改需 `full` 和 `confirm_input: true` |
-| `script_run` | 受控调用或监控 Yomori 已配置脚本（`action: start/status/wait/stop`）；与 SML 共享独占派发锁及 `STOP`/`input.pending` 检查，支持启动前 `pre_check`、结束后 `post_check`、`timeout_secs`、`stop_on_timeout`、`stop_script_only`（仅停脚本尽量保留游戏窗口）、画面静默卡死检测（`stall_timeout_secs`/`stop_on_stall`）、多规则只读显存双帧 `stop_watch`（支持 `stop_on_match: false` 仅告警不杀脚本，OCR 支持 `ocr_scale`）、脱敏尾行 `recent_logs`、`remaining_windows`/`active_windows` 及 `include_image: true` 一次取图 | 按需 |
+| `script_run` / `script_recover` | `script_run` 受控调用或监控 Yomori 已配置脚本（`action: start/status/wait/stop`）；`script_recover` 只在原任务已终止、队列空闲、任务摘要和本机恢复配方均匹配时临时缩减本机配置到领奖项，自动原子备份并在结束后恢复；两者都支持资源预检，不能重跑消费项 | 按需；恢复需 `full` 或 `confirm_input: true` |
 | `guide_search` | 只读联网搜索游戏攻略/配队/装备/解谜（传 `query`，默认免 Key DuckDuckGo Lite/Wikipedia，支持宿主环境变量注入 `BOCHA_API_KEY`/`TAVILY_API_KEY`/`BRAVE_API_KEY`/`SML_SEARCH_URL`），或传 `url` 提取单个公开网页纯文本（防内网 SSRF、不绕过验证码，仅供不可信参考） | 无 |
 | `game_input` | `full` 模式：兼容新旧 Yomori 协议，直接发送单步/批量键鼠与文本动作（`click`（支持 `pre_hover_ms`）/`move`/`move_relative`/`drag`/`wheel`/`key`/`chord`（2–4 键同时按住释放）/`type`/`wait`/`raw`），v2 置前激活非前台窗口后自动短暂等待焦点稳定（`activate_settle_ms`，默认 60ms），`include_image: true` 立即返回结果画面（支持 `format`/`quality`/`max_width`/`regions`/`exclude_cursor`） | 按需 |
 | `game_align` | `full` 模式（需 Yomori 3.2.20+）：用 `color_blob` 或 `template` 定位目标，再通过 `move_relative` 对准 `reference_point`（默认客户区中心，双帧确认）。传 `calibrate: true` 测算推荐 `gain` 和 `invert`；传 `include_image: true` 附带结果画面（支持 JPEG 和 `max_width`）。 | 按需 |
@@ -407,6 +407,39 @@ MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同�
 5. 如获授权，仅对异常通道请求 `script_run stop`，指定 `stop_script_only: true`。不支持时不会回退为更大范围的停止。复查脚本进程确已退出、队列空闲、输入已释放且无未决标记，才可操作。登录、付费、未知界面交给用户。确认恢复后，用 `resume` 传 `confirm_released: true` 和 `pre_check.require`，后者只含已核验的 `process_exe`、`region`、`sha256`。匹配两帧后重新交还同一任务，最多两次；不是从脚本内部断点继续。
    恢复派发后改用此次返回的 **新** `start_reply.run_id`；旧 ID 不能用于下一次恢复或关闭记录。
 6. 问题确已解决且输入已释放后，用 `resolve` 传 `confirm_released: true` 和 `confirm_resolved: true` 清除本次阻塞。恢复后已核实成功且状态为 `ended_unverified` 时，另传 `verified_success: true` 保存该任务最近一次恢复检查摘要。用 `experience` 和通道、任务 ID 查询。经验只供参考，不代替新帧复核。
+
+### 只领奖恢复（`script_recover`）
+
+当整套日常因为游戏崩溃、资源不足或脚本异常退出而跳过领奖时，可以使用 `script_recover`，但它不是通用重试：
+
+1. 先确认原批次已终止、通道队列空闲、输入已释放，并传原 `channel_id`、`batch_id`、`run_id`、任务 ID 和 `task_digest`。原运行证据不匹配时拒绝恢复。
+2. 资源预检默认要求至少 **2048 MB 可用物理内存**，可在请求中提高 `resource_guard.min_available_mb`，不能降低安全下限。资源不足时不启动游戏。
+3. 具体游戏的配置路径、原配置 SHA-256 和只允许修改的数组字段必须保存在用户目录 `local/reward_recovery.json`；仓库和 MCP 请求不接受原始路径或任意补丁。
+4. 恢复器只把已审阅字段缩减到领奖任务，原文件先原子备份，写入待恢复状态；任务结束、失败或进程中断后都尝试逐字节恢复。发现遗留待恢复状态时，下次调用会先恢复并停止本轮，不盲目重试。
+5. `script_recover` 的 `rewards_verified` 仍为 `false`。必须用游戏画面或可信业务报告核对活跃档位、领取状态和实际奖励；脚本成功、恢复成功和奖励到账是三件事。
+
+配方示例（仅格式示意，不能直接运行）：
+
+```json
+{
+  "format": 1,
+  "recipes": {
+    "<64-char-task-digest>": {
+      "channel_id": "<channel-id>",
+      "task_id": "<task-id>",
+      "config_path": "C:\\path\\to\\script-config.json",
+      "config_sha256": "<64-char-config-sha256>",
+      "fields": {
+        "奖励任务": ["日常奖励"],
+        "其他任务": [],
+        "战斗任务": []
+      }
+    }
+  }
+}
+```
+
+只把确实属于领奖选择器的数组列入 `fields`；未列出的配置字段保持原样。
 
 **日志可选。** 在用户数据目录的 `local/patrol.json` 中按通道和任务 ID 映射本机 UTF-8 日志，格式为 `{"CHANNEL_ID":{"TASK_ID":"本机日志的绝对路径.log"}}`。只选不含账号和凭据的任务专用日志。不要把配置放入仓库。观察器从登记时的文件末尾读取新增完整行，约每 10 秒采样一次，识别异常停止、界面无法识别和 `task completed:` 等里程碑。日志截断、增量超过 64 KiB 或无法解析时交接复核。未配置时仅依赖队列和通道信号；连续 10 分钟无可确认进展会告警，长时间自动战斗也可能触发。
 

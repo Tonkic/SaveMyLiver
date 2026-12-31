@@ -11,6 +11,8 @@
 
 `rewards_verified` 始终为 `false`。全局空闲、日志、收尾和进程退出都不能单独证明奖励到账。
 
+`script_recover` 只证明恢复任务按已审阅配方尝试执行并恢复了配置；它不会把 `rewards_verified` 改为 `true`。领奖必须继续用游戏画面或可信业务报告核实，资源预检通过也不是业务成功证据。
+
 ## 活动停止
 
 **序列中断时不要整段重放。** 如果 MCP 返回 `isError:true`，且 `content` 中的错误文字以 `SML_SEQUENCE_PREFLIGHT:` 开头，表示[整包序列预检](../src/window/sequence.rs)在本次 `event_execute` 进入[输入循环](../src/window.rs)前拒绝执行。例如 `SML_SEQUENCE_PREFLIGHT: relative motion lacks a frame-bound lease receipt`。此时本次调用没有派发图动作，不能据此判断同轮其他调用。

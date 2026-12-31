@@ -69,9 +69,24 @@ pub fn tools() -> Vec<Value> {
         false,
     );
     add(
+        "script_recover",
+        "在原任务已明确失败、队列空闲且资源充足时，按本机审阅配方只执行领奖任务；原配置由护肝酱原子备份、临时修改并在结束后逐字节恢复。不会按名称猜任务，不重跑消费项。",
+        json!({"action":{"type":"string","const":"recover_rewards"},"channel_id":text,"batch_id":text,"run_id":text,"task":text,"task_digest":text,"confirm_input":yes,"resource_guard":{"type":"object"},"include_image":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840}}),
+        &[
+            "action",
+            "channel_id",
+            "batch_id",
+            "run_id",
+            "task",
+            "task_digest",
+            "confirm_input",
+        ],
+        false,
+    );
+    add(
         "script_run",
         "已审阅任务。默认 start 等 300 秒，超时尝试停止；status 查队列，run 查实例，wait_events 只等事件。review 预约退出验收；handoff 申请交接，核实后 continue/skip/restart。新动作参数见 help。stop_requested 不等于已释放。",
-        json!({"action":{"type":"string","enum":["start","status","wait","stop"]},"channel":text,"channel_id":text,"process_exe":text,"task":text,"tasks":{"type":"array","items":text,"minItems":1,"maxItems":16},"confirm_input":yes,"auto_connect":flag,"wait":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":3600},"poll_ms":{"type":"integer","minimum":200,"maximum":5000},"stop_on_timeout":flag,"stop_script_only":flag,"stall_timeout_secs":{"type":"integer","minimum":10,"maximum":1800},"stop_on_stall":flag,"stall_threshold":{"type":"number","minimum":0.0005,"maximum":0.05},"pre_check":{"type":"object"},"post_check":{"type":"object"},"stop_watch":{"type":"object"},"include_image":flag,"full_resolution":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840},"regions":{"type":"array","minItems":1,"maxItems":8,"items":region},"exclude_cursor":flag}),
+        json!({"action":{"type":"string","enum":["start","status","wait","stop"]},"channel":text,"channel_id":text,"process_exe":text,"task":text,"tasks":{"type":"array","items":text,"minItems":1,"maxItems":16},"confirm_input":yes,"auto_connect":flag,"wait":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":3600},"poll_ms":{"type":"integer","minimum":200,"maximum":5000},"stop_on_timeout":flag,"stop_script_only":flag,"stall_timeout_secs":{"type":"integer","minimum":10,"maximum":1800},"stop_on_stall":flag,"stall_threshold":{"type":"number","minimum":0.0005,"maximum":0.05},"pre_check":{"type":"object"},"post_check":{"type":"object"},"stop_watch":{"type":"object"},"resource_guard":{"type":"object"},"include_image":flag,"full_resolution":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840},"regions":{"type":"array","minItems":1,"maxItems":8,"items":region},"exclude_cursor":flag}),
         &[],
         false,
     );
@@ -518,6 +533,9 @@ fn invoke(name: &str, args: Value) -> Result<Value> {
     }
     if name == "script_patrol" {
         return crate::scripts::patrol::run(&args);
+    }
+    if name == "script_recover" {
+        return crate::scripts::run(&args);
     }
     if name == "script_run" {
         return crate::scripts::run(&args);

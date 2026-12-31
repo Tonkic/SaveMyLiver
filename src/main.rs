@@ -30,6 +30,7 @@ mod recognition;
 mod repair;
 mod scripts;
 mod service;
+mod system_resources;
 mod targets;
 #[cfg(windows)]
 mod update_gate;

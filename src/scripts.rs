@@ -17,15 +17,16 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
 mod assist;
 #[cfg(any(windows, test))]
 pub(crate) mod daily_start;
 pub(crate) mod daily_update;
 pub(crate) mod patrol;
 mod queue_policy;
+mod recovery;
 mod skills;
 mod transfer;
+use crate::system_resources;
 use queue_policy::{Phase, TaskScope};
 const MAX_TASKS_PER_RUN: usize = 16;
 const STOP_CONFIRM_WAIT: Duration = Duration::from_secs(10);
@@ -1480,10 +1481,21 @@ pub fn run(args: &Value) -> Result<Value> {
     let api = Local::new()?;
     let proto = api.protocol()?;
     ensure!(proto.tasks, "Yomori yomori_tasks tool unavailable");
+    if args["action"] == "recover_rewards" {
+        return recovery::run(args);
+    }
     if let Some(result) = transfer::route(&root, &api, &proto, args, full)? {
         return Ok(result);
     }
-
+    if args.get("resource_guard").is_some() {
+        let guard = system_resources::Guard::from_args(args.get("resource_guard"))?;
+        let check = guard.check(system_resources::snapshot())?;
+        if check["guard_ok"] != true {
+            return Ok(
+                json!({"action":"start","started":false,"input_handed_off":false,"reason":"resource_guard_rejected","resource_guard":check}),
+            );
+        }
+    }
     if args.get("task_digest").is_some() {
         assist::validate(args, proto.tasks_stop_script_only)?;
     }

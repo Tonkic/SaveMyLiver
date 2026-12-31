@@ -70,6 +70,27 @@
   ],
   "prompts": [
     {
+      "id": "4d073e0c3dd74693bb9864acd0b4cfa3",
+      "goal": "scripts",
+      "text": "我想让每日脚本失败后不要漏领奖。能不能在确认原任务已结束、资源足够、任务和配置摘要都没变时，只临时执行已审阅的领奖任务，完成后自动恢复原配置；如果无法确认就停下，不要重跑送礼、刷体力或其他消费项。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-01",
+      "capturedAt": "2027-01-01T05:35:10+08:00",
+      "codeFiles": [
+        "src/main.rs",
+        "src/scripts.rs",
+        "src/scripts/recovery.rs",
+        "src/service.rs",
+        "src/system_resources.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "cee585eb4721423098a4919c2ded457e",
       "goal": "packs",
       "text": "继续用 de-ai-ui-design 优化护肝酱首页、设置和社区。选完游戏别让按钮跳位，把权限和外观设置分开。社区同款游戏的活动放到一起，直接写明安装或更新，查看详情别触发下载。",
