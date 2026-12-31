@@ -23,6 +23,8 @@
 
 如果独立窗口提示 **RDP 调用失败：Connect**，`0x80020009` 只说明控件抛出了异常，不能单凭它判断登录失败。请记录控件版本、内部 HRESULT 或错误码，以及可能出现的 `OnDisconnected` 或 `OnFatalError` 原因码。控件未提供内部原因时，先核对远程桌面服务和分身状态，不要连续点连接。反馈时不要提供密码、用户名或完整桌面截图。
 
+如果 `Connect` 已返回，随后窗口提示 **子会话已停止**，请记录实际显示的 `OnDisconnected` 或 `OnFatalError` 及原因码（如有）。先在首页刷新状态，或用下方的只读查询确认原分身是否还在运行，不要直接重连。
+
 如需只读诊断，调用 `game_targets`，参数仅传 `{"scope":"native"}`。`enabled` 是系统开关；`state` 为 `absent`（无分身）、`active`（活动）、`disconnected`（已断开）或 `busy`（其他状态）。非 Windows 返回 `unsupported`；系统查询失败直接报错。`session_id` 是 Windows 编号，不是 `channel_id`。此查询不连接、不启用、不列窗，也不证明是护肝酱创建的分身。
 
 #### 列出分身窗口（实验）
