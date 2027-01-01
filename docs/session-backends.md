@@ -34,7 +34,7 @@
 
 - `game_targets` 传 `{"scope":"native_agent"}`，保留返回的完整 `session`。再传 `scope:"native_targets"` 和该 `session` 查看授权窗口。`game_view`、`game_observe` 和 `game_wait` 使用同一 `session` 和唯一 `process_exe`，不混用通道、别名或自动连接。
 - `script_tasks` 传 `provider:"builtin"` 和 `session` 取得核准清单。`script_run` 启动时另传 `action:"start"`、`task`、`task_digest` 和 `confirm_input:true`。跟踪用 `action:"track"` 和 `run_id`；停止用 `action:"stop"`、`run_id` 和 `confirm_input:true`。始终保留原 `provider` 与 `session`。启停需要本机完全访问权限。`script_patrol` 的内置提供方仅支持 `status` 和 `track`。
-- `game_targets` 传 `scope:"multi"` 查看其他 Windows 会话。将一行中的 `key` 作为 `game_connect` 的 `session`，另传 `confirm_connect:true`，只获取连接计划，不会建立连接。
+- `game_targets` 传 `scope:"multi"` 查看其他 Windows 会话。`supported_states` 列出可识别的状态，`sessions` 才是本次实际发现的会话。将一行中的 `key` 作为 `game_connect` 的 `session`，另传 `confirm_connect:true`，只获取连接计划，不会建立连接。
 - `script_tasks` 传 `provider:"yomori"`、`action:"inventory"` 和 `channel_id` 查看协议清单。日历模式另传 `day`、`rule`，可用 `expected_revision` 限定修订号。当前只读，不支持提交日历任务。不传提供方时保留旧的 Yomori 工具行为。
 - `script_tasks` 传 `provider:"automas"`，用 `action:"scripts"`、`"queues"` 或 `"snapshot"` 查询目录和运行快照。`script_run` 传相同提供方、`action:"status"` 和 `run_id` 查询运行。
 

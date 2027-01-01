@@ -7,7 +7,10 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{ImageFormat, ImageReader, Limits, RgbImage};
+use image::{
+    ImageFormat, RgbImage,
+    io::{Limits, Reader as ImageReader},
+};
 use serde_json::{Value, json};
 use std::{
     io::Cursor,

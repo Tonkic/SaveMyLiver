@@ -369,6 +369,7 @@ pub(crate) fn status() -> Result<Value> {
             "move_relative": false,
             "scripts": false
         },
+        "supported_states": [State::Active, State::Disconnected],
         "sessions": sessions
     }))
 }
