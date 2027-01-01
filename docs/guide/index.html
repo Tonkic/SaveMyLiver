@@ -21,27 +21,21 @@
     <a href="#help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.8m0 3v.2"/></svg>排障</a>
   </nav>
   <section id="install" aria-labelledby="start">
-    <div class="row"><h2 id="start">安装护肝酱</h2><a class="action" href="https://gitee.com/savemyliver/SaveMyLiver/releases">下载 Windows 版</a></div>
+    <div class="row"><h2 id="start">打开桌面分身</h2><a class="action" href="https://gitee.com/savemyliver/SaveMyLiver/releases">下载 Windows 版</a></div>
     <div class="choices" role="radiogroup" aria-label="分身模式">
       <input type="radio" name="mode" id="solo" checked aria-controls="single-session">
       <label for="solo">单开</label>
       <input type="radio" name="mode" id="multi" aria-controls="multiple-sessions">
       <label for="multi">多开</label>
     </div>
-    <p class="mode-note">两种模式都支持 AI / Agent 跑任务。</p>
-    <details>
-      <summary>让 AI 检查安装包，或自己核对</summary>
-      <p>把这句话发给能操作本机的 AI：「请按官方发布页的校验值检查我下载的护肝酱安装包，只告诉我结果，不要运行。」</p>
-      <p>自己检查：在安装包所在文件夹打开 PowerShell，运行 <code>Get-FileHash .\SaveMyLiver-Setup.exe</code>。将结果与官方同版本、同名文件的 SHA-256 比对。</p>
-    </details>
     <article id="single-session">
-      <p class="notice">安装包未通过检查就别运行。单开与主桌面共享账户和文件，管理员提示请本人确认。</p>
+      <p class="notice">分身与主桌面共享账户和文件。</p>
       <ol class="route">
-        <li>安装时<strong>不选 Yomori</strong>。</li>
-        <li>首页 → 桌面分身 · 单开 → <strong>打开桌面分身</strong></li>
-        <li>在分身内开启自动化代理，授权 AI 运行指定任务。</li>
+        <li>打开护肝酱，在首页选<strong>「桌面分身 · 单开」</strong>。</li>
+        <li>点<strong>「打开桌面分身」</strong>，按提示确认创建。</li>
+        <li>新窗口显示 Windows 桌面，就连好了。</li>
       </ol>
-      <details><summary>没有自动化代理？</summary><p>单开自动化需要版本支持。「查看窗口」只能列出窗口。若当前版本只支持列窗，可用 Yomori 连接所需分身。</p></details>
+      <details><summary>怎么让 AI 跑任务？</summary><p>在支持自动化的版本中，进入分身开启自动化代理，核对并授权任务。「查看窗口」只能列窗。</p></details>
     </article>
     <article id="multiple-sessions">
       <p class="notice">安装包未通过检查就别运行。请逐个核对分身和任务，亲自登录并确认授权。</p>
