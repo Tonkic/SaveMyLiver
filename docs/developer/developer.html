@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>护肝酱 · 开发者架构图</title>
+  <link rel="icon" href="../assets/savemyliver-icon.png">
+  <link rel="stylesheet" href="guide.css">
+  <link rel="stylesheet" href="map.css">
+  <script defer src="map.js"></script>
+</head>
+<body>
+<header>
+  <h1><a class="brand" href="developer.html"><img width="40" height="40" src="../assets/savemyliver-avatar.png" alt="">护肝酱<span>开发者架构图</span></a></h1>
+  <a href="../user/index.html">使用手册</a>
+</header>
+<main>
+  <section id="architecture" aria-labelledby="architecture-title">
+    <h2 id="architecture-title">DDD 分层架构</h2>
+    <p class="notice">这张图只保留业务层、抽象层和具体接口实现层。箭头表示跨层依赖；DDD 禁止同层之间调度或调用。</p>
+    <script type="application/json" id="map-data">{}</script>
+    <div id="map-help">
+      <p>地图需要 JavaScript 和导出的数据。</p>
+      <details><summary>如何离线查看？</summary><p>在仓库根目录运行：</p><p><code>python -B tools/roadmap/export_guide.py --out site/docs</code></p><p>然后打开 <code>site/docs/developer/developer.html</code>。</p></details>
+    </div>
+    <div id="layer-map" hidden></div>
+  </section>
+  <section class="llmdoc-note" aria-labelledby="detail-title">
+    <h2 id="detail-title">实现细节放在哪里？</h2>
+    <p>源码入口、接口字段、测试和安全边界统一由 <code>llmdoc/</code> 维护。开发者先用这张图定位职责和依赖，再按需检索 llmdoc；用户无需了解这些实现细节。</p>
+  </section>
+</main>
+<footer><a href="https://github.com/Tonkic/SaveMyLiver/tree/main/llmdoc">llmdoc</a><a href="../roadmap.md">路线图说明</a></footer>
+</body>
+</html>

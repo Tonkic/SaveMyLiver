@@ -1,5 +1,39 @@
 """Curated SML capability map. Edges express planning, not Rust calls or chronology."""
 
+ARCHITECTURE_LAYERS = (
+    ('business', '业务层', '表达用户目标、业务规则和停止条件。'),
+    ('abstraction', '抽象层', '提供业务所需的能力边界，不绑定具体运行时。'),
+    ('implementation', '具体接口实现层', '连接 Yomori、Windows、文件和外部协议。'),
+)
+
+ARCHITECTURE_NODES = (
+    ('activity', '活动编排', '组织活动步骤、预算和交接边界。', 'business'),
+    ('daily', '每日任务', '表达脚本任务的启动、进展和结束判断。', 'business'),
+    ('monitoring', '运行监控', '根据运行证据决定继续、复核或停止。', 'business'),
+    ('access', '访问决策', '判断目标、权限、队列和输入是否允许继续。', 'business'),
+    ('graph', '活动图与游标', '校验声明式图，维护分支、调用栈和预算。', 'abstraction'),
+    ('policy', '任务策略', '把观察到的状态转换为可审计的业务决定。', 'abstraction'),
+    ('frame', '帧与识别能力', '提供新鲜帧、识别结果和稳定性判断。', 'abstraction'),
+    ('window', '窗口与输入边界', '约束窗口身份、输入租约和释放确认。', 'abstraction'),
+    ('yomori', 'Yomori 接口', '承载副会话、脚本队列和受控输入。', 'implementation'),
+    ('windows', 'Windows 窗口与显存', '提供窗口、显存帧和系统资源的具体接入。', 'implementation'),
+    ('storage', '本机存储', '保存活动包、配置和运行证据。', 'implementation'),
+    ('transport', 'CLI / MCP 适配', '把外部请求转换为应用可处理的调用。', 'implementation'),
+)
+
+# These are architectural dependencies, not a raw Rust import graph. Each edge
+# must cross a DDD layer; same-layer scheduling/calls are intentionally absent.
+ARCHITECTURE_EDGES = (
+    ('activity', 'graph'), ('activity', 'frame'),
+    ('daily', 'policy'), ('daily', 'window'),
+    ('monitoring', 'policy'),
+    ('access', 'window'), ('access', 'frame'),
+    ('graph', 'storage'),
+    ('policy', 'yomori'), ('policy', 'storage'),
+    ('frame', 'windows'), ('window', 'yomori'), ('window', 'windows'),
+    ('window', 'transport'), ('graph', 'transport'),
+)
+
 MODULES = [
     ('agent', 'Agent 接入', 'main.rs service.rs connect.rs update_gate.rs'),
     ('session', '副会话连接', 'yomori.rs channel.rs targets.rs window_identity.rs native_session.rs native_session/environment.rs native_session/transition.rs native_session/transition/registry.rs native_session/transition/restart.rs native_session/transition/windows_host.rs native_session/transition/windows_host/modules.rs native_session/transition/windows_host/services.rs native_session/host.rs native_session/rdp.rs native_session/rdp/events.rs native_session/agent.rs native_session/inventory.rs native_session/pipe.rs'),

@@ -343,8 +343,8 @@ class MailPackIntakeTests(unittest.TestCase):
         self.assertLess(page.index("earlier.smlpack"), page.index("undated.smlpack"))
         self.assertLess(page.index("undated.smlpack"), page.index("未分类"))
         self.assertEqual(page.count('href="community/example.smlpack"'), 1)
-        self.assertIn('href="docs/guide/"', page)
-        self.assertIn('href="docs/guide/developer.html"', page)
+        self.assertIn('href="docs/user/"', page)
+        self.assertIn('href="docs/developer/developer.html"', page)
         self.assertIn('href="roadmap/"', page)
         self.assertIn("暂无已发布活动包", build_community_catalog.render_landing_html([]))
 
@@ -386,14 +386,13 @@ class MailPackIntakeTests(unittest.TestCase):
                              (ROOT / "catalog/games.json").read_bytes())
             self.assertTrue((out_dir / "index.html").is_file())
             docs = out_dir / "docs"
-            for asset in ("guide/index.html", "guide/guide.css", "guide/map.js", "guide/map.css",
+            for asset in ("user/index.html", "user/guide.css", "developer/developer.html", "developer/guide.css", "developer/map.js", "developer/map.css",
                           "assets/savemyliver-icon.png", "assets/savemyliver-avatar.png"):
                 self.assertEqual((docs / asset).read_bytes(), (ROOT / "docs" / asset).read_bytes())
-            page = (docs / "guide/developer.html").read_text(encoding="utf-8")
+            page = (docs / "developer/developer.html").read_text(encoding="utf-8")
             graph = json.loads(page.split('id="map-data">', 1)[1].split('</script>', 1)[0])
             state = json.loads((out_dir / "roadmap/static-state.json").read_bytes())
-            for field in ("modules", "edges", "contracts", "flow"):
-                self.assertEqual(graph[field], state["architecture"][field])
+            self.assertEqual(graph, {**state["architecture"]["layerGraph"], "revision": graph["revision"]})
 
     def test_pure_event_pack_pr_detection(self) -> None:
         good_diff = (

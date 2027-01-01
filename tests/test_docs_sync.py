@@ -101,10 +101,10 @@ def test_human_only_push_skips_model_but_still_checks_links(repo, tmp_path, monk
     import tonkic_docs_sync as api
 
     before = commit(root, "llmdoc/architecture.mdx", "# Overview\n")
-    for name in ("README.md", "INSTALL.md", "docs/design.md", "docs/guide/developer.html",
-                 "docs/guide/map.js", "docs/guide/map.css", "llmdoc/meta.json"):
+    for name in ("README.md", "INSTALL.md", "docs/design.md", "docs/developer/developer.html",
+                 "docs/developer/map.js", "docs/developer/map.css", "llmdoc/meta.json"):
         commit(root, name, "Human only\n")
-    head = commit(root, "docs/guide/index.html", '<img src="missing.png">')
+    head = commit(root, "docs/user/index.html", '<img src="missing.png">')
     save(tmp_path, "event.json", json.dumps(event(before, head)))
     common = ["--root", str(root), "--event", str(tmp_path / "event.json"), "--head", head]
     assert sync.main(["prepare", *common, "--output", str(tmp_path)]) == 0
@@ -118,19 +118,19 @@ def test_human_only_push_skips_model_but_still_checks_links(repo, tmp_path, monk
     output = tmp_path / "report.json"
     assert "跳过模型" in output.read_text(encoding="utf-8")
     assert sync.main(["guard", *common, "--report", str(output)]) == 1
-    save(root, "docs/guide/missing.png", "fixture")
+    save(root, "docs/user/missing.png", "fixture")
     assert sync.local_checks(root) == 1
 
 
 def test_local_html_assets_and_cross_page_anchors(repo):
     root, _, _ = repo
-    commit(root, "docs/guide/index.html", '<a href="developer.html#flow">map</a>')
-    commit(root, "docs/guide/developer.html", '<div id="flow"></div><script src="map.js"></script>')
+    commit(root, "docs/user/index.html", '<a href="../developer/developer.html#flow">map</a>')
+    commit(root, "docs/developer/developer.html", '<div id="flow"></div><script src="map.js"></script>')
     with pytest.raises(sync.ReviewError, match="map.js"):
         sync.local_checks(root)
-    save(root, "docs/guide/map.js", "")
+    save(root, "docs/developer/map.js", "")
     assert sync.local_checks(root) == 2
-    save(root, "docs/guide/developer.html", '<div id="changed"></div>')
+    save(root, "docs/developer/developer.html", '<div id="changed"></div>')
     with pytest.raises(sync.ReviewError, match="Missing HTML anchor"):
         sync.local_checks(root)
 
@@ -165,7 +165,7 @@ def test_force_push_compares_explicit_trees(repo):
     "docs/documentation-standard.md", "docs/documentation-workflow.md",
     "docs/live.md", "event_packs/demo/graph.json", "runs/evidence/frame.json",
     "data/event_memory/memory.json", "local/reviewed-daily.json", "Cargo.toml", "Cargo.lock",
-    "docs/guide/index.html", "docs/guide/developer.html", "llmdoc/runtime/input.mdx", "llmdoc/meta.json",
+    "docs/user/index.html", "docs/developer/developer.html", "llmdoc/runtime/input.mdx", "llmdoc/meta.json",
 ])
 def test_forbidden_proposals_are_rejected(repo, name):
     root, _, head = repo
@@ -350,7 +350,7 @@ def test_blocked_review_retains_reason_and_stops_publication(repo, tmp_path, mon
 
 def test_reference_selection_uses_commit_and_closes_prerequisites(repo, tmp_path, capsys):
     root, _, _ = repo
-    commit(root, "docs/guide/index.html", "HUMAN GUIDE\n")
+    commit(root, "docs/user/index.html", "HUMAN GUIDE\n")
     commit(root, "llmdoc/architecture.mdx", "# Overview\n")
     # Exercise CRLF even on Linux and ensure * does not consume a directory separator.
     (root / "llmdoc/other.mdx").write_bytes(b"---\r\ncode:\r\n  paths:\r\n    - src/*.rs\r\n---\r\nUNRELATED\r\n")
@@ -362,7 +362,7 @@ def test_reference_selection_uses_commit_and_closes_prerequisites(repo, tmp_path
     before = commit(root, "llmdoc/direct.mdx", "# Old\n")
     commit(root, "llmdoc/direct.mdx", "---\ncode:\n  paths:\n    - tools/elsewhere.py\n---\n# New\n")
     head = commit(root, "src/a/step.rs", "// feature\n")
-    save(root, "docs/guide/index.html", "LOCAL DRAFT")
+    save(root, "docs/user/index.html", "LOCAL DRAFT")
     save(root, "llmdoc/private.mdx", "LOCAL DRAFT")
     save(tmp_path, "push.json", json.dumps(event(before, head)))
     assert sync.main(["prepare", "--root", str(root), "--event", str(tmp_path / "push.json"),
@@ -397,7 +397,7 @@ def test_mixed_push_only_reviews_llmdoc_and_never_writes(repo, tmp_path, monkeyp
     import tonkic_docs_sync as api
 
     topic = "llmdoc/architecture.mdx"
-    page = "docs/guide/developer.html"
+    page = "docs/developer/developer.html"
     commit(root, topic, "# Agent topic\n")
     before = commit(root, page, "<p>OLD HUMAN PAGE</p>\n")
     commit(root, page, "<p>NEW HUMAN PAGE</p>\n")

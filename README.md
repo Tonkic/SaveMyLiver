@@ -11,8 +11,8 @@
 
 <p align="center">
   <a href="https://gitee.com/savemyliver/SaveMyLiver/releases">国内下载 (Gitee)</a> ·
-  <a href="https://tonkic.github.io/SaveMyLiver/docs/guide/">用户图解</a> ·
-  <a href="https://tonkic.github.io/SaveMyLiver/docs/guide/developer.html">开发者图解</a> ·
+  <a href="https://tonkic.github.io/SaveMyLiver/docs/user/">用户图解</a> ·
+  <a href="https://tonkic.github.io/SaveMyLiver/docs/developer/developer.html">开发者架构图</a> ·
   <a href="https://tonkic.github.io/SaveMyLiver/roadmap/">在线开发路线图</a> ·
   <a href="https://tonkic.github.io/SaveMyLiver/">社区活动目录</a> ·
   <a href="INSTALL.md">安装指南</a> ·
@@ -49,7 +49,7 @@
 
 ### 配置第一个每日任务
 
-打开[一键每日图解](https://tonkic.github.io/SaveMyLiver/docs/guide/#steps)，选择「首次配置」或「启动任务」查看步骤。阅读图解不会启动任务。
+打开[一键每日图解](https://tonkic.github.io/SaveMyLiver/docs/user/#steps)，选择「首次配置」或「启动任务」查看步骤。阅读图解不会启动任务。
 
 以下步骤只适用于已有 Yomori 通道的用户。选择 **设置 → 分身方式 → 使用原有通道**，在 **脚本** 页[检查并启动每日](INSTALL.md#检查并启动每日)。只有已启用、绑定到已安装预设且检查通过的旧版任务可选。启动需要完全访问权限。**确认启动会向分身发送真实输入，可能消耗游戏资源。**
 
@@ -120,13 +120,13 @@ Yomori 在线时可搜索脚本目录，按方案说明比较执行范围。下�
   <img src="docs/assets/architecture.svg" width="100%" alt="护肝酱 (SaveMyLiver) 快慢双系统与副会话隔离架构图" />
 </p>
 
-想了解谁做决定、谁执行、什么时候停，先读[一页看懂护肝酱](docs/design.md#一页看懂护肝酱)。在[在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/)的 **业务规则** 中选择活动步骤，查看停止条件、实现和测试。要逐跳检查模块间的引用，打开 **源码依赖**。功能进度和前置条件见[路线图指南](docs/roadmap.md#先选对视图)。
+想了解谁做决定、谁执行、什么时候停，先读[一页看懂护肝酱](docs/design.md#一页看懂护肝酱)。在[在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/)查看业务层、抽象层和具体接口实现层的依赖图。实现细节统一放在 `llmdoc/`，需要时再按模块检索。
 
 ## 文档索引
 
-- **在线**：打开[用户图解](https://tonkic.github.io/SaveMyLiver/docs/guide/)或[开发者架构地图](https://tonkic.github.io/SaveMyLiver/docs/guide/developer.html#relations)。
-- **离线基础图解**：从源码目录打开 `docs/guide/index.html` 看用户操作，或打开 `docs/guide/developer.html` 看开发流程与源码导航。
-- **离线交互地图**：先[导出图解](docs/roadmap.md#导出离线图解)，再用启用 JavaScript 的浏览器打开 `site/docs/guide/developer.html`。可离线查看模块引用，跳转到 GitHub 源码和测试仍需联网。
+- **在线**：打开[用户图解](https://tonkic.github.io/SaveMyLiver/docs/user/)或[开发者架构图](https://tonkic.github.io/SaveMyLiver/docs/developer/developer.html)。
+- **离线文档**：从源码目录打开 `docs/user/index.html` 看用户操作，或打开 `docs/developer/developer.html` 看分层架构图。
+- **离线架构图**：先[导出图解](docs/roadmap.md#离线开发者图)，再用启用 JavaScript 的浏览器打开 `site/docs/developer/developer.html`。
 - **AI 知识库**：`llmdoc/` 按模块检索，使用方法见[开发指南](docs/development.md)。
 
 个人安装、配置或使用无需提交或提 PR。项目代码开发须交付到 GitHub：负责人 `Tonkic` 提交并推送到 `main`，其他贡献者通过 PR 交付。

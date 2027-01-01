@@ -122,7 +122,7 @@ def render_landing_html(entries: list[dict[str, Any]]) -> str:
 </head>
 <body>
   <h1>护肝酱 · SaveMyLiver 社区活动目录</h1>
-  <nav aria-label="项目文档"><a href="docs/guide/">用户图解</a> · <a href="docs/guide/developer.html">开发者图解</a> · <a href="roadmap/">在线开发路线图 ↗</a></nav>
+  <nav aria-label="项目文档"><a href="docs/user/">用户图解</a> · <a href="docs/developer/developer.html">开发者架构图</a> · <a href="roadmap/">在线开发路线图 ↗</a></nav>
   <p class="meta">仅收录纯数据声明式活动包（<code>.smlpack</code>），无可执行代码、路径或账号信息。所有包均经 Rust 校验器与 SHA-256 摘要校验。</p>
   <h2>在 SaveMyLiver 中订阅</h2>
   <p>在桌面端「社区 → 发现」点击<strong>获取官方社区目录</strong>，或通过 CLI 获取：</p>

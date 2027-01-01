@@ -18,7 +18,7 @@ code:
 
 | 要改的显示位置 | 实际入口 | 不要混淆 |
 | --- | --- | --- |
-| 用户和开发者网页 | `docs/guide/` 两页都从 `../assets/` 引用图标与头像 | 直接复用原图，操作示意可以单独绘制。README 的 `architecture.svg` 是架构图，不是品牌图标 |
+| 用户和开发者网页 | `docs/user/` 与 `docs/developer/` 两个目录分别提供用户页和开发者架构图 | 直接复用原图，操作示意可以单独绘制。README 的 `architecture.svg` 是架构图，不是品牌图标 |
 | 桌面与安装器 | `src/desktop.rs` 和 `src/desktop/onboarding/art.rs` 嵌入 `savemyliver-icon.png`；`build.rs` 和 `tools/installer/SaveMyLiver.iss` 使用 ICO | 修改一份不会自动替换另一份。游戏图标清单另在 `catalog/` |
 | 桌宠 | `src/desktop/pet.rs` 从 `assets/pets/HuGanJiang/` 嵌入 `model.json` 和按名称指定的 PNG | `tex/` 放分层与步态，`feat/` 放眼罩表情。检查模型、实际嵌入名和素材大小写，不凭 `figure.json` 推断运行时加载项 |
 

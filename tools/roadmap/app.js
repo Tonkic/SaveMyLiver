@@ -26,7 +26,7 @@ function btn(act, label, id='', cls='', title='') {
   return `<button type="button" class="${cls}" data-act="${act}" data-id="${esc(id)}" ${title ? `title="${esc(title)}" aria-label="${esc(title)}"` : ''}>${label}</button>`;
 }
 const closeBtn = btn('close',icon('close'),'','square','关闭');
-const tabs=[['features','branch','按功能分类'],['dag','graph','DAG 图'],['contracts','box','业务规则'],['dependencies','code','源码依赖']];
+const tabs=[['features','branch','按功能分类'],['dag','graph','DAG 图'],['layered','box','分层架构'],['contracts','box','业务规则'],['dependencies','code','源码依赖']];
 let architecture;
 let data, rev, commits, statuses, branch, pending, readonly=false, repoUrl='', tab='features', selected='nav', toastTimer, resize;
 const goal = id => data.goals.find(g=>g.id===id);
@@ -175,13 +175,15 @@ function board() {
 function render(next=tab) {
   const main=$('main'), same=tab===next;
   tab=next;resize?.disconnect();
-  $('nav').innerHTML=tabs.map(([id,symbol,label])=>btn('tab',icon(symbol)+label,id,tab===id?'current':'')).join('');
+  const visibleTabs=readonly?tabs.filter(([id])=>id==='layered'):tabs;
+  $('nav').innerHTML=visibleTabs.map(([id,symbol,label])=>btn('tab',icon(symbol)+label,id,tab===id?'current':'')).join('');
   $('#branch').innerHTML=icon('branch',15)+esc(branch)+(readonly?' <span class="roTag">只读</span>':'');
+  $('#search').hidden=readonly;
   $('#search').innerHTML=icon('search')+'<span>搜索</span><kbd>Ctrl K</kbd>';
   if(tab==='features'){
     main.className='library';renderFeatures();
     if(!same)$('.opened')?.scrollIntoView({block:'nearest'});
-  } else if(tab==='contracts'||tab==='dependencies'){
+  } else if(tab==='layered'||tab==='contracts'||tab==='dependencies'){
     main.className='architectureView';renderArchitecture();
     if(!same)main.scrollTop=0;
   } else {
@@ -455,7 +457,7 @@ boot.then(s=>{
     const latestGoal=goal(data.prompts[0].goal);
     if(latestGoal){selected=latestGoal.id;expanded=featureOf(latestGoal);}
   }
-  render();
+  render(readonly?'layered':tab);
   if(!readonly){
     setInterval(refreshArchive,5000);
     modal.addEventListener('close',refreshArchive);

@@ -6,6 +6,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
     from check_architecture import cycles, scan
+    from seed import ARCHITECTURE_EDGES, ARCHITECTURE_LAYERS, ARCHITECTURE_NODES
 finally:
     sys.path.pop(0)
 
@@ -114,6 +115,22 @@ FLOW = (
 )
 
 
+"""Return the curated DDD graph used by public roadmap and developer guide."""
+def layered_graph():
+    layers = [dict(id=key, name=name, description=description)
+              for key, name, description in ARCHITECTURE_LAYERS]
+    nodes = [dict(id=key, name=name, description=description, layer=layer)
+             for key, name, description, layer in ARCHITECTURE_NODES]
+    by_id = {node['id']: node for node in nodes}
+    edges = [dict(source=source, target=target) for source, target in ARCHITECTURE_EDGES]
+    for edge in edges:
+        if edge['source'] not in by_id or edge['target'] not in by_id:
+            raise ValueError('分层架构图引用了不存在的节点')
+        if by_id[edge['source']]['layer'] == by_id[edge['target']]['layer']:
+            raise ValueError('DDD 分层架构图禁止同层调度或调用')
+    return dict(layers=layers, nodes=nodes, edges=edges)
+
+
 def describe(root, tracked):
     src = root / 'src'
     paths = {name: root / name for name in tracked
@@ -143,4 +160,4 @@ def describe(root, tracked):
                  for goal, title, inputs, rule, result, stop, source, fn, test, case in CONTRACTS]
     flow = [dict(label=label, contract=fn, detail=detail) for label, fn, detail in FLOW]
     return dict(modules=modules, edges=links, contracts=contracts, flow=flow,
-                cycles=[list(ring) for ring in cycles(edges)])
+                cycles=[list(ring) for ring in cycles(edges)], layerGraph=layered_graph())

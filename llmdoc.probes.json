@@ -28,10 +28,10 @@
     { "query": "攻略检索", "expectOwner": "runtime/guides.mdx", "maxRank": 1 }
   ],
   "file": [
-    { "path": "docs/guide/developer.html", "expectOwner": "architecture.mdx" },
+    { "path": "docs/developer/developer.html", "expectOwner": "architecture.mdx" },
     { "path": "src/scripts/daily_start.rs", "expectOwner": "daily/quick-start.mdx", "expectRequires": ["runtime/input-authority.mdx"] },
     { "path": "src/desktop/onboarding/quick.rs", "expectOwner": "daily/quick-start.mdx" },
-    { "path": "docs/guide/index.html", "expectOwner": "architecture.mdx" },
+    { "path": "docs/user/index.html", "expectOwner": "architecture.mdx" },
     { "path": "src/desktop/onboarding/daily.rs", "expectOwner": "daily/configuration.mdx" },
     { "path": "src/scripts/patrol/policy.rs", "expectOwner": "daily/patrol.mdx" },
     { "path": "src/scripts/claims/tests.rs", "expectOwner": "daily/rewards.mdx", "expectRequires": ["daily/patrol.mdx", "runtime/input-authority.mdx"] },
@@ -40,8 +40,8 @@
     { "path": "src/native_session/transition/windows_host/services.rs", "expectOwner": "desktop/native.mdx" },
     { "path": "src/desktop/update/switch/apply.rs", "expectOwner": "desktop/update.mdx" },
     { "path": "tools/check_architecture.py", "expectOwner": "engineering/roadmap.mdx" },
-    { "path": "docs/guide/map.js", "expectOwner": "engineering/roadmap.mdx" },
-    { "path": "docs/guide/map.css", "expectOwner": "engineering/roadmap.mdx" },
+    { "path": "docs/developer/map.js", "expectOwner": "engineering/roadmap.mdx" },
+    { "path": "docs/developer/map.css", "expectOwner": "engineering/roadmap.mdx" },
     { "path": "tools/roadmap/export_guide.py", "expectOwner": "engineering/roadmap.mdx" },
     { "path": "tools/mail_pack_intake.py", "expectOwner": "engineering/community.mdx" },
     { "path": ".github/workflows/pr-review-tonkic.yml", "expectOwner": "engineering/review.mdx" },

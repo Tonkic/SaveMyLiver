@@ -194,7 +194,7 @@ class GuideLinks(HTMLParser):
 
 
 def local_checks(root: Path) -> int:
-    pages = paths(git(root, "ls-files", "-z", "--", "docs/guide/*.html"))
+    pages = paths(git(root, "ls-files", "-z", "--", "docs/user/*.html", "docs/developer/*.html"))
     return check_links(root, tracked_markdown(root) + pages)
 
 

@@ -1,8 +1,8 @@
-"""Export a read-only static snapshot of the SML roadmap for GitHub Pages.
+"""Export the layered architecture snapshot for GitHub Pages.
 
-Publishes the curated capability map (seed.py), sanitized public development
-records (tools/roadmap/public.json), and public Git HEAD commit history.
-Strictly blocks credentials, tokens, host user paths, and personal PII.
+The public bundle contains only the curated DDD layer graph. Local roadmap
+records, prompts, source lists, implementation contracts and Git history stay
+out of the public static state; implementation details remain in llmdoc.
 """
 import argparse
 import copy
@@ -250,27 +250,19 @@ def export_static(
         html = html.replace('</head>', meta + '</head>', 1)
     (out / 'index.html').write_text(html, encoding='utf-8')
 
-    data = load_public_snapshot(public_path)
-    commits = []
-    for entry in history():
-        if len(commits) >= max_commits:
-            break
-        files = {path: stats for path, stats in entry['files'].items() if not LOCAL_PATH.match(path)}
-        if entry['files'] and not files:
-            continue
-        title = entry['title'] if not LOCAL_PATH.search(entry['title']) else entry['sha'][:12]
-        commits.append(dict(entry, title=title, files=files))
     branch = git('branch', '--show-current').strip() or 'main'
+    architecture_data = architecture()
+    layered = architecture_data['layerGraph']
     payload = {
         'readonly': True,
         'repoUrl': repo_url,
         'rev': 0,
         'branch': branch,
-        'statuses': STATUSES,
+        'statuses': [],
         'pending': 0,
-        'data': data,
-        'commits': commits,
-        'architecture': architecture(),
+        'data': {'version': 1, 'modules': [], 'goals': [], 'prompts': []},
+        'commits': [],
+        'architecture': {'layerGraph': layered},
     }
     (out / 'static-state.json').write_text(
         json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
@@ -278,10 +270,9 @@ def export_static(
     )
     return {
         'out_dir': str(out),
-        'goals': len(data['goals']),
-        'modules': len(data['modules']),
-        'prompts': len(data['prompts']),
-        'commits': len(commits),
+        'layers': len(layered['layers']),
+        'nodes': len(layered['nodes']),
+        'edges': len(layered['edges']),
     }
 
 

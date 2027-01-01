@@ -16,6 +16,6 @@ code:
 1. 邮件不是信任来源。`tools/mail_pack_intake.py` 先做包校验，再走审阅，只保留清理后的批准候选。`mail-pack-intake.yml` 区分连通检查和实际收件；普通投稿与自动发布模式都先建 PR，不直推。自动合并还要由 `tools/pr_gate.py` 复核与当前头绑定的投稿标记。
 2. `tools/build_community_catalog.py` 的 `build_catalog` 用临时用户目录调用 Rust 插件工具。逐包检查，默认不把缺少 `activity_name` 的辅助包当独立活动发布。核对 `tools/community_versions.json` 和实际归档，复验索引、游戏名录和路线图导出。图有变动时检查根包固定的子包摘要。
 3. `community-catalog.yml` 的构建、上传和部署分别有结果。由上游工作流触发时还要核对成功状态、合入主线的 PR 及相关路径。仅生成静态文件不代表 Pages 已更新；客户端是否安装或授权另查本机。
-4. 同一站点的 `docs/guide/` 由 `tools/roadmap/export_guide.py` 按清单导出。不要整目录复制仓库资料。指南、原图或源码引用变化时，核对 push 过滤和已合入 PR 的路径判断；社区首页入口、图解资源和架构数据一致性见 `tools/test_mail_pack_intake.py`。
+4. 同一站点的 `docs/user/` 与 `docs/developer/` 由 `tools/roadmap/export_guide.py` 按清单导出。不要整目录复制仓库资料。指南、原图或源码引用变化时，核对 push 过滤和已合入 PR 的路径判断；社区首页入口、图解资源和架构数据一致性见 `tools/test_mail_pack_intake.py`。
 
 回归看 `tools/test_mail_pack_intake.py` 的临时目录与模拟审阅。需要 Rust 程序的检查交由云端，不用真实邮件、游戏记录或凭据制作样例。修改图先查活动图主题；修改接收端查 `src/community.rs`。

@@ -7,7 +7,8 @@ from server import ROOT, architecture, git
 
 
 FILES = (
-    'guide/index.html', 'guide/developer.html', 'guide/guide.css', 'guide/map.css', 'guide/map.js',
+    'user/index.html', 'developer/developer.html', 'user/guide.css',
+    'developer/guide.css', 'developer/map.css', 'developer/map.js',
     'assets/savemyliver-icon.png', 'assets/savemyliver-avatar.png',
 )
 MARKER = '<script type="application/json" id="map-data">{}</script>'
@@ -17,7 +18,7 @@ def render_developer(template, graph, revision):
     if template.count(MARKER) != 1:
         raise ValueError('Expected exactly one guide map placeholder')
     # Never embed commits, prompt history or local workbench state.
-    data = {key: graph[key] for key in ('modules', 'edges', 'contracts', 'flow')}
+    data = graph['layerGraph']
     data['revision'] = revision
     encoded = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
     return template.replace(MARKER, MARKER.replace('{}', encoded))
@@ -38,7 +39,7 @@ def export_guide(out):
         if source.resolve() != source or target.resolve() != target:
             raise ValueError(f'Unexpected redirected guide path: {name}')
         target.parent.mkdir(parents=True, exist_ok=True)
-        if name == 'guide/developer.html':
+        if name == 'developer/developer.html':
             html = render_developer(source.read_text(encoding='utf-8'), graph, revision)
             target.write_text(html, encoding='utf-8')
         else:

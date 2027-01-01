@@ -6,7 +6,8 @@ on:
     paths:
       - "event_packs/**"
       - "catalog/games.json"
-      - "docs/guide/**"
+      - "docs/user/**"
+      - "docs/developer/**"
       - "docs/assets/savemyliver-*.png"
       - "src/**/*.rs"
       - "tools/check_architecture.py"
@@ -96,7 +97,7 @@ jobs:
               )
               files = [line.strip() for line in files_raw.splitlines() if line.strip()]
               def affects_site(path):
-                  return (path.startswith(("event_packs/", "tools/roadmap/", "docs/guide/"))
+                  return (path.startswith(("event_packs/", "tools/roadmap/", "docs/user/", "docs/developer/"))
                           or (path.startswith("src/") and path.endswith(".rs"))
                           or (path.startswith("docs/assets/savemyliver-") and path.endswith(".png"))
                           or path in {"tools/community_versions.json", "catalog/games.json",

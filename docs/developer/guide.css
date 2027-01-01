@@ -1,0 +1,29 @@
+* { box-sizing: border-box }
+:root {
+  --ink: #202337; --text: #53596a; --line: #e2e4eb; --link: #50489a;
+  --soft: #f2f1fb; --rail: 184px; --gap: clamp(28px, 5vw, 70px);
+}
+body { margin: 0; color: var(--ink); background: white; font: 16px/1.65 system-ui, 'Microsoft YaHei', sans-serif }
+header, main, footer { width: min(1040px, 92%); margin-inline: auto }
+header, footer, .brand, .row { display: flex; align-items: center; gap: 12px }
+header, .row { justify-content: space-between }
+header { padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 15px }
+h1, h2, h3, p { margin: 0 }
+h1 { font-size: 20px }
+.brand { color: var(--ink); gap: 10px; white-space: nowrap }
+.brand span { color: var(--text); font-size: 16px; font-weight: 500; border-left: 1px solid var(--line); padding-left: 12px; margin-left: 3px; line-height: 1.2 }
+.brand img { border-radius: 50% }
+a { color: var(--link); text-decoration: none }
+a:hover { text-decoration: underline; text-underline-offset: 4px }
+main { padding-block: 36px }
+section { min-width: 0; scroll-margin-top: 120px; overflow-wrap: anywhere }
+h2 { font-size: 28px; line-height: 1.4; margin-bottom: 22px }
+p, small { color: var(--text) }
+code { color: var(--ink); font: .93em/1.7 Consolas, monospace; overflow-wrap: anywhere }
+.notice { margin: 16px 0 22px; padding: 3px 0 3px 13px; color: #784309; border-left: 3px solid #d9963b; font-size: 15px }
+.llmdoc-note { border-top: 1px solid var(--line); margin-top: 26px; padding-top: 20px }
+footer { border-top: 1px solid var(--line); padding: 18px 0 32px; gap: 24px; flex-wrap: wrap; font-size: 14px }
+footer a { color: var(--text) }
+details { border-bottom: 1px solid var(--line) }
+summary { display: flex; align-items: center; min-height: 52px; padding: 10px 4px; cursor: pointer; font-weight: 550 }
+@media(max-width:540px) { header { padding: 12px 0; font-size: 14px } .brand { gap: 7px; font-size: 17px } .brand img { width: 32px; height: 32px } .brand span { font-size: 14px; padding-left: 8px } }

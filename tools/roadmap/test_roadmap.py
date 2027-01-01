@@ -79,35 +79,24 @@ class RoadmapTests(unittest.TestCase):
                 data['modules'][0]['files'].append(path)
                 validate(data)
 
-    def test_export_static_includes_sanitized_public_prompts(self):
+    def test_export_static_contains_only_layered_architecture(self):
         with tempfile.TemporaryDirectory() as folder:
             pub = Path(folder) / 'public.json'
             pub.write_text(json.dumps({
-                'version': 1,
-                'modules': [],
-                'goals': [],
-                'prompts': [{
-                    'id': 'p1', 'goal': 'ocr', 'source': '原文', 'agent': 'Antigravity',
-                    'model': '', 'date': '2026-12-23', 'text': '优化 OCR 识别速度，只要没密钥就行',
-                    'codeFiles': ['src/ocr_onnx.rs'], 'changes': {}, 'note': '',
-                }],
-            }, ensure_ascii=False), encoding='utf-8')
+                'version': 1, 'modules': [], 'goals': [], 'prompts': [],
+            }), encoding='utf-8')
             out = Path(folder) / 'roadmap'
             summary = export_static(out, max_commits=5, public_path=pub)
-            self.assertEqual(summary['prompts'], 1)
+            self.assertEqual(summary['layers'], 3)
+            self.assertEqual(summary['nodes'], 12)
             html = (out / 'index.html').read_text(encoding='utf-8')
             self.assertIn('<meta name="roadmap-static" content="./static-state.json">', html)
             self.assertIn('href="./style.css"', html)
             state = json.loads((out / 'static-state.json').read_text(encoding='utf-8'))
             self.assertTrue(state['readonly'])
-            for asset in ('architecture.js', 'architecture.css'):
-                self.assertTrue((out / asset).is_file())
-                self.assertIn('./' + asset, html)
-            self.assertNotIn('architecture', state['data'])
-            from server import architecture
-            self.assertEqual(state['architecture'], architecture())
-            self.assertEqual(len(state['data']['prompts']), 1)
-            self.assertLessEqual(len(state['commits']), 5)
+            self.assertEqual(state['data'], {'version': 1, 'modules': [], 'goals': [], 'prompts': []})
+            self.assertEqual(state['commits'], [])
+            self.assertEqual(state['architecture'], {'layerGraph': __import__('server').architecture()['layerGraph']})
             validate_public(state['data'])
 
     def test_contracts_link_to_real_functions_and_tests(self):
@@ -182,7 +171,7 @@ class RoadmapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch('export_static.history', return_value=commits):
             export_static(Path(folder), max_commits=1, public_path=None)
             state = json.loads((Path(folder) / 'static-state.json').read_text(encoding='utf-8'))
-            self.assertEqual(state['commits'], [dict(title='mixed', files={'src/main.rs': ['2', '0']})])
+            self.assertEqual(state['commits'], [])
             self.assertIn(local, commits[1]['files'])
         data = initial()
         data['modules'][0]['files'].append(local)
