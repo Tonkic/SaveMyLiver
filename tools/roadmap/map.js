@@ -93,25 +93,6 @@ function handleMapAction(act,id) {
   return true;
 }
 
-// A feature is a planning category. It can span multiple technical modules.
-const featureCatalog=[
-  ['导航','nav',['nav'],'视角对准、小地图寻路、信标接近与脱困'],
-  ['文字识别','ocr',['ocr'],'读出游戏画面中的文字和位置'],
-  ['MCP 接入','agent',['agent'],'让 AI 调用工具，核对参数并返回结果'],
-  ['活动包','packs',['packs','events','run'],'安装与分享、活动编排、执行与交接'],
-  ['画面识别','frames',['frames','wait','vision'],'识别图像、文字和连续画面中的变化'],
-  ['分身管理','session',['session','admin'],'桌面分身、Windows 多开和 Yomori 多开'],
-  ['脚本模块','scripts',['scripts'],'检查运行条件，启动、跟踪和停止脚本'],
-  ['AI 接管','monitor',['monitor','tests'],'排除阻塞，恢复中断的自动化流程'],
-  ['桌面管理器','session',['desktop'],'管理器、桌宠与活动操作界面'],
-  ['攻略与资料','box',['guides'],'攻略查询与本机资料管理'],
-  ['开发路线图','graph',['roadmap'],'功能规划、DAG 依赖图与本机提示词归档'],
-];
-function featureOf(g){
-  if(g.feature)return g.feature;
-  const definition=featureCatalog.find(([, ,ids])=>ids.includes(g.id))||featureCatalog.find(([, ,ids])=>ids.includes(g.modules[0]));
-  return definition?.[0]||g.title||'';
-}
 function featureNames(){
   return [...new Set([...featureCatalog.map(entry=>entry[0]),...data.goals.map(featureOf)])];
 }
@@ -139,7 +120,7 @@ function editCheck(id,index){
 function featureBranch(g){
   const ps=records(g.id), list=readonly?[]:files(g), cs=related(list);
   return `<div class="featureBranch"><div class="branchHead">${badge(g.status)}<b>${esc(g.title)}</b>
-    ${readonly?'':btn('editGoal',icon('edit',14)+' 编辑',g.id,'link')}${btn('goal',icon('graph',15),g.id,'square','在 DAG 图中查看')}</div>
+    ${readonly?'':btn('editGoal',icon('edit',14)+' 编辑',g.id,'link')}${btn('project',icon('graph',15),g.id,'square','在工程 DAG 中查看')}</div>
     ${g.note?`<p>${esc(g.note)}</p>`:''}
     <div class="resources">${btn('prompts',icon('chat',15)+`提示词 ${ps.length}`,g.id)}
     ${readonly?'':btn('sources',icon('code',16)+`源码 ${list.length}`,g.id)+btn('all',icon('commit',16)+`相关提交 ${cs.length}`,g.id)}</div>
@@ -177,4 +158,51 @@ function renderFeatures(){
     ${readonly?'<span class="roPill">在线只读</span>':btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
     ${roBanner}${planRows(plans)}${filters}
     ${pending&&!readonly?`<button id="pending" data-act="inbox" class="link">待归档 ${pending}</button>`:''}<div class="featureList">${groups||none('当前筛选条件下暂无开发项。')}</div></div>`;
+}
+
+// Create one complete feature in one archive revision. Unsaved drafts never reach the server.
+function splitFeature(){
+  show('拆分新功能',`<form id="split-feature">${field('功能名称','feature','','required maxlength="60" placeholder="例如：每日结果通知"')}
+    <div class="split-steps"></div><div class="flex"><button type="button" id="more-step" class="quiet">＋ 添加开发项</button><button type="button" id="less-step" class="quiet">移除末项</button></div>
+    <p>只选必须先完成的项。没有相互依赖的项可并行，最后可添加联调或验收。保存到本机，公开同步时请复核内容。</p>
+    <footer><div role="alert"></div>${btn('close','取消','','quiet')}<button class="primary">保存并查看 DAG</button></footer></form>`,true);
+  const form=$('#split-feature'), list=form.querySelector('.split-steps');
+  const rows=()=>[...list.querySelectorAll('.split-step')];
+  function add(){
+    const i=rows().length+1, id=crypto.randomUUID();
+    const earlier=rows().map((row,j)=>[row.dataset.key,`${j+1}. ${row.querySelector('input[name=title]').value}`]);
+    const line=document.createElement('div');line.className='split-step';line.dataset.key=id;
+    line.innerHTML=field(`开发项 ${i}`,'title','','required maxlength="90" placeholder="要交付的模块或工作"')+
+      select('关联模块','module',[['','暂不指定'],...data.modules.map(m=>[m.id,m.name])],'')+
+      (earlier.length?checks('先完成本功能中的哪些项','deps',earlier,[]):'')+
+      `<details><summary>依赖已有开发项</summary>${checks('已有前置项','deps',data.goals.map(g=>[g.id,g.title]),[])}</details>`;
+    list.append(line);$('#less-step').disabled=i===1;
+  }
+  list.oninput=e=>{
+    if(e.target.name!=='title')return;
+    const line=e.target.closest('.split-step'), index=rows().indexOf(line)+1;
+    for(const box of list.querySelectorAll(`input[value="${line.dataset.key}"]`))box.nextSibling.textContent=`${index}. ${e.target.value}`;
+  };
+  $('#more-step').onclick=()=>{add();list.lastElementChild.querySelector('input').focus();};
+  $('#less-step').onclick=()=>{if(rows().length>1)list.lastElementChild.remove();$('#less-step').disabled=rows().length===1;};
+  add();add();
+  form.onsubmit=async e=>{
+    e.preventDefault();const submit=form.querySelector('.primary');submit.disabled=true;
+    try{
+      const feature=form.elements.feature.value.trim();
+      if(!feature)throw Error('请填写功能名称');
+      const steps=rows().map(row=>{
+        const module=row.querySelector('select').value;
+        return {id:row.dataset.key,title:row.querySelector('input[name=title]').value.trim(),feature,
+          modules:module?[module]:[],deps:[...row.querySelectorAll('input:checked')].map(b=>b.value),
+          status:'计划中',note:'',evidence:'',reviews:[]};
+      });
+      if(steps.some(g=>!g.title)||new Set(steps.map(g=>g.title)).size!==steps.length)throw Error('请给每项填写不同的名称');
+      const next={...data,goals:[...data.goals,...steps]};
+      const scope='feature:'+feature;
+      engineeringPlan(next.goals,scope);
+      await save(next);
+      selected=steps[0].id;projectScope=scope;roleId='';$('main').className='workspace hidden';render('engineering');
+    }catch(error){form.querySelector('[role=alert]').textContent=error.message;submit.disabled=false;}
+  };
 }

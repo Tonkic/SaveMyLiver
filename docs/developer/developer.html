@@ -14,20 +14,16 @@
 <body>
 <header>
   <h1><a class="brand" href="developer.html"><img width="40" height="40" src="../assets/savemyliver-avatar.png" alt="">护肝酱<span>开发者架构图</span></a></h1>
-  <a href="../user/index.html">使用手册</a>
+  <nav><a href="engineering.html">工程 DAG</a>　<a href="../user/index.html">使用手册</a></nav>
 </header>
 <main>
   <section id="dag" aria-labelledby="dag-title">
     <h2 id="dag-title">分层开发图 <small id="goal-count"></small></h2>
-    <p>上排是要做的事，中排是需要的模块，下排是具体实现。左右滚动切换业务，点卡片看它用到了什么。</p>
+    <p>从上到下看业务、抽象模块和具体实现。竖虚线分隔业务，选中卡片可查看跨区依赖。</p>
     <script type="application/json" id="map-data">{}</script>
     <div id="map-help">
       <p>地图需要 JavaScript 和导出的数据。</p>
       <details><summary>如何离线查看？</summary><p>在仓库根目录运行：</p><p><code>python -B tools/roadmap/export_guide.py --out site/docs</code></p><p>然后打开 <code>site/docs/developer/developer.html</code>。</p></details>
-    </div>
-    <div class="map-controls" hidden>
-      <div class="edge-switch" role="group" aria-label="连线含义"><button data-mode="roles" aria-pressed="true">架构依赖</button><button data-mode="plan" aria-pressed="false">开发前置</button></div>
-      <span id="legend"></span>
     </div>
     <div id="role-info" aria-live="polite"></div>
     <div id="goal-map"></div>

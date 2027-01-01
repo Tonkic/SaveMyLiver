@@ -22,5 +22,10 @@ form{display:grid;gap:15px;grid-template-columns:minmax(0,1fr)}label,legend{font
 @media(max-width:760px){.dag-key{padding:2px 14px 4px;gap:2px 12px}.dag-key>span{width:100%}.lane-link{font-size:13px;gap:4px}}
 .asideHead button:last-child { margin-left:auto; flex-shrink:0 }
 .board .toolbar { padding-bottom:8px }
-.dag-key .edge-switch { margin-right:6px }
-@media(max-width:760px){.dag-key .edge-switch{margin-right:0}.dag-key{gap:6px 12px}.dag-key .edge-switch button{padding:6px 9px}.dag-key>span{font-size:11px}}
+nav{overflow-x:auto;min-width:0;scrollbar-width:thin}nav button{white-space:nowrap;flex:none}
+.board .toolbar{flex-wrap:wrap}
+.plan-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:2px 26px 10px;font-size:13px;color:var(--muted)}
+.split-steps{display:grid;gap:12px}.split-step{padding:12px;background:#f5f6fb;border-radius:10px;display:grid;gap:9px}
+.split-step summary{cursor:pointer;font-size:13px;color:var(--purple)}
+.split-step .choices{max-height:150px;overflow:auto}
+@media(max-width:760px){.plan-controls{padding:0 14px 8px}.dag-key{gap:6px 12px}.dag-key>span{font-size:11px}}

@@ -26,8 +26,8 @@ function btn(act, label, id='', cls='', title='') {
   return `<button type="button" class="${cls}" data-act="${act}" data-id="${esc(id)}" ${title ? `title="${esc(title)}" aria-label="${esc(title)}"` : ''}>${label}</button>`;
 }
 const closeBtn = btn('close',icon('close'),'','square','关闭');
-const tabs=[['dag','graph','分层开发图'],['features','branch','按功能分类'],['layered','box','职责索引'],['contracts','box','业务规则'],['dependencies','code','源码依赖']];
-let architecture, roleId='', planning=false;
+const tabs=[['dag','graph','分层开发图'],['engineering','branch','工程 DAG'],['features','branch','按功能分类'],['layered','box','职责索引'],['contracts','box','业务规则'],['dependencies','code','源码依赖']];
+let architecture, roleId='', projectScope='', projectPlan;
 let data, rev, commits, statuses, branch, pending, readonly=false, repoUrl='', tab='features', selected='nav', toastTimer, resize;
 const goal = id => data.goals.find(g=>g.id===id);
 const mod = id => data.modules.find(m=>m.id===id);
@@ -72,11 +72,13 @@ function details() {
   const g=goal(selected), list=readonly?[]:files(g), ps=records(g.id), cs=related(list);
   const controls=readonly?'':btn('editGoal',`${icon('edit',15)} 编辑`,g.id,'quiet');
   const promptEmpty=readonly?'暂无公开提示词。':'暂无记录，Git 不包含原始提示词。';
-  const role=activeRole(g), layer=architecture.layerGraph.layers.find(l=>l.id===role?.layer);
+  const role=tab==='dag'?activeRole(g):null, layer=role&&architecture.layerGraph.layers.find(l=>l.id===role.layer);
+  const relations=role?roleSummary(role):`<p>${esc(g.note)}</p>
+    <div class="relations"><span>先完成</span>${g.deps.map(id=>jump(goal(id))).join('')||'无'}</div>
+    <div class="relations"><span>后续工作</span>${(projectPlan.successors.get(g.id)||[]).map(jump).join('')||'无'}</div>
+    <div class="relations"><span>关联模块</span>${g.modules.map(id=>esc(mod(id)?.name||id)).join('、')||'未指定'}</div>`;
   $('aside').innerHTML=`<div class="asideHead">${esc(layer?.name||'开发记录')} ${controls}${btn('hide',icon('close'),'','square','收起详情')}</div>
-    <div class="scroll"><div class="hero"><div class="flex">${tile(g.id,24)}<div><div class="meta">${number(g)}　${badge(g.status)}</div><h2>${esc(!planning&&role?role.name:g.title)}</h2></div></div>
-    ${role?roleSummary(role):`<p>${esc(g.note)}</p>`}<div class="relations"><span>前置目标</span>${g.deps.map(id=>jump(goal(id))).join('')||'无'}</div>
-    <div class="relations"><span>后续目标</span>${data.goals.filter(n=>n.deps.includes(g.id)).map(jump).join('')||'无'}</div></div>
+    <div class="scroll"><div class="hero"><div class="flex">${tile(g.id,24)}<div><div class="meta">${number(g)}　${badge(g.status)}</div><h2>${esc(role?.name||g.title)}</h2></div></div>${relations}</div>
     ${planRows(plans.filter(p=>p.goal===g.id||p.related.includes(g.id)))}
     ${reviewSection(g)}
     ${readonly?'':section('源码',btn('sources',icon('code',16)+`查看 ${list.length} 个文件及关联模块`,g.id,'moduleLink'))}
@@ -87,7 +89,7 @@ function details() {
 
 function activeRole(g){
   const {nodes,placements}=architecture.layerGraph;
-  return nodes.find(n=>!planning&&n.id===roleId&&n.goal===g.id)||nodes.find(n=>n.id===placements[g.id]);
+  return nodes.find(n=>n.id===roleId&&n.goal===g.id)||nodes.find(n=>n.id===placements[g.id]);
 }
 function roleSummary(role){
   const {nodes,edges}=architecture.layerGraph;
@@ -100,9 +102,9 @@ function roleButton(n){
   return btn('role',esc(n.name)+(n.candidate?' · 候选':''),n.id,'chip');
 }
 function layout() {
-  const related=new Set([...records(selected).flatMap(p=>p.related||[]),...affected(selected).map(p=>p.goal)]);
-  return layeredDag(data.goals,architecture.layerGraph,{selected,roleId:activeRole(goal(selected))?.id,planning,related,inspect:$('main').classList.contains('inspect'),metadata(g){
-    return `<span class="metrics"><span>${planning?esc(g.status):'提示词'}</span><span title="所属开发项的提示词">${icon('chat',14)} ${records(g.id).length}</span></span>`;
+  if(tab==='engineering')return engineeringLayout(projectPlan,selected,esc);
+  return architectureLayout(data.goals,architecture.layerGraph,{selected,roleId:activeRole(goal(selected))?.id,inspect:$('main').classList.contains('inspect'),metadata(g){
+    return `<span class="metrics"><span>提示词</span><span title="所属开发项的提示词">${icon('chat',14)} ${records(g.id).length}</span></span>`;
   }});
 }
 let graph, scale=1, tx=0, ty=0;
@@ -141,20 +143,27 @@ function canvas() {
   resize.observe(el);
 }
 function statusStats(){
-  return statuses.map(s=>{const n=data.goals.filter(g=>g.status===s).length;return n?`<span>${badge(s)} ${n}</span>`:'';}).join('');
+  return statuses.map(s=>{const n=projectPlan.items.filter(g=>g.status===s).length;return n?`<span>${badge(s)} ${n}</span>`:'';}).join('');
 }
 function board() {
-  const stats=statusStats();
+  const project=tab==='engineering';
+  if(project){
+    projectPlan=engineeringPlan(data.goals,projectScope);
+    if(!projectPlan.items.length)projectPlan=engineeringPlan(data.goals,projectScope='');
+    if(!projectPlan.rank.has(selected))selected=projectPlan.stages[0][0].id;
+  }else if(!architecture.layerGraph.placements[selected]){selected='session';roleId='connection';}
   graph=layout();
-  return `<div class="board"><div class="toolbar"><div><h1>分层开发图 <em>${data.goals.length} 个开发项</em></h1><div class="stats">${stats}</div></div>${readonly?btn('promptsAll',icon('chat')+`公开提示词 ${data.prompts.length}`,'','quiet'):btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
-    <div class="dag-key"><div class="edge-switch" role="group" aria-label="连线含义"><button data-act="edges" data-id="roles" aria-pressed="${!planning}">架构依赖</button><button data-act="edges" data-id="plan" aria-pressed="${planning}">开发前置</button></div>
-    ${architecture.layerGraph.layers.map(l=>btn('lane',esc(l.name),l.id,'lane-link',`${l.name} · ${l.description}`)).join('')}<span>${planning?'前置开发项 → 后续开发项 · 虚线为提示词关联':'竖虚线分隔业务 · 选中节点查看跨区依赖'}</span></div>
+  const heading=project?`工程 DAG <em>${projectPlan.stages.length} 个阶段 · ${projectPlan.items.length} 项</em>`:`分层开发图 <em>${Object.keys(architecture.layerGraph.groups).length} 个业务</em>`;
+  const actions=readonly?btn('promptsAll',icon('chat')+`公开提示词 ${data.prompts.length}`,'','quiet'):project?btn('split',icon('plus')+' 拆分新功能','','primary'):'';
+  const legend=project?`<div class="plan-controls">${engineeringPicker(data.goals,projectScope,esc)}${readonly?'':btn('editGoal','新增开发项','','quiet')}<span>前置项 → 后续工作 · 同列可并行 · 虚线框为外部前置</span></div>`:
+    `<div class="dag-key">${architecture.layerGraph.layers.map(l=>btn('lane',esc(l.name),l.id,'lane-link',`${l.name} · ${l.description}`)).join('')}<span>竖虚线分隔业务 · 选中卡片查看跨区依赖</span></div>`;
+  return `<div class="board"><div class="toolbar"><div><h1>${heading}</h1>${project?`<div class="stats">${statusStats()}</div>`:''}</div>${actions}</div>${legend}
     <div id="canvas"><div id="scene">${graph.html}</div><div class="tools">${btn('minus',icon('minus'),'','square','缩小')}<span id="percent"></span>${btn('plus',icon('plus'),'','square','放大')}${btn('fit',icon('fit'),'','square','适应画布')}</div><div class="hint">${icon('hand',15)} 拖动画布 · 滚轮缩放</div></div></div><aside></aside>`;
 }
 function render(next=tab, inspect=false) {
   const main=$('main'), same=tab===next;
   tab=next;resize?.disconnect();
-  const visibleTabs=readonly?tabs.filter(([id])=>['features','dag','layered'].includes(id)):tabs;
+  const visibleTabs=readonly?tabs.filter(([id])=>['features','dag','engineering','layered'].includes(id)):tabs;
   $('nav').innerHTML=visibleTabs.map(([id,symbol,label])=>btn('tab',icon(symbol)+label,id,tab===id?'current':'')).join('');
   $('#branch').innerHTML=icon('branch',15)+esc(branch)+(readonly?' <span class="roTag">只读</span>':'');
   $('#search').innerHTML=icon('search')+'<span>搜索</span><kbd>Ctrl K</kbd>';
@@ -168,6 +177,12 @@ function render(next=tab, inspect=false) {
     if(inspect)main.className='workspace inspect';
     else if(!same)main.className='workspace hidden';
     main.innerHTML=board();details();canvas();
+    if(tab==='engineering')$('#plan-scope').onchange=e=>{
+      projectScope=e.target.value;
+      const view=engineeringPlan(data.goals,projectScope);
+      selected=view.stages[0][0].id;
+      main.className='workspace hidden';render('engineering');
+    };
   }
 }
 function show(title,content,wide=false) {
@@ -230,7 +245,7 @@ function commitView(c,subset) {
 function search() {
   show(readonly?'搜索路线图':'搜索工作台',`<input id="query" placeholder="${readonly?'开发项、功能、提示词…':'目标、模块、源文件、提示词、Git 提交…'}"><div id="results"></div>`);
   const input=$('#query');input.focus();
-  const aliases={agent:'API 接入 Agent 接入',session:'副会话连接 Yomori 通道 原有通道',scripts:'脚本交接 脚本运行',monitor:'监控与修复 中断交接 巡检与恢复',vision:'图像分析',wait:'条件等待',ocr:'OCR 文字识别'};
+  const aliases={agent:'API 接入 Agent 接入',session:'副会话连接 原有通道 多会话支持',scripts:'脚本交接 脚本运行',monitor:'监控与修复 中断交接 巡检与恢复',vision:'图像分析',wait:'条件等待',ocr:'OCR 文字识别'};
   const all=data.goals.map(g=>['goal','开发项',g.title,g.id,[featureOf(g),g.note,aliases[g.id]].join(' ')]);
   for(const n of architecture.layerGraph.nodes){
     if(n.name!==goal(n.goal)?.title)all.push(['role','架构图',n.name,n.id,n.hint+' '+n.description]);
@@ -275,7 +290,7 @@ function editor(title,content,group,id,collect,inboxId) {
       await save(next,inboxId);
       if(group==='goals'||group==='prompts'){
         selected=group==='goals'?item.id:item.goal;roleId='';
-        if(!architecture.layerGraph.placements[selected])planning=true;
+        if(tab==='engineering'&&!engineeringPlan(data.goals,projectScope).rank.has(selected))projectScope='';
         expanded=featureOf(goal(selected));
       }
       render();
@@ -354,10 +369,9 @@ function editPrompt(id,goalId=selected,attachment=null,incoming=null) {
 }
 function focusGoal(id,fromCard=false,role='') {
   modal.close();selected=id;expanded=featureOf(goal(id));roleId=role;
-  const previous=planning;
-  if(!architecture.layerGraph.placements[id])planning=true;
-  else if(role&&!fromCard)planning=false;
-  if(tab!=='dag'||previous!==planning)render('dag',true);
+  const dest=role?'dag':'engineering';
+  if(dest==='engineering' && (!projectPlan || !projectPlan.rank.has(id)))projectScope='';
+  if(tab!==dest || (dest==='engineering'&&!projectPlan.rank.has(id)))render(dest,true);
   else {
     $('main').className='workspace inspect';
     graph=layout();$('#scene').innerHTML=graph.html;details();
@@ -375,17 +389,14 @@ document.addEventListener('click',async e=>{
       graph=layout();$('#scene').innerHTML=graph.html;break;
     case 'close': modal.close();break;
     case 'search': search();break;
-    case 'goal': focusGoal(id,b.classList.contains('dag-card'),b.dataset.role);break;
+    case 'goal': focusGoal(id,b.classList.contains('dag-card')||b.classList.contains('eng-card'),b.dataset.role);break;
+    case 'project': projectScope='goal:'+id;selected=id;roleId='';render('engineering',true);break;
+    case 'split': if(!readonly)splitFeature();break;
     case 'role': {
       const n=architecture.layerGraph.nodes.find(n=>n.id===(b.dataset.role||id));
       if(n?.goal)focusGoal(n.goal,false,n.id);
       else if(n)show(n.name,roleSummary(n));
       break;
-    }
-    case 'edges': {
-      planning=id==='plan';
-      if(!planning&&!architecture.layerGraph.placements[selected]){selected='session';roleId='connection';}
-      render('dag');break;
     }
     case 'module': moduleView(mod(id));break;
     case 'file': fileView(id);break;
@@ -395,7 +406,7 @@ document.addEventListener('click',async e=>{
     case 'all': {const list=files(goal(id));show('文件相关提交',related(list).map(c=>commitRow(c,list)).join('')||none('当前历史中没有相关提交。'));break;}
     case 'commit': {const [sha,list]=JSON.parse(id);commitView(commit(sha),list);break;}
     case 'editModule': editModule(id);break;
-    case 'editGoal': editGoal(id);break;
+    case 'editGoal': editGoal(id,tab==='engineering'&&projectScope.startsWith('feature:')?{feature:projectScope.slice(8)}:{});break;
     case 'editPrompt': editPrompt(id);break;
     case 'addPrompt': editPrompt('',id||selected);break;
     case 'attach': {
@@ -438,12 +449,10 @@ async function refreshArchive(){
       ({data,rev,commits,statuses,branch,pending,plans,architecture}=next);
     }
     if(tab==='features')renderFeatures();
-    else if(tab==='dag') {
+    else if(tab==='dag'||tab==='engineering'){
       const scroll=$('aside .scroll').scrollTop;
-      graph=layout();$('#scene').innerHTML=graph.html;details();
+      render(tab);
       $('aside .scroll').scrollTop=scroll;
-      $('.toolbar em').textContent=`${data.goals.length} 个开发项`;
-      $('.stats').innerHTML=statusStats();
     }
     notify('已同步本机开发记录');
   } catch(e){notify('同步失败，请检查本机服务');}
@@ -460,9 +469,10 @@ boot.then(s=>{
   const linked=readonly&&goal(params.get('goal'));
   selected=linked?linked.id:(goal('session')?'session':data.goals[0].id);
   roleId=linked?params.get('role'):'connection';
-  planning=!architecture.layerGraph.placements[selected];
+  const project=params.get('view')==='engineering'||!architecture.layerGraph.placements[selected];
+  if(project && linked)projectScope='goal:'+selected;
   expanded=featureOf(goal(selected));
-  render('dag',Boolean(linked));
+  render(project?'engineering':'dag',Boolean(linked));
   if(!readonly){
     setInterval(refreshArchive,5000);
     modal.addEventListener('close',refreshArchive);

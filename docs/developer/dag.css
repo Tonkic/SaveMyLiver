@@ -2,12 +2,11 @@
 .layered-dag [data-layer=business] { --tone:#6749c5; --wash:#f0edff }
 .layered-dag [data-layer=abstraction] { --tone:#007766; --wash:#e2f6f0 }
 .layered-dag [data-layer=implementation] { --tone:#2362ad; --wash:#e8f1ff }
-.dag-lane,.support-rail { position:absolute; inset-inline:0; height:102px; display:flex; align-items:center; border-radius:16px; background:var(--wash); border-left:5px solid var(--tone) }
+.dag-lane { position:absolute; inset-inline:0; height:102px; display:flex; align-items:center; border-radius:16px; background:var(--wash); border-left:5px solid var(--tone) }
 .layered-dag .lane-label { display:grid; gap:5px; justify-content:start; padding:10px 0 10px 14px; width:135px; background:none; border:0; color:var(--tone); text-align:left; line-height:1.4 }
 .lane-label strong { font-size:16px; white-space:nowrap; font-weight:700 }
 .lane-label span { font-size:13px }
 .layered-dag button.lane-label:hover { background:transparent; text-decoration:underline }
-.support-rail { background:transparent; border:0; border-top:1px dashed #bac3d3; border-radius:0 }
 .layered-dag .wires { position:absolute; inset:0; overflow:visible; pointer-events:none }
 .layered-dag .wires g { fill:none; stroke:currentColor; stroke-linejoin:round; color:#a6b3ca; stroke-width:1.6 }
 .layered-dag .wires .arrow { fill:currentColor; stroke-width:1 }
@@ -21,9 +20,6 @@
 .layered-dag .dag-card.candidate { border:1px dashed #7384a2; background:#f6f9ff }
 .layered-dag .metrics { display:flex; align-items:center; gap:3px; font-size:12px; color:var(--tone); white-space:nowrap; justify-content:space-between }
 .layered-dag .metrics span { display:flex; gap:3px; align-items:center }
-.edge-switch { display:inline-flex; background:#edf0f6; border:1px solid #e1e5ef; padding:3px; gap:3px; border-radius:10px }
-.edge-switch button { font:600 13px/1.4 system-ui,sans-serif; border:0; border-radius:7px; background:none; color:#58617a; padding:6px 12px; cursor:pointer }
-.edge-switch [aria-pressed=true] { background:white; color:#5140b9; box-shadow:0 1px 4px #15264a1c }
 
 /* One continuous separator per business boundary, independent of the three rows. */
 .business-panel { position:absolute; top:6px; bottom:6px; background:#ffffffc9; border-block:1px solid #d5dce7; pointer-events:none }

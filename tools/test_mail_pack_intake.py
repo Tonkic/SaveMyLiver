@@ -388,13 +388,18 @@ class MailPackIntakeTests(unittest.TestCase):
             docs = out_dir / "docs"
             for asset in ("user/index.html", "user/guide.css", "developer/guide.css", "developer/map.js", "developer/map.css",
                           "developer/dag.js", "developer/dag.css",
+                          "developer/engineering.js", "developer/engineering.css",
                           "assets/savemyliver-icon.png", "assets/savemyliver-avatar.png"):
                 self.assertEqual((docs / asset).read_bytes(), (ROOT / "docs" / asset).read_bytes())
             page = (docs / "developer/developer.html").read_text(encoding="utf-8")
             graph = json.loads(page.split('id="map-data">', 1)[1].split('</script>', 1)[0])
             state = json.loads((out_dir / "roadmap/static-state.json").read_bytes())
-            self.assertEqual(graph.pop('goals'), [{k: goal[k] for k in ('id', 'title', 'deps', 'status')}
+            self.assertEqual(graph.pop('goals'), [{k: goal[k] for k in ('id', 'title')}
                                                    for goal in state['data']['goals']])
+            page = (docs / 'developer/engineering.html').read_text(encoding='utf-8')
+            plan = json.loads(page.split('id="map-data">', 1)[1].split('</script>', 1)[0])
+            self.assertEqual(plan['goals'], [{k: goal[k] for k in ('id','title','feature','deps','status')}
+                                             for goal in state['data']['goals']])
             self.assertRegex(graph.pop('revision'), r'^[0-9a-f]{40}$')
             self.assertEqual(graph, state['architecture']['layerGraph'])
 

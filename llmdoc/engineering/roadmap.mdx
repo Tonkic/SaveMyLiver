@@ -8,6 +8,9 @@ code:
     - docs/developer/map.js
     - docs/developer/dag.js
     - docs/developer/dag.css
+    - docs/developer/engineering.html
+    - docs/developer/engineering.js
+    - docs/developer/engineering.css
     - tools/roadmap/*
     - tools/check_architecture.py
     - tools/test_architecture.py
@@ -15,15 +18,17 @@ code:
 
 # 分层路线图和架构检查
 
-`tools/roadmap/export_static.py` 的 `load_public_snapshot` 合并 `seed.initial()` 和 `public.json`，先验证引用、无环性、私有标记和敏感内容，再用 `roadmap_view` 选取展示字段。不要按提示词数量、模块或 DDD 节点筛开发项。`app.js` 默认显示 DAG，`deps` 是前置项，`related` 仅供关联查询；`map.js` 处理功能分组和公开提示词列表。静态页面不导出源码清单、提交历史或内部复核记录。
+`tools/roadmap/export_static.py` 的 `load_public_snapshot` 合并 `seed.initial()` 和 `public.json`，验证引用、无环性、私有标记和敏感内容。`app.js` 默认打开分层开发图；`?view=engineering` 打开工程 DAG。`related` 只用于查提示词，不参与工程排期。静态页面不导出源码清单、提交历史或内部复核记录。
 
 `record.py finish` 对比基线，保存提示词及文件关联到本机 SQLite。`--private` 不公开，`--ai-summary` 标记整理稿。修改同步范围后用 `export_static.py --sync-public` 同步，核对 `public.json` 差异并执行 `--check-public`。公开快照是仓库文件，不等同于 Pages 展示字段。只含私有请求的自定义目标和独占模块不能因再次同步而公开。
 
-`seed.py` 的 `ARCHITECTURE_NODES` 依次记录层、ID、名称、卡片短说明、名词解释和关联开发项。`architecture.layered_graph` 过滤不可见的归档 ID；前置图用 `placements` 为每项挑一个锚点，连接模块、活动编排和 MCP 工具优先于同属一项的其他节点。工程项只进入规划和搜索。`DEFAULT_LABELS` 仅迁移匹配的内置旧名，保留自定义标题、关系和历史提示词。`docs/developer/dag.js` 由工作台、静态站和指南共用。`export_guide.py` 不嵌入提示词，`?goal=&role=` 回到线上记录。
+`seed.py` 的 `ARCHITECTURE_NODES` 依次记录层、ID、名称、卡片短说明、名词解释和关联开发项。`architecture.layered_graph` 的 `placements` 只定位架构卡片，不决定开发阶段。`DEFAULT_LABELS` 仅迁移内置旧名。`docs/developer/dag.js` 只渲染架构。`export_guide.py` 分别导出两个页面：架构图不带工程前置关系，工程图不带架构数据，均不嵌入提示词。
+
+`engineering.js` 的 `engineeringPlan` 以功能或交付目标为起点，补齐全部上游项，用拓扑排序分阶段。仅 `goals[].deps` 生成从前置项到后续项的边。`map.js` 的 `splitFeature` 将新功能各项和依赖一次提交，`server.validate` 拒绝缺项与循环，`Archive.write` 核对版本后才写入。已有开发项、工程维护项和历史关联不依赖架构节点存在。
 
 `seed.ARCHITECTURE_GROUPS` 只决定显示位置。`layered_graph` 要求每个业务一个分区，所有节点恰好出现一次。`dag.js` 按最宽的一层定宽，其他层居中，保留空位；共享依赖不换端点，只有选中关联节点才显示跨区线。分区与开发项前置图互不影响。
 
-每日任务的直接依赖只有连接模块和脚本模块，AI 接管只依赖中断修复和 MCP 接入。这是目标职责，不代表 `scripts::daily_start::submit` 已完成依赖倒置：它仍核对 Yomori 连接、队列和资源，再经 `patrol::submit_start` 提交一次。桌面分身走本机脚本引擎；Windows 多开只查看其他会话，不是 Yomori 多开。
+每日任务的直接依赖只有连接模块和脚本模块，AI 接管只依赖中断修复和 MCP 接入。这是目标职责，不代表 `scripts::daily_start::submit` 已完成依赖倒置。多开对应已有通道和任务队列，底层仍用 Yomori；会话查看只列出本机其他会话。架构节点 ID 保持不变。
 
 中断修复的目标是恢复原流程。`observer` 保留原节点 ID，展示从发现阻塞到交还原批次的脚本恢复路径；巡检本身不负责续跑。`checkpoint` 表示活动续跑。`game_wait` 是画面识别里的连续检测方式，不再单列 `waiting` 抽象；原开发项 `wait` 关联 `screen_check`，保留历史提示词和前置关系。
 

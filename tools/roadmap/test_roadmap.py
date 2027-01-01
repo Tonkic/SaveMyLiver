@@ -46,7 +46,8 @@ class RoadmapTests(unittest.TestCase):
         self.assertTrue(all(n['hint'] and n['description'] for n in nodes.values()))
         self.assertEqual(graph['placements']['session'], 'connection')
         self.assertEqual([nodes[k]['name'] for k in ('native','multi','yomori')],
-                         ['桌面分身','Windows 多开','Yomori 多开'])
+                         ['桌面分身','会话查看','多开'])
+        self.assertNotIn('Yomori', json.dumps(graph, ensure_ascii=False))
         goals = {g['id']:g for g in data['goals']}
         self.assertNotIn('waiting', nodes)
         self.assertEqual(graph['placements']['wait'], 'screen_check')

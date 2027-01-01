@@ -2,7 +2,7 @@ header, main, footer { width:min(1860px,94%) }
 #map-help { margin:18px 0 }
 #goal-map { overflow-x:auto; margin-top:12px; border-block:1px solid var(--line); padding-block:10px }
 #goal-count { font-size:14px; font-weight:500; white-space:nowrap }
-.map-controls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; font-size:14px; margin-top:16px }
+@media(max-width:640px){header{flex-wrap:wrap}header nav{font-size:14px}}
 #role-info { padding:12px 16px; margin-top:14px; font-size:15px; border-radius:10px; background:#f6f7fb }
 .role-links { display:flex; flex-wrap:wrap; align-items:center; gap:6px; color:var(--text); font-size:14px; margin-top:6px }
 .role-links a { margin-left:auto }
@@ -13,5 +13,4 @@ header, main, footer { width:min(1860px,94%) }
 #term-list dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:16px 24px; margin:12px 0 28px }
 #term-list dd { color:var(--text); margin:5px 0 0; font-size:14px }
 #term-list dt { font-size:14px; font-weight:600 }
-@media print { #map-help, .map-controls { display:none } }
-.map-controls[hidden] { display:none }
+@media print { #map-help { display:none } }

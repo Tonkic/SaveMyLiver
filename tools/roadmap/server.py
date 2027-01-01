@@ -28,6 +28,8 @@ ASSETS = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascri
           '/architecture.css': ('architecture.css', 'text/css'),
           '/dag.js': (ROOT / 'docs/developer/dag.js', 'text/javascript'),
           '/dag.css': (ROOT / 'docs/developer/dag.css', 'text/css'),
+          '/engineering.js': (ROOT / 'docs/developer/engineering.js', 'text/javascript'),
+          '/engineering.css': (ROOT / 'docs/developer/engineering.css', 'text/css'),
           '/map.js': ('map.js', 'text/javascript')}
 
 

@@ -11,7 +11,7 @@ EXPLORATION = '7d27d1c81a884556ba1d0c5bbeb6adae'
 UPDATE = 'c0332b4f86084bb79af6a2a83dd958c3'
 ARCHITECTURE_NODES = (
     ('business', 'sessions', '分身管理', '选择运行环境', '查看可用的分身，选择要连接的桌面或游戏窗口。', 'desktop'),
-    ('business', 'daily', '每日任务', '检查连接后运行', '连接模块检查目标是否就绪，脚本模块核对任务并提交一次。当前「一键每日」只支持 Yomori 多开。', 'scripts'),
+    ('business', 'daily', '每日任务', '检查连接后运行', '连接模块检查目标是否就绪，脚本模块核对任务并提交一次。当前「一键每日」使用已配置的多开通道。', 'scripts'),
     ('business', 'takeover', 'AI 接管', '恢复中断的流程', '自动化脚本或活动中断时，AI 通过 MCP 接入处理卡住的步骤，再把后续任务交还给原执行方。', 'monitor'),
     ('business', 'authoring', '脚本创作', '写脚本、改配置', '让 AI 编写由 Rust 执行的步骤，先预览和模拟，再决定是否安装。', 'events'),
     ('business', 'activity', '活动执行', '按步骤操作游戏', '识别当前画面，执行允许的下一步，操作后重新确认。', 'run'),
@@ -40,9 +40,9 @@ ARCHITECTURE_NODES = (
     ('abstraction', 'handoff', '更新检查', '确认能否切换版本', '确认没有未完成的任务或请求，再允许切换版本。', UPDATE),
 
     ('implementation', 'native', '桌面分身', '单个独立桌面', '首页的「桌面分身」。打开一张独立桌面，经授权后可运行本机脚本。', 'session'),
-    ('implementation', 'multi', 'Windows 多开', '只查看其他会话', '首页的「多开」。查看本机其他 Windows 会话，不依赖 Yomori，不能在这里运行脚本或操作窗口。', 'session'),
+    ('implementation', 'multi', '会话查看', '查看本机其他会话', '首页的「多开」用于查看本机其他会话，不在这里运行脚本或操作窗口。', 'session'),
     ('implementation', 'freerdp', 'FreeRDP', '候选连接方式', '候选的远程桌面连接方式，目前尚未接入。', 'session'),
-    ('implementation', 'yomori', 'Yomori 多开', '支持一键每日', '设置里的「使用原有通道」。由 Yomori 管理分身和任务队列，每条通道对应一个操作目标。不同于首页的 Windows 多开。', 'session'),
+    ('implementation', 'yomori', '多开', '支持多会话任务', '通过已配置的通道管理多个会话和任务队列，支持「一键每日」。设置入口是「使用原有通道」。', 'session'),
     ('implementation', 'builtin', '本机脚本引擎', '在桌面分身里运行', '运行本人核准的本机脚本，跟踪进程。不是「一键每日」的执行方式。', 'scripts'),
     ('implementation', 'api', 'MCP 工具', '收请求、回传结果', '向已连接的 AI 客户端提供工具，校验参数并返回结果。收到请求不等于操作成功。', 'agent'),
     ('implementation', 'checkpoint', '活动续跑', '从有效断点继续', '只在断点有效且窗口未变时继续下一步，不重放已经发出的操作。', 'run'),
@@ -127,7 +127,7 @@ MODULES = [
 
 GOALS = [
     ('agent', '', '通过 CLI 和 MCP 暴露同一套工具及参数校验。'),
-    ('session', '', '区分桌面分身、Windows 多开和 Yomori 多开，检查指定分身的连接状态。'),
+    ('session', '', '桌面分身提供一张独立桌面；多开支持多会话任务。首页还可以查看本机其他会话。'),
     ('packs', '', '读取、安装与校验纯数据活动包，支持社区分发。'),
     ('scripts', 'agent session', '检查脚本配置和运行条件，按原目标启动、跟踪和停止脚本。'),
     ('frames', 'session', '读取共享显存帧，在只读路径支持截图回退。'),

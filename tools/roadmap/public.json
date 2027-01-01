@@ -70,6 +70,35 @@
   ],
   "prompts": [
     {
+      "id": "b16cfa58b2d24fd1b44e9c6b75054b3f",
+      "goal": "aa297db62a414aab850a8eb0707c963e",
+      "text": "分层开发图只用来讲架构，不要再用两个按钮切换连线。把工程 DAG 独立出来，开发新功能时先拆出各模块要做的事，排清哪些先做、哪些可以并行、最后怎样联调交付。图里直接叫多开或多会话支持，不用带厂商名。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T04:30:41+08:00",
+      "codeFiles": [
+        "tools/roadmap/app.js",
+        "tools/roadmap/export_guide.py",
+        "tools/roadmap/index.html",
+        "tools/roadmap/map.js",
+        "tools/roadmap/seed.py",
+        "tools/roadmap/server.py",
+        "tools/roadmap/style.css",
+        "tools/roadmap/test_guide.py",
+        "tools/roadmap/test_roadmap.py",
+        "tools/test_mail_pack_intake.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "session"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "652eefbd26be4d2581a9aef1bdab556e",
       "goal": "aa297db62a414aab850a8eb0707c963e",
       "text": "开发图里为什么把等待画面变化单独列成一个模块？看看实际用途，没有独立职责就合并。AI 接管里的中断修复要以恢复整个自动化流程为目标，处理卡住的步骤，让后续任务继续执行，而不只是判断能不能继续。",

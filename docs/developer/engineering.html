@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>护肝酱 · 工程 DAG</title>
+  <link rel="icon" href="../assets/savemyliver-icon.png">
+  <link rel="stylesheet" href="guide.css">
+  <link rel="stylesheet" href="engineering.css">
+  <script defer src="engineering.js"></script>
+</head>
+<body>
+<header>
+  <h1><a class="brand" href="engineering.html"><img width="40" height="40" src="../assets/savemyliver-avatar.png" alt="">护肝酱<span>工程 DAG</span></a></h1>
+  <a href="developer.html">分层开发图</a>
+</header>
+<main id="engineering-page">
+  <h2>开发顺序</h2>
+  <p>从左到右看先做什么、哪些可以并行、最后交付什么。箭头从前置项指向依赖它的开发项。虚线框是范围外必需的前置项。</p>
+  <script type="application/json" id="map-data">{}</script>
+  <div class="plan-bar"><span id="scope-selector"></span><span id="plan-size"></span></div>
+  <div id="engineering-board">请运行 <code>python -B tools/roadmap/export_guide.py --out site/docs</code> 后打开导出的页面。</div>
+  <p id="step-info" aria-live="polite"></p>
+</main>
+<footer><a href="https://tonkic.github.io/SaveMyLiver/roadmap/?view=engineering">查看工程开发记录 ↗</a></footer>
+</body>
+</html>
