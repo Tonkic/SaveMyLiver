@@ -65,7 +65,7 @@ impl Guide {
 }
 
 impl Desktop {
-    pub(super) fn daily_running(&self) -> bool {
+    pub(in crate::desktop) fn daily_running(&self) -> bool {
         let state = self.connection_state.as_ref();
         assistance::queue_banner(state).is_some()
             || state.is_some_and(|v| {
