@@ -10,10 +10,25 @@
 
 在已经连接的 Windows 原生分身内双击护肝酱快捷方式或同一路径的程序，如果识别为活动子会话，会先询问是否开启 5 分钟的[只读列窗代理](docs/agent-quickstart.md#列出分身窗口实验)，不为此请求管理员权限，也不会再启动一份主管理器。拒绝时直接退出。
 
-1. 核对可信来源给出的 SHA-256。双击独立的 `SaveMyLiver-Setup.exe` 运行 Windows 标准安装向导（Inno Setup），按步骤点击“下一步”完成安装。若使用 `SaveMyLiver-windows-x64-installer.zip`，请完整解压再运行里面的同名 EXE。无需管理员权限、Rust、Python 或 Git。自动化场景支持标准静默参数（如 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="目录"`）。
+1. 先[检查安装包](#检查安装包)，通过后双击 `SaveMyLiver-Setup.exe`，按向导安装。若下载的是 `SaveMyLiver-windows-x64-installer.zip`，请完整解压后检查其中的 EXE。无需管理员权限、Rust、Python 或 Git。自动化场景支持标准静默参数（如 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="目录"`）。
 2. 默认安装到 `%LOCALAPPDATA%\SaveMyLiver`，可在向导中浏览更改或通过 `/DIR=` 指定目录。默认创建桌面快捷方式「护肝酱」、开始菜单快捷方式（「护肝酱 SaveMyLiver」「护肝酱 桌宠」「卸载 护肝酱 SaveMyLiver」）、注册 `AppUserModelID` 与 Windows“已安装的应用”，可直接从桌面或 Windows 搜索栏搜索“护肝酱”或“SaveMyLiver”打开。覆盖升级时，若目标目录中的旧版 `savemyliver.exe` 仍在运行，安装程序会自动仅停止该目录下的旧进程；当旧版以管理员权限运行时，交互向导会按需提示请求一次管理员授权（UAC）关闭旧版后再替换文件（无旧进程运行时不弹 UAC）。升级同时保留 `event_packs`、`.pi/mcp.json` 与用户数据，并在安装结束时自动探测合并本机已安装的 AI 宿主 MCP 配置。
 3. 首次安装时，向导的 **选择附加任务** 默认不勾选 Yomori。需要时勾选 **下载并安装 Yomori 2.6.5 绿色版**。安装器会比较 [Gitee 镜像](https://gitee.com/AITNR/Yomori/releases/tag/v2.6.5) 与 GitHub 官方发布的速度，下载失败时更换线路。通过固定 SHA-256 校验后解压到 `%LOCALAPPDATA%\Yomori`。已有目录自动跳过并保留原配置，不会启动、连接或修改 Yomori。静默安装默认跳过 Yomori，传 `/INSTALLYOMORI` 或 `/YOMORIPACKAGE="路径.zip"` 才安装。可用 `/YOMORISOURCE=auto|gitee|github` 指定线路。上游程序与 GPLv3 许可保留在独立目录中，不随护肝酱再分发。
 4. 安装完成页可直接勾选启动护肝酱主管理器。任意支持 stdio MCP 的 AI 客户端直接运行 `savemyliver.exe mcp` 即可调用，运行 `.\savemyliver.exe mcp-config all` 可查看通用 `mcpServers` JSON、Claude Code CLI 与 Codex TOML 片段，运行 `.\savemyliver.exe install [auto|pi|cursor|claude|antigravity|路径.json]` 可按需写入宿主配置。通过 Windows“已安装的应用”、开始菜单「卸载 护肝酱 SaveMyLiver」或安装目录的 `unins000.exe` 卸载，清理程序文件、快捷方式与应用注册项，保留活动包、用户资料、宿主配置及 Yomori。移动程序目录后需更新宿主配置路径。
+
+### 检查安装包
+
+把这句话发给能操作本机的 AI：
+
+> 请按护肝酱官方发布页的校验值检查我下载的安装包。只告诉我结果，不要运行。
+
+找不到同版本、同名文件的官方校验值，或结果不一致时，请勿运行。
+
+<details>
+<summary>自己核对 SHA-256</summary>
+
+在安装包所在文件夹打开 PowerShell，运行 `Get-FileHash .\SaveMyLiver-Setup.exe`。将 `Hash` 一栏与官方发布页上该版本 `SaveMyLiver-Setup.exe` 的 SHA-256 比对。不要拿 ZIP 的校验值比对 EXE。
+
+</details>
 
 ## 把每日任务交给 AI 配置
 

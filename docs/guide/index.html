@@ -29,19 +29,24 @@
       <label for="multi">多开</label>
     </div>
     <p class="mode-note">两种模式都支持 AI / Agent 跑任务。</p>
+    <details>
+      <summary>让 AI 检查安装包，或自己核对</summary>
+      <p>把这句话发给能操作本机的 AI：「请按官方发布页的校验值检查我下载的护肝酱安装包，只告诉我结果，不要运行。」</p>
+      <p>自己检查：在安装包所在文件夹打开 PowerShell，运行 <code>Get-FileHash .\SaveMyLiver-Setup.exe</code>。将结果与官方同版本、同名文件的 SHA-256 比对。</p>
+    </details>
     <article id="single-session">
-      <p class="notice">与主桌面共享账户和文件。管理员提示请本人确认。</p>
+      <p class="notice">安装包未通过检查就别运行。单开与主桌面共享账户和文件，管理员提示请本人确认。</p>
       <ol class="route">
-        <li>核对安装包的 SHA-256，安装时<strong>不选 Yomori</strong>。</li>
+        <li>安装时<strong>不选 Yomori</strong>。</li>
         <li>首页 → 桌面分身 · 单开 → <strong>打开桌面分身</strong></li>
         <li>在分身内开启自动化代理，授权 AI 运行指定任务。</li>
       </ol>
       <details><summary>没有自动化代理？</summary><p>单开自动化需要版本支持。「查看窗口」只能列出窗口。若当前版本只支持列窗，可用 Yomori 连接所需分身。</p></details>
     </article>
     <article id="multiple-sessions">
-      <p class="notice">请逐个核对分身和任务，亲自登录并确认授权。</p>
+      <p class="notice">安装包未通过检查就别运行。请逐个核对分身和任务，亲自登录并确认授权。</p>
       <ol class="route">
-        <li>核对安装包的 SHA-256，在「选择附加任务」中<strong>勾选 Yomori</strong>。</li>
+        <li>在安装向导的「选择附加任务」中<strong>勾选 Yomori</strong>。</li>
         <li>在 Yomori 创建通道，回首页选<strong>「Yomori · 可多开」</strong>。</li>
         <li>告诉 AI 每个分身要跑什么，核对目标再启动。</li>
       </ol>
@@ -81,7 +86,7 @@
     <h2 id="pack-title">安装活动包</h2>
     <ol class="route">
       <li><b>社区 → 发现</b><p>获取官方目录，搜游戏名。</p></li>
-      <li><b>展开活动</b><p>核对来源、版本和 SHA-256。校验失败就停。</p></li>
+      <li><b>展开活动</b><p>确认来源和版本。护肝酱会自动校验活动包，校验失败请停止。</p></li>
       <li><b>安装或更新</b><p>到「我的活动」查看。安装不会运行游戏或授权操作。</p></li>
     </ol>
     <a class="more" href="#play">下一步：运行活动 →</a>
