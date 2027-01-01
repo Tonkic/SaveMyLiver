@@ -146,7 +146,7 @@ mod tests {
                     visible(label);
                 }
                 if size.y >= 680. {
-                    assert!(visible("辅助脚本").bottom() < visible("插件打包").top());
+                    assert!(visible("分身方式").bottom() < visible("插件打包").top());
                     assert!(visible("高级").bottom() < visible("首页").top());
                 }
                 assert!(app.job.is_none() && app.confirm.is_none());
@@ -784,7 +784,7 @@ mod tests {
         });
 
         let mut home = Desktop::initial();
-        home.page = HOME;
+        home.page = SCRIPTS;
         home.session.example_yomori();
         home.yomori_offline = true;
         capture("monitor_channels_home", vec2(420., 680.), false, &mut home);
@@ -804,6 +804,43 @@ mod tests {
             &mut home,
         );
         let mut native = Desktop::initial();
+        native.page = HOME;
+        native.session.choosing = true;
+        capture(
+            "monitor_channels_first_start",
+            vec2(420., 680.),
+            false,
+            &mut native,
+        );
+        capture(
+            "monitor_channels_first_compact",
+            vec2(340., 460.),
+            true,
+            &mut native,
+        );
+        native.session.choosing = false;
+        native.session.example_multi();
+        native.multi_view.example(true);
+        capture(
+            "monitor_channels_multi",
+            vec2(420., 680.),
+            false,
+            &mut native,
+        );
+        native.multi_view.example(false);
+        capture(
+            "monitor_channels_multi_compact",
+            vec2(340., 460.),
+            true,
+            &mut native,
+        );
+        native.page = SCRIPTS;
+        capture(
+            "monitor_channels_scripts_empty",
+            vec2(340., 460.),
+            true,
+            &mut native,
+        );
         native.page = HOME;
         native.session.example("absent");
         capture(
@@ -854,6 +891,7 @@ mod tests {
             false,
             &mut native,
         );
+        native.page = SCRIPTS;
         native.automation.example();
         native.full_access = true;
         capture(
@@ -863,6 +901,7 @@ mod tests {
             &mut native,
         );
         native.automation = Default::default();
+        native.page = HOME;
         native.session.example_windows();
         capture(
             "monitor_channels_native_windows",
@@ -878,7 +917,8 @@ mod tests {
             &mut home,
         );
         let mut home = Desktop::initial();
-        home.page = HOME;
+        home.page = SCRIPTS;
+        home.session.example_yomori();
         home.connection_state = Some(live_state.clone());
         for screen in ["handoff", "games", "plans", "transfer"] {
             home.home.example(screen);

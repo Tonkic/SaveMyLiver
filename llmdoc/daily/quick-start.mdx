@@ -1,5 +1,5 @@
 ---
-description: 一键每日从首页检查、按分身确认到提交和未决回执；区分配置试跑、停止请求与游戏完成。
+description: 一键每日从脚本页检查、按分身确认到提交和未决回执；区分配置试跑、停止请求与游戏完成。
 kind: guide
 relations:
   requires:
@@ -12,7 +12,7 @@ code:
 
 # 一键每日：确认的是哪一组任务？
 
-首页交接已有的 Yomori 旧版脚本任务。不要把「检查」改成自动安装、启用或试跑。另一路 `src/desktop/onboarding/daily.rs` 用 `daily_update` 配置，用 `script_patrol` 跟踪试跑；首页提交不是这条巡检流程。
+选择原有通道后，脚本页交接已有的 Yomori 旧版脚本任务。不要把「检查」改成自动安装、启用或试跑。另一路 `src/desktop/onboarding/daily.rs` 用 `daily_update` 配置，用 `script_patrol` 跟踪试跑；一键每日提交不是这条巡检流程。
 
 ## 从界面追到提交
 

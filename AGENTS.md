@@ -34,7 +34,7 @@ SaveMyLiver 是通用的 Rust 游戏 Agent 框架。现成的 Agent 理解目标
 - 禁止本地编译与本地打包：不在本机运行 `cargo build`、`cargo check`、`cargo clippy`、`cargo test`、`cargo run`、`tools/package-windows.ps1`、`ISCC` 等任何编译或打包命令，也不使用 `target/` 产物覆盖本机运行程序。全部编译、Clippy、测试与 Windows 安装包构建均交给 GitHub Actions（`.github/workflows/windows-product.yml` / `.github/workflows/offline-tests.yml`）；实机验证统一从 GitHub Actions 产物（`savemyliver-windows-x64-dist`）或 GitHub / Gitee Release 下载 `SaveMyLiver-Setup.exe`，核验 SHA-256 后安装到本机（`%LOCALAPPDATA%\SaveMyLiver`）实测。
 - 本地轻量检查（无编译）：`cargo fmt --check`、`python tools/docs_sync.py links --root .`、`python tools/release/domestic_publish.py check-links`、`python tools/build_community_catalog.py --root . --check`、`python -m unittest tools/release/test_release_pipeline.py tools/test_mail_pack_intake.py`。Rust 编译、Lint 与单元测试交由 GitHub Actions 完成。
 
-- 桌面管理器和桌宠遵循[桌面界面设计准则](docs/ui-design.md)。优先精简常驻文字，保留风险提示；后台刷新不得打断交互。
+- 桌面管理器和桌宠遵循[桌面界面设计准则](docs/ui-design.md)。把复杂性留在内部。按钮旁和下方不放常驻小字说明；解释用按需引导或悬停，必要风险用独立确认区。首页只管理分身，脚本单独成页。后台刷新不得打断交互。
 
 ## 开发提示词自动归档
 

@@ -4,6 +4,8 @@ kind: architecture
 code:
   paths:
     - src/desktop/session_choice.rs
+    - src/desktop/multi_view.rs
+    - src/multi_session/mod.rs
     - src/native_session.rs
     - src/native_session/**/*.rs
     - src/native_host/**/*.rs
@@ -16,11 +18,13 @@ code:
 
 # Windows 原生分身：单开与任务授权
 
-单开和多开按分身数量区分，不按人或 AI 操作区分。单开执行任务需要版本支持原生自动化，并由本人在分身内单独授权。不能从分身已连接、可列窗或已选中推断当前版本能运行任务。
+无偏好时首次引导提供桌面分身和多开。`session_choice.rs` 恢复 `native`、`multi` 或兼容的 `yomori` 偏好，不根据选择授予权限。
 
-`src/desktop/session_choice.rs` 优先读取已保存的选择，无偏好时默认选中桌面分身。启动另走 `native_session::launch` → `host.rs` 的 `open` → `rdp::show`。启用和连接分别确认。共享账户和文件，不是隔离沙盒；关查看器是断开，不是主动注销。原生功能仍按实验边界描述。
+`multi_view.rs` 后台读取本机会话。`multi_session::client_ready` 只做预检，`open_client` 由本人在界面确认后重查活动控制台、多用户终端服务器模式、无原生子会话、服务和系统客户端。只打开固定的本机登录窗口，不自动登录。`connection_plan` 复核槽位、代次和状态，不启动客户端，不授权脚本或输入。
 
-**自动化须另行授权。** `src/desktop/child_access.rs` 在分身内让本人选择只读或自动化，不在主桌面代开。`src/desktop/native_automation.rs` 将本地任务与本次授权按 ID 和摘要匹配，原生主页和监控共用运行状态。`src/session_agent/identity.rs` 要求相同程序、相同账户和普通权限分身，允许管理员控制台作为客户端。`src/native_host/worker.rs` 协调任务与画面；普通观察帧不授权输入。Job 为空后仍需在分身内确认释放。真实 Windows 分身与脚本执行仍待实机验收。
+桌面分身的启动另走 `native_session::launch` → `host.rs` 的 `open` → `rdp::show`。启用和连接分别确认。共享账户和文件，不是隔离沙盒；关查看器是断开，不是主动注销。原生功能仍按实验边界描述。
+
+**自动化须另行授权。** `src/desktop/child_access.rs` 在分身内让本人选择只读或自动化，不在主桌面代开。`src/desktop/native_automation.rs` 将本地任务与本次授权按 ID 和摘要匹配，脚本和监控共用运行状态。`src/session_agent/identity.rs` 要求相同程序、相同账户和普通权限分身，允许管理员控制台作为客户端。`src/native_host/worker.rs` 协调任务与画面；普通观察帧不授权输入。Job 为空后仍需在分身内确认释放。真实 Windows 分身与脚本执行仍待实机验收。
 
 **列窗只读。** `src/native_session.rs` 的 `windows_for` 先核实活动会话。分身内手动确认 `agent.rs` 的限时代理，经 `pipe.rs` 传回精简窗口清单。会话不一致、代理关闭或工作线程退出时，不再展示旧行。不能据此取帧、输入或替代 Yomori。
 

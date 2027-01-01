@@ -176,15 +176,8 @@ impl Desktop {
                 "无法取得最新状态，以上为上次结果。请检查主控连接。",
             );
         }
-        if running {
-            caption(
-                ui,
-                if transfer.failures >= 3 {
-                    "自动检查已暂停，请恢复连接后手动检查。"
-                } else {
-                    "每 3 秒自动检查 · 不会重新下载"
-                },
-            );
+        if running && transfer.failures >= 3 {
+            ui.label("自动检查已暂停，请恢复连接后手动检查。");
         }
         ui.add_enabled_ui(transfer.reading.is_none(), |ui| {
             if link(ui, "立即检查") {

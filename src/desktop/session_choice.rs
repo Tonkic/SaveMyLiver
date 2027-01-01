@@ -125,6 +125,7 @@ impl Snapshot {
 #[serde(rename_all = "snake_case")]
 enum Mode {
     Yomori,
+    Multi,
     #[default]
     Native,
 }
@@ -136,7 +137,7 @@ impl Mode {
         Ok(match crate::migration::home_backend(root)? {
             BackendKind::Native => Self::Native,
             BackendKind::Yomori => Self::Yomori,
-            BackendKind::Multi => anyhow::bail!("桌面首页不支持多会话偏好"),
+            BackendKind::Multi => Self::Multi,
         })
     }
 
@@ -151,6 +152,7 @@ impl Mode {
         let value = match self {
             Self::Native => "native",
             Self::Yomori => "yomori",
+            Self::Multi => "multi",
         };
         plugins::atomic(&path, serde_json::to_string(value)?.as_bytes())
     }
@@ -159,6 +161,7 @@ impl Mode {
 #[derive(Default)]
 pub(super) struct Choice {
     mode: Mode,
+    pub(super) choosing: bool,
     activation: Activation,
     viewer: Option<std::process::Child>,
     reading: Option<Receiver<Result<Value>>>,
@@ -169,12 +172,32 @@ pub(super) struct Choice {
 
 impl Choice {
     pub(super) fn restore(&mut self) -> Result<()> {
-        self.mode = Mode::read(&packs::home()?)?;
+        self.restore_from(&packs::home()?)
+    }
+
+    fn restore_from(&mut self, root: &Path) -> Result<()> {
+        self.mode = Mode::read(root)?;
+        self.choosing = !root.join("local").join(FILE).try_exists()?;
         Ok(())
     }
 
     pub(super) fn native(&self) -> bool {
         self.mode == Mode::Native
+    }
+    pub(super) fn legacy(&self) -> bool {
+        self.mode == Mode::Yomori
+    }
+    pub(super) fn multi(&self) -> bool {
+        self.mode == Mode::Multi
+    }
+    pub(super) fn choose_route(&mut self, multi: bool) -> Result<()> {
+        self.select(
+            &packs::home()?,
+            if multi { Mode::Multi } else { Mode::Native },
+        )
+    }
+    pub(super) fn use_legacy(&mut self) -> Result<()> {
+        self.select(&packs::home()?, Mode::Yomori)
     }
 
     pub(super) fn active_id(&self) -> Option<u32> {
@@ -211,6 +234,7 @@ impl Choice {
     fn select(&mut self, root: &Path, next: Mode) -> Result<()> {
         next.save(root)?;
         self.mode = next;
+        self.choosing = false;
         self.invalidate();
         Ok(())
     }
@@ -220,10 +244,7 @@ impl Choice {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = surface::GAP;
             let width = (ui.available_width() - surface::GAP) * 0.5;
-            for (mode, label) in [
-                (Mode::Native, "桌面分身 · 单开"),
-                (Mode::Yomori, "原有通道"),
-            ] {
+            for (mode, label) in [(Mode::Native, "桌面分身"), (Mode::Multi, "多开")] {
                 let selected = self.mode == mode;
                 let pal = controls::palette(ui);
                 let button = if selected {
@@ -321,6 +342,13 @@ impl Choice {
             })
     }
 
+    pub(super) fn requires_attention(&self) -> bool {
+        self.wrapper_conflict()
+            || self
+                .phase()
+                .is_some_and(|p| matches!(p, "review_required" | "restart_required" | "conflict"))
+    }
+
     fn action(&self) -> (&'static str, Option<&'static str>) {
         match self.state.as_ref() {
             _ if self.active_id().is_some() => ("分身已连接", None),
@@ -329,7 +357,7 @@ impl Choice {
             _ if self.phase() == Some("review_required") => ("服务切换待核对", None),
             _ if self.phase() == Some("restart_required") => ("配置已保存 · 待重启", None),
             _ if self.phase() == Some("conflict") => ("配置与备份不一致", None),
-            _ if self.wrapper_conflict() => ("检测到 RDP Wrapper", None),
+            _ if self.wrapper_conflict() => ("分身环境冲突", None),
             Some(Ok(v)) if v["state"] == "absent" => ("尚未打开", Some("打开桌面分身")),
             Some(Ok(v)) if v["state"] == "disconnected" && v["enabled"] == true => {
                 ("分身已断开", Some("重新连接"))
@@ -346,11 +374,12 @@ impl Choice {
                 ui.radio_value(&mut self.activation, Activation::Reboot, "手动重启电脑");
             });
         });
-        caption(
-            ui,
+        ui.add_space(10.);
+        ui.colored_label(
+            controls::palette(ui).launch_orange,
             match self.activation {
-                Activation::Service => "需本人确认。远程桌面会短暂中断。",
-                Activation::Reboot => "仅保存配置，稍后自行重启 Windows。",
+                Activation::Service => "重启服务会中断远程桌面连接。",
+                Activation::Reboot => "只保存配置，重启电脑后生效。",
             },
         );
     }
@@ -366,8 +395,12 @@ impl Choice {
         controls::card(ui, |ui| {
             ui.horizontal(|ui| {
                 let width = ui.available_width() - surface::ICON - surface::GAP;
-                let hint =
-                    controls::left_label(ui, width, surface::ICON, RichText::new(status).size(14.));
+                let hint = controls::left_label(
+                    ui,
+                    width,
+                    surface::ICON,
+                    RichText::new(status).size(surface::BODY).strong(),
+                );
                 if let Some(Err(e)) = &self.state {
                     hint.on_hover_text(format!("{e:#}"));
                 }
@@ -406,63 +439,62 @@ impl Choice {
                     _ => (),
                 }
             }
-            if self.wrapper_conflict() {
-                ui.colored_label(
-                    controls::palette(ui).danger,
-                    "原生分身可能连接超时（516），已暂停连接。",
-                );
-                caption(
-                    ui,
-                    "如需保留现有多开，请勿切换。切换后依赖此组件的多开将不可用。",
-                );
-                if self.transition() == Some(Direction::Native) {
-                    self.activation_choice(ui, allow_change);
-                    if ui
-                        .add_enabled(
-                            allow_change,
-                            primary(ui, "备份并切换到原生环境…").sized(ui.available_width()),
-                        )
-                        .clicked()
-                    {
-                        change = Some(Direction::Native);
-                    }
-                } else {
-                    caption(ui, "请先注销分身。非标准配置需管理员处理。");
-                }
-                return;
-            }
+            ui.add_space(16.);
             if let Some(label) = action {
                 launch = ui
                     .add(primary(ui, label).sized(ui.available_width()))
+                    .on_hover_text("分身与主桌面共享账户和文件")
                     .clicked();
             }
             if let Some(id) = self.active_id() {
                 self.snapshot.show(ui, id);
             }
-            if self.phase() == Some("backed_up") {
-                if self.transition() == Some(Direction::Restore) {
+            if let Some(direction) = self.transition() {
+                if action.is_some() {
+                    ui.add_space(16.);
+                }
+                section(ui, "环境设置", icon::FADERS_HORIZONTAL, |ui| {
+                    let label = match direction {
+                        Direction::Native => {
+                            ui.label("切换后，依赖当前配置的多开将不可用。");
+                            "备份并切换到原生环境…"
+                        }
+                        Direction::Restore => "恢复原多开配置…",
+                    };
                     self.activation_choice(ui, allow_change);
+                    ui.add_space(12.);
                     if ui
                         .add_enabled(
                             allow_change,
-                            surface::Button::secondary(ui, "恢复原多开配置…")
-                                .sized(ui.available_width()),
+                            surface::Button::secondary(ui, label).sized(ui.available_width()),
                         )
                         .clicked()
                     {
-                        change = Some(Direction::Restore);
+                        change = Some(direction);
                     }
-                } else {
-                    caption(ui, "已保留多开配置。要恢复，请先在分身内保存工作并注销。");
-                }
+                });
+            } else if self.wrapper_conflict() {
+                ui.colored_label(
+                    controls::palette(ui).danger,
+                    "请先结束已断开的分身，再切换环境。",
+                );
             }
-            caption(ui, "分身与主桌面共享账户和文件。");
         });
         if launch && self.action().1.is_some() {
             self.viewer = Some(crate::native_session::launch()?);
             self.invalidate();
         }
         Ok(change.map(|direction| (direction, self.activation)))
+    }
+
+    pub(super) fn clear_windows(&mut self) {
+        self.snapshot = Snapshot::default();
+    }
+
+    #[cfg(test)]
+    pub(super) fn example_multi(&mut self) {
+        self.mode = Mode::Multi;
+        self.invalidate();
     }
 
     #[cfg(test)]
@@ -539,14 +571,50 @@ mod tests {
                     |shape| matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()==text),
                 )
             };
-            assert!(has(label), "missing {label}");
+            let configurable = matches!(phase, "original" | "backed_up");
+            assert_eq!(has("环境设置"), configurable);
+            assert_eq!(has(label), !configurable);
             assert_eq!(has("打开桌面分身"), phase == "backed_up");
-            for method in ["重启服务", "手动重启电脑"] {
-                assert_eq!(
-                    has(method),
-                    matches!(phase, "original" | "backed_up"),
-                    "{phase}: {method}"
-                );
+            assert!(!has("重启服务") && !has("手动重启电脑"));
+            if configurable {
+                let pos = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == "环境设置" => {
+                            Some(t.pos + t.galley.size() * 0.5)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                let mut expanded = false;
+                for pressed in [true, false] {
+                    let frame = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                vec2(340., 460.),
+                            )),
+                            events: vec![
+                                egui::Event::PointerMoved(pos),
+                                egui::Event::PointerButton {
+                                    pos,
+                                    pressed,
+                                    button: egui::PointerButton::Primary,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ],
+                            ..Default::default()
+                        },
+                        |ctx| app.panel(ctx),
+                    );
+                    expanded = [label, "重启服务", "手动重启电脑"].iter().all(|text| {
+                        frame.shapes.iter().any(
+                            |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==*text),
+                        )
+                    });
+                }
+                assert!(expanded, "missing {label}");
             }
             assert_eq!(app.session.activation, Activation::Service);
             assert!(app.job.is_none());
@@ -671,21 +739,30 @@ mod tests {
     }
 
     #[test]
-    fn home_shows_only_the_selected_actions_without_setup_commands() {
+    fn first_visit_and_home_keep_scripts_on_their_own_page() {
         for (size, dark) in [(vec2(340., 460.), true), (vec2(420., 680.), false)] {
             let ctx = egui::Context::default();
             theme_mode(&ctx, dark);
             let mut app = Desktop::initial();
             app.page = HOME;
-            app.yomori_offline = true;
-            assert!(app.session.native());
-            for native in [true, false] {
-                if native {
-                    app.session.example("absent");
-                } else {
-                    app.session.example_yomori();
+            app.session.choosing = true;
+            for stage in 0..4 {
+                match stage {
+                    1 => {
+                        app.session.choosing = false;
+                        app.session.example("absent");
+                    }
+                    2 => {
+                        app.session.mode = Mode::Multi;
+                        app.session.invalidate();
+                    }
+                    3 => {
+                        app.page = SCRIPTS;
+                        app.session.example("active");
+                    }
+                    _ => (),
                 }
-                let mut render = || {
+                let mut paint = || {
                     ctx.run(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -694,38 +771,43 @@ mod tests {
                         |ctx| app.panel(ctx),
                     )
                 };
-                let _ = render();
-                let frame = render();
-                let label = |name: &str| {
-                    frame.shapes.iter().find_map(|shape| match &shape.shape {
-                        egui::Shape::Text(t) if t.galley.text() == name => {
-                            let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
-                            assert!(
-                                shape.clip_rect.expand(1.).contains_rect(rect),
-                                "{name}: {rect:?}"
-                            );
-                            Some(rect)
-                        }
-                        _ => None,
-                    })
+                let _ = paint();
+                let frame = paint();
+                let visible = |label: &str| {
+                    frame.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()==label && shape.clip_rect.expand(1.).contains_rect(egui::Rect::from_min_size(t.pos,t.galley.size()))))
                 };
-                assert!(label("Yomori · 可多开").is_none());
-                if native {
-                    assert!(label("我的脚本").is_some());
-                    assert!(label("添加脚本").is_some());
+                for label in ["首页", "脚本", "监控", "社区", "设置"] {
+                    assert!(visible(label), "{size:?} {label}");
+                }
+                if stage < 3 {
+                    assert!(visible("桌面分身") && visible("多开"));
                     for shape in &frame.shapes {
                         if let egui::Shape::Text(text) = &shape.shape {
-                            for internal in ["Yomori", "PowerShell", "run_id", "代理", "native-"]
-                            {
+                            for internal in [
+                                "我的脚本",
+                                "添加脚本",
+                                "一键每日",
+                                "Yomori",
+                                "PowerShell",
+                                "run_id",
+                                "共享账户",
+                                "代理",
+                                "native-",
+                            ] {
                                 assert!(!text.galley.text().contains(internal), "{internal}");
                             }
                         }
                     }
                 }
-                assert_eq!(label("打开桌面分身").is_some(), native);
-                assert_eq!(label("一键每日").is_some(), !native);
-                assert_eq!(label("启动 Yomori").is_some(), !native);
-                assert!(app.job.is_none() && app.session.viewer.is_none());
+                assert_eq!(visible("选择分身方式"), stage == 0);
+                assert_eq!(visible("打开桌面分身"), stage == 1);
+                if stage == 3 {
+                    assert!(visible("我的脚本") && visible("添加脚本"));
+                    assert_eq!(frame.shapes.iter().filter(|shape|matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()=="添加脚本")).count(),1);
+                }
+                assert!(
+                    app.job.is_none() && app.session.viewer.is_none() && app.overview.is_none()
+                );
             }
         }
     }
@@ -736,6 +818,12 @@ mod tests {
         let mut choice = Choice::default();
         assert_eq!(Mode::read(root.path())?, Mode::Native);
         assert!(choice.native() && !root.path().join("local").exists());
+        choice.restore_from(root.path())?;
+        assert!(choice.choosing);
+        choice.select(root.path(), Mode::Multi)?;
+        let mut restored = Choice::default();
+        restored.restore_from(root.path())?;
+        assert!(restored.multi() && !restored.choosing && restored.active_id().is_none());
         choice.select(root.path(), Mode::Yomori)?;
         assert_eq!(Mode::read(root.path())?, Mode::Yomori);
         assert_eq!(

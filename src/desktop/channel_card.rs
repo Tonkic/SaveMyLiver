@@ -256,7 +256,7 @@ impl Desktop {
                             );
                         }
                         if task.is_some_and(|t| t["type"] == "wrapper") {
-                            caption(ui, "进程退出后释放队列");
+                            ui.label("进程退出后释放队列");
                         }
                         if let Some(run) = run {
                             if task.is_some() || uncertain {

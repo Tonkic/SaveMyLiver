@@ -566,16 +566,13 @@ impl Updates {
                 self.restart.request();
                 ui.ctx().request_repaint();
             }
-            caption(
-                ui,
-                if standalone_pet {
-                    "独立桌宠只手动检查，不会下载或重启。测试版可能不稳定。"
-                } else if self.channel == Channel::Beta {
-                    "跟随主线，可能不稳定。空闲时自动更新并重启护肝酱。"
-                } else {
-                    "跟随正式发布。空闲时自动更新并重启护肝酱。"
-                },
-            );
+            ui.label(if standalone_pet {
+                "独立桌宠只手动检查，不会下载或重启。测试版可能不稳定。"
+            } else if self.channel == Channel::Beta {
+                "跟随主线，可能不稳定。空闲时自动更新并重启护肝酱。"
+            } else {
+                "跟随正式发布。空闲时自动更新并重启护肝酱。"
+            });
             if !standalone_pet
                 && self.ready.is_none()
                 && let Some(notice) = self.notice

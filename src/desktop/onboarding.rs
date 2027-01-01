@@ -108,7 +108,7 @@ impl Guide {
         if self.step == Step::Games {
             "选择游戏"
         } else {
-            "护肝酱"
+            "脚本管理"
         }
     }
     pub(super) fn scroll_id(&self) -> u8 {
@@ -144,12 +144,12 @@ impl Guide {
 impl Desktop {
     pub(super) fn setup_run_link(&mut self, ui: &mut Ui) {
         if self.home.step == Step::Run && link(ui, "核对首跑结果") {
-            self.page = HOME;
+            self.page = SCRIPTS;
             self.daily_job(Action::Check);
         }
     }
 
-    pub(super) fn home_page(&mut self, ui: &mut Ui) {
+    pub(super) fn legacy_scripts(&mut self, ui: &mut Ui) {
         if self.home.step == Step::Welcome {
             self.welcome(ui);
             return;
@@ -192,7 +192,7 @@ impl Desktop {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add(surface::Button::tool(ui, icon::HOUSE))
-                            .on_hover_text("回首页")
+                            .on_hover_text("返回脚本")
                             .clicked()
                         {
                             self.home.reset(Step::Welcome);
@@ -264,9 +264,7 @@ impl Desktop {
             .peekable();
         if self.yomori_offline || channels.peek().is_none() {
             ui.strong("旧通道不可用");
-            ui.label(
-                "请先返回首页，再到「设置 → 分身方式」选择桌面分身，或在原通道恢复后重新检测。",
-            );
+            ui.label("原通道恢复后可重新检测。");
         } else {
             if link(ui, "复制提示词") {
                 self.home.copy_prompt(ui);
@@ -351,7 +349,7 @@ mod tests {
             ),
         ] {
             let mut app = Desktop::initial();
-            app.page = HOME;
+            app.page = SCRIPTS;
             app.session.example_yomori();
             app.home.step = Step::Environment;
             app.home.games = vec!["示例游戏".into()];
@@ -379,7 +377,7 @@ mod tests {
         for size in [vec2(340., 460.), vec2(420., 680.)] {
             for dark in [false, true] {
                 let mut app = Desktop::initial();
-                app.page = HOME;
+                app.page = SCRIPTS;
                 app.session.example_yomori();
                 app.yomori_offline = true;
                 let ctx = egui::Context::default();
@@ -403,7 +401,7 @@ mod tests {
                         "设置",
                         "游戏日常",
                         "一键每日",
-                        "发送给 AI 后可自动安装并试跑脚本",
+                        "脚本",
                         "复制提示词",
                         "选择游戏",
                     ] {
@@ -446,7 +444,7 @@ mod tests {
     fn narrow_home_keeps_game_picker_and_more_menu_separate() {
         for target in ["16 款", icon::DOTS_THREE] {
             let mut app = Desktop::initial();
-            app.page = HOME;
+            app.page = SCRIPTS;
             app.session.example_yomori();
             app.home.directory.example();
             let ctx = egui::Context::default();
@@ -516,7 +514,7 @@ mod tests {
     fn copy_without_selecting_a_channel_only_sends_text_to_the_clipboard() {
         for step in [Step::Welcome, Step::Handoff, Step::Environment] {
             let mut app = Desktop::initial();
-            app.page = HOME;
+            app.page = SCRIPTS;
             app.session.example_yomori();
             app.home.step = step;
             if step != Step::Welcome {

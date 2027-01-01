@@ -70,6 +70,47 @@
   ],
   "prompts": [
     {
+      "id": "306aa76ca9e64800a7a1344a649edf57",
+      "goal": "session",
+      "text": "首页现在不知道该点什么。请恢复首次引导，让我直接选桌面分身或多开。多开由护肝酱自己实现，原来的通道留给已经配置过的人。脚本单独放一页，按钮之间多留点空白，旁边和下面不要常驻解释小字。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-01",
+      "capturedAt": "2027-01-01T23:18:32+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/assistance.rs",
+        "src/desktop/channel_card.rs",
+        "src/desktop/child_access.rs",
+        "src/desktop/controls.rs",
+        "src/desktop/landing.rs",
+        "src/desktop/multi_view.rs",
+        "src/desktop/native_automation.rs",
+        "src/desktop/native_automation/view.rs",
+        "src/desktop/onboarding.rs",
+        "src/desktop/onboarding/daily.rs",
+        "src/desktop/onboarding/directory.rs",
+        "src/desktop/onboarding/progress.rs",
+        "src/desktop/onboarding/quick.rs",
+        "src/desktop/onboarding/welcome.rs",
+        "src/desktop/overview.rs",
+        "src/desktop/session_choice.rs",
+        "src/desktop/update.rs",
+        "src/migration/mod.rs",
+        "src/migration/tests.rs",
+        "src/multi_session/mod.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts",
+        "monitor"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "d08a519cfa9d48bf98998f874b2d7729",
       "goal": "session",
       "text": "把复杂性留在内部，把简单性留给用户。打开护肝酱就能用桌面分身，在同一个管理器里添加和运行脚本，不要让用户敲命令、手动查代理或另开面板。其他项目只作参考，安装时不要捆绑第三方主控，也不要打断用户原有任务。",

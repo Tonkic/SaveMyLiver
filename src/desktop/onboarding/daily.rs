@@ -328,7 +328,7 @@ impl Desktop {
             Action::Start | Action::Check => {
                 self.home.review = v;
                 self.home.step = Step::Run;
-                if action == Action::Start && self.page == HOME {
+                if action == Action::Start && self.page == SCRIPTS {
                     self.page = 0;
                 }
             }
@@ -455,7 +455,7 @@ impl Desktop {
                         text(&self.home.review["task"])
                     ),
                 );
-                caption(ui, "护肝酱不会替你打开定时开关。");
+                ui.label("护肝酱不会替你打开定时开关。");
                 if primary_action(ui, "已在 Yomori 设置好") || link(ui, "暂时不用") {
                     self.home.next_game();
                 }
@@ -481,7 +481,6 @@ impl Desktop {
                 self.home.reset(Step::Games);
             }
         } else {
-            caption(ui, "先看执行范围，再预览配置。现在不会运行游戏。");
             let shown = choices
                 .iter()
                 .take_while(|c| c["primary"] == true || c["request"]["task_id"].is_string())

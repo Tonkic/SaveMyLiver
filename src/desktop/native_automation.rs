@@ -1,5 +1,5 @@
-//! Shared home/monitor state. Rendering alone never opens an agent connection.
-use super::{Ui, caption, controls, egui, mpsc, primary, surface};
+//! Shared scripts/monitor state. Rendering alone never opens an agent connection.
+use super::{Ui, controls, egui, mpsc, primary, surface};
 use crate::{
     script_engine::{Store, Task, inspect},
     scripts::providers::execute,

@@ -40,6 +40,7 @@ fn legacy_home_is_not_a_channel_override_or_a_migration() -> Result<()> {
     for (value, expected) in [
         ("\"yomori\"\r\n", BackendKind::Yomori),
         ("\"native\"", BackendKind::Native),
+        ("\"multi\"", BackendKind::Multi),
     ] {
         fs::write(&pref, value)?;
         assert_eq!(home_backend(root)?, expected);
@@ -60,7 +61,7 @@ fn invalid_home_never_selects_another_session_or_rewrites_settings() -> Result<(
     let root = tmp.path();
     fs::create_dir(root.join("local"))?;
     let pref = root.join("local/desktop_session.json");
-    for bad in ["{", "null", "0", r#""multi""#, r#"{"native":null}"#] {
+    for bad in ["{", "null", "0", r#""other""#, r#"{"native":null}"#] {
         fs::write(&pref, bad)?;
         assert!(home_backend(root).is_err());
         assert_eq!(fs::read(&pref)?, bad.as_bytes());

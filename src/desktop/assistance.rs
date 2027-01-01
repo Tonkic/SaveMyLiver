@@ -263,7 +263,7 @@ impl Desktop {
                 .any(|row| row["pack"] == r["pack"] && row["digest"] == r["digest"])
                 && verified(&r)
             {
-                caption(ui, "修复版已启用，运行前请核对授权。");
+                ui.label("修复版已启用，运行前请核对授权。");
                 return;
             }
             ui.strong(if verified(&r) {

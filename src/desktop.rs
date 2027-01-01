@@ -24,6 +24,8 @@ mod controls;
 mod download;
 mod native_automation;
 pub(crate) use child_access::choose_child_access;
+mod landing;
+mod multi_view;
 mod onboarding;
 mod overview;
 mod resources;
@@ -33,11 +35,19 @@ use controls::{Palette, activities, empty, game, section};
 mod pet;
 mod tray;
 pub(crate) mod update;
-const ICONS: [&str; 3] = [icon::PULSE, icon::COMPASS, icon::FADERS_HORIZONTAL];
-const SHORT: [&str; 3] = ["监控", "社区", "设置"];
-const TITLES: [&str; 3] = ["运行监控", "社区", "设置"];
+const ICONS: [&str; 5] = [
+    icon::PULSE,
+    icon::COMPASS,
+    icon::FADERS_HORIZONTAL,
+    icon::HOUSE,
+    icon::STACK,
+];
+const SHORT: [&str; 5] = ["监控", "社区", "设置", "首页", "脚本"];
+const TITLES: [&str; 5] = ["运行监控", "社区", "设置", "护肝酱", "脚本管理"];
 // Keep the existing page IDs used by tray and pet commands.
 const HOME: usize = 3;
+const SCRIPTS: usize = 4;
+const PAGES: [usize; 5] = [HOME, SCRIPTS, 0, 1, 2];
 fn icon_rgba_64(png: &[u8]) -> egui::IconData {
     let decoded = image::load_from_memory(png)
         .expect("embedded SaveMyLiver PNG")
@@ -374,7 +384,7 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
             let mut desktop = Desktop::new();
             theme_mode(&cc.egui_ctx, desktop.dark_mode);
             if companion {
-                if !desktop.session.native() {
+                if desktop.session.legacy() {
                     desktop.check_yomori(true);
                 }
                 desktop.standalone_pet = true;
@@ -391,11 +401,10 @@ fn primary(ui: &Ui, text: impl Into<String>) -> surface::Button {
     surface::Button::primary(ui, text)
 }
 fn caption(ui: &mut Ui, text: impl Into<String>) {
-    let pal = controls::palette(ui);
     ui.label(
         RichText::new(text.into())
-            .size(surface::CAPTION)
-            .color(pal.muted),
+            .size(surface::BODY)
+            .color(controls::palette(ui).ink),
     );
 }
 fn targets() -> Result<Vec<String>> {
@@ -431,6 +440,8 @@ struct Desktop {
     page: usize,
     home: onboarding::Guide,
     session: session_choice::Choice,
+    multi_view: multi_view::Panel,
+    guide_open: bool,
     automation: native_automation::Panel,
     mine: bool,
     connection: String,
@@ -480,6 +491,8 @@ impl Desktop {
             page: 0,
             home: onboarding::Guide::default(),
             session: session_choice::Choice::default(),
+            multi_view: multi_view::Panel::default(),
+            guide_open: false,
             automation: native_automation::Panel::default(),
             mine: false,
             connection: String::new(),
@@ -713,7 +726,7 @@ impl Desktop {
                     Ok(v) if v["running"] != true => {
                         self.yomori_offline = true;
                         self.connection_state = None;
-                        self.connection = "Yomori 未就绪，请在首页检查运行环境".into();
+                        self.connection = "原有通道未就绪，请在脚本页检查运行环境".into();
                         self.message = self.connection.clone();
                         self.result = serde_json::to_string_pretty(&v).ok();
                     }
@@ -852,7 +865,7 @@ impl Desktop {
     }
     fn target_picker(&mut self, ui: &mut Ui) {
         if self.targets.is_empty() {
-            caption(ui, "暂无可用通道或已登记目标（请先启动 Yomori）");
+            caption(ui, "暂无可用通道");
             return;
         }
         let old = self.target.clone();
@@ -982,7 +995,7 @@ impl Desktop {
         }
     }
     fn actions(&mut self, ui: &mut Ui, id: &str, row: &Value) {
-        if row["visual"] == true {
+        if row["visual"] == true && self.session.legacy() {
             self.target_picker(ui);
             ui.add_enabled_ui(!self.target.is_empty(), |ui| {
                 ui.horizontal(|ui| {
@@ -1416,12 +1429,13 @@ impl Desktop {
             self.refresh_runs();
         }
         channel_card::gauge(ui, &self.resources);
-        if self.session.native() {
-            if let Err(error) = self.session.native_card(ui, false) {
-                self.message = format!("无法读取桌面分身：{error:#}");
+        if !self.session.legacy() {
+            if self.session.multi() {
+                self.multi_view.monitor(ui);
+            } else {
+                controls::card(ui, |ui| self.automation.show_run(ui, self.full_access));
             }
-            controls::card(ui, |ui| self.automation.show_run(ui, self.full_access));
-            if !self.daily_running() && self.runs.values().all(|run| run["status"] != "running") {
+            if !self.daily_running() && self.runs.values().all(|run| run["state"] != "running") {
                 return;
             }
             caption(ui, "原有通道");
@@ -1621,8 +1635,6 @@ impl Desktop {
         controls::settings_heading(ui, "工具与接入", None);
         controls::list_panel(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.;
-            section(ui, "辅助脚本", icon::STACK, |ui| self.scripts(ui));
-            controls::hairline(ui);
             section(ui, "分身方式", icon::SHIELD_CHECK, |ui| {
                 self.session_preferences(ui)
             });
@@ -1699,9 +1711,6 @@ impl Desktop {
                         self.start_kind(JobKind::McpRegister, false, move || connect::setup(&p));
                     }
                 });
-                if let Ok(dir) = packs::home() {
-                    caption(ui, dir.join("local/targets.json").display().to_string());
-                }
             });
         });
     }
@@ -1738,7 +1747,7 @@ impl Desktop {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if self.page != HOME || !self.home.is_welcome() {
+                    if self.page != HOME {
                         let (avatar_rect, _) =
                             ui.allocate_exact_size(vec2(26., 26.), egui::Sense::hover());
                         ui.painter().image(
@@ -1748,7 +1757,7 @@ impl Desktop {
                             Color32::WHITE,
                         );
                     }
-                    let title = if self.page == HOME {
+                    let title = if self.page == SCRIPTS && !self.home.is_welcome() {
                         self.home.title()
                     } else {
                         TITLES[self.page]
@@ -1760,6 +1769,10 @@ impl Desktop {
                         } else {
                             (icon::MOON, "切换深色外观")
                         };
+                        if self.page == HOME && controls::icon_btn(ui, icon::INFO, "使用引导", true)
+                        {
+                            self.guide_open = true;
+                        }
                         if controls::icon_btn(ui, glyph, tip, true) {
                             toggle_theme = true;
                         }
@@ -1797,13 +1810,9 @@ impl Desktop {
                 );
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = surface::HALF_GAP;
-                    let width = (ui.available_width() - 3. * ui.spacing().item_spacing.x) / 4.;
-                    for i in [HOME, 0, 1, 2] {
-                        let (symbol, name) = if i == HOME {
-                            (icon::HOUSE, "首页")
-                        } else {
-                            (ICONS[i], SHORT[i])
-                        };
+                    let width = (ui.available_width() - 4. * ui.spacing().item_spacing.x) / 5.;
+                    for i in PAGES {
+                        let (symbol, name) = (ICONS[i], SHORT[i]);
                         if controls::nav_item(ui, width, symbol, name, self.page == i) {
                             self.page = i;
                             if !busy {
@@ -1888,7 +1897,7 @@ impl Desktop {
                     .id_salt((
                         self.page,
                         self.mine,
-                        if self.page == HOME {
+                        if self.page == SCRIPTS {
                             self.home.scroll_id()
                         } else {
                             0
@@ -1896,16 +1905,19 @@ impl Desktop {
                     ))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let interactive =
-                            !busy || self.page == 0 || (self.page == HOME && self.checking);
+                        let interactive = !busy
+                            || self.page == 0
+                            || (matches!(self.page, HOME | SCRIPTS) && self.checking);
                         ui.add_enabled_ui(interactive, |ui| match self.page {
-                            HOME => self.home_page(ui),
+                            HOME => self.landing(ui),
+                            SCRIPTS => self.scripts_page(ui),
                             0 => self.monitor(ui),
                             1 => self.community(ui),
                             _ => self.settings(ui),
                         });
                     });
             });
+        self.show_guide(ctx);
         let width = (ctx.screen_rect().width() - 40.).min(400.);
         if let Some(text) = &self.detail {
             let mut open = true;
@@ -2002,7 +2014,7 @@ impl Desktop {
     }
 }
 
-// Callers sort by game first. The settings page already supplies its own panel.
+// Callers sort by game first. Scripts supplies its own panel.
 fn activity_list(
     ui: &mut Ui,
     rows: &[Value],
@@ -2045,8 +2057,7 @@ fn card_row_header(ui: &mut Ui, width: f32, title: &str, sub: &str, expanded: bo
     controls::row_feedback(ui, &resp);
     let mid = rect.left_center() + vec2(6., 0.);
     let text_width = rect.width() - 34.;
-    controls::single_line(ui, mid - vec2(0., 10.), text_width, title, 16., pal.ink);
-    controls::single_line(ui, mid + vec2(0., 11.), text_width, sub, 14., pal.muted);
+    controls::single_line(ui, mid, text_width, title, 16., pal.ink);
     let p = ui.painter();
     p.text(
         rect.right_center() - vec2(12., 0.),
@@ -2077,7 +2088,7 @@ impl eframe::App for Desktop {
         }
         if !self.standalone_pet && self.tray.is_none() {
             self.tray = Some(tray::TrayIcon::spawn(ctx.clone(), self.pet_enabled));
-            if !self.session.native() {
+            if self.session.legacy() {
                 self.check_yomori(true);
             }
         }
@@ -2210,21 +2221,30 @@ impl eframe::App for Desktop {
             }
         }
         self.poll();
-        let native_home = self.page == HOME && self.home.is_welcome() && self.session.native();
-        let native_monitor = self.page == 0 && self.session.native();
-        if native_home || native_monitor {
+        let choosing = self.session.choosing && self.page == HOME;
+        let native_visible =
+            !choosing && self.session.native() && matches!(self.page, HOME | SCRIPTS);
+        if native_visible {
+            if self.page != HOME {
+                self.session.clear_windows();
+            }
             if self.job.is_none() || !matches!(self.job_kind, JobKind::Environment) {
                 self.session.tick(ctx);
             }
         } else {
             self.session.leave_home();
         }
-        self.automation
-            .tick(ctx, self.session.active_id(), native_home || native_monitor);
+        let multi_visible = !choosing && self.session.multi() && matches!(self.page, HOME | 0);
+        self.multi_view.tick(ctx, multi_visible);
+        self.automation.tick(
+            ctx,
+            self.session.active_id(),
+            self.page == SCRIPTS && !self.session.legacy(),
+        );
         if self.page == 0 {
             self.resources.tick();
-        } else if self.page == HOME {
-            if !native_home {
+        } else if matches!(self.page, HOME | SCRIPTS) {
+            if self.session.legacy() && self.page == SCRIPTS {
                 self.refresh_overview_if_due();
                 self.check_daily_if_due(ctx);
             }

@@ -597,7 +597,7 @@ fn navigation_keeps_the_same_target_when_selected_or_pressed() {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        let tab = (width - 24. - 3. * surface::HALF_GAP) / 4.;
+                        let tab = (width - 24. - 4. * surface::HALF_GAP) / 5.;
                         hit = nav_item(ui, tab, icon::HOUSE, "首页", active);
                     });
                 },

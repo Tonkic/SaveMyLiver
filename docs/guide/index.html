@@ -21,31 +21,30 @@
     <a href="#help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.8m0 3v.2"/></svg>排障</a>
   </nav>
   <section id="install" aria-labelledby="start">
-    <div class="row"><h2 id="start">打开桌面分身</h2><a class="action" href="https://gitee.com/savemyliver/SaveMyLiver/releases">下载 Windows 版</a></div>
+    <div class="row"><h2 id="start">选择分身方式</h2><a class="action" href="https://gitee.com/savemyliver/SaveMyLiver/releases">下载 Windows 版</a></div>
     <div class="choices" role="radiogroup" aria-label="分身模式">
       <input type="radio" name="mode" id="solo" checked aria-controls="single-session">
-      <label for="solo">单开</label>
+      <label for="solo">桌面分身</label>
       <input type="radio" name="mode" id="multi" aria-controls="multiple-sessions">
       <label for="multi">多开</label>
     </div>
     <article id="single-session">
       <p class="notice">分身与主桌面共享账户和文件。</p>
       <ol class="route">
-        <li>打开护肝酱，首页默认显示<strong>桌面分身</strong>。</li>
+        <li>首次打开护肝酱，选择<strong>桌面分身</strong>。需要帮助时，打开首页右上角的使用引导。</li>
         <li>点<strong>「打开桌面分身」</strong>，按提示确认创建。</li>
         <li>新窗口显示 Windows 桌面，就连好了。</li>
       </ol>
-      <details><summary>怎么运行本机脚本？</summary><p>在首页「我的脚本」添加可信脚本。在分身里双击护肝酱，选择「启用自动化」并核准脚本。返回首页，点「连接已授权的分身」，选择脚本并确认运行。</p></details>
+      <details><summary>怎么运行本机脚本？</summary><p>在「脚本」页添加可信脚本。在分身里双击护肝酱，选择「启用自动化」并核准脚本。返回「脚本」页，点「连接分身」，核对资源预算后确认运行。</p></details>
     </article>
     <article id="multiple-sessions">
-      <p class="notice">安装包未通过检查就别运行。请逐个核对分身和任务，亲自登录并确认授权。</p>
+      <p class="notice">多开只使用 Windows 已支持的会话，不代登录，也不能运行脚本。</p>
       <ol class="route">
-        <li>已配置多个旧通道时，打开<strong>设置 → 分身方式</strong>。</li>
-        <li>选择<strong>原有通道</strong>，回首页核对任务。</li>
-        <li>告诉 AI 每个分身要跑什么，核对目标再启动。</li>
+        <li>在首页选择<strong>多开</strong>，查看本机其他会话。</li>
+        <li>通过预检后，选择<strong>打开本机登录窗口</strong>并确认。</li>
+        <li>用另一个获准的账户自行登录。如果系统提示断开现有用户，请取消。</li>
       </ol>
-      <details><summary>怎么连接通道？</summary><p>在 Yomori「设置 → 开发者」开启 MCP。回护肝酱首页，点「… → 手动配置 → 连接分身」。</p></details>
-      <details><summary>没有原有通道？</summary><p>直接使用桌面分身。独立多会话目前只支持查看和核对连接计划，不会代替你登录。</p></details>
+      <details><summary>没有登录入口？</summary><p>普通单用户电脑不提供新开会话入口。需要一张额外桌面时，请在首页选择「桌面分身」。</p></details>
     </article>
     <a class="more" href="https://github.com/Tonkic/SaveMyLiver/blob/main/INSTALL.md">完整安装说明</a>
   </section>
@@ -59,7 +58,7 @@
     <article class="setup" id="first">
       <p class="notice">发送默认提示词会授权 AI 安装第三方脚本，并为每款游戏试跑一次，可能消耗资源。完全访问允许本机 AI 免审批操作。</p>
       <ol class="route">
-        <li><b>选择游戏</b><p>选择「原有通道」后，在首页选择游戏。</p></li>
+        <li><b>选择游戏</b><p>已有旧通道时，在「设置 → 分身方式」选择「使用原有通道」，再到「脚本」页选择游戏。</p></li>
         <li><b>复制提示词</b><p>复制不会执行。确认完全访问权限后，再发给已接入的 AI。</p></li>
         <li><b>启用任务</b><p>亲自登录、核对预算，在 Yomori 启用任务。试跑后回游戏确认结果。</p></li>
       </ol>
@@ -68,7 +67,7 @@
     <article class="run" id="later">
       <p class="notice"><b>确认启动会操作游戏，可能消耗资源。</b>需要完全访问权限。不要同时点 Yomori 的「开始」。</p>
       <ol class="route">
-        <li><b>一键每日</b><p>首页的「游戏日常」检查通过后再点。</p></li>
+        <li><b>一键每日</b><p>「脚本」页的「游戏日常」检查通过后再点。</p></li>
         <li><b>确认启动</b><p>核对分身画面、任务和预算。只提交当前分身的勾选项。</p></li>
         <li><b>查看监控</b><p>可在这里停止。队列结束后，回游戏确认奖励。</p></li>
       </ol>
@@ -84,7 +83,7 @@
       <li><b>安装或更新</b><p>到「我的活动」查看。安装不会运行游戏或授权操作。</p></li>
     </ol>
     <a class="more" href="#play">下一步：运行活动 →</a>
-    <details><summary>从本地导入</summary><p>确认来源可信后，在「设置 → 辅助脚本 → 导入」选择 .smlpack 文件。</p></details>
+    <details><summary>从本地导入</summary><p>确认来源可信后，在「脚本 → 辅助脚本 → 导入」选择 .smlpack 文件。</p></details>
     <details><summary>回滚或卸载</summary><p>在活动的「更多」里操作。回滚需要历史版本，不能撤销游戏内操作。卸载后可能显示同名内置包。</p></details>
   </section>
   <section id="play" aria-labelledby="play-title">
@@ -100,10 +99,10 @@
   </section>
   <section id="help" aria-labelledby="faq">
     <h2 id="faq">卡在哪里？</h2>
-    <details><summary>没有「一键每日」</summary><p>这个入口用于已经配置好的旧通道。桌面分身请在首页「我的脚本」运行已授权的脚本。</p></details>
-    <details><summary>「一键每日」是灰色的</summary><p>检查分身连接、预设绑定和任务开关，再点首页圆箭头。这里只支持已启用的旧版脚本任务，不支持新版日历任务。</p></details>
+    <details><summary>没有「一键每日」</summary><p>这个入口用于已经配置好的旧通道。桌面分身请在「脚本」页运行已授权的脚本。</p></details>
+    <details><summary>「一键每日」是灰色的</summary><p>检查分身连接、预设绑定和任务开关，再点「脚本」页的圆箭头。这里只支持已启用的旧版脚本任务，不支持新版日历任务。</p></details>
     <details><summary>AI 找不到工具</summary><p>在护肝酱「设置 → 高级」注册 AI 客户端，再重启客户端。</p></details>
-    <details><summary>已连接，但 AI 看不到画面</summary><p>先停下。单开检查分身内的画面授权；多开检查 Yomori 显存直连，保持预览可见。确认 AI 收到 D3D11 原生图片再继续，不用主桌面截图代替。</p></details>
+    <details><summary>已连接，但 AI 看不到画面</summary><p>先停下。桌面分身检查画面授权；原有通道检查 Yomori 显存直连，保持预览可见。多开不支持取帧。确认 AI 收到 D3D11 原生图片再继续，不用主桌面截图代替。</p></details>
     <details><summary>显示「任务待确认」</summary><p>不要重复启动。到「监控」核对原分身，确认游戏结果、脚本退出和键鼠释放。<a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/evidence-memory.md#队列状态与未决标记恢复">恢复说明 ↗</a></p></details>
     <details><summary>分身环境冲突或服务切换待核对</summary><p>切换可能中断其他连接。先保存所有人的工作，由管理员核对。不要重复提交或直接重启。</p></details>
   </section>

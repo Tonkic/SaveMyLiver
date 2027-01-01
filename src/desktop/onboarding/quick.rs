@@ -201,8 +201,8 @@ impl Desktop {
                 left,
                 rect.right() - left.x,
                 &summary,
-                surface::CAPTION,
-                if ready { pal.link_blue } else { pal.muted },
+                surface::BODY,
+                if ready { pal.link_blue } else { pal.ink },
             );
             status.on_hover_text(&summary);
             let idle = self.job.is_none() && self.home.quick.reading.is_none();
@@ -248,7 +248,7 @@ impl Desktop {
     }
 
     pub(super) fn review_quick(&mut self, ui: &mut Ui) {
-        if link(ui, "返回首页") {
+        if link(ui, "返回脚本") {
             self.home.reset(Step::Welcome);
             return;
         }
@@ -261,7 +261,7 @@ impl Desktop {
             return;
         }
         if self.connection_state.is_none() || !self.full_access {
-            caption(ui, "请检查 Yomori 连接和完全访问权限，再返回首页刷新。");
+            ui.label("请先核对通道连接和完全访问权限。");
             return;
         }
         let mut groups: BTreeMap<String, Vec<Item>> = BTreeMap::new();
@@ -376,7 +376,7 @@ impl Desktop {
         match result {
             Ok(v) => {
                 self.message = format!("已提交 {} 项 · 请核对运行进度", v["submitted"]);
-                if self.page == HOME {
+                if self.page == SCRIPTS {
                     self.page = 0;
                 }
             }
@@ -391,7 +391,7 @@ impl Desktop {
 #[cfg(test)]
 impl Desktop {
     pub(in crate::desktop) fn daily_example(&mut self, review: bool) {
-        self.page = HOME;
+        self.page = SCRIPTS;
         self.session.example_yomori();
         self.full_access = true;
         self.connection_state = Some(

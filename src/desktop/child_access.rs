@@ -1,6 +1,6 @@
 //! The child opens a local choice, never the elevated manager. The choice
 //! does not itself grant any right: each service repeats its own checks.
-use super::{caption, egui, primary, surface, theme_mode};
+use super::{egui, primary, surface, theme_mode};
 use anyhow::{Result, ensure};
 use std::{cell::Cell, rc::Rc};
 
@@ -16,16 +16,15 @@ struct Choice(Rc<Cell<Access>>);
 impl eframe::App for Choice {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(8.);
+            ui.add_space(18.);
             ui.heading("允许主桌面做什么？");
-            ui.add_space(10.);
+            ui.add_space(24.);
             let width = ui.available_width();
             if ui.add(primary(ui, "启用自动化").sized(width)).clicked() {
                 self.0.set(Access::Automation);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            caption(ui, "下一步选择允许的脚本和画面，最多 30 分钟。");
-            ui.add_space(10.);
+            ui.add_space(14.);
             if ui
                 .add(surface::Button::secondary(ui, "仅查看窗口").sized(width))
                 .clicked()
@@ -33,8 +32,7 @@ impl eframe::App for Choice {
                 self.0.set(Access::Inventory);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            caption(ui, "仅提供窗口清单，最多 5 分钟，不截图、不操作。");
-            ui.add_space(10.);
+            ui.add_space(14.);
             if ui.button("取消").clicked() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }

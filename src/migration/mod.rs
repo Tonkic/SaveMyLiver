@@ -57,7 +57,8 @@ pub(crate) fn home_backend(root: &Path) -> Result<crate::backend::BackendKind> {
     match serde_json::from_slice::<String>(&bytes).as_deref() {
         Ok("native") => Ok(BackendKind::Native),
         Ok("yomori") => Ok(BackendKind::Yomori),
-        _ => anyhow::bail!("desktop_session.json 仅支持 native 或 yomori"),
+        Ok("multi") => Ok(BackendKind::Multi),
+        _ => anyhow::bail!("无法识别已保存的分身方式"),
     }
 }
 

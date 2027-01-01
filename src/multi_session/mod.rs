@@ -16,6 +16,26 @@ use serde::Serialize;
 use serde_json::{Value, json};
 #[cfg(any(windows, test))]
 use std::collections::BTreeSet;
+#[cfg(windows)]
+use std::{
+    mem::size_of,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+#[cfg(windows)]
+use windows::{
+    Win32::System::{
+        RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId},
+        SystemInformation::{GetSystemDirectoryW, GetVersionExW, OSVERSIONINFOEXW},
+    },
+    core::w,
+};
+#[cfg(windows)]
+use windows_sys::Win32::System::Services::{
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_HANDLE,
+    SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+    SERVICE_STATUS_PROCESS,
+};
 
 #[cfg(any(windows, test))]
 const MAX_SESSIONS: usize = 128;
@@ -72,6 +92,11 @@ impl Session {
             state,
             windows_id: row.id,
         })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn label(&self) -> String {
+        format!("会话 {}", self.windows_id)
     }
 
     pub(crate) fn key(&self) -> &SessionKey {
@@ -170,6 +195,29 @@ fn selected<'a>(key: &SessionKey, live: &'a [Session]) -> Result<&'a Session> {
     Ok(session)
 }
 
+fn same_slot(a: &Session, b: &Session) -> bool {
+    a.windows_id == b.windows_id
+        && a.key.backend == b.key.backend
+        && a.key.session_id == b.key.session_id
+}
+
+/// Revalidate the exact session slot and login generation against a fresh inventory.
+pub(crate) fn recheck(expected: &Session, live: &[Session]) -> Result<Session> {
+    let mut matches = live.iter().filter(|session| same_slot(expected, session));
+    let current = matches
+        .next()
+        .context("multi-session disappeared before refresh")?;
+    ensure!(
+        matches.next().is_none(),
+        "ambiguous multi-session slot during refresh"
+    );
+    ensure!(
+        expected.same_generation(current),
+        "multi-session login generation changed"
+    );
+    Ok(current.clone())
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ConnectDisposition {
@@ -204,16 +252,6 @@ pub(crate) fn connect(
         runtime: Runtime::new(session.key.clone(), false, [])?,
         disposition,
     })
-}
-
-/// Revalidate the exact session slot and generation against a fresh inventory.
-pub(crate) fn recheck(expected: &Session, live: &[Session]) -> Result<Session> {
-    let current = selected(&expected.key, live)?;
-    ensure!(
-        expected.same_generation(current),
-        "multi-session identity or login generation changed"
-    );
-    Ok(current.clone())
 }
 
 #[cfg(windows)]
@@ -332,6 +370,130 @@ pub(crate) fn list() -> Result<Vec<Session>> {
 #[cfg(not(windows))]
 pub(crate) fn list() -> Result<Vec<Session>> {
     anyhow::bail!("multi-session discovery requires Windows")
+}
+
+#[cfg(windows)]
+struct ServiceHandle(SC_HANDLE);
+
+#[cfg(windows)]
+impl Drop for ServiceHandle {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseServiceHandle(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn active_console() -> Result<()> {
+    let mut current = 0;
+    unsafe { ProcessIdToSessionId(std::process::id(), &mut current) }?;
+    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    ensure!(
+        current != 0 && current != u32::MAX && current == console,
+        "请从本机活动控制台打开 Windows 客户端，不能从服务或其他会话启动"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+fn term_service_running() -> Result<()> {
+    use std::ptr::null;
+    let manager = unsafe { OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT) };
+    ensure!(!manager.is_null(), "无法打开 Windows 服务管理器");
+    let manager = ServiceHandle(manager);
+    let service = unsafe { OpenServiceW(manager.0, w!("TermService").0, SERVICE_QUERY_STATUS) };
+    ensure!(!service.is_null(), "无法查询远程桌面服务");
+    let service = ServiceHandle(service);
+    let mut status = SERVICE_STATUS_PROCESS::default();
+    let mut needed = 0;
+    ensure!(
+        unsafe {
+            QueryServiceStatusEx(
+                service.0,
+                SC_STATUS_PROCESS_INFO,
+                (&mut status as *mut SERVICE_STATUS_PROCESS).cast(),
+                size_of::<SERVICE_STATUS_PROCESS>() as u32,
+                &mut needed,
+            )
+        } != 0,
+        "无法核对远程桌面服务状态"
+    );
+    ensure!(
+        status.dwCurrentState == SERVICE_RUNNING && status.dwProcessId != 0,
+        "Windows 远程桌面服务未运行，已安全停止"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+fn system_mstsc() -> Result<PathBuf> {
+    let mut buffer = [0u16; 32768];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+    ensure!(len > 0 && len < buffer.len(), "无法确认 Windows 系统目录");
+    let directory = String::from_utf16(&buffer[..len]).context("Windows 系统目录无效")?;
+    let path = PathBuf::from(directory).join("mstsc.exe");
+    ensure!(
+        path.is_absolute() && path.is_file(),
+        "系统目录中没有可用的 mstsc.exe"
+    );
+    Ok(path)
+}
+
+#[cfg(any(windows, test))]
+fn mstsc_arguments() -> [&'static str; 3] {
+    ["/v:127.0.0.1", "/prompt", "/public"]
+}
+
+// OSVERSIONINFOEXW: require an application server, not a workstation, DC,
+// single-user terminal service or just the unrelated child-session flag.
+#[cfg(any(windows, test))]
+fn concurrent_host(product: u8, suites: u16, child: Option<u32>) -> bool {
+    const VER_NT_SERVER: u8 = 3;
+    const VER_SUITE_TERMINAL: u16 = 0x10;
+    const VER_SUITE_SINGLEUSERTS: u16 = 0x100;
+    product == VER_NT_SERVER
+        && suites & (VER_SUITE_TERMINAL | VER_SUITE_SINGLEUSERTS) == VER_SUITE_TERMINAL
+        && child.is_none()
+}
+
+#[cfg(windows)]
+fn client_path() -> Result<PathBuf> {
+    active_console()?;
+    let mut os = OSVERSIONINFOEXW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOEXW>() as u32,
+        ..Default::default()
+    };
+    // The API reads the leading size to select the extended structure.
+    unsafe { GetVersionExW((&mut os as *mut OSVERSIONINFOEXW).cast()) }
+        .context("无法核对系统类型")?;
+    ensure!(
+        concurrent_host(os.wProductType, os.wSuiteMask, child_session()?),
+        "未确认本机支持多用户远程桌面，或桌面分身仍在使用"
+    );
+    term_service_running()?;
+    system_mstsc()
+}
+
+#[cfg(windows)]
+pub(crate) fn client_ready() -> Result<()> {
+    client_path().map(drop)
+}
+
+/// UI confirmation is for a visible local client, never a specific login.
+#[cfg(windows)]
+pub(crate) fn open_client() -> Result<std::process::Child> {
+    let path = client_path()?;
+    active_console()?;
+    let directory = path.parent().context("mstsc.exe 缺少系统目录")?;
+    Command::new(&path)
+        .current_dir(directory)
+        .args(mstsc_arguments())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("无法启动系统 Windows 客户端: {}", path.display()))
 }
 
 /// Explicit inspection, not a login. Re-read the inventory before reporting
@@ -472,6 +634,48 @@ mod tests {
         assert_ne!(old[0].key, new_logon[0].key);
         assert!(recheck(&old[0], &new_logon).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn refresh_distinguishes_state_change_disappearance_and_new_generation() -> Result<()> {
+        let old = inventory(
+            1,
+            [RawSession {
+                disconnect: 12,
+                ..row(2, RawState::Disconnected, 10, 11)
+            }],
+        )?;
+        let active = inventory(1, [row(2, RawState::Active, 10, 21)])?;
+        assert_eq!(recheck(&old[0], &active)?.state, State::Active);
+
+        let disappeared = inventory(1, [])?;
+        let error = recheck(&old[0], &disappeared).expect_err("missing session must stop");
+        assert!(error.to_string().contains("disappeared"));
+
+        let replacement = inventory(1, [row(2, RawState::Active, 20, 21)])?;
+        let error = recheck(&old[0], &replacement).expect_err("new logon must not be reused");
+        assert!(error.to_string().contains("generation"));
+        Ok(())
+    }
+
+    #[test]
+    fn only_multi_user_terminal_servers_without_an_existing_child_can_prompt() {
+        assert!(concurrent_host(3, 0x10, None));
+        for (product, suites, child) in [
+            (1, 0x10, None),
+            (2, 0x10, None),
+            (3, 0, None),
+            (3, 0x110, None),
+            (3, 0x10, Some(2)),
+            (0, 0xffff, None),
+        ] {
+            assert!(!concurrent_host(product, suites, child));
+        }
+    }
+
+    #[test]
+    fn client_arguments_are_fixed_to_loopback_prompt_and_public_mode() {
+        assert_eq!(mstsc_arguments(), ["/v:127.0.0.1", "/prompt", "/public"]);
     }
 
     #[test]

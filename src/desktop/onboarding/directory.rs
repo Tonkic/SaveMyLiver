@@ -429,7 +429,7 @@ impl Desktop {
             .horizontal(|ui| {
                 back = ui
                     .add(surface::Button::tool(ui, icon::CARET_LEFT))
-                    .on_hover_text("返回首页")
+                    .on_hover_text("返回脚本")
                     .clicked();
                 let width =
                     (ui.available_width() - 2. * (surface::CONTROL + surface::GAP)).max(80.);
