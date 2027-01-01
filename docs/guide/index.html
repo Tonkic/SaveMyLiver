@@ -25,28 +25,31 @@
     <a href="#help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.8m0 3v.2"/></svg>排障</a>
   </nav>
   <section id="install" aria-labelledby="start">
-    <div class="row"><h2 id="start">你想怎么用？</h2><a class="action" href="https://gitee.com/savemyliver/SaveMyLiver/releases">下载护肝酱 ↗</a></div>
+    <div class="row"><h2 id="start">要开几个分身？</h2><a class="action" href="https://gitee.com/savemyliver/SaveMyLiver/releases">下载护肝酱 ↗</a></div>
+    <p class="mode-note">单开、多开都能让 AI / Agent 跑已授权的任务。</p>
     <div class="choices" role="radiogroup" aria-labelledby="start">
-      <input type="radio" name="mode" id="solo" checked aria-controls="manual">
-      <label for="solo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3m-5 0h10"/></svg><b>自己玩</b><span>单开，不用装 Yomori</span></label>
-      <input type="radio" name="mode" id="auto" aria-controls="automation">
-      <label for="auto"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="15" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8M9 8l4 2-4 2z"/></svg><b>多开或自动跑</b><span>安装时勾选 Yomori</span></label>
+      <input type="radio" name="mode" id="solo" checked aria-controls="single-session">
+      <label for="solo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3m-5 0h10"/></svg><b>单开</b><span>一个分身</span></label>
+      <input type="radio" name="mode" id="multi" aria-controls="multiple-sessions">
+      <label for="multi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="15" height="12" rx="2"/><path d="M7 19h12a2 2 0 0 0 2-2V7"/></svg><b>多开</b><span>多个分身</span></label>
     </div>
-    <article class="solo" id="manual">
-      <p class="notice">单开是实验功能，与主桌面共享账户和文件。请亲自确认管理员提示。</p>
+    <article id="single-session">
+      <p class="notice">单开与主桌面共享账户和文件。请亲自确认管理员提示。自动化需版本支持和单独授权。</p>
       <ol class="route">
-        <li><b>下载护肝酱</b><p>选 SaveMyLiver-Setup.exe。</p></li>
-        <li><b>核对 SHA-256 后安装</b><p>不用勾选 Yomori。</p></li>
+        <li><b>安装护肝酱</b><p>核对 SaveMyLiver-Setup.exe 的 SHA-256，无需安装 Yomori。</p></li>
         <li><b>打开分身</b><p>首页选「桌面分身 · 单开」。</p></li>
+        <li><b>让 AI 跑任务</b><p>在分身内开启自动化代理，核对并授权任务。</p></li>
       </ol>
+      <details><summary>只看到「查看窗口」？</summary><p>列窗代理只能查看窗口清单，不能运行任务。原生自动化仍在开发中。若当前版本没有自动化代理，请先用 Yomori 连接一个分身。</p></details>
     </article>
-    <article class="auto" id="automation">
-      <p class="notice">请亲自确认管理员提示、登录游戏并核对分身画面。</p>
+    <article id="multiple-sessions">
+      <p class="notice">请逐个核对分身和任务，亲自登录并确认授权。</p>
       <ol class="route">
         <li><b>安装护肝酱</b><p>核对安装包 SHA-256，在「选择附加任务」勾选 Yomori。</p></li>
-        <li><b>创建分身</b><p>启动 Yomori，在「设置 → 开发者」开启 MCP，创建或复用通道。</p></li>
-        <li><b>连接分身</b><p>首页选「Yomori · 可多开」→「…」→「手动配置」。</p></li>
+        <li><b>连接多个分身</b><p>在 Yomori 创建通道。护肝酱首页选「Yomori · 可多开」。</p></li>
+        <li><b>让 AI 跑任务</b><p>告诉 AI 每个分身要跑什么，核对目标后再启动。</p></li>
       </ol>
+      <details><summary>怎么连接通道？</summary><p>在 Yomori「设置 → 开发者」开启 MCP。回护肝酱首页，点「… → 手动配置 → 连接分身」。</p></details>
       <details><summary>安装时漏选了？</summary><p>打开首页「… → 手动配置 → 下载并安装 Yomori」，无需重装护肝酱。</p></details>
     </article>
     <p style="margin-top:16px"><a href="https://github.com/Tonkic/SaveMyLiver/blob/main/INSTALL.md">完整安装说明 ↗</a></p>
@@ -102,10 +105,10 @@
   </section>
   <section id="help" aria-labelledby="faq">
     <h2 id="faq">卡在哪里？</h2>
-    <details><summary>没有「一键每日」</summary><p>首页改选「Yomori · 可多开」。手动单开不提供自动化。</p></details>
+    <details><summary>没有「一键每日」</summary><p>这个按钮在「Yomori · 可多开」下。只跑一个分身也可以用它。单开的 AI 任务看分身内的自动化授权。</p></details>
     <details><summary>「一键每日」是灰色的</summary><p>检查分身连接、预设绑定和任务开关，再点首页圆箭头。这里只支持已启用的旧版脚本任务，不支持新版日历任务。</p></details>
     <details><summary>AI 找不到工具</summary><p>在护肝酱「设置 → 高级」注册 AI 客户端，再重启客户端。</p></details>
-    <details><summary>已连接，但 AI 看不到画面</summary><p>先停下。保持对应 Yomori 预览可见，核对显存直连。确认 AI 收到 D3D11 原生图片再继续，不用主桌面截图代替。</p></details>
+    <details><summary>已连接，但 AI 看不到画面</summary><p>先停下。单开检查分身内的画面授权；多开检查 Yomori 显存直连，保持预览可见。确认 AI 收到 D3D11 原生图片再继续，不用主桌面截图代替。</p></details>
     <details><summary>显示「任务待确认」</summary><p>不要重复启动。到「监控」核对原分身，确认游戏结果、脚本退出和键鼠释放。<a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/evidence-memory.md#队列状态与未决标记恢复">恢复说明 ↗</a></p></details>
     <details><summary>分身环境冲突或服务切换待核对</summary><p>切换可能中断其他连接。先保存所有人的工作，由管理员核对。不要重复提交或直接重启。</p></details>
   </section>

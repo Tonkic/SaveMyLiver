@@ -1,5 +1,5 @@
 ---
-description: Windows 原生分身、只读列窗代理与远程桌面环境切换；手动桌面不是 Yomori 自动化通道。
+description: Windows 原生分身、只读列窗代理与远程桌面环境切换；分身数量和自动化授权分别核对。
 kind: architecture
 code:
   paths:
@@ -8,7 +8,9 @@ code:
     - src/native_session/**/*.rs
 ---
 
-# Windows 原生分身是手动桌面
+# Windows 原生分身：单开与任务授权
+
+单开和多开按分身数量区分，不按人或 AI 操作区分。单开执行任务需要版本支持原生自动化，并由本人在分身内单独授权。不能从分身已连接、可列窗或已选中推断当前版本能运行任务。
 
 `src/desktop/session_choice.rs` 优先读取已保存的选择，无偏好时默认选中桌面分身。启动另走 `native_session::launch` → `host.rs` 的 `open` → `rdp::show`。启用和连接分别确认。共享账户和文件，不是隔离沙盒；关查看器是断开，不是主动注销。原生功能仍按实验边界描述。
 

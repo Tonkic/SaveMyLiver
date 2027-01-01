@@ -50,7 +50,8 @@ input[type=radio] { position: absolute; opacity: 0; width: 1px; height: 1px }
 .choices label span { color: var(--text); font-weight: 400 }
 .choices :checked + label { border-color: var(--purple); background: #efefff; box-shadow: inset 0 0 0 1px var(--purple) }
 .choices :checked + label::after { background: var(--purple); border-color: var(--purple); box-shadow: inset 0 0 0 3px white }
-#install:has(#solo:checked) .auto, #install:has(#auto:checked) .solo,
+.mode-note { margin-top: 6px; font-size: 15px }
+#install:has(#solo:checked) #multiple-sessions, #install:has(#multi:checked) #single-session,
 #steps:has(#setup:checked) .run, #steps:has(#run:checked) .setup { display: none }
 #flow:has(:checked) article { display: none }
 #flow:has(#daily:checked) #daily-path, #flow:has(#event:checked) #event-path, #flow:has(#offline:checked) #offline-path { display: block }

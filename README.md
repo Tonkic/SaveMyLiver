@@ -20,7 +20,7 @@
   <a href="docs/design.md">架构与边界</a>
 </p>
 
-**首页选择分身方式**：未保存偏好时默认选中 [桌面分身 · 单开](docs/agent-quickstart.md#手动打开-windows-原生分身)，手动使用一个独立桌面，无需安装 Yomori 或 DesktopTwin。多开、每日任务、AI 操作和活动自动化仍需 **Yomori · 可多开**。管理器记住上次选择；切换标签不会启动或断开分身，也不会更改系统配置。
+**按分身数量选**：一个分身选[桌面分身 · 单开](docs/agent-quickstart.md#手动打开-windows-原生分身)，多个分身选 **Yomori · 可多开**。两种方式都能让 AI / Agent 跑已授权的任务。单开需支持原生自动化的版本，并在分身内单独授权；只有只读列窗功能的版本请用 Yomori。
 
 若首页提示 **检测到 RDP Wrapper**，为避免原生分身连接超时（516），护肝酱会暂停新建和重连。要保留多开请继续选 Yomori。默认安装版可在本机管理器中[备份并切换环境或恢复原配置](docs/agent-quickstart.md#备份和恢复多开配置)。两种环境不能同时使用。请先保存所有人的工作，再由管理员本人确认。默认重启远程桌面服务，连接会短暂中断，验证通过后无需重启电脑；也可只保存配置，稍后手动重启 Windows。旧输入记录不影响切换，也不会被清除。若显示 **服务切换待核对**，请先由管理员核对服务和配置，不要重复提交或直接重启。
 
@@ -35,7 +35,7 @@
 把下面这段话**点击右上角一键复制**，发给能操作本机的 AI（Antigravity、Claude Code、Codex、Cursor、Pi 等）：
 
 ```text
-帮我从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载安装最新 Windows x64 版护肝酱（SaveMyLiver-Setup.exe，核验 SHA-256），自动接入你当前的 MCP 配置。仅当我需要多开、每日任务或游戏自动化且本机没有 Yomori 时，再从 https://gitee.com/AITNR/Yomori/releases 下载安装 Yomori。遇到 UAC 授权或需要我登录时提醒我，装完后运行 savemyliver.exe demo 做离线检查，不进游戏。
+帮我从 https://gitee.com/savemyliver/SaveMyLiver/releases 下载安装最新 Windows x64 版护肝酱（SaveMyLiver-Setup.exe，核验 SHA-256），自动接入你当前的 MCP 配置。先确认我要单开还是多开。需要多开、使用一键每日或当前版本不支持所需的单开任务时，若本机没有 Yomori，再从 https://gitee.com/AITNR/Yomori/releases 下载安装 Yomori。遇到 UAC 授权或需要我登录时提醒我，装完后运行 savemyliver.exe demo 做离线检查，不进游戏。
 ```
 
 ### 方式二：手动下载安装包
