@@ -33,12 +33,19 @@ fn fresh_choices_only_and_input_requires_frames() -> Result<()> {
     })?
     .unwrap();
     assert!(grant.scripts && grant.frames && grant.input);
-    assert_eq!(prompts, [Right::Scripts, Right::Frames, Right::Input]);
+    assert_eq!(
+        prompts,
+        [Right::Scripts, Right::Frames, Right::Input, Right::Messages]
+    );
+    let buttons = choose(|r| Ok(matches!(r, Right::Frames | Right::Input)))?.unwrap();
+    assert!(buttons.input && !buttons.messages);
+    let keys = choose(|r| Ok(matches!(r, Right::Frames | Right::Messages)))?.unwrap();
+    assert!(!keys.input && keys.messages);
     for scripts in [true, false] {
         let next = choose(|right| match right {
             Right::Scripts => Ok(scripts),
             Right::Frames => Ok(false),
-            Right::Input => panic!("cannot offer input without frames"),
+            Right::Input | Right::Messages => panic!("cannot offer input without frames"),
         })?;
         assert_eq!(next.is_some(), scripts);
         if let Some(grant) = next {
@@ -378,6 +385,7 @@ fn uncertain_shutdown_fences_work_but_keeps_same_run_cleanup_until_revoked() -> 
             scripts: true,
             frames: true,
             input: true,
+            messages: true,
         },
         || Ok(()),
     );
@@ -387,7 +395,13 @@ fn uncertain_shutdown_fences_work_but_keeps_same_run_cleanup_until_revoked() -> 
     worker.check(&pin(), WindowInput)?;
     grant.fence();
     grant.bind(&pin())?;
-    for op in [Run(Builtin), WindowInput, MoveRelative] {
+    for op in [
+        Run(Builtin),
+        WindowInput,
+        WindowMessages,
+        InvokeButton,
+        MoveRelative,
+    ] {
         assert!(worker.check(&pin(), op).is_err());
     }
     worker.check(&pin(), Track(Builtin))?;

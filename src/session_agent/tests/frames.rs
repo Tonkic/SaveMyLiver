@@ -34,7 +34,12 @@ fn issued(token: String) -> Reply {
 fn button_invocation_needs_both_grants_and_its_own_receipt() {
     let mut agent = start();
     let mut stub = Stub::new();
-    stub.ops = vec![WindowInput, D3d11];
+    stub.ops = vec![
+        WindowInput,
+        D3d11,
+        Operation::InvokeButton,
+        Operation::WindowMessages,
+    ];
     let invoke_button = || Request::Input {
         target: target(8),
         control_token: fresh_id(),
@@ -50,6 +55,25 @@ fn button_invocation_needs_both_grants_and_its_own_receipt() {
         Failure::Denied
     );
     assert_eq!(stub.calls, 0);
+    agent.consent.input = true;
+    let click = Request::Input {
+        target: target(8),
+        control_token: fresh_id(),
+        action: Action::Click { x: 2, y: 3 },
+    };
+    assert_eq!(
+        invoke(&mut agent, &mut stub, click.clone()).unwrap_err(),
+        Failure::Denied
+    );
+    agent.consent.messages = true;
+    agent.consent.input = false;
+    assert_eq!(
+        invoke(&mut agent, &mut stub, invoke_button()).unwrap_err(),
+        Failure::Denied
+    );
+    stub.response = Some(Reply::WindowPair);
+    assert!(invoke(&mut agent, &mut stub, click).is_ok());
+    stub.calls = 0;
     agent.consent.input = true;
     stub.response = Some(Reply::ButtonInvoked);
     assert!(matches!(

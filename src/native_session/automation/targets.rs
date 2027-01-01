@@ -90,7 +90,7 @@ impl AutomationGrant {
     pub(crate) fn target_exe(&self, call: &Call<'_>, request: &Request) -> Result<String, Failure> {
         let op = match request {
             Request::Frame { .. } => Operation::D3d11,
-            Request::ControlFrame { .. } | Request::Input { .. } => Operation::WindowInput,
+            Request::ControlFrame { .. } | Request::Input { .. } => request.operation(),
             _ => return Err(Failure::Invalid),
         };
         self.check(call.session, op).map_err(|_| Failure::Denied)?;

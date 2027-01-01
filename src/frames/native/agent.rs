@@ -70,7 +70,7 @@ impl AgentFrames {
         let target = match request {
             Request::Frame { target } => target,
             Request::Input { target, .. } | Request::ControlFrame { target }
-                if self.consent.input =>
+                if self.consent.input || self.consent.messages =>
             {
                 target
             }
@@ -100,6 +100,16 @@ impl AgentFrames {
         }
         self.bound = Some(window);
         Ok(window)
+    }
+
+    pub(crate) fn closed_flag(
+        &self,
+        window: Window,
+    ) -> Result<std::sync::Arc<std::sync::atomic::AtomicBool>, Failure> {
+        self.source
+            .as_ref()
+            .and_then(|source| source.closed_flag(window))
+            .ok_or(Failure::Stale)
     }
 
     pub(crate) fn verify(&mut self, call: &Call<'_>, request: &Request) -> Result<Window, Failure> {

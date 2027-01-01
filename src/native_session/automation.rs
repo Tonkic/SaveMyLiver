@@ -36,16 +36,19 @@ enum Right {
     Scripts,
     Frames,
     Input,
+    Messages,
 }
 
 fn choose(mut ask: impl FnMut(Right) -> Result<bool>) -> Result<Option<Consent>> {
     let scripts = ask(Right::Scripts)?;
     let frames = ask(Right::Frames)?;
     let input = frames && ask(Right::Input)?;
+    let messages = frames && ask(Right::Messages)?;
     Ok((scripts || frames).then_some(Consent {
         scripts,
         frames,
         input,
+        messages,
     }))
 }
 

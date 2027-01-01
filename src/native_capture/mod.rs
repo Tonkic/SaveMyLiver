@@ -88,7 +88,7 @@ pub(crate) struct Window {
     pub size: [u32; 2],
     pub created: u64,
     pub thread: u32,
-    class: u16,
+    pub(crate) class: u16,
 }
 
 impl Window {

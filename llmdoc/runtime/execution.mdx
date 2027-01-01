@@ -24,7 +24,8 @@ code:
 | 路径 | 要保护的边界 |
 | --- | --- |
 | `window/recording.rs`、`event_watch` | 采样描述意图，演练在动作前停下；两者都不能发输入 |
-| `window/native/runtime.rs`、`native/control/buttons.rs` | 仅 `invoke_button`：本人分别授权画面和按钮后，按分身代次、前台窗口、两张新帧、客户区像素和完整控件名绑定，使用 UIA Invoke。`ButtonInvoked` 不是键鼠释放或业务成功。未决不重放。 |
+| `window/native/runtime.rs`、`window/native/control/buttons.rs` | `invoke_button` 需要画面和标准按钮授权。按分身代次、前台窗口、两张新帧、客户区像素和完整控件名绑定，使用 UIA Invoke。仅接受 `ButtonInvoked`。 |
+| `input_control.rs`、`window_delivery.rs`、`native_host/worker.rs` | `click` 和 `key` 另需点击与按键授权。宿主注入定向投递器；只用一次许可，尝试按下后仅向原窗口清理一次。`WindowPair` 只证明消息对完成，不能证明游戏响应。未知结果不重放，活动图不继承授权。 |
 | `window/direct.rs`、`commands.rs` | 直接输入先核授权，再翻译已准许的动作；协议适配不能改投桌面或重试手势 |
 | `window/trigger.rs`、`sequence.rs` | 触发检测依赖已核实的帧，不能替代静态入口。动作共享调用者的通道锁、控制流、租约和预算；图格式见 `src/event/sequence.rs` |
 

@@ -98,6 +98,40 @@ fn native_button_must_not_fall_through_to_legacy_or_allow_a_batch() -> Result<()
 }
 
 #[test]
+fn native_actions_require_the_matching_grant_and_full_access() -> Result<()> {
+    let mut ops = json!(["window_input", "window_list", "d3d11"]);
+    assert_eq!(super::native_actions(&ops, true), json!([]));
+    ops.as_array_mut().unwrap().push(json!("window_messages"));
+    assert_eq!(super::native_actions(&ops, true), json!(["click", "key"]));
+    ops.as_array_mut().unwrap().push(json!("invoke_button"));
+    assert_eq!(
+        super::native_actions(&ops, true),
+        json!(["invoke_button", "click", "key"])
+    );
+    assert_eq!(super::native_actions(&ops, false), json!([]));
+    for i in 0..3 {
+        let mut missing = ops.clone();
+        missing.as_array_mut().unwrap().remove(i);
+        assert_eq!(super::native_actions(&missing, true), json!([]));
+    }
+    for action in [
+        json!({"type":"click","x":1,"y":2}),
+        json!({"type":"key","key":"W"}),
+    ] {
+        let mut args = json!({"session":native(),"process_exe":"demo.exe","action":action});
+        assert!(prepare("game_input", &mut args.clone()).is_err());
+        args["confirm_input"] = json!(true);
+        assert!(matches!(
+            prepare("game_input", &mut args.clone())?,
+            Route::Window
+        ));
+        args["actions"] = json!([]);
+        assert!(prepare("game_input", &mut args).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn old_calls_and_explicit_yomori_keep_their_own_entry() -> Result<()> {
     for (name, mut args) in [
         ("game_targets", json!({"scope":"all"})),
@@ -182,7 +216,10 @@ fn explicit_sessions_never_reach_legacy_dispatch() -> Result<()> {
         match name {
             "game_wait" => args["until"] = json!("stable"),
             "game_navigate" => args["mode"] = json!("turn_to_heading"),
-            "game_input" => args["action"] = json!({"type":"key","key":"A"}),
+            "game_input" => {
+                args["action"] = json!({"type":"key","key":"A"});
+                args["confirm_input"] = json!(true);
+            }
             "event_watch" | "event_execute" => {
                 args["pack"] = json!("demo");
                 args["digest"] = json!("a".repeat(64));

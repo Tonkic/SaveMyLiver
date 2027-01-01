@@ -32,16 +32,10 @@ impl Route {
                 {
                     let runtime = crate::native_session::discover_runtime()?;
                     let mut result = serde_json::to_value(runtime)?;
-                    let buttons = crate::repair::is_full_access().unwrap_or(false)
-                        && result["available"].as_array().is_some_and(|ops| {
-                            ops.iter().any(|op| op == "window_input")
-                                && ops.iter().any(|op| op == "window_list")
-                        });
-                    result["native_actions"] = if buttons {
-                        json!(["invoke_button"])
-                    } else {
-                        json!([])
-                    };
+                    result["native_actions"] = native_actions(
+                        &result["available"],
+                        crate::repair::is_full_access().unwrap_or(false),
+                    );
                     result["input_authorized"] = json!(false);
                     Ok(result)
                 }
@@ -121,9 +115,10 @@ pub(super) fn schema(name: &str, fields: &mut Value) {
         return;
     }
     if name == "game_input" {
-        fields["confirm_input"] = json!({"type":"boolean","const":true,"description":"仅原生按钮调用，须明确确认本次操作。"});
+        fields["confirm_input"] =
+            json!({"type":"boolean","const":true,"description":"桌面分身必须明确确认本次操作。"});
         fields["action"]["description"] = json!(
-            "桌面分身仅支持单个 {type:invoke_button, x, y, name}。x、y 为原始客户区像素，name 为完整按钮名称。须传 session、process_exe 和 confirm_input:true。"
+            "桌面分身仅支持 native_actions 内的单个动作：{type:invoke_button,x,y,name}、{type:click,x,y} 或 {type:key,key,hold_ms}。使用原客户区像素，单键 1–2000 ms。须传 session、process_exe 和 confirm_input:true。"
         );
     }
     fields["session"] = session_schema(name == "game_connect");
@@ -253,14 +248,19 @@ fn game(name: &str, args: &Value) -> Result<Route> {
         };
     }
     if name == "game_input"
-        && (args["action"]["type"] == "invoke_button" || args.get("confirm_input").is_some())
+        && (args.get("session").is_some()
+            || args["action"]["type"] == "invoke_button"
+            || args.get("confirm_input").is_some())
     {
         ensure!(
             args.get("session").is_some()
-                && args["action"]["type"] == "invoke_button"
+                && matches!(
+                    args["action"]["type"].as_str(),
+                    Some("invoke_button" | "click" | "key")
+                )
                 && args["confirm_input"] == true
                 && only(args, &["session", "process_exe", "action", "confirm_input"]),
-            "invoke_button requires one confirmed native action"
+            "game_input requires one confirmed native action"
         );
     }
     if args.get("session").is_none() {
@@ -315,4 +315,23 @@ fn game(name: &str, args: &Value) -> Result<Route> {
         );
     }
     Ok(Route::Window)
+}
+
+#[cfg(any(windows, test))]
+fn native_actions(available: &Value, full: bool) -> Value {
+    let has = |key: &str| {
+        available
+            .as_array()
+            .is_some_and(|ops| ops.iter().any(|op| op == key))
+    };
+    let mut actions = Vec::new();
+    if full && has("window_list") && has("window_input") && has("d3d11") {
+        if has("invoke_button") {
+            actions.push("invoke_button");
+        }
+        if has("window_messages") {
+            actions.extend(["click", "key"]);
+        }
+    }
+    json!(actions)
 }

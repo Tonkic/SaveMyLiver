@@ -29,19 +29,22 @@
 
 普通单用户电脑可改选 **桌面分身**。多开不改变系统限制，不代登录，也不能运行分身脚本或操作窗口。
 
-## 让 AI 操作桌面分身里的按钮
+## 让 AI 操作桌面分身里的窗口
 
-1. 在首页打开或重连 **桌面分身**。在分身里双击护肝酱，选择 **启用自动化**，允许查看画面和操作标准按钮。不运行脚本时可拒绝脚本权限。关闭授权窗口即可撤销。
-2. 把要操作的程序放在分身前台，保持窗口可见。在已接入护肝酱 MCP 的 AI 客户端说明程序、按钮和停止点。例如：“只在桌面分身的示例程序里点一次刷新，然后告诉我画面有什么变化。”
-3. 按钮操作需要完全访问模式，这项权限也会影响其他工具。只查看画面不需要开启。不要授权 AI 代你确认登录、权限、支付或不明确的资源消耗。
+1. 打开桌面分身，在分身里双击护肝酱，选择 **启用自动化**。允许查看画面。不运行脚本时可拒绝脚本权限。
+2. 按目标选择授权。只需调用 Windows 能识别的标准按钮时，允许 **按钮操作**，拒绝 **点击与按键**。要点游戏画面或按一个键，另行允许 **点击与按键**。两项操作都需要完全访问模式，关闭授权窗口即可撤销本次授权。
+3. 把目标程序放在分身前台，保持画面稳定。告诉 AI 要做什么、在哪里停。例如：“只在分身里的示例程序按一次空格，然后告诉我画面有什么变化。”
 
-只支持 Windows 能识别并直接调用的标准按钮。游戏自己画的按钮、任意坐标点击、键盘和拖动不在此范围内。不支持时不会改用主桌面键鼠。提示结果不明时先查看实际窗口，不要再点一次。
+只接受原始设备输入的游戏可能忽略窗口消息。画面持续变化、焦点不在目标窗口或点击处被遮挡时，操作可能被拒绝。结果不明时先查看现场，不要重发。不要授权 AI 代为确认登录、权限、支付或不明确的资源消耗。
 
 ## 通过 MCP 选择目标
 
 - `doctor` 和无参数 `game_targets` 只查原生状态。旧通道清单须明确传 `backend:"yomori"` 或 `scope:"all"`。已登记的通道、别名和脚本请求不随首页偏好重定向。
 - `game_targets` 传 `scope:"native_agent"`，保留返回的完整 `session`。再传 `scope:"native_targets"` 和该 `session` 查询授权窗口。`game_view`、`game_observe` 和 `game_wait` 使用同一 `session` 和唯一 `process_exe`，不混用通道、别名或自动连接。
-- 只有 `native_actions` 含 `invoke_button`，且已核对原生 D3D11 画面、目标与本次授权时，才能向 `game_input` 传同一 `session`、`process_exe`、`confirm_input:true` 和单个 `action`，例如 `{"type":"invoke_button","name":"刷新","x":120,"y":64}`。名称须精确匹配 Windows 按钮名称，坐标为客户区原始像素，不是缩略图像素。`invoked:true` 只表示调用返回成功。用新画面核实效果；结果不明不重发。发现能力本身不授予操作权。
+- 操作前核对 `native_actions`、本次授权、唯一前台目标和实际收到的 D3D11 画面。`game_input` 须传原 `session`、`process_exe`、`confirm_input:true` 和清单内的单个 `action`。坐标用原始客户区像素，不用缩略图像素。发现能力不等于获准操作。
+  - 标准按钮：`{"type":"invoke_button","name":"刷新","x":120,"y":64}`。名称须完整匹配。`invoked:true` 表示按钮调用返回成功。
+  - 定向左键：`{"type":"click","x":120,"y":64}`。单键：`{"type":"key","key":"W","hold_ms":300}`。时长为 1–2000 毫秒，默认 60 毫秒。支持英文字母、数字、方向键（`LEFT`、`RIGHT`、`UP`、`DOWN`）、`SPACE`、`ENTER`、`ESC`、`TAB` 和 `BACKSPACE`。
+  - `message_pair_confirmed:true` 表示窗口消息的按下、抬起和后续检查已返回，不证明游戏已处理或内部按键状态已释放。操作后用新画面核实效果，不根据回执推断进度或奖励。
 - `script_tasks` 传 `provider:"builtin"` 和 `session` 取得核准清单。`script_run` 启动时另传 `action:"start"`、`task`、`task_digest` 和 `confirm_input:true`。跟踪用 `action:"track"` 和 `run_id`；停止用 `action:"stop"`、`run_id` 和 `confirm_input:true`。始终保留原 `provider` 与 `session`。进程树退出后，在分身内确认释放，再查询同一运行。`held` 不能交接，`unknown` 不得重试。
 - `game_targets` 传 `scope:"multi"` 查看其他 Windows 会话。`supported_states` 是可识别状态，`sessions` 是实际发现的会话。将一行的 `key` 作为 `game_connect` 的 `session`，另传 `confirm_connect:true`，只获取连接计划，不会建立连接。
 - `script_tasks` 传 `provider:"yomori"`、`action:"inventory"` 和 `channel_id` 查看旧通道协议清单。日历模式另传 `day`、`rule`，可用 `expected_revision` 限定修订号。日历查询只读，不能当作旧任务提交。
@@ -54,4 +57,4 @@
 
 ## 限制
 
-原生授权、窗口捕获、脚本执行和多会话登录仍需在目标 Windows 环境实测。普通观察帧不是控制许可，当前未开放直接键鼠、视角对准或导航。不要用主桌面或其他后端替代失败的操作。
+原生授权、窗口捕获、定向操作、脚本执行和多会话登录仍需在目标 Windows 环境实测。普通观察帧不是控制许可。分身不支持批量操作、组合键、拖动、视角对准、导航或活动图输入。失败时不改用主桌面、全局键鼠或其他后端。

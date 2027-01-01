@@ -27,10 +27,11 @@ pub(crate) struct Consent {
     pub scripts: bool,
     pub frames: bool,
     pub input: bool,
+    pub messages: bool,
 }
 
 impl Consent {
-    fn allows(self, operation: Operation, locked: bool) -> bool {
+    pub(crate) fn allows(self, operation: Operation, locked: bool) -> bool {
         use Operation::*;
         use ScriptProvider::Builtin;
         match operation {
@@ -38,7 +39,9 @@ impl Consent {
             TaskList(Builtin) | Track(Builtin) | Stop(Builtin) => self.scripts,
             Run(Builtin) => self.scripts && !locked,
             WindowList | D3d11 => self.frames,
-            WindowInput | MoveRelative => self.frames && self.input && !locked,
+            WindowInput => self.frames && (self.input || self.messages) && !locked,
+            InvokeButton => self.frames && self.input && !locked,
+            WindowMessages => self.frames && self.messages && !locked,
             _ => false,
         }
     }
@@ -139,7 +142,10 @@ impl Agent {
     fn start(child: u32, console: u32, consent: Consent) -> Result<Self> {
         check_pair(child, console)?;
         ensure!(consent.scripts || consent.frames, "未在分身内授权代理");
-        ensure!(!consent.input || consent.frames, "输入需要分身帧授权");
+        ensure!(
+            !(consent.input || consent.messages) || consent.frames,
+            "输入需要分身帧授权"
+        );
         Ok(Self {
             session: SessionKey {
                 backend: BackendKind::Native,

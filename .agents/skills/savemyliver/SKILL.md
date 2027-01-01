@@ -32,8 +32,8 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 ## 2. 按实时性分三档路由执行与省 Token 观察
 - **低成本观察与等待**：常规看图优先传 `game_view(format: "jpeg", max_width: 640)` 或多 ROI 拼图 `regions`（需要干净无鼠标画面时可传 `exclude_cursor: true`；仅细读小字或精确采样时用原分辨率 `region`）；过场黑屏、动画过渡、自动战斗结算或等待按钮出现时优先用零 Token 的 `game_wait(until: "not_black" | "stable" | "changed" | "anchor" | "color_blob" | "ocr_contains", include_image: true)`（低实时性等待可设 `poll_ms: 5000`–`10000`、`timeout_secs` 最长 600）；定位界面文字按钮可用 `game_observe(ocr_engine: "onnx", ocr_queries: [...])`（纯 Rust DirectML PP-OCRv6，免传语言）或 `game_observe(ocr_language: "zh-Hans", ocr_queries: [...], ocr_scale: 2)` 直接获取像素坐标 `center` 以及与压缩画面对齐的 `[0..1]` 比例坐标 `norm_center`/`norm_rect`。
 - **状态驱动，固定点位优先**：先核验窗口、尺寸、布局和允许该动作的具体状态。静态锚点用递增新帧双帧确认；已知固定按钮直接用已验证的坐标或快捷键，不逐个匹配模板。仅当位置或可用性不确定时再用局部颜色、模板、OCR 或看图。战斗状态不等于技能就绪。每次输入后重新观察，未知弹窗、未决回执立即停；分支按双开关策略处理，未启用时停下交接。不得绕过已审阅图的必需锚点或用固定点击替代每日队列。
-- **慢档（低实时性交互）**：配队、换装备、商店、对话、解谜、领奖、探索界面 -> 直接用 `game_view` + `game_input`（支持 `click.pre_hover_ms`、`chord` 组合键及非前台窗口自动 `activate_settle_ms` 焦点等待）边看边点，无需先录活动包。
-- **中档（确定性 UI 与 3D 跑图）**：固定多步 UI 用 `event_execute`（可用 `any_anchors` 覆盖同位置多文案，留意 `event_context` 返回的光标遮挡 `warnings`）；3D 视角对准与相机灵敏度标定用 `game_align`；小地图朝向转向/路标逼近（可选 `unstuck_keys` 侧移脱困）/屏幕 3D 信标逼近用 `game_navigate`。
+- **慢档（低实时性交互）**：配队、换装备、对话、解谜等用 `game_view` + `game_input` 边看边点。只有旧通道支持 `click.pre_hover_ms`、`chord` 组合键和非前台窗口自动置前后的 `activate_settle_ms` 焦点等待。
+- **中档（旧通道的确定性 UI 与 3D 跑图）**：固定多步 UI 用 `event_execute`（可用 `any_anchors` 覆盖同位置多文案，留意 `event_context` 返回的光标遮挡 `warnings`）；3D 视角对准与相机灵敏度标定用 `game_align`；小地图朝向转向/路标逼近（可选 `unstuck_keys` 侧移脱困）/屏幕 3D 信标逼近用 `game_navigate`。
 - **快档（实时战斗）**：从本轮目录选独立辅助，不逐帧硬打，不代跑整套日常。先查 `script_patrol status`，核实范围、入口与退出行为。仅交接已授权且审阅过的单任务：`script_run` 传 `channel_id`、`task` ID、`task_digest`、`confirm_input:true`、同一 `process_exe` 的 `pre_check.require` 和 `stop_watch`、`stop_script_only:true`，保持等待和超时停止。无合适任务或缺少安全停止条件时交接。复核输入释放和结算后再接管。日志由本机写，勿逐步总结；卡点才用 `activity_metrics(history:"pack"|"task",activity_id:对应ID)` 查摘要。
 
 ### 渐进式探索
@@ -97,6 +97,7 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 - **单主包 + 模块复用**：一个限时活动只维护 **1 个主活动包**（填写 `activity_name`），同一游戏同一辅助功能优先维护一个脚本。多关或多种起始界面可用同一图的 `entry` 数组声明 2–8 个可区分的点击入口，各自沿 `next` 继续。跨流程复用的子模块省略 `activity_name`，通过 `call` 调用。已有分关旧包用 `event_organize` 传空字符串收起。
 
 ## 4. 安全底线
-- 键鼠输入仅经由 Yomori 独立副会话执行，绝不回退主桌面全局键鼠。桌面分身另有非键鼠的标准按钮调用：仅当 `game_targets(scope:"native_agent")` 返回 `native_actions` 含 `invoke_button`，且已核实本人授权、唯一前台目标和 D3D11 原生画面时，才可在授权内用 `game_input` 传原 `session`、`process_exe`、`confirm_input:true` 及单个 `action:{type:"invoke_button",name,x,y}`。名称精确匹配，坐标用原客户区像素。调用后重新观察，结果不明不重发。不能代为确认登录、权限、支付或消耗不明的操作。
+- 桌面分身：先用 `game_targets(scope:"native_agent")` 查 `native_actions`，用原 `session` 查 `native_targets`。核实本人授权、完全访问、唯一前台目标和实收 D3D11 原生图片后，`game_input` 只传原 `session`、`process_exe`、`confirm_input:true` 和清单内单个 `action`。标准按钮用 `{type:"invoke_button",name,x,y}`，名称完整匹配。另获「点击与按键」授权才可用 `{type:"click",x,y}` 或 `{type:"key",key:"W",hold_ms:300}`，坐标用原客户区像素，单键 1–2000 毫秒，默认 60。禁止批量、组合键、活动图输入和自动切换窗口。
+- `invoked` 和 `message_pair_confirmed` 不证明游戏响应。操作后重新观察，投递或释放不明就停，不重发。旧通道仍经 Yomori 独立副会话执行，不跨后端、不回退主桌面或全局键鼠。不能代为确认登录、权限、支付或消耗不明的操作。
 - 绝不绕过反作弊或 CAPTCHA 验证码，绝不读取账户凭据。
 - 遇未知画面、未决回执或 `STOP` 标记立即停止并向用户报告。

@@ -7,6 +7,7 @@
 1. 读[一页看懂护肝酱](design.md#一页看懂护肝酱)。先说清请求由谁接收、谁能执行、什么情况下要停，不必先读所有驱动实现。
 2. 查[开发路线图](roadmap.md#在线图)。分层开发图只说明运行时职责。开发新功能时，先按可独立交付和验证的模块[拆分工程 DAG](roadmap.md#拆分新功能)，列出要复用的前置能力、可并行的开发项和最后的联调验收。不要把架构连线直接当成开发顺序。
 3. 选下面最相关的一行，读实际入口、调用方、失败分支和对应测试。实现与文档不一致时，标出差异和证据，不把计划当成现有接口。
+4. 对照分层图检查新增调用。业务通过抽象接口使用能力，同层模块不互相调度。由组合入口装配具体实现，不让实现反向调用业务。跨模块新增接口时，把允许和禁止的依赖方向写进[架构检查](../tools/check_architecture.py)和[反例测试](../tools/test_architecture.py)，不要增加历史例外。
 
 | 要改什么 | 从哪里读起 | 至少保留的行为 |
 | --- | --- | --- |
@@ -15,6 +16,7 @@
 | [探索记录](exploration.md) | [编排](../src/exploration.rs)、[受限事件](../src/exploration_evidence.rs)、[合成测试](../src/exploration/tests.rs) | 记录许可不传递到输入。未订阅不额外取帧，写入不得阻挡释放。 |
 | 操作示教 | [记录契约](../src/demonstration.rs) → [本机存储](../src/demonstration/store.rs)、[证据转换](../src/demonstration/draft.rs)和[合成用例](../src/demonstration/tests.rs) | 不接管输入，不从诊断日志反推操作；无法核对的步骤阻断整条草稿。 |
 | 窗口输入与交接 | [登记检查](../src/targets.rs) → [派发锁](../src/dispatch.rs) → [输入权规则](../src/queue/state.rs) `permits` → [窗口执行](../src/window.rs) `checked_window_ref`、[身份规则](../src/window_identity.rs) `same_window` | 拿锁后再核对状态。窗口输入不能借用巡检预检，引用变化不能只凭类名重新绑定，释放不明不重试。 |
+| 分身定向输入 | [一次性许可](../src/window/native/control.rs) → [输入契约](../src/input_control.rs) `deliver`；[分身宿主](../src/native_host/worker.rs)装配 [Windows 投递器](../src/window_delivery.rs) | 标准按钮与点击、按键分开授权。尝试按下后只向原窗口清理一次。回执不明不重放，不根据消息送达推断游戏进度。 |
 | 观察、识别与导航 | [帧契约](../src/frames/contract.rs)、[帧源](../src/frames.rs) `retire_stream`、`accept_reopen`、[窗口执行](../src/window.rs) `restart_capture`、[识别](../src/recognition.rs)、[导航](../src/window/navigate.rs) | 观察不授权输入。帧源不选窗口。用 `RetiredCapture` 替身检查关闭、复核、重开顺序；任一步失败都要停止，不重放输入。 |
 | 锚点与 OCR | [像素锚点](../src/anchors.rs) `validate_mask`、`anchor`， [文字行](../src/ocr_text.rs) `OcrLine::new`， [引擎选择](../src/recognition.rs) `recognize_ocr_with_engine` | 保留旧摘要、遮罩边界和文字坐标。离线分析不调用窗口执行器，ONNX 引擎不依赖上层识别代码。 |
 | AI 接管 | [接管规则](../src/service/takeover.rs) `Handoff` → [提供方](../src/service/adapters.rs) | 用原批次或[活动断点](../src/window/checkpoint.rs)。不重放输入，不猜测第三方程序进度。 |

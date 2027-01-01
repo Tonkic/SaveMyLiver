@@ -206,6 +206,13 @@ impl NativeCapture {
         Ok(bound.original.window)
     }
 
+    /// A cancellation signal for cleanup. Never rebind a recycled window handle.
+    pub(crate) fn closed_flag(&self, window: Window) -> Option<Arc<AtomicBool>> {
+        let bound = self.bound.as_ref()?;
+        (!self.retired && bound.original.window == window && bound.live().is_ok())
+            .then(|| bound.closed.clone())
+    }
+
     fn verify(&self, scope: &Scope<'_>, bound: &Binding) -> Result<()> {
         scope.check(&self.pin)?;
         self.active()?;

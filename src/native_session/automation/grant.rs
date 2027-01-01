@@ -1,7 +1,7 @@
 //! Owned by one local consent window and one agent generation. Never persist a
 //! pipe callback or a client-provided generation in a background worker.
 use crate::{
-    backend::{BackendKind, Id, Operation, ScriptProvider::Builtin, SessionKey},
+    backend::{BackendKind, Id, Operation, SessionKey},
     session_agent::Consent,
 };
 use anyhow::{Result, ensure};
@@ -86,21 +86,14 @@ impl AutomationGrant {
     /// Local continuing authority only. The caller still owns queue/lease and
     /// task review checks, and must use Call::recheck during a live request.
     pub(crate) fn check(&self, pin: &SessionKey, operation: Operation) -> Result<()> {
-        use Operation::*;
         ensure!(self.0.pin.get() == Some(pin), "分身代理代次不符");
         let consent = self.0.consent;
-        let allowed = match operation {
-            TaskList(Builtin) | Run(Builtin) | Stop(Builtin) | Track(Builtin) => consent.scripts,
-            WindowList | D3d11 => consent.frames,
-            WindowInput | MoveRelative => consent.frames && consent.input,
-            Status => true,
-            _ => false,
-        };
-        ensure!(allowed, "未授权分身操作");
+        ensure!(consent.allows(operation, false), "未授权分身操作");
         self.live()?;
-        if matches!(operation, Run(_) | WindowInput | MoveRelative) {
-            ensure!(!self.0.fenced.load(Ordering::Acquire), "分身仍有未决操作");
-        }
+        ensure!(
+            consent.allows(operation, self.0.fenced.load(Ordering::Acquire)),
+            "分身仍有未决操作"
+        );
         Ok(())
     }
 }

@@ -23,7 +23,9 @@ fn target() -> Target {
 
 #[test]
 fn only_exact_native_session_and_typed_input_are_accepted() -> Result<()> {
-    let a = args();
+    let mut a = args();
+    assert!(direct_action(&a, target().size).is_err());
+    a["confirm_input"] = json!(true);
     let selected = Selection::parse("game_input", &a)?;
     assert_eq!(selected.lane, "native-7");
     assert_eq!(selected.pin.session_id, Id::Number(7));
@@ -70,7 +72,25 @@ fn only_exact_native_session_and_typed_input_are_accepted() -> Result<()> {
         json!({"type":"key","key":"w","control_token":"a"}),
         json!({"type":"click","x":5,"y":8,"hwnd":35}),
     ] {
-        assert!(direct_action(&json!({"action":action}), target().size).is_err());
+        assert!(
+            direct_action(
+                &json!({"action":action,"confirm_input":true}),
+                target().size
+            )
+            .is_err()
+        );
+    }
+    for (key, vk) in [("w", b'W'), ("ENTER", 13), ("left", 37), ("1", b'1')] {
+        let mut k = json!({"action":{"type":"key","key":key}});
+        assert!(direct_action(&k, target().size).is_err());
+        k["confirm_input"] = json!(true);
+        assert!(
+            matches!(direct_action(&k,target().size)?,Action::Key{vk:code,hold_ms:60} if code==vk)
+        );
+        for ms in [json!(0), json!(1.5), json!(null), json!("60"), json!(65536)] {
+            k["action"]["hold_ms"] = ms;
+            assert!(direct_action(&k, target().size).is_err());
+        }
     }
     assert!(matches!(
         direct_action(&a, target().size)?,
@@ -244,7 +264,7 @@ fn unknown_or_missing_release_never_retries_or_clears_the_marker() -> Result<()>
         let path = dir.path().join("pending");
         let mut calls = 0;
         assert!(
-            dispatch_once(&path, "native-7", || {
+            dispatch_once(&path, "native-7", false, || {
                 calls += 1;
                 assert!(path.exists());
                 outcome
@@ -253,7 +273,7 @@ fn unknown_or_missing_release_never_retries_or_clears_the_marker() -> Result<()>
         );
         assert_eq!(calls, 1);
         assert!(path.exists());
-        assert!(dispatch_once(&path, "native-7", || panic!("must not retry")).is_err());
+        assert!(dispatch_once(&path, "native-7", false, || panic!("must not retry")).is_err());
     }
     Ok(())
 }
@@ -388,9 +408,16 @@ fn wait_only_graph_respects_stop_budget_and_both_terminal_frames() -> Result<()>
 fn only_button_receipt_or_definite_refusal_can_settle_invocation() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("pending");
-    assert!(dispatch_once(&path, "native-7", || Err(Failure::Unsupported)).is_err());
+    assert!(dispatch_once(&path, "native-7", true, || Err(Failure::Unsupported)).is_err());
     assert!(!path.try_exists()?);
-    dispatch_once(&path, "native-7", || Ok(Reply::ButtonInvoked))?;
+    dispatch_once(&path, "native-7", true, || Ok(Reply::ButtonInvoked))?;
+    assert!(!path.try_exists()?);
+    dispatch_once(&path, "native-7", false, || Ok(Reply::WindowPair))?;
+    for (button, reply) in [(true, Reply::WindowPair), (false, Reply::ButtonInvoked)] {
+        assert!(dispatch_once(&path, "native-7", button, || Ok(reply)).is_err());
+        assert!(path.try_exists()?);
+        fs::remove_file(&path)?;
+    }
     assert!(!path.try_exists()?);
     Ok(())
 }

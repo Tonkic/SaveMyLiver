@@ -67,6 +67,15 @@ crate::window::run();'''
         self.assertTrue(list(violations({('ocr_onnx', 'packs'): 'where'}, set())))
         self.assertFalse(list(violations({('window', 'dispatch'): 'x', ('frames', 'window_identity'): 'y'}, set())))
 
+    def test_window_delivery_is_injected_only_by_the_native_host(self):
+        edges = [('native_host', 'window_delivery'), ('window_delivery', 'input_control'),
+                 ('window', 'input_control'), ('session_agent', 'input_control')]
+        self.assertFalse(list(violations(dict.fromkeys(edges, 'ok'), set())))
+        for edge in [('window', 'window_delivery'), ('service', 'window_delivery'),
+                     ('input_control', 'window'), ('input_control', 'native_capture'),
+                     ('window_delivery', 'session_agent'), ('window_delivery', 'scripts')]:
+            self.assertTrue(list(violations({edge: 'where'}, set())), edge)
+
     def test_indirect_infrastructure_back_edge_includes_source_locations(self):
         edges = {('event', 'recognition'): 'first:1', ('recognition', 'engine'): 'second:2',
                  ('engine', 'packs'): 'third:3', ('packs', 'event'): 'fourth:4'}
@@ -101,7 +110,7 @@ crate::window::run();'''
 
     def test_isolated_rules_have_no_transport_or_storage(self):
         root = Path(__file__).resolve().parents[1] / 'src'
-        for source in ('queue/state.rs', 'window_identity.rs'):
+        for source in ('queue/state.rs', 'window_identity.rs', 'input_control.rs'):
             text = (root / source).read_text(encoding='utf8')
             for detail in ('crate::', 'serde_json', 'std::fs', 'std::net', 'std::process', 'std::time'):
                 self.assertNotIn(detail, text)

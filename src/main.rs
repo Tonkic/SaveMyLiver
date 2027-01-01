@@ -18,6 +18,8 @@ mod frames;
 #[cfg(windows)]
 mod gpu;
 mod guides;
+#[cfg(any(windows, test))]
+mod input_control;
 mod journal;
 mod local_paths;
 mod migration;
@@ -49,6 +51,8 @@ mod update_gate;
 mod vision;
 mod web;
 mod window;
+#[cfg(windows)]
+mod window_delivery;
 mod window_identity;
 mod yomori;
 

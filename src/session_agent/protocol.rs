@@ -163,6 +163,9 @@ pub(crate) enum Reply {
     },
     /// The control accepted Invoke. No physical input was pressed or released.
     ButtonInvoked,
+    /// Both messages returned, the original window answered a barrier and
+    /// the target GUI thread retained no capture. Not a game-state receipt.
+    WindowPair,
     Input {
         release: Release,
     },
@@ -180,7 +183,7 @@ pub(crate) fn valid_button_name(name: &str) -> bool {
 }
 
 impl Request {
-    pub(super) fn operation(&self) -> Operation {
+    pub(crate) fn operation(&self) -> Operation {
         match self {
             Self::Discover => Operation::Status,
             Self::TaskList => Operation::TaskList(Builtin),
@@ -193,7 +196,15 @@ impl Request {
                 action: Action::MoveRelative { .. },
                 ..
             } => Operation::MoveRelative,
-            Self::ControlFrame { .. } | Self::Input { .. } => Operation::WindowInput,
+            Self::ControlFrame { .. } => Operation::WindowInput,
+            Self::Input {
+                action: Action::InvokeButton { .. },
+                ..
+            } => Operation::InvokeButton,
+            Self::Input {
+                action: Action::Click { .. } | Action::Key { .. },
+                ..
+            } => Operation::WindowMessages,
         }
     }
 
@@ -226,9 +237,11 @@ impl Request {
                         Action::InvokeButton { x, y, name } => {
                             *x < target.size[0] && *y < target.size[1] && valid_button_name(name)
                         }
-                        Action::Click { x, y } => *x < target.size[0] && *y < target.size[1],
+                        Action::Click { x, y } => {
+                            crate::input_control::Stroke::click(*x, *y, target.size).is_some()
+                        }
                         Action::Key { vk, hold_ms } => {
-                            (1..=254).contains(vk) && (1..=2000).contains(hold_ms)
+                            crate::input_control::Stroke::key(*vk, *hold_ms).is_some()
                         }
                         Action::MoveRelative { dx, dy } => *dx != 0 || *dy != 0,
                     }
@@ -244,6 +257,7 @@ impl Request {
                     scripts: true,
                     frames: true,
                     input: true,
+                    messages: true,
                 }
                 .allows(op, false)
             }),
@@ -297,7 +311,14 @@ impl Request {
             ) => true,
             (
                 Self::Input {
-                    action: Action::Click { .. } | Action::Key { .. } | Action::MoveRelative { .. },
+                    action: Action::Click { .. } | Action::Key { .. },
+                    ..
+                },
+                Reply::WindowPair,
+            ) => true,
+            (
+                Self::Input {
+                    action: Action::MoveRelative { .. },
                     ..
                 },
                 Reply::Input {

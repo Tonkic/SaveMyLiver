@@ -5,7 +5,7 @@ use crate::{
     dispatch,
     modules::{Cursor, Program},
     session_agent::{Action, Failure, Reply, Request, Target, TargetInfo},
-    window::{direct, hit, matches_node},
+    window::{hit, matches_node},
 };
 use anyhow::{Context, Result, bail, ensure};
 use image::RgbImage;
@@ -136,48 +136,51 @@ fn key_code(raw: &str) -> Result<u8> {
 }
 
 pub(super) fn direct_action(args: &Value, size: [u32; 2]) -> Result<Action> {
+    ensure!(
+        args["confirm_input"] == true,
+        "native action requires confirm_input:true"
+    );
     let item = args["action"]
         .as_object()
         .context("one native action required")?;
-    if args["action"]["type"] == "invoke_button" {
-        ensure!(
-            args["confirm_input"] == true && item.len() == 4,
-            "invoke_button requires confirm_input:true and exactly type, x, y, name"
-        );
-        let point = |key: &str| {
-            item.get(key)
-                .and_then(Value::as_u64)
-                .and_then(|n| u32::try_from(n).ok())
-                .context("expected physical client pixel")
-        };
-        let action = Action::InvokeButton {
+    let point = |key: &str| {
+        item.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .context("expected physical client pixel")
+    };
+    let action = match args["action"]["type"].as_str() {
+        Some("invoke_button") if item.len() == 4 => Action::InvokeButton {
             x: point("x")?,
             y: point("y")?,
             name: args["action"]["name"]
                 .as_str()
                 .context("expected exact button name")?
                 .to_owned(),
-        };
-        check_action(&action, size)?;
-        return Ok(action);
-    }
-    let allowed: &[&str] = match args["action"]["type"].as_str() {
-        Some("click") => &["type", "x", "y"],
-        Some("key") => &["type", "key", "hold_ms"],
-        _ => bail!("unsupported native action"),
-    };
-    ensure!(
-        item.keys().all(|k| allowed.contains(&k.as_str()))
-            && item.get("hold_ms").is_none_or(Value::is_u64),
-        "invalid native action fields"
-    );
-    let action = match direct::parse_actions(args, size)?.as_slice() {
-        [direct::DirectAction::Click { point: [x, y], .. }] => Action::Click { x: *x, y: *y },
-        [direct::DirectAction::Key { key, hold_ms }] => Action::Key {
-            vk: key_code(key)?,
-            hold_ms: u16::try_from(*hold_ms)?,
         },
-        _ => bail!("unsupported native action"),
+        Some("click") if item.len() == 3 => Action::Click {
+            x: point("x")?,
+            y: point("y")?,
+        },
+        Some("key")
+            if item
+                .keys()
+                .all(|key| matches!(key.as_str(), "type" | "key" | "hold_ms")) =>
+        {
+            Action::Key {
+                vk: key_code(
+                    args["action"]["key"]
+                        .as_str()
+                        .context("single key required")?,
+                )?,
+                hold_ms: u16::try_from(
+                    item.get("hold_ms")
+                        .map_or(Some(60), Value::as_u64)
+                        .context("expected hold_ms as an integer")?,
+                )?,
+            }
+        }
+        _ => bail!("unsupported native action or fields"),
     };
     check_action(&action, size)?;
     Ok(action)
@@ -188,11 +191,17 @@ pub(super) fn direct_action(args: &Value, size: [u32; 2]) -> Result<Action> {
 pub(super) fn dispatch_once(
     path: &Path,
     lane: &str,
+    button: bool,
     send: impl FnOnce() -> Result<Reply, Failure>,
 ) -> Result<()> {
     dispatch::record_pending(path, json!({"format":2,"kind":"native","channel_id":lane}))?;
     match send() {
-        Ok(Reply::ButtonInvoked) => {
+        Ok(ref reply)
+            if matches!(
+                (button, reply),
+                (true, Reply::ButtonInvoked) | (false, Reply::WindowPair)
+            ) =>
+        {
             fs::remove_file(path).context("input dispatched; marker unresolved, do not replay")?;
             Ok(())
         }
@@ -201,7 +210,7 @@ pub(super) fn dispatch_once(
         }
         Err(Failure::Unsupported) => {
             fs::remove_file(path)?;
-            bail!("未调用：目标不是名称和位置都匹配的可用标准按钮，或不支持按钮操作")
+            bail!("未操作：请确认目标窗口支持该动作且已单独授权")
         }
         Err(error) => {
             fs::remove_file(path)?;

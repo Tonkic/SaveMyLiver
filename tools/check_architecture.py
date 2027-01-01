@@ -102,7 +102,8 @@ def describe_path(path, edges):
 MODEL_BOUNDARY = {'packs', 'bundle', 'plugins', 'window', 'yomori', 'dispatch', 'targets',
                   'admin', 'channel', 'scripts', 'repair', 'service', 'desktop', 'frames', 'gpu', 'exploration'}
 NO_WINDOW = {'admin', 'channel', 'repair', 'targets', 'frames', 'vision', 'analysis'}
-LEAVES = {'anchors', 'ocr_text', 'window_identity', 'queue', 'dispatch', 'local_paths', 'exploration_evidence'}
+LEAVES = {'anchors', 'ocr_text', 'window_identity', 'queue', 'dispatch', 'local_paths',
+          'exploration_evidence', 'input_control'}
 
 
 def violations(edges, existing=EXISTING):
@@ -116,6 +117,8 @@ def violations(edges, existing=EXISTING):
                 or (a in {'window', 'scripts', 'frames'} and b == 'exploration')
                 or (a == 'targets' and b not in {'frames', 'local_paths', 'queue'})
                 or (a == 'ocr_onnx' and b not in {'ocr_text', 'local_paths'})
+                or (a == 'window_delivery' and b != 'input_control')
+                or (b == 'window_delivery' and a != 'native_host')
                 or a in LEAVES):
             yield f'{where}: forbidden dependency {a} -> {b}'
     graph = _graph(edges)

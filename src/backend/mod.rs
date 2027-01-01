@@ -75,6 +75,8 @@ pub(crate) enum Operation {
     WindowList,
     D3d11,
     WindowInput,
+    InvokeButton,
+    WindowMessages,
     MoveRelative,
     TaskList(ScriptProvider),
     Run(ScriptProvider),
@@ -119,6 +121,7 @@ impl Runtime {
             let input = ops.contains(&D3d11) && ops.contains(&WindowInput);
             available.extend(ops.iter().copied().filter(|op| match *op {
                 WindowInput | MoveRelative => input,
+                InvokeButton | WindowMessages => input && session.backend == BackendKind::Native,
                 // Do not start an unmonitorable run. Stopping or tracking an
                 // existing run remains possible even if starting is disabled.
                 Run(provider) => ops.contains(&Stop(provider)) && ops.contains(&Track(provider)),

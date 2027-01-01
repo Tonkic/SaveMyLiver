@@ -10,7 +10,7 @@
 
 ### 手动打开 Windows 原生分身
 
-首次启动时，在首页选择 **桌面分身** 或 [多开](session-backends.md#查看多个会话)。可从首页右上角打开 **使用引导**。本机脚本在 **脚本** 页管理。要让 AI 查看画面或运行已审阅的脚本，先在桌面分身里双击护肝酱，选择[启用自动化](session-backends.md)，再用 `game_targets` 的 `native_agent` 范围核对能力。原生分身可另行授权[标准按钮操作](session-backends.md#让-ai-操作桌面分身里的按钮)，不支持任意键鼠输入。已有用户可选 **设置 → 分身方式 → 使用原有通道**，任务不会改派。
+首次启动时，在首页选择 **桌面分身** 或 [多开](session-backends.md#查看多个会话)。可从首页右上角打开 **使用引导**。本机脚本在 **脚本** 页管理。要让 AI 查看画面或运行已审阅的脚本，先在桌面分身里双击护肝酱，选择[启用自动化](session-backends.md)，再用 `game_targets` 的 `native_agent` 范围核对能力。[标准按钮、定向点击和单键](session-backends.md#让-ai-操作桌面分身里的窗口)按权限分开提供。已有用户可选 **设置 → 分身方式 → 使用原有通道**，任务不会改派。
 
 打开 Windows 原生分身需要本人确认。这是实验功能，需要 Windows x64、本机交互桌面、可用的远程桌面服务和系统 RDP ActiveX 11 或 10 控件，不需要 Yomori 或 DesktopTwin。分身使用当前 Windows 账户，**与主桌面共享文件和权限，不是安全沙盒**。请勿同时用其他程序创建或重连 Windows 子会话。
 
@@ -131,7 +131,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `event_record` | 逐站采集 4 张观察帧，按调用方给出的 `action` 生成待审活动草稿（附光标遮挡静态审计 `warnings`）；不监听输入、不执行输入 | 无 |
 | `event_handoff` | `target` 返回最近一次运行和最多五步。传 `include_image: true` 获取当前画面，可加 `region` 或 `full_resolution: true`。读取同进程的 `cache_frames` 历史帧（最多 8 帧）时，传 `include_image: true`、`run_id`（最近的 `run.id`）和 `run.frame_ring` 中标为 `cached: true` 的 `frame`，不要传 `region` 或 `if_changed_since` | 按需 |
 | `yomori_launch` | 检查主控是否在线；未启动时从标准路径拉起 `Yomori.exe`（遇 `ERROR_ELEVATION_REQUIRED` 时通过系统 `ShellExecuteW("runas")` 弹出标准 UAC 授权）并等待回环 MCP 就绪 | 无 |
-| `game_targets` | 只读能力探测、通道状态、本地已登记目标（`scope: "registered"` 可离线查看）；传 `channel`/`process_exe` 枚举副会话窗口；传 `include_yomori_tools: true` 附带 Yomori 工具列表。原生分身可单独[查状态](#手动打开-windows-原生分身)（`native`）或[列窗](#列出分身窗口实验)（`native_windows`） | 无 |
+| `game_targets` | 原生分身可[查状态](#手动打开-windows-原生分身)（`native`）、[只读列窗](#列出分身窗口实验)（`native_windows`）、查授权能力（`native_agent`）或用返回的 `session` 查目标（`native_targets`）。旧通道可查状态、登记目标（`scope:"registered"`）和窗口，传 `include_yomori_tools:true` 附带工具列表 | 无 |
 | `game_target` | `full` 模式：管理 `local/targets.json` 目标别名（`action: "save" \| "remove"`） | 无 |
 | `game_connect` | 按需连接已有通道（支持 `target`、`channel` 名称/ID、`channel_id`）；`full` 模式支持重连及 `disconnect: true`。选定通道后会在锁内复核原 ID 和状态。若通道已被替换或连接超时，先用 `game_targets` 重新核对，不要反复提交请求 | 无 |
 | `yomori_call` | `full` 模式：极薄透传调用本机 Yomori 任意 MCP 工具（如 `yomori_tasks`、`yomori_scripts`）并返回完整响应 | 按需 |
@@ -143,7 +143,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `script_run` | 受控调用或监控 Yomori 已配置脚本。支持启动前 `pre_check`、资源检查 `resource_guard`、结束后 `post_check`、`stop_watch`、静默检测、窗口摘要和进度查询。 | 按需 |
 | `script_recover` | 按[本机配方只补领奖](#只领奖恢复)，不重启整套日常。 | `full` 和 `confirm_input:true` |
 | `guide_search` | 只读联网搜索游戏攻略/配队/装备/解谜（传 `query`，默认免 Key DuckDuckGo Lite/Wikipedia，支持宿主环境变量注入 `BOCHA_API_KEY`/`TAVILY_API_KEY`/`BRAVE_API_KEY`/`SML_SEARCH_URL`），或传 `url` 提取单个公开网页纯文本（防内网 SSRF、不绕过验证码，仅供不可信参考） | 无 |
-| `game_input` | `full` 模式：兼容新旧 Yomori 协议，直接发送单步/批量键鼠与文本动作（`click`（支持 `pre_hover_ms`）/`move`/`move_relative`/`drag`/`wheel`/`key`/`chord`（2–4 键同时按住释放）/`type`/`wait`/`raw`），v2 置前激活非前台窗口后自动短暂等待焦点稳定（`activate_settle_ms`，默认 60ms），`include_image: true` 立即返回结果画面（支持 `format`/`quality`/`max_width`/`regions`/`exclude_cursor`） | 按需 |
+| `game_input` | `full` 模式。桌面分身按 `native_actions` 传[单个已确认的动作](session-backends.md#通过-mcp-选择目标)：`invoke_button`、`click` 或 `key`。旧通道兼容新旧 Yomori 协议，支持单步或批量 `click`（可传 `pre_hover_ms`）、`move`、`move_relative`、`drag`、`wheel`、`key`、`chord`（2–4 键）、`type`、`wait`、`raw`。旧通道 v2 自动置前后等待焦点稳定（`activate_settle_ms` 默认 60 毫秒），`include_image:true` 可返回结果画面 | 按需 |
 | `game_align` | `full` 模式（需 Yomori 3.2.20+）：用 `color_blob` 或 `template` 定位目标，再通过 `move_relative` 对准 `reference_point`（默认客户区中心，双帧确认）。传 `calibrate: true` 测算推荐 `gain` 和 `invert`；传 `include_image: true` 附带结果画面（支持 JPEG 和 `max_width`）。 | 按需 |
 | `game_navigate` | `full` 模式（需 Yomori 3.2.20+）：通用 3D 闭环导航，支持 `turn_to_heading`（小地图朝向转向及 `calibrate: true` 每度灵敏度标定，默认开启 `exclude_target_mask: true`）、`minimap_approach`（小地图环形掩码 `target_min_radius`/`target_max_radius` 路标跟踪、边缘贴边帧变化判据 `rim_radius_px`/`min_scene_change`、障碍卡死检测与可选 `unstuck_keys` 侧移脱困）和 `beacon_approach`（屏幕 3D/HUD 信标居中与前进，结合场景帧变化量 `min_scene_change` 避免恒定尺寸 HUD 信标误报卡死）；支持可选视觉 `stop_on` 停止条件与 `include_image: true`（支持 JPEG/`max_width`） | 按需 |
 | `plugin_manage` | `community_list` 只读。`full` 支持 `community_install`、`save`、`promote`（修复候选）、`install_experiment`（另经确认的探索候选）、`rollback` 和 `uninstall` | 无 |
@@ -366,7 +366,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
   - [实验版试跑](exploration.md#复用已经确认的片段)必须使用已审阅的版本和图摘要、同轮有效的 `watch_id` 和 `trial_id`、`confirm_input:true` 及能独立确认释放的控制租约。不接受 `ignore_loop` 或 `allow_busy_queue`。`full` 不是记录或安装许可。
   - 解锁 `yomori_call`（不能替代 SML 的实机观察、输入或脚本交接）、`game_input`、`game_align`、`game_navigate`、`game_target`、`plugin_manage` 的写入操作和 `admin_state` 管理操作。`plugin_manage install_experiment` 需要单独的安装授权和 `confirm_install:true`，不会自动执行活动。
   - 桌面端在完全访问模式下点击“运行”或“启用修复版”直接执行，不再弹出二次确认窗口。
-  - 所有窗口输入仍只经由 Yomori 独立副会话执行并确保租约与按键释放，不回退主桌面全局键鼠，不读取凭据。
+  - 桌面分身只向原窗口发送已授权的单次操作。旧通道由 Yomori 独立副会话执行并核实租约与按键释放。两者都不回退到主桌面或全局键鼠，不读取凭据。
 
 MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同一选项。
 

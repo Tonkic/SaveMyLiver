@@ -60,9 +60,12 @@ fn ask_release(pin: &SessionKey, run: &str) -> Result<Review> {
 }
 
 pub(crate) fn offer() -> Result<()> {
-    let controls = Controls::with_buttons();
-    let input_available = controls.probe().contains(&Operation::WindowInput);
+    let mut controls = Controls::with_buttons();
+    let input_available = controls.probe().contains(&Operation::InvokeButton);
     native_session::offer_automation(input_available, move |consent, grant| {
+        if consent.messages {
+            controls.enable_messages(crate::window_delivery::prepare);
+        }
         let approved = if consent.scripts {
             approve()?
         } else {
@@ -126,7 +129,11 @@ impl Handler for Worker {
             ops.retain(|op| {
                 !matches!(
                     op,
-                    Operation::Run(_) | Operation::WindowInput | Operation::MoveRelative
+                    Operation::InvokeButton
+                        | Operation::WindowMessages
+                        | Operation::Run(_)
+                        | Operation::WindowInput
+                        | Operation::MoveRelative
                 )
             });
         }
@@ -144,8 +151,18 @@ impl Handler for Worker {
                 if Store::pending(call.session).unwrap_or(true) {
                     return Err(Failure::Locked);
                 }
-                self.controls
-                    .handle(call, &request, &mut self.frames, !scripts_busy)
+                self.controls.handle(call, &request, &mut self.frames, || {
+                    let root = crate::local_paths::home().map_err(|_| Failure::Unavailable)?;
+                    if !crate::repair::is_full_access_in(&root).unwrap_or(false) {
+                        return Err(Failure::Denied);
+                    }
+                    if Store::pending(call.session).unwrap_or(true) {
+                        return Err(Failure::Busy);
+                    }
+                    crate::dispatch::require_daily_settled(&root).map_err(|_| Failure::Busy)?;
+                    crate::dispatch::require_update_settled(&root).map_err(|_| Failure::Busy)?;
+                    call.recheck().map_err(|_| Failure::Stale)
+                })
             }
             Request::Track { .. } => {
                 let mut reply = self.scripts.handle(call, request)?;

@@ -21,6 +21,9 @@ pub(super) fn confirm(right: Right) -> Result<bool> {
             "允许主桌面的护肝酱查看、运行和停止本分身已审阅的脚本吗？脚本可操作游戏。"
         }
         Right::Frames => "允许主桌面的护肝酱查看本分身的窗口信息和画面吗？画面可能包含隐私。",
+        Right::Messages => {
+            "允许 AI 在本分身当前窗口内点击和按键吗？这可能提交操作或消耗资源。只允许标准按钮时请选择“否”。"
+        }
         Right::Input => {
             "允许 AI 操作本分身当前窗口里的标准按钮吗？按钮可能提交更改或消耗资源。只查看画面请选择“否”。"
         }
@@ -70,6 +73,7 @@ impl Notice {
             (consent.scripts, "脚本"),
             (consent.frames, "画面"),
             (consent.input, "按钮操作"),
+            (consent.messages, "点击与按键"),
         ]
         .into_iter()
         .filter_map(|(on, label)| on.then_some(label))

@@ -7,6 +7,7 @@ const SCRIPTS: Consent = Consent {
     scripts: true,
     frames: false,
     input: false,
+    messages: false,
 };
 
 #[test]
@@ -205,10 +206,10 @@ fn discovery_intersects_consent_probe_and_routability() {
         Failure::Denied
     );
     agent.consent.input = true;
-    stub.ops = vec![WindowInput, MoveRelative];
+    stub.ops = vec![D3d11, WindowInput, MoveRelative];
     assert_eq!(
         invoke(&mut agent, &mut stub, input).unwrap_err(),
-        Failure::Unsupported
+        Failure::Denied
     );
     assert_eq!(stub.calls, 0);
 }
@@ -272,10 +273,11 @@ fn input_requires_exact_target_and_verified_release() {
     agent.consent = Consent {
         frames: true,
         input: true,
+        messages: true,
         scripts: false,
     };
     let mut stub = Stub::new();
-    stub.ops = vec![D3d11, WindowInput];
+    stub.ops = vec![D3d11, WindowInput, Operation::WindowMessages];
     let input = |x| Request::Input {
         target: Target {
             pid: 12,

@@ -48,6 +48,15 @@ pub(super) fn consume<W>(
     Ok(permit.original)
 }
 
+fn stroke(action: &Action, size: [u32; 2]) -> Option<crate::input_control::Stroke> {
+    use crate::input_control::Stroke;
+    match *action {
+        Action::Click { x, y } => Stroke::click(x, y, size),
+        Action::Key { vk, hold_ms } => Stroke::key(vk, hold_ms),
+        _ => None,
+    }
+}
+
 pub(super) fn check_action(action: &Action, [width, height]: [u32; 2]) -> Result<(), Failure> {
     match *action {
         Action::InvokeButton { x, y, ref name }
@@ -55,11 +64,7 @@ pub(super) fn check_action(action: &Action, [width, height]: [u32; 2]) -> Result
         {
             Ok(())
         }
-        Action::Click { x, y } if x < width && y < height => Ok(()),
-        Action::Key {
-            vk: 0x08 | 0x09 | 0x0d | 0x1b | 0x20 | 0x25..=0x28 | b'0'..=b'9' | b'A'..=b'Z',
-            hold_ms: 1..=2000,
-        } => Ok(()),
+        _ if stroke(action, [width, height]).is_some() => Ok(()),
         Action::MoveRelative { .. } => Err(Failure::Unsupported),
         _ => Err(Failure::Invalid),
     }
@@ -83,6 +88,7 @@ mod agent {
 
     pub(crate) struct Controls {
         buttons: Option<buttons::Buttons>,
+        messages: Option<crate::input_control::Prepare>,
         permit: Option<Permit<Window>>,
         uncertain: bool,
     }
@@ -91,7 +97,10 @@ mod agent {
     #[test]
     fn windows_button_provider_probes_without_invoking_and_can_be_retired() -> anyhow::Result<()> {
         let mut controls = Controls::with_buttons();
-        assert_eq!(controls.probe(), [Operation::WindowInput]);
+        assert_eq!(
+            controls.probe(),
+            [Operation::WindowInput, Operation::InvokeButton]
+        );
         assert!(!controls.busy());
         controls.shutdown()?;
         assert!(controls.probe().is_empty());
@@ -102,6 +111,7 @@ mod agent {
         pub(crate) fn new() -> Self {
             Self {
                 buttons: None,
+                messages: None,
                 permit: None,
                 uncertain: false,
             }
@@ -114,12 +124,22 @@ mod agent {
             }
         }
 
+        pub(crate) fn enable_messages(&mut self, prepare: crate::input_control::Prepare) {
+            self.messages = Some(prepare);
+        }
+
         pub(crate) fn probe(&self) -> Vec<Operation> {
-            if self.buttons.is_some() && !self.uncertain {
-                vec![Operation::WindowInput]
-            } else {
-                vec![]
+            if self.uncertain || (self.buttons.is_none() && self.messages.is_none()) {
+                return vec![];
             }
+            let mut ops = vec![Operation::WindowInput];
+            if self.buttons.is_some() {
+                ops.push(Operation::InvokeButton);
+            }
+            if self.messages.is_some() {
+                ops.push(Operation::WindowMessages);
+            }
+            ops
         }
 
         /// The serialized agent handler must check this before starting a task.
@@ -135,38 +155,20 @@ mod agent {
             self.uncertain || self.permit.is_some()
         }
 
-        /// Called under the handler's single-writer guard. Pass true only if
-        /// the script engine has no running, stopping or unresolved owner.
+        /// The composition root checks competing owners and continuing consent.
         pub(crate) fn handle(
             &mut self,
             call: &Call<'_>,
             request: &Request,
             frames: &mut AgentFrames,
-            scripts_idle: bool,
+            check: impl Fn() -> Result<(), Failure>,
         ) -> Result<Reply, Failure> {
             if self.uncertain {
                 return Err(Failure::Locked);
             }
-            if !scripts_idle {
-                self.permit = None;
-                return Err(Failure::Busy);
-            }
-            if self.buttons.is_none() {
+            if self.buttons.is_none() && self.messages.is_none() {
                 return Err(Failure::Unsupported);
             }
-            let root = crate::local_paths::home().map_err(|_| Failure::Unavailable)?;
-            let check = || {
-                if !crate::repair::is_full_access_in(&root).unwrap_or(false) {
-                    return Err(Failure::Denied);
-                }
-                if crate::script_engine::Store::pending(call.session).unwrap_or(true) {
-                    return Err(Failure::Busy);
-                }
-                crate::dispatch::require_daily_settled(&root).map_err(|_| Failure::Busy)?;
-                crate::dispatch::require_update_settled(&root).map_err(|_| Failure::Busy)?;
-                // The authenticated callback also checks STOP and revocation.
-                call.recheck().map_err(|_| Failure::Stale)
-            };
             match request {
                 Request::ControlFrame { target } => {
                     if self.busy() {
@@ -209,6 +211,57 @@ mod agent {
                     )?;
                     check_action(action, target.size)?;
                     check()?;
+                    if let Some(stroke) = stroke(action, target.size) {
+                        use crate::input_control::{Binding, Outcome, deliver};
+                        let prepare = self.messages.ok_or(Failure::Unsupported)?;
+                        let binding = Binding {
+                            hwnd: original.hwnd,
+                            pid: original.pid,
+                            thread: original.thread,
+                            created: original.created,
+                            class: original.class,
+                            size: original.size,
+                            closed: frames.closed_flag(original)?,
+                        };
+                        let mut pair = prepare(binding, stroke).ok_or(Failure::Unsupported)?;
+                        let duration = Duration::from_millis(stroke.hold_ms().into());
+                        self.uncertain = true;
+                        let outcome = deliver(
+                            pair.as_mut(),
+                            || {
+                                frames.verify(call, request) == Ok(original)
+                                    && check().is_ok()
+                                    && Instant::now() < expires
+                                    && Instant::now() + duration + Duration::from_millis(750)
+                                        < call.deadline
+                            },
+                            || {
+                                let until = Instant::now() + duration;
+                                while let Some(left) = until.checked_duration_since(Instant::now())
+                                {
+                                    std::thread::sleep(left.min(Duration::from_millis(25)));
+                                    if check().is_err() {
+                                        return false;
+                                    }
+                                }
+                                true
+                            },
+                        );
+                        return match outcome {
+                            Outcome::Refused => {
+                                self.uncertain = false;
+                                Err(Failure::Stale)
+                            }
+                            Outcome::Paired
+                                if check().is_ok()
+                                    && frames.verify(call, request) == Ok(original) =>
+                            {
+                                self.uncertain = false;
+                                Ok(Reply::WindowPair)
+                            }
+                            _ => Err(Failure::Unknown),
+                        };
+                    }
                     let Action::InvokeButton { x, y, name } = action else {
                         return Err(Failure::Unsupported);
                     };
@@ -245,8 +298,9 @@ mod agent {
 
         pub(crate) fn shutdown(&mut self) -> anyhow::Result<()> {
             self.buttons = None;
+            self.messages = None;
             self.permit = None;
-            anyhow::ensure!(!self.uncertain, "按钮操作结果不明，请勿重复操作");
+            anyhow::ensure!(!self.uncertain, "窗口操作结果不明，请勿重复操作");
             Ok(())
         }
     }
