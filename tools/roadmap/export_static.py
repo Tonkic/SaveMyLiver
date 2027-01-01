@@ -1,9 +1,4 @@
-"""Export the layered architecture snapshot for GitHub Pages.
-
-The public bundle contains only the curated DDD layer graph. Local roadmap
-records, prompts, source lists, implementation contracts and Git history stay
-out of the public static state; implementation details remain in llmdoc.
-"""
+"""Export the public goal DAG, approved prompts and separate DDD overview."""
 import argparse
 import copy
 import json
@@ -13,7 +8,8 @@ from pathlib import Path
 
 from record import SENSITIVE
 from seed import initial
-from server import ASSETS, Archive, HERE, STATUSES, archive_path, architecture, check, git, history, validate
+from architecture import layered_graph
+from server import ASSETS, Archive, HERE, STATUSES, archive_path, check, git, validate
 
 REPO_URL = 'https://github.com/Tonkic/SaveMyLiver'
 STATIC_ASSETS = tuple(name for url, (name, _) in ASSETS.items() if url != '/')
@@ -232,6 +228,17 @@ def sync_public_from_data(data: dict, public_path: Path = PUBLIC_PATH) -> tuple[
     return payload, skipped
 
 
+def roadmap_view(snapshot):
+    """Project a validated archive onto the read-only UI, without source or review data."""
+    goals = [dict(id=g['id'], title=g['title'], feature=g.get('feature', ''), status=g['status'],
+                  note=g['note'], deps=g['deps'], modules=g['modules'], evidence='') for g in snapshot['goals']]
+    modules = [dict(id=m['id'], name=m['name'], files=[]) for m in snapshot['modules']]
+    fields = ('id', 'goal', 'related', 'date', 'capturedAt', 'text', 'source', 'aiSummary')
+    prompts = [dict({k: p[k] for k in fields if k in p}, changes={}, model='', note='')
+               for p in snapshot['prompts']]
+    return dict(version=1, goals=goals, prompts=prompts, modules=modules)
+
+
 def export_static(
     out_dir: Path,
     *,
@@ -239,6 +246,8 @@ def export_static(
     max_commits: int = MAX_COMMITS,
     public_path: Path | None = PUBLIC_PATH,
 ) -> dict:
+    data = roadmap_view(load_public_snapshot(public_path))
+    layered = layered_graph()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     for name in STATIC_ASSETS:
@@ -251,16 +260,14 @@ def export_static(
     (out / 'index.html').write_text(html, encoding='utf-8')
 
     branch = git('branch', '--show-current').strip() or 'main'
-    architecture_data = architecture()
-    layered = architecture_data['layerGraph']
     payload = {
         'readonly': True,
         'repoUrl': repo_url,
         'rev': 0,
         'branch': branch,
-        'statuses': [],
+        'statuses': STATUSES,
         'pending': 0,
-        'data': {'version': 1, 'modules': [], 'goals': [], 'prompts': []},
+        'data': data,
         'commits': [],
         'architecture': {'layerGraph': layered},
     }
@@ -270,6 +277,8 @@ def export_static(
     )
     return {
         'out_dir': str(out),
+        'goals': len(data['goals']),
+        'prompts': len(data['prompts']),
         'layers': len(layered['layers']),
         'nodes': len(layered['nodes']),
         'edges': len(layered['edges']),

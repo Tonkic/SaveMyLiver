@@ -79,7 +79,7 @@ function dependencyView({modules,edges,cycles=[]}) {
 function layeredView({layerGraph}) {
   if(!layerGraph?.layers?.length)return none('此快照没有分层架构数据，请重新导出。');
   const columns=layerGraph.layers.map(layer=>({layer,nodes:layerGraph.nodes.filter(node=>node.layer===layer.id)}));
-  const W=300,H=96,G=26,P=22,top=72;
+  const W=300,H=96,P=22,top=100;
   const height=Math.max(...columns.map(column=>column.nodes.length))*H+top+P;
   const width=columns.length*W;
   const positions=new Map();

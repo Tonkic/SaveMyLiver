@@ -386,13 +386,16 @@ class MailPackIntakeTests(unittest.TestCase):
                              (ROOT / "catalog/games.json").read_bytes())
             self.assertTrue((out_dir / "index.html").is_file())
             docs = out_dir / "docs"
-            for asset in ("user/index.html", "user/guide.css", "developer/developer.html", "developer/guide.css", "developer/map.js", "developer/map.css",
+            for asset in ("user/index.html", "user/guide.css", "developer/guide.css", "developer/map.js", "developer/map.css",
                           "assets/savemyliver-icon.png", "assets/savemyliver-avatar.png"):
                 self.assertEqual((docs / asset).read_bytes(), (ROOT / "docs" / asset).read_bytes())
             page = (docs / "developer/developer.html").read_text(encoding="utf-8")
             graph = json.loads(page.split('id="map-data">', 1)[1].split('</script>', 1)[0])
             state = json.loads((out_dir / "roadmap/static-state.json").read_bytes())
-            self.assertEqual(graph, {**state["architecture"]["layerGraph"], "revision": graph["revision"]})
+            self.assertEqual(graph.pop('goals'), [{k: goal[k] for k in ('id', 'title', 'deps')}
+                                                   for goal in state['data']['goals']])
+            self.assertRegex(graph.pop('revision'), r'^[0-9a-f]{40}$')
+            self.assertEqual(graph, state['architecture']['layerGraph'])
 
     def test_pure_event_pack_pr_detection(self) -> None:
         good_diff = (

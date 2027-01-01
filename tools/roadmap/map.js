@@ -55,6 +55,9 @@ function handleMapAction(act,id) {
     case 'filterStatus': statusFilter=id; renderFeatures(); break;
     case 'sources': sourceView(goal(id));break;
     case 'impacts': show(goal(id).title+' · 关联优化',affected(id).map(p=>jump(goal(p.goal))+promptRow(p)).join(''));break;
+    case 'promptsAll':
+      show(`公开提示词 · ${data.prompts.length}`,data.prompts.map(p=>jump(goal(p.goal))+promptRow(p)).join('')||none('暂无公开提示词。'));
+      break;
     case 'prompts': {
       const rows=records(id);
       if(readonly){
@@ -121,12 +124,12 @@ function editCheck(id,index){
     });
 }
 function featureBranch(g){
-  const ps=records(g.id), list=files(g), cs=related(list);
+  const ps=records(g.id), list=readonly?[]:files(g), cs=related(list);
   return `<div class="featureBranch"><div class="branchHead">${badge(g.status)}<b>${esc(g.title)}</b>
     ${readonly?'':btn('editGoal',icon('edit',14)+' 编辑',g.id,'link')}${btn('goal',icon('graph',15),g.id,'square','在 DAG 图中查看')}</div>
     ${g.note?`<p>${esc(g.note)}</p>`:''}
     <div class="resources">${btn('prompts',icon('chat',15)+`提示词 ${ps.length}`,g.id)}
-    ${btn('sources',icon('code',16)+`源码 ${list.length}`,g.id)}${btn('all',icon('commit',16)+`相关提交 ${cs.length}`,g.id)}</div>
+    ${readonly?'':btn('sources',icon('code',16)+`源码 ${list.length}`,g.id)+btn('all',icon('commit',16)+`相关提交 ${cs.length}`,g.id)}</div>
     ${evolution(g,ps)}${reviewSection(g)}
     ${g.evidence?`<p>验收依据：${esc(g.evidence)}</p>`:''}</div>`;
 }
@@ -138,12 +141,12 @@ function matchStatusFilter(g){
 }
 function renderFeatures(){
   const names=featureNames();
-  const filterChoices=['全部','计划中','开发中','已实现','已验收','待复核'];
+  const filterChoices=readonly?['全部',...statuses.filter(s=>data.goals.some(g=>g.status===s))]:['全部','计划中','开发中','已实现','已验收','待复核'];
   const groups=names.map(name=>{
     const [,symbol,ids,description]=featureCatalog.find(row=>row[0]===name)||[name,'box',[],''];
     const gs=data.goals.filter(g=>featureOf(g)===name && matchStatusFilter(g));
     if(statusFilter!=='全部'&&!gs.length)return '';
-    const extra=ids.filter(id=>mod(id)&&!gs.some(g=>g.modules.includes(id)));
+    const extra=readonly?[]:ids.filter(id=>mod(id)&&!gs.some(g=>g.modules.includes(id)));
     const open=expandAll||expanded===name;
     const reviews=gs.flatMap(g=>g.reviews||[]).filter(r=>r.status!=='已复核').length;
     const count=gs.reduce((n,g)=>n+records(g.id).length,0);
@@ -155,9 +158,9 @@ function renderFeatures(){
         <div class="moduleStrip">${extra.map(id=>btn('module',icon('code',14)+esc(mod(id).name),id,'chip')).join('')}
         ${readonly?'':btn('addItem',icon('plus',14)+' 新增开发项',name,'link')}</div></div>`:''}</article>`;
   }).filter(Boolean).join('');
-  const roBanner=readonly?`<p class="roBanner">${icon('lock',15)}<span>当前为 GitHub Pages 公开只读路线图（含公开能力地图、已过滤密钥与隐私的开发提示词及主线提交）。在本机运行 <code>python -B tools/roadmap/server.py</code> 可编辑。</span></p>`:'';
+  const roBanner=readonly?`<p class="roBanner">${icon('lock',15)}<span>选择开发项查看公开提示词。DAG 箭头表示前置能力，虚线表示提示词关联，不代表调用关系。</span></p>`:'';
   const filters=`<div class="filterBar">${filterChoices.map(s=>btn('filterStatus',s,s,statusFilter===s?'pill active':'pill')).join('')}${btn('toggleAll',expandAll?'收起全部':'展开全部','','quiet toggleBtn')}</div>`;
-  $('main').innerHTML=`<div class="byFeature"><div class="mapTitle"><div><h1>开发路线图</h1><p>${names.length} 个功能 · ${data.goals.length} 个开发项 · ${data.prompts.length} 条提示词${readonly?` · 最近 ${commits.length} 条提交`:''}</p></div>
+  $('main').innerHTML=`<div class="byFeature"><div class="mapTitle"><div><h1>开发路线图</h1><p>${names.length} 个功能 · ${data.goals.length} 个开发项 · ${data.prompts.length} 条提示词</p></div>
     ${readonly?'<span class="roPill">在线只读</span>':btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
     ${roBanner}${planRows(plans)}${filters}
     ${pending&&!readonly?`<button id="pending" data-act="inbox" class="link">待归档 ${pending}</button>`:''}<div class="featureList">${groups||none('当前筛选条件下暂无开发项。')}</div></div>`;

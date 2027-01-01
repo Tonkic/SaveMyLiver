@@ -79,25 +79,43 @@ class RoadmapTests(unittest.TestCase):
                 data['modules'][0]['files'].append(path)
                 validate(data)
 
-    def test_export_static_contains_only_layered_architecture(self):
+    def test_static_snapshot_keeps_every_goal_dependency_and_public_prompt(self):
+        from architecture import layered_graph
+        from export_static import sync_public_from_data
+        data = initial()
+        data['goals'].append(dict(data['goals'][0], id='custom', title='新增目标', deps=['ocr']))
+        data['prompts'].append(dict(id='p', goal='custom', related=['nav'], source='摘要', aiSummary=True,
+                                    text='保留所有开发项', date='2027-01-01', model='', note='内部复核',
+                                    codeFiles=['src/example.rs'], changes={}, private=False))
+        data['prompts'].append(dict(data['prompts'][0], id='local', text='仅在本机', private=True))
         with tempfile.TemporaryDirectory() as folder:
             pub = Path(folder) / 'public.json'
-            pub.write_text(json.dumps({
-                'version': 1, 'modules': [], 'goals': [], 'prompts': [],
-            }), encoding='utf-8')
+            sync_public_from_data(data, pub)
             out = Path(folder) / 'roadmap'
-            summary = export_static(out, max_commits=5, public_path=pub)
-            self.assertEqual(summary['layers'], 3)
-            self.assertEqual(summary['nodes'], 12)
+            summary = export_static(out, public_path=pub)
+            self.assertEqual(summary['goals'], len(data['goals']))
+            self.assertEqual(summary['prompts'], 1)
             html = (out / 'index.html').read_text(encoding='utf-8')
             self.assertIn('<meta name="roadmap-static" content="./static-state.json">', html)
-            self.assertIn('href="./style.css"', html)
-            state = json.loads((out / 'static-state.json').read_text(encoding='utf-8'))
-            self.assertTrue(state['readonly'])
-            self.assertEqual(state['data'], {'version': 1, 'modules': [], 'goals': [], 'prompts': []})
-            self.assertEqual(state['commits'], [])
-            self.assertEqual(state['architecture'], {'layerGraph': __import__('server').architecture()['layerGraph']})
+            text = (out / 'static-state.json').read_text(encoding='utf-8')
+            state = json.loads(text)
             validate_public(state['data'])
+            self.assertTrue(all(not m['files'] for m in state['data']['modules']))
+            self.assertTrue(state['readonly'])
+            self.assertEqual(state['architecture'], {'layerGraph': layered_graph()})
+            self.assertEqual([(g['id'], g['deps']) for g in state['data']['goals']],
+                             [(g['id'], g['deps']) for g in data['goals']])
+            prompt, = state['data']['prompts']
+            for key in ('id', 'goal', 'related', 'text', 'source', 'aiSummary', 'date'):
+                self.assertEqual(prompt[key], data['prompts'][0][key])
+            for forbidden in ('仅在本机', '内部复核', 'src/', 'codeFiles'):
+                self.assertNotIn(forbidden, text)
+            for bad in (dict(private=True), dict(text='person@gmail.com')):
+                raw = json.loads(pub.read_bytes())
+                raw['prompts'][0] = dict(data['prompts'][0], **bad)
+                pub.write_text(json.dumps(raw), encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    export_static(out, public_path=pub)
 
     def test_contracts_link_to_real_functions_and_tests(self):
         from server import ROOT, architecture
@@ -164,15 +182,13 @@ class RoadmapTests(unittest.TestCase):
             self.assertNotIn('private text', json.dumps(graph))
             self.assertNotIn('hidden', json.dumps(graph))
 
-    def test_public_history_omits_local_files_without_changing_local_history(self):
+    def test_public_export_does_not_read_history(self):
         local = 'tools/promo/local.py'
-        commits = [dict(title='private only', files={local: ['1', '0']}),
-                   dict(title='mixed', files={local: ['0', '1'], 'src/main.rs': ['2', '0']})]
-        with tempfile.TemporaryDirectory() as folder, patch('export_static.history', return_value=commits):
-            export_static(Path(folder), max_commits=1, public_path=None)
-            state = json.loads((Path(folder) / 'static-state.json').read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as folder, patch('server.history', side_effect=AssertionError):
+            export_static(Path(folder), public_path=None)
+            state = json.loads((Path(folder) / 'static-state.json').read_bytes())
             self.assertEqual(state['commits'], [])
-            self.assertIn(local, commits[1]['files'])
+            self.assertEqual(len(state['data']['goals']), len(initial()['goals']))
         data = initial()
         data['modules'][0]['files'].append(local)
         with self.assertRaises(ValueError):

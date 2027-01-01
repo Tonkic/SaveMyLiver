@@ -65,10 +65,11 @@ function commitRow(c, scope=[]) {
 }
 function promptRow(p) {
   const who=p.agent||p.model;
-  return btn('prompt',`<span class="rowBody"><span class="meta">${esc(provenance(p))} · ${esc(p.date)}${who?' · '+esc(who):''} · ${new Set(promptFiles(p)).size} 文件</span><span class="summary">${esc(p.text)}</span></span>${icon('next',15)}`,p.id,'row');
+  const count=readonly?'':` · ${new Set(promptFiles(p)).size} 文件`;
+  return btn('prompt',`<span class="rowBody"><span class="meta">${esc(provenance(p))} · ${esc(p.date)}${who?' · '+esc(who):''}${count}</span><span class="summary">${esc(p.text)}</span></span>${icon('next',15)}`,p.id,'row');
 }
 function details() {
-  const g=goal(selected), list=files(g), ps=records(g.id), cs=related(list);
+  const g=goal(selected), list=readonly?[]:files(g), ps=records(g.id), cs=related(list);
   const controls=readonly?'':btn('editGoal',`${icon('edit',15)} 编辑`,g.id,'quiet');
   const promptEmpty=readonly?'暂无公开提示词。':'暂无记录，Git 不包含原始提示词。';
   $('aside').innerHTML=`<div class="asideHead">目标详情 ${controls}${btn('hide',icon('close'),'','square','收起详情')}</div>
@@ -77,10 +78,10 @@ function details() {
     <div class="relations"><span>后续目标</span>${data.goals.filter(n=>n.deps.includes(g.id)).map(jump).join('')||'无'}</div></div>
     ${planRows(plans.filter(p=>p.goal===g.id||p.related.includes(g.id)))}
     ${reviewSection(g)}
-    ${section('源码',btn('sources',icon('code',16)+`查看 ${list.length} 个文件及关联模块`,g.id,'moduleLink'))}
+    ${readonly?'':section('源码',btn('sources',icon('code',16)+`查看 ${list.length} 个文件及关联模块`,g.id,'moduleLink'))}
     ${section('演进记录 <em>'+ps.length+'</em>',evolution(g,ps)||none(promptEmpty),readonly?'':btn('addPrompt',icon('plus',15)+' 记录提示词',g.id,'link'))}
-    ${section('文件相关提交 <em>'+cs.length+'</em>',cs.slice(0,2).map(c=>commitRow(c,list)).join('')||none('暂无提交'),cs.length>2?btn('all',`全部 ${icon('next',14)}`,g.id,'link'):'')}
-    ${section('验收记录',g.evidence?`<p>${esc(g.evidence)}</p>`:none('未记录验收证据'),readonly?'':btn('editGoal','填写',g.id,'link'))}</div>`;
+    ${readonly?'':section('文件相关提交 <em>'+cs.length+'</em>',cs.slice(0,2).map(c=>commitRow(c,list)).join('')||none('暂无提交'),cs.length>2?btn('all',`全部 ${icon('next',14)}`,g.id,'link'):'')}
+    ${readonly?'':section('验收记录',g.evidence?`<p>${esc(g.evidence)}</p>`:none('未记录验收证据'),btn('editGoal','填写',g.id,'link'))}</div>`;
 }
 
 // Dependency depth defines columns; keep insertion order within each column.
@@ -94,8 +95,8 @@ function layout() {
     ready.forEach(g=>{level.set(g.id,rows.length-1);pending.delete(g);});
   }
   const compact=innerWidth>=600 && innerWidth<1160;
-  const W=184,H=compact?128:116,dx=compact?224:242,dy=compact?212:182;
-  const topPad=66;
+  const W=184, H=readonly?54:(compact?128:116), dx=compact?224:242;
+  const dy=readonly?68:(compact?212:182), topPad=readonly?44:66;
   const bodyH=Math.max(...rows.map(r=>r.length))*dy;
   const height=bodyH+topPad+20;
   const width=(rows.length-1)*dx+W;
@@ -127,7 +128,11 @@ function layout() {
   const labels=rows.map((_,i)=>`<div class="stage" style="left:${dx*i}px"><strong>${String(i+1).padStart(2,'0')}</strong> ${i?'依赖层 '+i:'无前置依赖'}</div>`).join('');
   const cards=data.goals.map(g=>{
     const {x,y}=pos.get(g.id);
-    return `<button class="node ${g.id===selected?'selected':''} ${g.status==='计划中'?'planned':''}" style="left:${x}px;top:${y}px;width:${W}px;height:${H}px" data-id="${g.id}" data-act="goal" title="${esc(g.title)}"><span class="flex">${tile(g.id)}${badge(g.status)}</span><b>${esc(g.title)}</b><span class="meta">${icon('code',15)} ${files(g).length} 文件 <i></i> ${icon('chat',14)} ${records(g.id).length} 提示词</span></button>`;
+    const count=`${icon('chat',14)} ${records(g.id).length} 提示词`;
+    const title=`<b>${esc(g.title)}</b>`;
+    const body=readonly?`${title}<span class="flex">${badge(g.status)}<span class="meta">${count}</span></span>`:
+      `<span class="flex">${tile(g.id)}${badge(g.status)}</span>${title}<span class="meta">${icon('code',15)} ${files(g).length} 文件 <i></i> ${count}</span>`;
+    return `<button class="node ${readonly?'brief':''} ${g.id===selected?'selected':''} ${g.status==='计划中'?'planned':''}" style="left:${x}px;top:${y}px;width:${W}px;height:${H}px" data-id="${g.id}" data-act="goal" title="${esc(g.title)}">${body}</button>`;
   }).join('');
   return {width,height,pos,html:`<svg class="wires" width="${width}" height="${height}">${wires.join('')}</svg>${labels}${cards}`};
 }
@@ -142,7 +147,7 @@ function fit(focus=false) {
   scale=Math.min(1.25,Math.max(minScale,Math.min((w-38)/graph.width,(h-36)/graph.height)));
   tx=(w-scale*graph.width)/2;ty=(h-scale*graph.height)/2;
   const {x,y}=graph.pos.get(selected);
-  if(focus && (tx<0||ty<0)) {tx=w/2-(x+92)*scale;ty=h/2-(y+58)*scale;}
+  if(focus && (tx<0||ty<0)) {tx=w/2-(x+92)*scale;ty=h/2-(y+(readonly?27:58))*scale;}
   transform();
 }
 function zoom(factor,x=$('#canvas').clientWidth/2,y=$('#canvas').clientHeight/2) {
@@ -169,16 +174,15 @@ function statusStats(){
 function board() {
   const stats=statusStats();
   graph=layout();
-  return `<div class="board"><div class="toolbar"><div><h1>开发项依赖 <em>${data.goals.length}</em></h1><div class="stats">${stats}</div></div>${readonly?'<span class="roPill" title="本机运行 python -B tools/roadmap/server.py 可编辑路线图与归档私有提示词">在线只读预览</span>':btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
+  return `<div class="board"><div class="toolbar"><div><h1>开发项依赖 <em>${data.goals.length}</em></h1><div class="stats">${stats}</div></div>${readonly?btn('promptsAll',icon('chat')+`公开提示词 ${data.prompts.length}`,'','quiet'):btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
     <div id="canvas"><div id="scene">${graph.html}</div><div class="tools">${btn('minus',icon('minus'),'','square','缩小')}<span id="percent"></span>${btn('plus',icon('plus'),'','square','放大')}${btn('fit',icon('fit'),'','square','适应画布')}</div><div class="hint">${icon('hand',15)} 拖动画布 · 滚轮缩放</div></div></div><aside></aside>`;
 }
 function render(next=tab) {
   const main=$('main'), same=tab===next;
   tab=next;resize?.disconnect();
-  const visibleTabs=readonly?tabs.filter(([id])=>id==='layered'):tabs;
+  const visibleTabs=readonly?tabs.filter(([id])=>['features','dag','layered'].includes(id)):tabs;
   $('nav').innerHTML=visibleTabs.map(([id,symbol,label])=>btn('tab',icon(symbol)+label,id,tab===id?'current':'')).join('');
   $('#branch').innerHTML=icon('branch',15)+esc(branch)+(readonly?' <span class="roTag">只读</span>':'');
-  $('#search').hidden=readonly;
   $('#search').innerHTML=icon('search')+'<span>搜索</span><kbd>Ctrl K</kbd>';
   if(tab==='features'){
     main.className='library';renderFeatures();
@@ -212,14 +216,14 @@ function fileView(path,line=0) {
     section('提交记录',related([path]).map(c=>commitRow(c,[path])).join('')||none('无提交')));
 }
 function promptView(p) {
-  const rows=Object.entries(p.changes).map(([sha,list])=>commit(sha)?commitRow(commit(sha),list):none(sha.slice(0,7)+' 不在当前历史：'+list.join('、')));
-  const origin=[p.agent||(p.capturedAt?'PI-Desktop':''),p.model,p.capturedAt?.replace('T',' ')||p.date].filter(Boolean);
+  const rows=readonly?[]:Object.entries(p.changes).map(([sha,list])=>commit(sha)?commitRow(commit(sha),list):none(sha.slice(0,7)+' 不在当前历史：'+list.join('、')));
+  const origin=[p.agent,p.model,p.capturedAt?.replace('T',' ')||p.date].filter(Boolean);
   show('提示词溯源',`<div class="meta">${esc(origin.join(' · '))}</div>`+
     section('提示词 · '+esc(provenance(p)),`<blockquote>${esc(p.text)}</blockquote>`,readonly?'':btn('editPrompt','编辑记录',p.id,'link'))+
     (p.codeFiles?.length?section('同轮源码改动',p.codeFiles.map(f=>btn('file',icon('file')+esc(f),f,'moduleLink')).join('')):'')+
     section('主目标',jump(goal(p.goal)))+(p.related?.length?section('关联目标（非依赖）',p.related.map(goal).map(jump).join('')):'')+
-    section('关联代码',rows.join('')||none('暂未关联提交'))+
-    section('决策与复核',`<p>${esc(p.note||'暂无记录')}</p>`)+(readonly?'':btn('deletePrompt','删除此提示词',p.id,'danger')));
+    (readonly?'':section('关联代码',rows.join('')||none('暂未关联提交'))+
+      section('决策与复核',`<p>${esc(p.note||'暂无记录')}</p>`)+btn('deletePrompt','删除此提示词',p.id,'danger')));
 }
 function commitView(c,subset) {
   const list=subset.length?subset:Object.keys(c.files);
@@ -249,10 +253,13 @@ function commitView(c,subset) {
   selector.onchange();
 }
 function search() {
-  show('搜索工作台','<input id="query" placeholder="目标、模块、源文件、提示词、Git 提交…"><div id="results"></div>');
+  show(readonly?'搜索路线图':'搜索工作台',`<input id="query" placeholder="${readonly?'开发项、功能、提示词…':'目标、模块、源文件、提示词、Git 提交…'}"><div id="results"></div>`);
   const input=$('#query');input.focus();
-  const all=[...data.goals.map(g=>['goal','开发项',g.title,g.id,featureOf(g)+' '+g.note]),...data.modules.map(m=>['module','模块',m.name,m.id,'']),
-    ...new Set([...data.modules.flatMap(m=>m.files),...data.prompts.flatMap(promptFiles)])].map(r=>typeof r==='string'?['file','文件',r,r,'']:r);
+  const all=data.goals.map(g=>['goal','开发项',g.title,g.id,featureOf(g)+' '+g.note]);
+  if(!readonly){
+    const paths=new Set([...data.modules.flatMap(m=>m.files),...data.prompts.flatMap(promptFiles)]);
+    all.push(...data.modules.map(m=>['module','模块',m.name,m.id,'']),...[...paths].map(f=>['file','文件',f,f,'']));
+  }
   all.push(...data.prompts.map(p=>['prompt','提示词',p.text,p.id,[p.note,provenance(p),...[p.goal,...(p.related||[])].map(goal).map(g=>featureOf(g)+' '+g.title)].join(' ')]),...commits.map(c=>['commit','提交',c.sha.slice(0,7)+' '+c.title,JSON.stringify([c.sha,[]]),c.sha]));
   input.oninput=()=>{
     const q=input.value.trim().toLowerCase();
@@ -457,7 +464,10 @@ boot.then(s=>{
     const latestGoal=goal(data.prompts[0].goal);
     if(latestGoal){selected=latestGoal.id;expanded=featureOf(latestGoal);}
   }
-  render(readonly?'layered':tab);
+  const linked=readonly&&goal(new URLSearchParams(location.search).get('goal'));
+  if(linked)selected=linked.id;
+  render(readonly?'dag':tab);
+  if(linked)$('main').classList.add('inspect');
   if(!readonly){
     setInterval(refreshArchive,5000);
     modal.addEventListener('close',refreshArchive);

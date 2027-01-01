@@ -13,10 +13,13 @@ code:
 
 # 分层路线图和架构检查
 
-在线路线图只发布 `seed.py` 中的分层架构图：业务层、抽象层和具体接口实现层。`architecture.py.layered_graph` 校验节点存在且每条边跨层，拒绝同层调度或调用。`tools/roadmap/architecture.js` 负责在线图渲染，`tools/roadmap/export_guide.py` 将同一份图嵌入 `docs/developer/developer.html`。
+`tools/roadmap/export_static.py` 的 `load_public_snapshot` 合并 `seed.initial()` 和 `public.json`，先验证引用、无环性、私有标记和敏感内容，再用 `roadmap_view` 选取展示字段。不要按提示词数量、模块或 DDD 节点筛开发项。`app.js` 默认显示 DAG，`deps` 是前置项，`related` 仅供关联查询；`map.js` 处理功能分组和公开提示词列表。静态页面不导出源码清单、提交历史或内部复核记录。
 
-本机 `server.py` 和归档数据仍供开发工作台使用，但不进入公共只读页面。`export_static.py` 的页面入口只展示分层图；提示词、提交历史、源码文件列表和具体接口细节留在本机或 `llmdoc/`。
+`record.py finish` 对比基线，保存提示词及文件关联到本机 SQLite。`--private` 不公开，`--ai-summary` 标记整理稿。修改同步范围后用 `export_static.py --sync-public` 同步，核对 `public.json` 差异并执行 `--check-public`。公开快照是仓库文件，不等同于 Pages 展示字段。只含私有请求的自定义目标和独占模块不能因再次同步而公开。
 
-回归重点：`tools/roadmap/test_guide.py` 检查导出白名单与分层数据，`tools/roadmap/test_roadmap.py` 检查静态快照，`tools/check_architecture.py` 继续检查 Rust 显式引用边界。路线图架构依赖不替代源码检查。
+`export_guide.py` 从同一份公开快照提取开发项 ID、标题和依赖。`docs/developer/map.js` 用 `?goal=` 链到对应线上记录，不嵌入提示词。两处导出另用 `architecture.layered_graph()` 校验 DDD 图，禁止同层边，允许不同层之间任一方向。不要把这条约束套用到规划 DAG。源码扫描与本机工作台保留各自的校验。
+
+回归：`python -B -m unittest discover -s tools/roadmap`。社区集成测试比较导出后的节点和分层图；嵌入数据的 HTML 不能与源模板逐字节比较。
+
 - 约束：`python -B tools/check_architecture.py --show` 看引用位置。`violations` 同时检查双向依赖、过期例外、受保护方向和多跳环。即使没有环也可能违规；让业务规则接收所需数据，而不是新增历史例外。
 - 回归：在 `tools/roadmap/test_roadmap.py` 找 `test_private_goal_and_module_stay_local_after_resync`，在 `tools/test_architecture.py` 找 `test_protected_directions_even_without_cycle`。归档输入另见 `tools/roadmap/test_capture.py`。

@@ -120,13 +120,12 @@ Yomori 在线时可搜索脚本目录，按方案说明比较执行范围。下�
   <img src="docs/assets/architecture.svg" width="100%" alt="护肝酱 (SaveMyLiver) 快慢双系统与副会话隔离架构图" />
 </p>
 
-想了解谁做决定、谁执行、什么时候停，先读[一页看懂护肝酱](docs/design.md#一页看懂护肝酱)。在[在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/)查看业务层、抽象层和具体接口实现层的依赖图。实现细节统一放在 `llmdoc/`，需要时再按模块检索。
+想了解谁做决定、谁执行、什么时候停，先读[一页看懂护肝酱](docs/design.md#一页看懂护肝酱)。打开[在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/)，选择 DAG 节点看前置能力和公开提示词，切到 **分层架构** 看各层职责。
 
 ## 文档索引
 
 - **在线**：打开[用户图解](https://tonkic.github.io/SaveMyLiver/docs/user/)或[开发者架构图](https://tonkic.github.io/SaveMyLiver/docs/developer/developer.html)。
-- **离线文档**：从源码目录打开 `docs/user/index.html` 看用户操作，或打开 `docs/developer/developer.html` 看分层架构图。
-- **离线架构图**：先[导出图解](docs/roadmap.md#离线开发者图)，再用启用 JavaScript 的浏览器打开 `site/docs/developer/developer.html`。
+- **离线文档**：直接打开 `docs/user/index.html` 看用户操作。要离线查看完整开发项 DAG 和分层图，先[导出图解](docs/roadmap.md#离线开发者图)，再打开 `site/docs/developer/developer.html`。
 - **AI 知识库**：`llmdoc/` 按模块检索，使用方法见[开发指南](docs/development.md)。
 
 个人安装、配置或使用无需提交或提 PR。项目代码开发须交付到 GitHub：负责人 `Tonkic` 提交并推送到 `main`，其他贡献者通过 PR 交付。
@@ -139,7 +138,7 @@ Yomori 在线时可搜索脚本目录，按方案说明比较执行范围。下�
 | 修改源码、检查依赖、推送主线或提交 PR | [编码 Agent 开发指南（源码仓库）](docs/development.md) |
 | 活动包插件、社区目录订阅、AI 修复与投稿（PR / `savemyliver@163.com`） | [插件、社区与修复](docs/plugins.md) |
 | 运行记录、排障与未决状态恢复 | [证据与恢复](docs/evidence-memory.md) |
-| 查看功能进度、前置条件、业务规则和源码依赖，或在本机归档提示词 | [在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/) · [本机使用指南](docs/roadmap.md) |
+| 查看开发项、前置能力、公开提示词和分层架构 | [在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/) · [路线图指南](docs/roadmap.md) |
 
 ## 开源与致谢
 
