@@ -31,6 +31,46 @@ fn issued(token: String) -> Reply {
 }
 
 #[test]
+fn button_invocation_needs_both_grants_and_its_own_receipt() {
+    let mut agent = start();
+    let mut stub = Stub::new();
+    stub.ops = vec![WindowInput, D3d11];
+    let invoke_button = || Request::Input {
+        target: target(8),
+        control_token: fresh_id(),
+        action: Action::InvokeButton {
+            x: 2,
+            y: 3,
+            name: "刷新".into(),
+        },
+    };
+    agent.consent.frames = true;
+    assert_eq!(
+        invoke(&mut agent, &mut stub, invoke_button()).unwrap_err(),
+        Failure::Denied
+    );
+    assert_eq!(stub.calls, 0);
+    agent.consent.input = true;
+    stub.response = Some(Reply::ButtonInvoked);
+    assert!(matches!(
+        invoke(&mut agent, &mut stub, invoke_button()),
+        Ok(Reply::ButtonInvoked)
+    ));
+    stub.response = Some(Reply::Input {
+        release: Release::Verified,
+    });
+    assert_eq!(
+        invoke(&mut agent, &mut stub, invoke_button()).unwrap_err(),
+        Failure::Unknown
+    );
+    assert_eq!(
+        invoke(&mut agent, &mut stub, invoke_button()).unwrap_err(),
+        Failure::Locked
+    );
+    assert_eq!(stub.calls, 2);
+}
+
+#[test]
 fn inventory_is_frame_authorized_and_independently_probed() {
     let mut agent = start();
     let mut stub = Stub::new();

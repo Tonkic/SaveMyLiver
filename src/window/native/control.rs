@@ -50,6 +50,11 @@ pub(super) fn consume<W>(
 
 pub(super) fn check_action(action: &Action, [width, height]: [u32; 2]) -> Result<(), Failure> {
     match *action {
+        Action::InvokeButton { x, y, ref name }
+            if x < width && y < height && crate::session_agent::valid_button_name(name) =>
+        {
+            Ok(())
+        }
         Action::Click { x, y } if x < width && y < height => Ok(()),
         Action::Key {
             vk: 0x08 | 0x09 | 0x0d | 0x1b | 0x20 | 0x25..=0x28 | b'0'..=b'9' | b'A'..=b'Z',
@@ -61,6 +66,9 @@ pub(super) fn check_action(action: &Action, [width, height]: [u32; 2]) -> Result
 }
 
 #[cfg(windows)]
+mod buttons;
+
+#[cfg(windows)]
 pub(crate) use agent::Controls;
 
 #[cfg(windows)]
@@ -70,33 +78,44 @@ mod agent {
         backend::Operation,
         frames::native::AgentFrames,
         native_capture::Window,
-        session_agent::{Call, Release, Reply, Request},
+        session_agent::{Call, Reply, Request},
     };
 
-    // A sender would have to atomically target this exact isolated window,
-    // honor the deadline and revocation, and attest delivery AND release.
-    // Neither HWND message delivery nor a foreground check proves release.
-    // No such sender ships with the native capture backend. Do not expose a
-    // switch to enable one through the protocol or advertise input on consent.
-    type Sender = fn(&Call<'_>, Window, &Action) -> Result<Release, Failure>;
-
     pub(crate) struct Controls {
-        sender: Option<Sender>,
+        buttons: Option<buttons::Buttons>,
         permit: Option<Permit<Window>>,
         uncertain: bool,
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn windows_button_provider_probes_without_invoking_and_can_be_retired() -> anyhow::Result<()> {
+        let mut controls = Controls::with_buttons();
+        assert_eq!(controls.probe(), [Operation::WindowInput]);
+        assert!(!controls.busy());
+        controls.shutdown()?;
+        assert!(controls.probe().is_empty());
+        Ok(())
     }
 
     impl Controls {
         pub(crate) fn new() -> Self {
             Self {
-                sender: None,
+                buttons: None,
                 permit: None,
                 uncertain: false,
             }
         }
 
+        pub(crate) fn with_buttons() -> Self {
+            Self {
+                buttons: buttons::Buttons::open().ok(),
+                ..Self::new()
+            }
+        }
+
         pub(crate) fn probe(&self) -> Vec<Operation> {
-            if self.sender.is_some() && !self.uncertain {
+            if self.buttons.is_some() && !self.uncertain {
                 vec![Operation::WindowInput]
             } else {
                 vec![]
@@ -132,9 +151,14 @@ mod agent {
                 self.permit = None;
                 return Err(Failure::Busy);
             }
-            let send = self.sender.ok_or(Failure::Unsupported)?;
+            if self.buttons.is_none() {
+                return Err(Failure::Unsupported);
+            }
             let root = crate::local_paths::home().map_err(|_| Failure::Unavailable)?;
             let check = || {
+                if !crate::repair::is_full_access_in(&root).unwrap_or(false) {
+                    return Err(Failure::Denied);
+                }
                 if crate::script_engine::Store::pending(call.session).unwrap_or(true) {
                     return Err(Failure::Busy);
                 }
@@ -185,6 +209,14 @@ mod agent {
                     )?;
                     check_action(action, target.size)?;
                     check()?;
+                    let Action::InvokeButton { x, y, name } = action else {
+                        return Err(Failure::Unsupported);
+                    };
+                    let invoke = self
+                        .buttons
+                        .as_ref()
+                        .ok_or(Failure::Unsupported)?
+                        .prepare(original, *x, *y, name)?;
                     if frames.verify(call, request)? != original {
                         return Err(Failure::Stale);
                     }
@@ -192,15 +224,17 @@ mod agent {
                     if Instant::now() >= expires {
                         return Err(Failure::Stale);
                     }
-                    // Even a panic or a lost receipt fences the lane. Never try a
-                    // second action or infer release from a later observation.
+                    // No physical input is ever held. Fence only uncertain calls,
+                    // not a definite mismatch before entering the provider.
                     self.uncertain = true;
-                    match send(call, original, action) {
-                        Ok(Release::Verified) if check().is_ok() => {
+                    match invoke() {
+                        Ok(()) if check().is_ok() => {
                             self.uncertain = false;
-                            Ok(Reply::Input {
-                                release: Release::Verified,
-                            })
+                            Ok(Reply::ButtonInvoked)
+                        }
+                        Err(reason) if reason != Failure::Unknown => {
+                            self.uncertain = false;
+                            Err(reason)
                         }
                         _ => Err(Failure::Unknown),
                     }
@@ -210,9 +244,9 @@ mod agent {
         }
 
         pub(crate) fn shutdown(&mut self) -> anyhow::Result<()> {
-            self.sender = None;
+            self.buttons = None;
             self.permit = None;
-            anyhow::ensure!(!self.uncertain, "原生输入释放未确认，禁止重试");
+            anyhow::ensure!(!self.uncertain, "按钮操作结果不明，请勿重复操作");
             Ok(())
         }
     }

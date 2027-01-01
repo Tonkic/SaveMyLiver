@@ -71,6 +71,33 @@ fn list_describes_only_supported_selectors() {
 }
 
 #[test]
+fn native_button_must_not_fall_through_to_legacy_or_allow_a_batch() -> Result<()> {
+    let req = json!({"backend":"native","session":native(),"process_exe":"test.exe","confirm_input":true,"action":{"type":"invoke_button","x":10,"y":14,"name":"刷新"}});
+    assert!(matches!(
+        prepare("game_input", &mut req.clone())?,
+        Route::Window
+    ));
+    for key in ["session", "process_exe", "confirm_input", "action"] {
+        let mut invalid = req.clone();
+        invalid.as_object_mut().unwrap().remove(key);
+        invalid.as_object_mut().unwrap().remove("backend");
+        assert!(prepare("game_input", &mut invalid).is_err(), "{key}");
+    }
+    for (key, value) in [
+        ("actions", json!([{"type":"click","x":1,"y":2}])),
+        ("channel", json!("demo")),
+        ("backend", json!("yomori")),
+        ("session", multi()),
+        ("confirm_input", json!(false)),
+    ] {
+        let mut invalid = req.clone();
+        invalid[key] = value;
+        assert!(prepare("game_input", &mut invalid).is_err(), "{key}");
+    }
+    Ok(())
+}
+
+#[test]
 fn old_calls_and_explicit_yomori_keep_their_own_entry() -> Result<()> {
     for (name, mut args) in [
         ("game_targets", json!({"scope":"all"})),

@@ -70,6 +70,39 @@
   ],
   "prompts": [
     {
+      "id": "042e3392bd474c078477ad7974300888",
+      "goal": "session",
+      "text": "希望 AI 能操作桌面分身里的程序。沿用现有接入方式，让我在分身里选择能看画面还是也能点按钮，操作不要影响主桌面。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T04:16:49+08:00",
+      "codeFiles": [
+        "Cargo.toml",
+        "src/native_host/worker.rs",
+        "src/native_session/automation/notice.rs",
+        "src/service.rs",
+        "src/service/routing.rs",
+        "src/service/routing/tests.rs",
+        "src/session_agent/protocol.rs",
+        "src/session_agent/tests/frames.rs",
+        "src/window/native/control.rs",
+        "src/window/native/control/buttons.rs",
+        "src/window/native/entry.rs",
+        "src/window/native/runtime.rs",
+        "src/window/native/tests.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "agent",
+        "frames"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "dfada862c96f417496ca7b78b906fd86",
       "goal": "aa297db62a414aab850a8eb0707c963e",
       "text": "开发图里的名字不统一，点开后也看不出模块做什么。区分桌面分身、Windows 多开和 Yomori 多开，加上好懂的名词解释。核实每日任务怎样用连接模块和脚本模块，把 AI 接管归为中断修复和 MCP 接入。文字识别就叫文字识别，说明等待的是哪种画面变化。改好先给我看本地预览。",

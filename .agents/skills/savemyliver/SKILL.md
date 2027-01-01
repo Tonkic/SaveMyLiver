@@ -97,6 +97,6 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 - **单主包 + 模块复用**：一个限时活动只维护 **1 个主活动包**（填写 `activity_name`），同一游戏同一辅助功能优先维护一个脚本。多关或多种起始界面可用同一图的 `entry` 数组声明 2–8 个可区分的点击入口，各自沿 `next` 继续。跨流程复用的子模块省略 `activity_name`，通过 `call` 调用。已有分关旧包用 `event_organize` 传空字符串收起。
 
 ## 4. 安全底线
-- 仅经由 Yomori 独立副会话执行输入，绝不回退主桌面全局键鼠。
+- 键鼠输入仅经由 Yomori 独立副会话执行，绝不回退主桌面全局键鼠。桌面分身另有非键鼠的标准按钮调用：仅当 `game_targets(scope:"native_agent")` 返回 `native_actions` 含 `invoke_button`，且已核实本人授权、唯一前台目标和 D3D11 原生画面时，才可在授权内用 `game_input` 传原 `session`、`process_exe`、`confirm_input:true` 及单个 `action:{type:"invoke_button",name,x,y}`。名称精确匹配，坐标用原客户区像素。调用后重新观察，结果不明不重发。不能代为确认登录、权限、支付或消耗不明的操作。
 - 绝不绕过反作弊或 CAPTCHA 验证码，绝不读取账户凭据。
 - 遇未知画面、未决回执或 `STOP` 标记立即停止并向用户报告。

@@ -4,7 +4,7 @@ use crate::{
     backend::{BackendKind, Id, SessionKey},
     dispatch,
     modules::{Cursor, Program},
-    session_agent::{Action, Failure, Release, Reply, Request, Target, TargetInfo},
+    session_agent::{Action, Failure, Reply, Request, Target, TargetInfo},
     window::{direct, hit, matches_node},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -31,7 +31,8 @@ impl<'a> Selection<'a> {
                 "action" => name == "game_input",
                 "pack" | "digest" | "adaptive_contrast" =>
                     matches!(name, "event_watch" | "event_execute"),
-                "confirm_input" | "timeout_secs" => name == "event_execute",
+                "confirm_input" => matches!(name, "game_input" | "event_execute"),
+                "timeout_secs" => name == "event_execute",
                 _ => false,
             }),
             "unsupported native arguments; do not mix channels, aliases, controls or connection options"
@@ -138,6 +139,28 @@ pub(super) fn direct_action(args: &Value, size: [u32; 2]) -> Result<Action> {
     let item = args["action"]
         .as_object()
         .context("one native action required")?;
+    if args["action"]["type"] == "invoke_button" {
+        ensure!(
+            args["confirm_input"] == true && item.len() == 4,
+            "invoke_button requires confirm_input:true and exactly type, x, y, name"
+        );
+        let point = |key: &str| {
+            item.get(key)
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .context("expected physical client pixel")
+        };
+        let action = Action::InvokeButton {
+            x: point("x")?,
+            y: point("y")?,
+            name: args["action"]["name"]
+                .as_str()
+                .context("expected exact button name")?
+                .to_owned(),
+        };
+        check_action(&action, size)?;
+        return Ok(action);
+    }
     let allowed: &[&str] = match args["action"]["type"].as_str() {
         Some("click") => &["type", "x", "y"],
         Some("key") => &["type", "key", "hold_ms"],
@@ -169,14 +192,16 @@ pub(super) fn dispatch_once(
 ) -> Result<()> {
     dispatch::record_pending(path, json!({"format":2,"kind":"native","channel_id":lane}))?;
     match send() {
-        Ok(Reply::Input {
-            release: Release::Verified,
-        }) => {
+        Ok(Reply::ButtonInvoked) => {
             fs::remove_file(path).context("input dispatched; marker unresolved, do not replay")?;
             Ok(())
         }
         Err(Failure::Unknown) | Ok(_) => {
             bail!("native input delivery or release unknown; do not replay")
+        }
+        Err(Failure::Unsupported) => {
+            fs::remove_file(path)?;
+            bail!("未调用：目标不是名称和位置都匹配的可用标准按钮，或不支持按钮操作")
         }
         Err(error) => {
             fs::remove_file(path)?;

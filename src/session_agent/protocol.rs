@@ -74,6 +74,7 @@ fn control_token_valid(value: &str) -> bool {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Action {
+    InvokeButton { x: u32, y: u32, name: String },
     Click { x: u32, y: u32 },
     Key { vk: u8, hold_ms: u16 },
     MoveRelative { dx: i16, dy: i16 },
@@ -160,6 +161,8 @@ pub(crate) enum Reply {
         png_base64: String,
         control_token: String,
     },
+    /// The control accepted Invoke. No physical input was pressed or released.
+    ButtonInvoked,
     Input {
         release: Release,
     },
@@ -167,6 +170,13 @@ pub(crate) enum Reply {
 
 fn task_valid(id: &str, digest: &str) -> bool {
     crate::queue::token(id) && digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub(crate) fn valid_button_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name.trim() == name
+        && !name.chars().any(char::is_control)
 }
 
 impl Request {
@@ -213,6 +223,9 @@ impl Request {
                 target.valid()
                     && control_token_valid(control_token)
                     && match action {
+                        Action::InvokeButton { x, y, name } => {
+                            *x < target.size[0] && *y < target.size[1] && valid_button_name(name)
+                        }
                         Action::Click { x, y } => *x < target.size[0] && *y < target.size[1],
                         Action::Key { vk, hold_ms } => {
                             (1..=254).contains(vk) && (1..=2000).contains(hold_ms)
@@ -276,7 +289,17 @@ impl Request {
                 },
             ) => target == found && *sequence != 0 && !png_base64.is_empty(),
             (
-                Self::Input { .. },
+                Self::Input {
+                    action: Action::InvokeButton { .. },
+                    ..
+                },
+                Reply::ButtonInvoked,
+            ) => true,
+            (
+                Self::Input {
+                    action: Action::Click { .. } | Action::Key { .. } | Action::MoveRelative { .. },
+                    ..
+                },
                 Reply::Input {
                     release: Release::Verified,
                 },

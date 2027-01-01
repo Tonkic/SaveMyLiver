@@ -32,6 +32,16 @@ impl Route {
                 {
                     let runtime = crate::native_session::discover_runtime()?;
                     let mut result = serde_json::to_value(runtime)?;
+                    let buttons = crate::repair::is_full_access().unwrap_or(false)
+                        && result["available"].as_array().is_some_and(|ops| {
+                            ops.iter().any(|op| op == "window_input")
+                                && ops.iter().any(|op| op == "window_list")
+                        });
+                    result["native_actions"] = if buttons {
+                        json!(["invoke_button"])
+                    } else {
+                        json!([])
+                    };
                     result["input_authorized"] = json!(false);
                     Ok(result)
                 }
@@ -109,6 +119,12 @@ pub(super) fn schema(name: &str, fields: &mut Value) {
             "description":"原生须传 session 和 process_exe。活动须精确 digest，执行另需 full 和 confirm_input；无可核实释放的输入端时不支持输入。"});
     } else {
         return;
+    }
+    if name == "game_input" {
+        fields["confirm_input"] = json!({"type":"boolean","const":true,"description":"仅原生按钮调用，须明确确认本次操作。"});
+        fields["action"]["description"] = json!(
+            "桌面分身仅支持单个 {type:invoke_button, x, y, name}。x、y 为原始客户区像素，name 为完整按钮名称。须传 session、process_exe 和 confirm_input:true。"
+        );
     }
     fields["session"] = session_schema(name == "game_connect");
 }
@@ -235,6 +251,17 @@ fn game(name: &str, args: &Value) -> Result<Route> {
                 Ok(Route::Legacy)
             }
         };
+    }
+    if name == "game_input"
+        && (args["action"]["type"] == "invoke_button" || args.get("confirm_input").is_some())
+    {
+        ensure!(
+            args.get("session").is_some()
+                && args["action"]["type"] == "invoke_button"
+                && args["confirm_input"] == true
+                && only(args, &["session", "process_exe", "action", "confirm_input"]),
+            "invoke_button requires one confirmed native action"
+        );
     }
     if args.get("session").is_none() {
         ensure!(

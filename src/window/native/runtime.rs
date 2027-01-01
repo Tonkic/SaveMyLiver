@@ -80,7 +80,7 @@ impl Selection<'_> {
                 (sequence, control_token)
             }
             Err(Failure::Unsupported) => {
-                bail!("unsupported: native window input has no verified release provider")
+                bail!("请在桌面分身内授权画面和按钮操作，并确认当前没有脚本运行")
             }
             Err(Failure::Unknown) | Ok(_) => {
                 crate::dispatch::record_pending(
@@ -98,7 +98,7 @@ impl Selection<'_> {
             action,
         };
         dispatch_once(marker, &self.lane, || agent_request(&self.pin, request))?;
-        let mut out = json!({"input_dispatched":true,"release":"verified","progress_confirmed":false,"rewards_verified":false});
+        let mut out = json!({"action":"invoke_button","invoked":true,"input_dispatched":true,"physical_input":false,"progress_confirmed":false,"rewards_verified":false});
         let post = verify().and_then(|()| read()).and_then(|(stamp, _)| {
             ensure!(stamp > seq, "stale post-input capture");
             verify()
@@ -154,6 +154,10 @@ pub(crate) fn execute(name: &str, args: &Value) -> Result<Value> {
     let mut out = if name == "game_input" {
         // Reject untyped or nested selectors before even enumerating windows.
         let action = direct_action(args, [8192; 2])?;
+        ensure!(
+            matches!(action, Action::InvokeButton { .. }),
+            "unsupported: 桌面分身仅支持 invoke_button，不支持通用键鼠输入"
+        );
         let target = selected.current()?;
         super::control::check_action(&action, target.size)?;
         selected.direct(&root, &marker, &target, action)?

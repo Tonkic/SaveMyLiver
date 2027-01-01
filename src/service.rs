@@ -116,7 +116,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_input",
-        "仅 full 模式可用：通过 Yomori 独立副会话直接发送单步或批量键鼠/文本操作（click（支持 pre_hover_ms）、move、move_relative、drag、wheel、key、chord（2–4 键同时按住释放）、type、wait、raw），兼容新旧 Yomori 协议且无需预先登记 targets.json；v2 置前激活非前台窗口后自动短暂等待焦点稳定（activate_settle_ms，默认 60ms，0–500ms）；传 include_image:true 可立即返回动作后显存画面（支持 format/quality/max_width/regions）。",
+        "仅 full 模式可用。桌面分身：须先经本人授权并核对画面，传 session、process_exe、confirm_input:true 和单个 action:{type:invoke_button,name,x,y}，仅调用名称和位置匹配的标准按钮，不发送键鼠。旧通道：通过 Yomori 独立副会话直接发送单步或批量键鼠/文本操作（click（支持 pre_hover_ms）、move、move_relative、drag、wheel、key、chord（2–4 键同时按住释放）、type、wait、raw），兼容新旧 Yomori 协议且无需预先登记 targets.json；v2 置前激活非前台窗口后自动短暂等待焦点稳定（activate_settle_ms，默认 60ms，0–500ms）；传 include_image:true 可立即返回动作后显存画面（支持 format/quality/max_width/regions）。",
         json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"action":{"type":"object"},"actions":{"type":"array","minItems":1,"maxItems":64},"activate_settle_ms":{"type":"integer","minimum":0,"maximum":500},"include_image":flag,"full_resolution":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840},"regions":{"type":"array","minItems":1,"maxItems":8,"items":region},"exclude_cursor":flag,"auto_connect":flag,"allow_busy_queue":flag,"force":flag}),
         &[],
         false,

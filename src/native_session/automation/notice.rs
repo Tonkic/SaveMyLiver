@@ -21,7 +21,9 @@ pub(super) fn confirm(right: Right) -> Result<bool> {
             "允许主桌面的护肝酱查看、运行和停止本分身已审阅的脚本吗？脚本可操作游戏。"
         }
         Right::Frames => "允许主桌面的护肝酱查看本分身的窗口信息和画面吗？画面可能包含隐私。",
-        Right::Input => "还允许护肝酱向本分身内核实的窗口发送真实键鼠操作吗？",
+        Right::Input => {
+            "允许 AI 操作本分身当前窗口里的标准按钮吗？按钮可能提交更改或消耗资源。只查看画面请选择“否”。"
+        }
     };
     let text = HSTRING::from(format!(
         "{question}\n\n本次最多 30 分钟，关闭授权窗口即可撤销。取消将放弃全部选择。"
@@ -67,7 +69,7 @@ impl Notice {
         let rights = [
             (consent.scripts, "脚本"),
             (consent.frames, "画面"),
-            (consent.input, "输入"),
+            (consent.input, "按钮操作"),
         ]
         .into_iter()
         .filter_map(|(on, label)| on.then_some(label))

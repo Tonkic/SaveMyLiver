@@ -60,7 +60,7 @@ fn ask_release(pin: &SessionKey, run: &str) -> Result<Review> {
 }
 
 pub(crate) fn offer() -> Result<()> {
-    let controls = Controls::new();
+    let controls = Controls::with_buttons();
     let input_available = controls.probe().contains(&Operation::WindowInput);
     native_session::offer_automation(input_available, move |consent, grant| {
         let approved = if consent.scripts {

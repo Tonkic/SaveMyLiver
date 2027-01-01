@@ -80,6 +80,35 @@ fn only_exact_native_session_and_typed_input_are_accepted() -> Result<()> {
 }
 
 #[test]
+fn button_requires_exact_label_position_and_explicit_confirmation() -> Result<()> {
+    let mut a = args();
+    a["action"] = json!({"type":"invoke_button","x":5,"y":8,"name":"刷新"});
+    assert!(direct_action(&a, target().size).is_err());
+    a["confirm_input"] = json!(true);
+    Selection::parse("game_input", &a)?;
+    assert!(
+        matches!(direct_action(&a,target().size)?,Action::InvokeButton{x:5,y:8,name} if name=="刷新")
+    );
+    for (field, bad) in [
+        ("x", json!(-1)),
+        ("y", json!(24)),
+        ("x", json!(32)),
+        ("x", json!(1.5)),
+        ("name", json!("")),
+        ("name", json!("  ")),
+        ("name", json!("a\nb")),
+        ("name", json!("A".repeat(129))),
+        ("hwnd", json!(35)),
+        ("key", json!("ENTER")),
+    ] {
+        let mut invalid = a.clone();
+        invalid["action"][field] = bad;
+        assert!(direct_action(&invalid, target().size).is_err(), "{field}");
+    }
+    Ok(())
+}
+
+#[test]
 fn single_writer_and_pending_survive_generation_changes() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
@@ -200,6 +229,9 @@ fn input_rejects_relative_motion_system_keys_and_out_of_bounds_points() {
 fn unknown_or_missing_release_never_retries_or_clears_the_marker() -> Result<()> {
     for outcome in [
         Err(Failure::Unknown),
+        Ok(Reply::Input {
+            release: Release::Verified,
+        }),
         Ok(Reply::Input {
             release: Release::Held,
         }),
@@ -353,16 +385,12 @@ fn wait_only_graph_respects_stop_budget_and_both_terminal_frames() -> Result<()>
 }
 
 #[test]
-fn only_verified_release_or_definite_refusal_can_settle_input() -> Result<()> {
+fn only_button_receipt_or_definite_refusal_can_settle_invocation() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("pending");
     assert!(dispatch_once(&path, "native-7", || Err(Failure::Unsupported)).is_err());
     assert!(!path.try_exists()?);
-    dispatch_once(&path, "native-7", || {
-        Ok(Reply::Input {
-            release: Release::Verified,
-        })
-    })?;
+    dispatch_once(&path, "native-7", || Ok(Reply::ButtonInvoked))?;
     assert!(!path.try_exists()?);
     Ok(())
 }
