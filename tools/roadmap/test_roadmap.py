@@ -37,6 +37,28 @@ class RoadmapTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(new)
 
+    def test_terms_match_across_views_and_keep_custom_records(self):
+        from architecture import layered_graph
+        from seed import migrate_features
+        data = initial()
+        graph = layered_graph(data['goals'])
+        nodes = {n['id']:n for n in graph['nodes']}
+        self.assertTrue(all(n['hint'] and n['description'] for n in nodes.values()))
+        self.assertEqual(graph['placements']['session'], 'connection')
+        self.assertEqual([nodes[k]['name'] for k in ('native','multi','yomori')],
+                         ['桌面分身','Windows 多开','Yomori 多开'])
+        goals = {g['id']:g for g in data['goals']}
+        for role in ['connection','tasks','takeover','agent_service','text','waiting']:
+            self.assertEqual(nodes[role]['name'], goals[nodes[role]['goal']]['title'])
+        goals['wait']['title'] = '条件等待'
+        goals['ocr']['title'] = '自定义标题'
+        data['prompts'].append({'text':'条件等待', 'goal':'wait'})
+        self.assertTrue(migrate_features(data))
+        self.assertFalse(migrate_features(data))
+        self.assertEqual(goals['wait']['title'], '等待画面变化')
+        self.assertEqual(goals['ocr']['title'], '自定义标题')
+        self.assertEqual(data['prompts'], [{'text':'条件等待', 'goal':'wait'}])
+
     def test_cyclic_and_missing_goals(self):
         for dep in ('wait', 'unknown'):
             with self.subTest(dep=dep), self.assertRaises(ValueError):
@@ -160,13 +182,18 @@ class RoadmapTests(unittest.TestCase):
         self.assertEqual(list(groups), business)
         self.assertCountEqual([*groups, *(key for ids in groups.values() for key in ids)],
                               [n['id'] for n in graph['nodes']])
-        self.assertEqual(groups['sessions'], ['connection', 'native', 'gpu', 'freerdp'])
+        self.assertEqual(groups['sessions'], ['inventory', 'connection', 'multi', 'native', 'freerdp'])
         self.assertIn('yomori', groups['daily'])
         self.assertNotIn('monitoring', groups)
         self.assertIn('interrupt', groups['takeover'])
         self.assertIn('drafts', groups['authoring'])
         edges = {(e['source'], e['target']) for e in graph['edges']}
-        for shared, owners in [('interrupt', ('daily', 'activity', 'takeover')),
+        self.assertEqual({b for a,b in edges if a == 'daily'}, {'connection', 'tasks'})
+        self.assertEqual({b for a,b in edges if a == 'takeover'}, {'interrupt', 'agent_service'})
+        self.assertEqual({a for a,b in edges if b == 'multi'}, {'inventory'})
+        self.assertIn(('recognition', 'text'), edges)
+        self.assertIn(('recognition', 'waiting'), edges)
+        for shared, owners in [('interrupt', ('activity', 'takeover')),
                                ('agent_service', ('takeover', 'authoring')),
                                ('drafts', ('authoring', 'activity', 'exploration'))]:
             self.assertTrue(all((owner, shared) in edges for owner in owners))

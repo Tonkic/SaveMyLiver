@@ -10,68 +10,69 @@ ARCHITECTURE_LAYERS = (
 EXPLORATION = '7d27d1c81a884556ba1d0c5bbeb6adae'
 UPDATE = 'c0332b4f86084bb79af6a2a83dd958c3'
 ARCHITECTURE_NODES = (
-    ('business', 'sessions', '分身管理', '选择分身，核实连接状态和目标窗口。', 'desktop'),
-    ('business', 'daily', '每日任务', '提交已确认的任务，结果不明时停止。', 'scripts'),
-    ('business', 'takeover', 'AI 接管', '任务受阻时交给当前 Agent；核对结果和释放后交还原执行方，不自动重试。', 'monitor'),
-    ('business', 'authoring', '脚本创作', '编写和调整声明式脚本，预览、推演并按摘要交付。安装不授予输入权。', 'events'),
-    ('business', 'activity', '活动执行', '根据画面和预算决定下一步，操作后复核。', 'run'),
-    ('business', 'navigation', '视觉导航', '根据目标位置决定转向、移动或停止。', 'nav'),
-    ('business', 'waiting', '条件等待', '等待证据稳定或超时，不发起输入。', 'wait'),
-    ('business', 'exploration', '活动探索', '从已授权的观察整理草稿，复核可复用步骤。', EXPLORATION),
-    ('business', 'catalog', '活动包管理', '选择、校验并安装声明式活动包。', 'packs'),
-    ('business', 'research', '攻略查询', '根据游戏和问题查找资料，不把资料当成授权。', 'guides'),
-    ('business', 'upgrade', '版本更新', '检查版本，在任务空闲并确认安全后切换。', UPDATE),
+    ('business', 'sessions', '分身管理', '选择运行环境', '查看可用的分身，选择要连接的桌面或游戏窗口。', 'desktop'),
+    ('business', 'daily', '每日任务', '检查连接后运行', '连接模块检查目标是否就绪，脚本模块核对任务并提交一次。当前「一键每日」只支持 Yomori 多开。', 'scripts'),
+    ('business', 'takeover', 'AI 接管', '卡住时再请 AI 处理', '中断修复判断能否继续，MCP 接入把现场交给当前 AI。正常运行不需要 AI 盯着。', 'monitor'),
+    ('business', 'authoring', '脚本创作', '写脚本、改配置', '让 AI 编写由 Rust 执行的步骤，先预览和模拟，再决定是否安装。', 'events'),
+    ('business', 'activity', '活动执行', '按步骤操作游戏', '识别当前画面，执行允许的下一步，操作后重新确认。', 'run'),
+    ('business', 'navigation', '视觉导航', '找路和移动', '根据画面中的目标和方向决定转向、移动或停止。', 'nav'),
+    ('business', 'recognition', '画面识别', '识图、读字、等待', '识别画面里的图像和文字，也可以等到画面变成指定状态。只观察，不操作游戏。', 'vision'),
+    ('business', 'exploration', '活动探索', '从操作中整理步骤', '从已授权的观察记录中提取可重复使用的步骤，生成待审草稿。', EXPLORATION),
+    ('business', 'catalog', '活动包管理', '安装和管理活动包', '选择、检查、安装或回滚活动包。安装不等于允许运行。', 'packs'),
+    ('business', 'research', '攻略查询', '查攻略和笔记', '按游戏和问题查找资料，攻略只供参考。', 'guides'),
+    ('business', 'upgrade', '版本更新', '更新护肝酱', '检查新版本，等任务空闲后再切换。', UPDATE),
 
-    ('abstraction', 'connection', '连接模块', '按指定会话建立连接，返回可用能力。桌面分身和通道提供会话，显存取帧提供连接后的画面通路。', 'session'),
-    ('abstraction', 'window', '窗口定位', '确认唯一目标窗口和尺寸，不按同名窗口改投。', 'session'),
-    ('abstraction', 'tasks', '脚本运行', '按任务身份启动、跟踪和停止，保持原提供方。', 'scripts'),
-    ('abstraction', 'receipt', '运行回执', '区分提交、运行、退出和释放，保留未确认状态。', 'monitor'),
-    ('abstraction', 'interrupt', '中断交接', '按原运行身份申请、检查和交还控制权，不把交还当成重新启动。', 'monitor'),
-    ('abstraction', 'context', '执行现场', '保存可恢复的位置、目标和剩余预算。提供方没有断点时不推测进度。', 'run'),
-    ('abstraction', 'agent_service', 'AI 服务', '把阻塞证据或创作任务交给当前获授权的 Agent，不启动第二个输入方。', 'agent'),
-    ('abstraction', 'drafts', '脚本草稿', '按原版摘要创建和复核副本，区分保存、安装和执行。', 'events'),
-    ('abstraction', 'settings', '配置变更', '预览配置差异，按原任务和新摘要确认，不接受任意命令。', 'scripts'),
-    ('abstraction', 'input', '输入控制', '约束输入权、目标、派发和释放确认。', 'run'),
-    ('abstraction', 'frame', '画面获取', '获取指定窗口的新帧，不因收到图片就授予输入权。', 'frames'),
-    ('abstraction', 'features', '图像匹配', '返回锚点、区域变化和位置判断。', 'vision'),
-    ('abstraction', 'text', '文字识别', '返回统一的文字与位置，调用方无需选择识别引擎。', 'ocr'),
-    ('abstraction', 'graph', '活动编排', '校验步骤、分支和动作预算，返回允许的后继。', 'events'),
-    ('abstraction', 'reader', '活动包读取', '按包名取得图数据，不让业务依赖存储格式。', 'packs'),
-    ('abstraction', 'knowledge', '资料检索', '统一查询本机资料与公开信息，标明来源。', 'guides'),
-    ('abstraction', 'handoff', '更新交接', '核实在途请求已结束、能否独占切换版本。', UPDATE),
+    ('abstraction', 'inventory', '分身列表', '查看可用的分身', '列出不同来源的分身和可用能力。能看到分身不等于能在里面运行脚本。', 'session'),
+    ('abstraction', 'connection', '连接模块', '连接或检查分身', '按指定的分身方式连接或检查状态。一键每日只检查已有连接，不替你登录或切换分身。', 'session'),
+    ('abstraction', 'window', '窗口定位', '确认操作哪个窗口', '核对唯一的目标窗口和尺寸，不改用其他同名窗口。', 'session'),
+    ('abstraction', 'tasks', '脚本模块', '启动、跟踪、停止', '核对脚本、配置和运行权限，提交任务并跟踪结果。任务已提交、脚本已退出和奖励到账是三件事。', 'scripts'),
+    ('abstraction', 'interrupt', '中断修复', '判断能否安全继续', '核对卡住的位置、上一步结果和键鼠释放情况。修复后交还原任务，不能确定时停止，不从头重跑。', 'monitor'),
+    ('abstraction', 'agent_service', 'MCP 接入', '让 AI 使用护肝酱', 'MCP 是 AI 客户端调用护肝酱工具的协议。当前 AI 可以查看现场、处理异常或编写脚本，不另开后台模型。', 'agent'),
+    ('abstraction', 'drafts', '脚本草稿', '保存待审的步骤', '在副本上修改，保留原版本，复核后再安装。', 'events'),
+    ('abstraction', 'settings', '脚本配置', '调整脚本参数', '先预览要改的选项，再确认目标版本。本机脚本只生成待审副本。', 'scripts'),
+    ('abstraction', 'input', '输入控制', '控制键盘和鼠标', '只允许一个执行方操作指定窗口，结束后确认键鼠已经释放。', 'run'),
+    ('abstraction', 'frame', '画面获取', '读取窗口新画面', '获取指定窗口的新画面。能看画面不等于有权操作。', 'frames'),
+    ('abstraction', 'features', '图像匹配', '定位图标和目标', '根据颜色、图标或局部图像确定目标位置。', 'vision'),
+    ('abstraction', 'text', '文字识别', '读出文字和位置', '从画面中读出文字及其位置，例如找到「领取」按钮。OCR 是文字识别的英文缩写。', 'ocr'),
+    ('abstraction', 'waiting', '等待画面变化', '等加载或提示出现', '反复查看新画面，直到加载结束、画面稳定或指定文字出现。超时就停，不自动点击。', 'wait'),
+    ('abstraction', 'graph', '活动编排', '安排步骤和分支', '检查步骤、分支和剩余操作次数，判断接下来能做什么。', 'events'),
+    ('abstraction', 'reader', '活动包读取', '读取活动步骤', '按包名读取步骤和依赖，不要求调用方了解文件格式。', 'packs'),
+    ('abstraction', 'knowledge', '资料检索', '按关键词查找', '查找本机资料与公开信息，并标明来源。', 'guides'),
+    ('abstraction', 'handoff', '更新检查', '确认能否切换版本', '确认没有未完成的任务或请求，再允许切换版本。', UPDATE),
 
-    ('implementation', 'native', '桌面分身', '接入 Windows 原生分身和授权窗口。', 'session'),
-    ('implementation', 'freerdp', 'FreeRDP', '候选远程桌面连接方式，当前未接入。', 'session'),
-    ('implementation', 'yomori', 'Yomori 通道', '对接已有通道、任务队列和受控输入。', 'session'),
-    ('implementation', 'builtin', '本机脚本引擎', '在已授权分身中运行核准的脚本，跟踪进程。', 'scripts'),
-    ('implementation', 'api', 'CLI / MCP 回执', '把请求结果写回调用方，完成回执后释放占用。', 'agent'),
-    ('implementation', 'checkpoint', '活动断点', '同一进程内一次性重建游标，核验原窗口和合法后继，不回放输入。', 'run'),
-    ('implementation', 'observer', '通道巡检', '观察既有任务的进度、阻塞与结束，保留未决状态。', 'monitor'),
-    ('implementation', 'mcp_agent', '当前 MCP 客户端', '由宿主中的 Agent 处理交接和编写图数据，通知不保证唤醒模型。', 'agent'),
-    ('implementation', 'draft_store', '本机待审副本', '隔离图草稿和 Windows 任务配置提案，不改写启用中的程序。', 'scripts'),
-    ('implementation', 'simulator', 'Rust 离线推演', '用合成识别结果验证脚本分支和停止点，不发送输入。', 'events'),
-    ('implementation', 'control', '分身控制租约', '按授权窗口完成一次受控派发并核对释放。', 'run'),
-    ('implementation', 'gpu', '显存取帧', '通过 D3D11 获取目标画面。它是画面传输方式，不负责登录。', 'frames'),
-    ('implementation', 'pixels', '像素与模板', '对画面区域执行像素摘要、遮罩与模板匹配。', 'vision'),
-    ('implementation', 'winrt', 'WinRT OCR', '通过系统文字识别服务提取文字行。', 'ocr'),
-    ('implementation', 'onnx', 'ONNX OCR', '使用本机模型识别文字行。', 'ocr'),
-    ('implementation', 'cursor', '活动图游标', '推进节点和子图，逐层扣减预算。', 'events'),
-    ('implementation', 'directory', '活动包目录', '从目录读取原始图数据。', 'packs'),
-    ('implementation', 'bundle', '归档包解析', '从 .smlpack 归档中读取图数据。', 'packs'),
-    ('implementation', 'sources', '本机与网页资料', '读取本机笔记或检索公开网页。', 'guides'),
-    ('implementation', 'worker', '更新进程与锁', '独占切换程序，验证启动并处理回滚。', UPDATE),
+    ('implementation', 'native', '桌面分身', '单个独立桌面', '首页的「桌面分身」。打开一张独立桌面，经授权后可运行本机脚本。', 'session'),
+    ('implementation', 'multi', 'Windows 多开', '只查看其他会话', '首页的「多开」。查看本机其他 Windows 会话，不依赖 Yomori，不能在这里运行脚本或操作窗口。', 'session'),
+    ('implementation', 'freerdp', 'FreeRDP', '候选连接方式', '候选的远程桌面连接方式，目前尚未接入。', 'session'),
+    ('implementation', 'yomori', 'Yomori 多开', '支持一键每日', '设置里的「使用原有通道」。由 Yomori 管理分身和任务队列，每条通道对应一个操作目标。不同于首页的 Windows 多开。', 'session'),
+    ('implementation', 'builtin', '本机脚本引擎', '在桌面分身里运行', '运行本人核准的本机脚本，跟踪进程。不是「一键每日」的执行方式。', 'scripts'),
+    ('implementation', 'api', 'MCP 工具', '收请求、回传结果', '向已连接的 AI 客户端提供工具，校验参数并返回结果。收到请求不等于操作成功。', 'agent'),
+    ('implementation', 'checkpoint', '活动续跑', '从有效断点继续', '只在断点有效且窗口未变时继续下一步，不重放已经发出的操作。', 'run'),
+    ('implementation', 'observer', '脚本巡检', '发现卡住或退出', '观察脚本是否还在推进，记录中断原因。巡检本身不会操作游戏。', 'monitor'),
+    ('implementation', 'draft_store', '本机草稿库', '保留原版和副本', '分开保存脚本草稿和配置副本，不改写运行中的程序。', 'scripts'),
+    ('implementation', 'simulator', '离线推演', '模拟脚本运行', 'Rust 用模拟的识别结果检查脚本分支和停止点，不操作游戏。', 'events'),
+    ('implementation', 'control', '窗口控制权', '一次只让一方操作', '为指定窗口取得临时控制权，完成操作后确认释放。', 'run'),
+    ('implementation', 'gpu', '显存取帧', '从显存读取画面', '通过 D3D11 读取游戏画面。它是画面传输方式，不负责登录。', 'frames'),
+    ('implementation', 'pixels', '像素与模板匹配', '对比局部图像', '比较指定区域的颜色、像素或模板，定位目标。', 'vision'),
+    ('implementation', 'winrt', 'WinRT', 'Windows 文字识别', '使用 Windows 自带的文字识别服务。', 'ocr'),
+    ('implementation', 'onnx', 'ONNX', '本机模型识别文字', '使用已安装的本机模型识别文字。', 'ocr'),
+    ('implementation', 'screen_check', '连续画面检测', '逐帧检查是否满足', '由 game_wait 持续检查新画面，命中、超时或取消时返回。', 'wait'),
+    ('implementation', 'cursor', '活动步骤跟踪', '记录进度和次数', '跟踪主流程和子流程的进度，共享剩余操作次数。', 'events'),
+    ('implementation', 'directory', '活动包目录', '读取本地文件', '从目录读取活动步骤。', 'packs'),
+    ('implementation', 'bundle', '活动包文件', '读取压缩包', '从 .smlpack 文件中读取活动步骤。', 'packs'),
+    ('implementation', 'sources', '本机笔记与网页', '读取攻略来源', '读取本机笔记或检索公开网页。', 'guides'),
+    ('implementation', 'worker', '更新程序', '安装和回滚版本', '切换程序版本，验证启动结果，失败时回滚。', UPDATE),
 )
 
 # Display ownership only. Shared capabilities keep all their original edges.
 ARCHITECTURE_GROUPS = {
-    'sessions': ('connection', 'native', 'gpu', 'freerdp'),
+    'sessions': ('inventory', 'connection', 'multi', 'native', 'freerdp'),
     'daily': ('tasks', 'yomori', 'builtin'),
-    'takeover': ('receipt', 'interrupt', 'context', 'agent_service', 'api', 'observer', 'checkpoint', 'mcp_agent'),
+    'takeover': ('interrupt', 'agent_service', 'observer', 'checkpoint', 'api'),
     'authoring': ('drafts', 'settings', 'draft_store', 'simulator'),
     'activity': ('window', 'input', 'control'),
     'navigation': ('features', 'pixels'),
-    'waiting': ('text', 'winrt', 'onnx'),
-    'exploration': ('frame',),
+    'recognition': ('text', 'waiting', 'winrt', 'onnx', 'screen_check'),
+    'exploration': ('frame', 'gpu'),
     'catalog': ('graph', 'reader', 'cursor', 'directory', 'bundle'),
     'research': ('knowledge', 'sources'),
     'upgrade': ('handoff', 'worker'),
@@ -79,25 +80,24 @@ ARCHITECTURE_GROUPS = {
 
 # Capability dependencies, not historical prerequisites or observed calls.
 ARCHITECTURE_EDGES = (
-    ('sessions', 'connection'), ('sessions', 'window'),
-    ('daily', 'connection'), ('daily', 'tasks'), ('daily', 'receipt'),
-    ('daily', 'interrupt'), ('daily', 'settings'), ('activity', 'interrupt'), ('activity', 'context'),
-    ('takeover', 'interrupt'), ('takeover', 'context'), ('takeover', 'receipt'), ('takeover', 'input'),
-    ('takeover', 'agent_service'), ('takeover', 'frame'), ('takeover', 'window'),
+    ('sessions', 'inventory'), ('sessions', 'connection'), ('sessions', 'window'),
+    ('daily', 'connection'), ('daily', 'tasks'),
+    ('takeover', 'interrupt'), ('takeover', 'agent_service'),
+    ('activity', 'interrupt'),
     ('authoring', 'agent_service'), ('authoring', 'settings'), ('authoring', 'drafts'),
     ('authoring', 'reader'), ('authoring', 'graph'),
     ('activity', 'connection'), ('activity', 'window'), ('activity', 'input'),
     ('activity', 'frame'), ('activity', 'features'), ('activity', 'graph'),
     ('navigation', 'input'), ('navigation', 'frame'), ('navigation', 'features'),
-    ('waiting', 'frame'), ('waiting', 'features'), ('waiting', 'text'),
+    ('recognition', 'frame'), ('recognition', 'features'), ('recognition', 'text'), ('recognition', 'waiting'),
     ('exploration', 'frame'), ('exploration', 'graph'),
     ('exploration', 'drafts'), ('activity', 'drafts'),
     ('catalog', 'graph'), ('catalog', 'reader'), ('research', 'knowledge'), ('upgrade', 'handoff'),
+    ('inventory', 'multi'), ('inventory', 'native'), ('inventory', 'yomori'),
     ('connection', 'native'), ('connection', 'freerdp'), ('connection', 'yomori'), ('connection', 'gpu'),
     ('window', 'native'), ('window', 'yomori'), ('tasks', 'yomori'), ('tasks', 'builtin'),
-    ('receipt', 'builtin'), ('receipt', 'yomori'), ('receipt', 'api'),
     ('interrupt', 'observer'), ('interrupt', 'yomori'), ('interrupt', 'checkpoint'),
-    ('context', 'checkpoint'), ('context', 'yomori'), ('agent_service', 'mcp_agent'),
+    ('agent_service', 'api'), ('waiting', 'screen_check'),
     ('drafts', 'draft_store'), ('drafts', 'bundle'), ('settings', 'draft_store'),
     ('settings', 'yomori'), ('settings', 'builtin'), ('graph', 'simulator'),
     ('input', 'control'), ('input', 'yomori'), ('frame', 'gpu'),
@@ -128,32 +128,44 @@ MODULES = [
 
 GOALS = [
     ('agent', '', '通过 CLI 和 MCP 暴露同一套工具及参数校验。'),
-    ('session', '', '连接 Yomori 通道并识别可用窗口；独立打开 Windows 原生分身供手动使用。'),
+    ('session', '', '区分桌面分身、Windows 多开和 Yomori 多开，检查指定分身的连接状态。'),
     ('packs', '', '读取、安装与校验纯数据活动包，支持社区分发。'),
-    ('scripts', 'agent session', '把控制权交给本机脚本，检查启动条件和结束状态。'),
+    ('scripts', 'agent session', '检查脚本配置和运行条件，按原目标启动、跟踪和停止脚本。'),
     ('frames', 'session', '读取共享显存帧，在只读路径支持截图回退。'),
     ('events', 'packs', '解析活动图和模块依赖，共享预算并阻止递归调用。'),
     ('vision', 'frames', '压缩缩放、多区域拼图、变化过滤与多帧动态分析，降低看图成本。'),
     ('nav', 'frames', '根据视觉目标和小地图朝向调整视角，执行闭环导航。'),
     ('ocr', 'frames', '在本地识别游戏画面中的文字，支持 WinRT 与 ONNX 引擎，按帧复核识别结果。'),
     ('run', 'events frames', '在独立窗口执行已审阅的活动步骤，异常时停止输入。'),
-    ('wait', 'ocr', '等待文字、画面稳定或其他视觉条件，响应中止信号。'),
-    ('monitor', 'run', '保留运行时间线，将异常交给人工或 Agent 复核。'),
+    ('wait', 'ocr', '等加载结束、画面稳定或指定文字出现，超时就停，不点击。'),
+    ('monitor', 'run', '任务卡住时核对原因，交给当前 AI 处理，确认安全后交还原任务。'),
     ('desktop', 'agent session', 'Windows 桌面管理器、系统托盘与 2D 桌宠，支持监控通道与切换深浅主题。'),
     ('guides', 'agent', '免 Key 联网检索游戏攻略与本机资料管理，严格阻断私网 SSRF。'),
     ('roadmap', '', '按功能分类与 DAG 查看开发项、支持 GitHub Pages 在线只读预览与本机提示词归档。'),
 ]
 
 
+# Only replace built-in labels. Never rewrite custom titles or historical prompt text.
+DEFAULT_LABELS = {
+    'agent': ('MCP 接入', 'Agent 接入', 'API 接入'),
+    'session': ('连接模块', '副会话连接'),
+    'scripts': ('脚本模块', '脚本交接'),
+    'ocr': ('文字识别', 'OCR 文字识别'),
+    'wait': ('等待画面变化', '条件等待'),
+    'monitor': ('AI 接管', '监控与修复'),
+    'vision': ('画面识别', '图像分析'),
+}
+
+
 def initial():
-    modules = [{'id': key, 'name': name,
+    modules = [{'id': key, 'name': DEFAULT_LABELS.get(key, (name,))[0],
                 'files': [f if '/' in f and f.startswith(('src/', 'tools/', 'tests/', '.github/')) else 'src/' + f
                           for f in paths.split()]}
                for key, name, paths in MODULES]
     names = {m['id']: m['name'] for m in modules}
     goals = []
     for key, deps, note in GOALS:
-        goals.append(dict(id=key, title='API 接入' if key == 'agent' else names[key],
+        goals.append(dict(id=key, title=names[key],
                           status='已实现', deps=deps.split(), modules=[key], note=note, evidence='',
                           reviews=[navigation_review()] if key == 'nav' else []))
     return dict(version=1, modules=modules, goals=goals, prompts=[])
@@ -165,11 +177,18 @@ def navigation_review():
 
 
 def migrate_features(data):
-    """Fold only the old built-in check into navigation without losing its history."""
+    """Upgrade built-in names and fold the old navigation check into its parent."""
+    changed = False
+    for collection, field in [('modules', 'name'), ('goals', 'title')]:
+        for item in data[collection]:
+            labels = DEFAULT_LABELS.get(item['id'])
+            if labels and item[field] in labels[1:]:
+                item[field] = labels[0]
+                changed = True
     by_id = {g['id']: g for g in data['goals']}
     nav, check = by_id.get('nav'), by_id.get('nav-check')
     if not nav or not check:
-        return False
+        return changed
     review = dict(check)
     if review['title'] == '导航实机复核':
         review['title'] = '实机复核'
@@ -183,6 +202,4 @@ def migrate_features(data):
     for p in data['prompts']:
         if p['goal'] == 'nav-check':
             p['goal'] = 'nav'
-    if by_id.get('agent', {}).get('title') == 'Agent 接入':
-        by_id['agent']['title'] = 'API 接入'
     return True

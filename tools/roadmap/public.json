@@ -70,6 +70,34 @@
   ],
   "prompts": [
     {
+      "id": "dfada862c96f417496ca7b78b906fd86",
+      "goal": "aa297db62a414aab850a8eb0707c963e",
+      "text": "开发图里的名字不统一，点开后也看不出模块做什么。区分桌面分身、Windows 多开和 Yomori 多开，加上好懂的名词解释。核实每日任务怎样用连接模块和脚本模块，把 AI 接管归为中断修复和 MCP 接入。文字识别就叫文字识别，说明等待的是哪种画面变化。改好先给我看本地预览。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T04:14:38+08:00",
+      "codeFiles": [
+        "tools/roadmap/app.js",
+        "tools/roadmap/architecture.py",
+        "tools/roadmap/map.js",
+        "tools/roadmap/seed.py",
+        "tools/roadmap/test_roadmap.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts",
+        "monitor",
+        "session",
+        "ocr",
+        "wait"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "75d64fa4102a48a8bcdd4b3add088d21",
       "goal": "monitor",
       "text": "把 AI 接管和脚本创作拆成两项独立业务。每日任务或活动卡住时，让 AI 在原授权内处理，能安全继续就交还原任务，不要从头重跑。让 AI 可以修改脚本配置，也能沿用活动包慢系统的做法，自己编写由 Rust 快系统执行的脚本。先预览和推演，再决定是否安装。架构图和开发记录也一起更新。",

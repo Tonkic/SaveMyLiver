@@ -55,10 +55,10 @@ function layeredDag(goals, graph, {selected, roleId, planning=false, related=[],
       const x=slot?slot.x:rail+i*spacing+(spacing-cardWidth)/2;
       pos.set(n.id,{x,y,width:cardWidth,height,row:index,business:slot?.business});
       const caption=planning&&primary?g.title:n.name;
-      const tooltip=[layer.name,n.description,g?.title].filter(Boolean).join(' · ');
+      const tooltip=[layer.name,caption,planning?'':n.description].filter(Boolean).join(' · ');
       const kind=primary?(metadata?'node':'goal'):'role-card';
       const attrs=`class="dag-card ${kind} ${current===n.id?'selected':neighbors.has(n.id)?'neighbor':''} ${n.candidate?'candidate':''}" data-layer="${esc(layer.id)}" data-role="${esc(n.id)}" data-id="${esc(g?.id)}" title="${esc(tooltip)}" style="left:${x}px;top:${y}px;width:${cardWidth}px;height:${height}px"`;
-      const detail=n.candidate?'<small>候选 · 未接入</small>':metadata&&g?metadata(g):`<small>${esc(planning?g.status:g?.title||'职责说明')}</small>`;
+      const detail=n.candidate?'<small>候选 · 未接入</small>':metadata&&g?metadata(g):`<small>${esc(planning?g.status:n.hint)}</small>`;
       const body=`<b>${esc(caption)}</b>${detail}`;
       cards.push(`<button type="button" ${attrs} data-act="${g?'goal':'role'}">${body}</button>`);
     });

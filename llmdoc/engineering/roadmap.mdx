@@ -19,11 +19,13 @@ code:
 
 `record.py finish` 对比基线，保存提示词及文件关联到本机 SQLite。`--private` 不公开，`--ai-summary` 标记整理稿。修改同步范围后用 `export_static.py --sync-public` 同步，核对 `public.json` 差异并执行 `--check-public`。公开快照是仓库文件，不等同于 Pages 展示字段。只含私有请求的自定义目标和独占模块不能因再次同步而公开。
 
-`seed.py` 的 `ARCHITECTURE_NODES` 按业务、抽象、实现描述目标架构。末列只关联开发项，不从提示词标题或类别推断模块。`architecture.layered_graph(goals)` 过滤不可见的归档 ID，同一开发项的首个可见职责是 `placements` 中的前置图锚点，其他职责复用该开发项的提示词。工程项没有锚点，仍保留在规划图和搜索里。架构边必须跨层，业务出边只能指向抽象。`docs/developer/dag.js` 共用于工作台、静态站和指南，每层固定一排。`export_guide.py` 不嵌入提示词，`?goal=&role=` 回到线上记录。
+`seed.py` 的 `ARCHITECTURE_NODES` 依次记录层、ID、名称、卡片短说明、名词解释和关联开发项。`architecture.layered_graph` 过滤不可见的归档 ID；前置图用 `placements` 为每项挑一个锚点，连接模块、活动编排和 MCP 工具优先于同属一项的其他节点。工程项只进入规划和搜索。`DEFAULT_LABELS` 仅迁移匹配的内置旧名，保留自定义标题、关系和历史提示词。`docs/developer/dag.js` 由工作台、静态站和指南共用。`export_guide.py` 不嵌入提示词，`?goal=&role=` 回到线上记录。
 
 `seed.ARCHITECTURE_GROUPS` 只决定显示位置。`layered_graph` 要求每个业务一个分区，所有节点恰好出现一次。`dag.js` 按最宽的一层定宽，其他层居中，保留空位；共享依赖不换端点，只有选中关联节点才显示跨区线。分区与开发项前置图互不影响。
 
-这不是已完成的 Rust 依赖倒置。核对 `backend::SessionKey` 和 `service/routing.rs` 的能力分派，`frames/contract.rs` 的目标与新鲜度、`scripts/providers.rs` 的引擎绑定、`ocr_text::OcrLine` 的引擎无关结果、`Program::from_reader` 的目录与归档读取，以及 `update_gate::Session` 的请求排空。连接模块下显存取帧是画面通路而非会话登录；FreeRDP 仅为候选。不能从图推断多会话已能自动连接、任一提供方已授权或接口可自动降级。
+每日任务的直接依赖只有连接模块和脚本模块，AI 接管只依赖中断修复和 MCP 接入。这是目标职责，不代表 `scripts::daily_start::submit` 已完成依赖倒置：它仍核对 Yomori 连接、队列和资源，再经 `patrol::submit_start` 提交一次。桌面分身走本机脚本引擎；Windows 多开只查看其他会话，不是 Yomori 多开。`game_wait` 的等待画面变化与文字识别是两种能力，前者不限定 OCR。
+
+核对 `backend::SessionKey` 和 `service/routing.rs` 的能力分派，`frames/contract.rs` 的目标与新鲜度、`scripts/providers.rs` 的引擎绑定、`ocr_text::OcrLine` 的引擎无关结果、`Program::from_reader` 的目录与归档读取，以及 `update_gate::Session` 的请求排空。显存取帧是画面通路而非会话登录；FreeRDP 仅为候选。不能从图推断任一提供方已授权或接口可自动降级。
 
 回归：`python -B -m unittest discover -s tools/roadmap`。社区集成测试比较导出后的节点和分层图；嵌入数据的 HTML 不能与源模板逐字节比较。
 

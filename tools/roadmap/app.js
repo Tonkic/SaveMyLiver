@@ -74,7 +74,7 @@ function details() {
   const promptEmpty=readonly?'暂无公开提示词。':'暂无记录，Git 不包含原始提示词。';
   const role=activeRole(g), layer=architecture.layerGraph.layers.find(l=>l.id===role?.layer);
   $('aside').innerHTML=`<div class="asideHead">${esc(layer?.name||'开发记录')} ${controls}${btn('hide',icon('close'),'','square','收起详情')}</div>
-    <div class="scroll"><div class="hero"><div class="flex">${tile(g.id,24)}<div><div class="meta">${number(g)}　${badge(g.status)}</div><h2>${esc(g.title)}</h2></div></div>
+    <div class="scroll"><div class="hero"><div class="flex">${tile(g.id,24)}<div><div class="meta">${number(g)}　${badge(g.status)}</div><h2>${esc(!planning&&role?role.name:g.title)}</h2></div></div>
     ${role?roleSummary(role):`<p>${esc(g.note)}</p>`}<div class="relations"><span>前置目标</span>${g.deps.map(id=>jump(goal(id))).join('')||'无'}</div>
     <div class="relations"><span>后续目标</span>${data.goals.filter(n=>n.deps.includes(g.id)).map(jump).join('')||'无'}</div></div>
     ${planRows(plans.filter(p=>p.goal===g.id||p.related.includes(g.id)))}
@@ -94,7 +94,7 @@ function roleSummary(role){
   const incoming=nodes.filter(n=>edges.some(e=>e.source===n.id&&e.target===role.id));
   const outgoing=nodes.filter(n=>edges.some(e=>e.source===role.id&&e.target===n.id));
   const links=(name,items)=>items.length?`<div class="relations"><span>${name}</span>${items.map(roleButton).join('')}</div>`:'';
-  return `<p><b>${esc(role.name)}</b> · ${esc(role.description)}</p>`+links('使用方',incoming)+links('依赖',outgoing);
+  return `<p>${esc(role.description)}</p>`+links('使用方',incoming)+links('依赖',outgoing);
 }
 function roleButton(n){
   return btn('role',esc(n.name)+(n.candidate?' · 候选':''),n.id,'chip');
@@ -230,7 +230,11 @@ function commitView(c,subset) {
 function search() {
   show(readonly?'搜索路线图':'搜索工作台',`<input id="query" placeholder="${readonly?'开发项、功能、提示词…':'目标、模块、源文件、提示词、Git 提交…'}"><div id="results"></div>`);
   const input=$('#query');input.focus();
-  const all=data.goals.map(g=>['goal','开发项',g.title,g.id,featureOf(g)+' '+g.note]);
+  const aliases={agent:'API 接入 Agent 接入',session:'副会话连接 Yomori 通道 原有通道',scripts:'脚本交接 脚本运行',monitor:'监控与修复 中断交接 巡检与恢复',vision:'图像分析',wait:'条件等待',ocr:'OCR 文字识别'};
+  const all=data.goals.map(g=>['goal','开发项',g.title,g.id,[featureOf(g),g.note,aliases[g.id]].join(' ')]);
+  for(const n of architecture.layerGraph.nodes){
+    if(n.name!==goal(n.goal)?.title)all.push(['role','架构图',n.name,n.id,n.hint+' '+n.description]);
+  }
   if(!readonly){
     const paths=new Set([...data.modules.flatMap(m=>m.files),...data.prompts.flatMap(promptFiles)]);
     all.push(...data.modules.map(m=>['module','模块',m.name,m.id,'']),...[...paths].map(f=>['file','文件',f,f,'']));

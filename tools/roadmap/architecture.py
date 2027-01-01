@@ -131,14 +131,14 @@ def layered_graph(goals=()):
               for key, name, description in ARCHITECTURE_LAYERS]
     visible = {g['id'] for g in goals}
     nodes, placements = [], {}
-    for layer, key, name, description, goal in ARCHITECTURE_NODES:
-        node = dict(id=key, name=name, description=description, layer=layer)
+    for layer, key, name, hint, description, goal in ARCHITECTURE_NODES:
+        node = dict(id=key, name=name, hint=hint, description=description, layer=layer)
         if key == 'freerdp':
             node['candidate'] = True
         if goal in visible:
             node['goal'] = goal
             # Preserve the original planning anchors even when a new role uses the same goal.
-            if key in ('api', 'graph'):
+            if key in ('api', 'graph', 'connection'):
                 placements[goal] = key
             else:
                 placements.setdefault(goal, key)
