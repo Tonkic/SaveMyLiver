@@ -1,5 +1,5 @@
 //! Only GitHub selects the build and its digest. Pages is an untrusted byte mirror.
-use super::{Local, Ui, caption, controls, egui, packs, plugins};
+use super::{Local, Ui, controls, egui, packs, plugins};
 use crate::update_gate::{self as gate, install_dir};
 use anyhow::{Context, Result, ensure};
 use reqwest::blocking::Client;
