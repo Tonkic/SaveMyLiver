@@ -27,6 +27,48 @@ fn fixture(dir: &Path, version: u64) -> Result<()> {
 }
 
 #[test]
+fn config_proposal_preserves_runner_and_requires_new_gui_review() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let source = tmp.path().join("source");
+    fixture(&source, 1)?;
+    fs::write(
+        source.join("config.json"),
+        br#"{"enabled":false,"runs":2,"mode":"private-value"}"#,
+    )?;
+    let store = Store::at(tmp.path())?;
+    let old = inspect(&source)?;
+    store.install(&source, &old.digest, None)?;
+    let patch = serde_json::json!({"enabled":true,"runs":1});
+    let propose = |delta: &serde_json::Value, pin: Option<&str>| {
+        store.config_variant("demo", &old.digest, delta, pin)
+    };
+    for invalid in [
+        serde_json::json!({"unknown":true}),
+        serde_json::json!({"runs":false}),
+        serde_json::json!({"mode":"changed"}),
+    ] {
+        assert!(propose(&invalid, None).is_err());
+    }
+    let new = propose(&patch, None)?;
+    assert_eq!(old.program_sha256, new.program_sha256);
+    assert_eq!(new.version, 2);
+    assert_ne!(old.digest, new.digest);
+    assert!(propose(&patch, Some(&old.digest)).is_err());
+    assert_eq!(propose(&patch, Some(&new.digest))?, new);
+    assert_eq!(store.list()?, vec![old.clone()]);
+    let dir = store.root.join("config-drafts").join(&new.digest);
+    assert_eq!(inspect(&dir)?, new);
+    store.install(&dir, &new.digest, Some(&old.digest))?;
+    assert!(
+        store
+            .reviewed("demo", &new.digest, std::slice::from_ref(&old))
+            .is_err()
+    );
+    assert!(propose(&patch, None).is_err());
+    Ok(())
+}
+
+#[test]
 fn exact_review_upgrade_and_revocation() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let source = tmp.path().join("source");

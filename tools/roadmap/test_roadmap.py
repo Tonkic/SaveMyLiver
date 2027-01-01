@@ -143,6 +143,9 @@ class RoadmapTests(unittest.TestCase):
             if g.get('feature') in ('开发与交付', '开发路线图') or g['id'] == 'roadmap':
                 self.assertNotIn(g['id'], graph['placements'])
                 self.assertFalse(any(n.get('goal') == g['id'] for n in nodes.values()))
+        self.assertEqual(graph['placements']['agent'], 'api')
+        self.assertEqual(graph['placements']['events'], 'graph')
+        self.assertEqual(graph['placements']['monitor'], 'takeover')
         for goal, node in graph['placements'].items():
             self.assertEqual(nodes[node]['goal'], goal)
         partial = layered_graph([{'id':'run'}])
@@ -159,6 +162,14 @@ class RoadmapTests(unittest.TestCase):
                               [n['id'] for n in graph['nodes']])
         self.assertEqual(groups['sessions'], ['connection', 'native', 'gpu', 'freerdp'])
         self.assertIn('yomori', groups['daily'])
+        self.assertNotIn('monitoring', groups)
+        self.assertIn('interrupt', groups['takeover'])
+        self.assertIn('drafts', groups['authoring'])
+        edges = {(e['source'], e['target']) for e in graph['edges']}
+        for shared, owners in [('interrupt', ('daily', 'activity', 'takeover')),
+                               ('agent_service', ('takeover', 'authoring')),
+                               ('drafts', ('authoring', 'activity', 'exploration'))]:
+            self.assertTrue(all((owner, shared) in edges for owner in owners))
         self.assertIn(dict(source='connection', target='yomori'), graph['edges'])
         for bad in ({**groups, 'daily': [*groups['daily'], 'gpu']}, {**groups, 'daily': []}):
             with patch('architecture.ARCHITECTURE_GROUPS', bad), self.assertRaisesRegex(ValueError, '分区'):

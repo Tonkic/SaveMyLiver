@@ -142,6 +142,7 @@ pub(crate) fn max_budget(full: bool) -> usize {
 pub fn stage(args: &Value) -> Result<Value> {
     check_ready()?;
     let target = queue::id(&args["target"])?;
+    let _decision = monitor::decision_lock(target)?;
     let run = monitor::latest(target)?;
     ensure!(
         run["route"] == "slow" && run["id"] == args["run_id"] && run["digest"] == args["digest"],

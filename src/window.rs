@@ -653,13 +653,14 @@ fn with_input<B: Backend, T>(
     guard: &Path,
     work: impl FnOnce(&mut Input<B>) -> Result<T>,
 ) -> Result<T> {
-    with_input_mode(api, guard, None, work)
+    with_input_mode(api, guard, None, false, work)
 }
 
 fn with_input_mode<B: Backend, T>(
     api: &B,
     guard: &Path,
     v2: Option<V2InputTarget>,
+    require_close: bool,
     work: impl FnOnce(&mut Input<B>) -> Result<T>,
 ) -> Result<T> {
     let mut input = Input {
@@ -673,8 +674,21 @@ fn with_input_mode<B: Backend, T>(
     };
     let result = work(&mut input);
     if let Some((key, m, _)) = input.lease {
-        send(api, &m, "close", json!({"lease_id":key}))
+        let reply = send(api, &m, "close", json!({"lease_id":key}))
             .context("release unconfirmed; verify window before recovery")?;
+        if require_close {
+            ensure!(
+                reply["leaseId"] == key
+                    && reply["closed"] == true
+                    && reply["released"] != false
+                    && reply["ok"] != false
+                    && reply["success"] != false
+                    && reply["error"].is_null()
+                    && reply["interrupted"] != true
+                    && reply["dispatched"] != false,
+                "release unconfirmed; verify window before recovery"
+            );
+        }
         if !input.uncertain {
             fs::remove_file(guard)?;
         }
@@ -1228,6 +1242,15 @@ pub(crate) fn run_program(
     name: &str,
     args: &Value,
     trial: Option<crate::modules::Program>,
+) -> Result<Value> {
+    run_inner(name, args, trial, None)
+}
+
+fn run_inner(
+    name: &str,
+    args: &Value,
+    trial: Option<crate::modules::Program>,
+    continuation: Option<checkpoint::Saved>,
 ) -> Result<Value> {
     let experimental = trial.is_some();
     let live = name == "event_execute";
@@ -2059,16 +2082,37 @@ pub(crate) fn run_program(
             "expected two-step click and confirm graph"
         );
     }
-    let area = cursor.step_area(None)?;
+    let mut previous = if let Some(saved) = &continuation {
+        ensure!(
+            live && full
+                && !experimental
+                && crate::repair::enabled()?
+                && !crate::exploration_evidence::active()
+                && !crate::dispatch::patrol_path(&root, &t.channel_id).try_exists()?,
+            "activity return not allowed"
+        );
+        saved.verify(&t, api.port, &program)?;
+        rebound_ref(&t, &api.windows(&t.channel_id, t.process_exe.as_deref())?)?;
+        checkpoint::restore_saved(&mut cursor, saved)?
+    } else {
+        None
+    };
+    let area = cursor.step_area(previous)?;
     let stop = root.join("STOP");
     ensure!(!stop.try_exists()?, "stopped");
     let fallback = !experimental && args.get("candidate").is_none() && crate::repair::enabled()?;
     if live {
-        crate::channel::prepare_mode(&api, &t.channel_id, full)?;
+        if continuation.is_none() {
+            crate::channel::prepare_mode(&api, &t.channel_id, full)?;
+        }
         channel_ready(&api, &t.channel_id, input_access)?;
     }
     let proto = api.protocol()?;
     if live {
+        ensure!(
+            continuation.is_none() || proto.window_input_v1,
+            "original control binding required"
+        );
         sequence::preflight(
             &program,
             proto.window_input_v1,
@@ -2110,12 +2154,35 @@ pub(crate) fn run_program(
     } else {
         t.alias.clone()
     };
+    // Serialize the final decision with event_repair, not the entire run.
+    let decision = continuation
+        .as_ref()
+        .map(checkpoint::Saved::claim)
+        .transpose()?;
     let mut monitor = crate::monitor::Run::begin(&monitor_key, name, key, &program.digest)?;
+    drop(decision);
+    if let Some(saved) = &continuation {
+        saved.link(&mut monitor);
+    }
     monitor.set_cache_frames(args["cache_frames"] == true);
     monitor.area(area);
     let cancel = monitor.cancel_path()?;
+    let eligible = live
+        && full
+        && fallback
+        && proto.window_input_v1
+        && continuation.is_none()
+        && segments == 1
+        && !adaptive
+        && !allow_busy_queue
+        && !ignore_loop
+        && !crate::exploration_evidence::active();
+    let mut progress = checkpoint::Progress::default();
+    let deadline = continuation.as_ref().map_or_else(
+        || Instant::now() + Duration::from_secs(timeout_secs),
+        |s| s.deadline,
+    );
     let result = frames::with_source(&api, &t, live, area, |source| {
-        let mut previous: Option<&crate::event::Node> = None;
         let mut frames = 0u32;
         let mode = if live { "live" } else { "watch" };
         let transport = source.transport_name();
@@ -2134,14 +2201,16 @@ pub(crate) fn run_program(
             crate::exploration_evidence::check()?;
             ensure!(!cancel.try_exists()?, "cancelled by user");
             ensure!(
-                start.elapsed() < Duration::from_secs(timeout_secs) && !stop.try_exists()?,
+                Instant::now() < deadline && !stop.try_exists()?,
                 "stopped or expired"
             );
             Ok(())
         };
-        with_input_mode(&api, &guard, v2_target.clone(), |input| {
+        let strict = eligible || continuation.is_some();
+        with_input_mode(&api, &guard, v2_target.clone(), strict, |input| {
             loop {
                 check()?;
+                progress.observing = eligible && transport == "d3d11";
                 let step_area = cursor.step_area(previous)?;
                 let step_area = if experimental
                     && live
@@ -2156,6 +2225,11 @@ pub(crate) fn run_program(
                 monitor.position(cursor.position());
                 monitor.check_transition()?;
                 let a = monitor.timed("capture", || input.frame(source))?;
+                if let Some(saved) = &continuation {
+                    saved.frame(&a.meta, transport)?;
+                } else if progress.observing && frames == 0 {
+                    progress.generation = a.meta["sessionGeneration"].clone();
+                }
                 if needs_hold_capability {
                     let caps = send(&api, &a.meta, "capabilities", json!({}))?;
                     ensure!(
@@ -2186,6 +2260,10 @@ pub(crate) fn run_program(
                             );
                         }
                     }
+                    ensure!(
+                        continuation.is_none() || monitor.in_transition(),
+                        "previous screen returned; handoff"
+                    );
                     monitor.old_frame();
                     continue;
                 }
@@ -2205,6 +2283,9 @@ pub(crate) fn run_program(
                 ensure!(cursor.accepts(&node.id), "unexpected state; handoff");
                 monitor.check_transition()?;
                 let b = monitor.timed("capture", || input.frame(source))?;
+                if let Some(saved) = &continuation {
+                    saved.frame(&b.meta, transport)?;
+                }
                 frames += 1;
                 monitor.frame_image(frames, &b.pixels)?;
                 check()?;
@@ -2224,6 +2305,11 @@ pub(crate) fn run_program(
                 );
                 check()?;
                 monitor.confirm_transition(cursor.label(node))?;
+                progress.observing = false;
+                if continuation.is_some() {
+                    rebound_ref(&t, &api.windows(&t.channel_id, t.process_exe.as_deref())?)?;
+                    check()?;
+                }
                 monitor.node(cursor.label(node));
                 cursor.visit(node);
                 if experimental
@@ -2243,6 +2329,9 @@ pub(crate) fn run_program(
                 if node.skill.is_none() {
                     previous = None;
                     if !cursor.finish()? {
+                        if eligible {
+                            progress.path.push(node.id.clone());
+                        }
                         continue;
                     }
                     return Ok(
@@ -2457,6 +2546,9 @@ pub(crate) fn run_program(
                 }
                 previous = Some(node);
                 cursor.advance(node)?;
+                if eligible {
+                    progress.path.push(node.id.clone());
+                }
                 monitor.start_transition(
                     dispatched,
                     node.transition_ms.unwrap_or(limit),
@@ -2499,6 +2591,7 @@ pub(crate) fn run_program(
     }
     let recorded = monitor.finish(&result);
     monitor.archive(&root);
+    let cancelled = cancel.try_exists()?;
     let _ = fs::remove_file(cancel);
     if let Err(error) = recorded {
         let reason = result
@@ -2512,6 +2605,18 @@ pub(crate) fn run_program(
     }
     let mut output = result?;
     monitor.attach_transition(&mut output);
+    if let Some(saved) = continuation {
+        output["parent_run_id"] = json!(saved.run);
+        output["checkpoint_resume"] = json!(true);
+    } else if eligible
+        && output["handoff"] == true
+        && !cancelled
+        && !guard.try_exists()?
+        && !stop.try_exists()?
+        && !crate::dispatch::patrol_path(&root, &t.channel_id).try_exists()?
+    {
+        progress.offer(&mut output, &t, api.port, deadline);
+    }
     Ok(output)
 }
 
@@ -2581,6 +2686,37 @@ fn atomic_click_requires_current_path_position_and_release() {
         bad[k] = v;
         assert!(click_receipt(&bad, "a", [4, 5], 6).is_err());
     }
+}
+
+#[test]
+fn continuation_keeps_guard_unless_original_lease_closed() -> Result<()> {
+    struct Reply(Value);
+    impl Backend for Reply {
+        fn call(&self, _: &str, _: Value) -> Result<Value> {
+            Ok(self.0.clone())
+        }
+    }
+    let dir = tempfile::tempdir()?;
+    let guard = dir.path().join("pending");
+    for (lease, closed, accepted) in [
+        ("l", Value::Null, false),
+        ("l", json!(false), false),
+        ("other", json!(true), false),
+        ("l", json!(true), true),
+    ] {
+        let meta = json!({"channelId":"c","sessionGeneration":"g"});
+        let reply = Reply(
+            json!({"channelId":"c","sessionGeneration":"g","action":"close","leaseId":lease,"closed":closed}),
+        );
+        fs::write(&guard, b"pending")?;
+        let result = with_input_mode(&reply, &guard, None, true, |input| {
+            input.lease = Some(("l".into(), meta, Instant::now()));
+            Ok(())
+        });
+        assert_eq!(result.is_ok(), accepted);
+        assert_eq!(guard.try_exists()?, !accepted);
+    }
+    Ok(())
 }
 
 #[test]
@@ -2662,7 +2798,7 @@ fn rejected_window_activation_never_dispatches_input() {
         has_window_tool: true,
         activated: false,
     };
-    let result = with_input_mode(&Refused, &guard, Some(v2), |input| {
+    let result = with_input_mode(&Refused, &guard, Some(v2), false, |input| {
         input.v2_dispatch(json!({"action":"click"}))
     });
     assert!(result.is_err());
@@ -2690,7 +2826,7 @@ fn v2_with_input_mode_recreates_guard_when_uncertain() {
         has_window_tool: false,
         activated: false,
     };
-    let res: Result<()> = with_input_mode(&NoopBackend, &guard, Some(v2), |input| {
+    let res: Result<()> = with_input_mode(&NoopBackend, &guard, Some(v2), false, |input| {
         input.v2_dispatch(json!({"action":"click","channel":"ch1","x":1,"y":1}))?;
         assert!(!guard.exists());
         input.uncertain = true;
@@ -2748,6 +2884,7 @@ pub(crate) fn scale_minimap_spec(
 }
 
 mod align;
+pub(crate) mod checkpoint;
 mod commands;
 mod direct;
 pub(crate) mod native;

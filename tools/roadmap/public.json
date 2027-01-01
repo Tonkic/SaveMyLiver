@@ -70,6 +70,43 @@
   ],
   "prompts": [
     {
+      "id": "75d64fa4102a48a8bcdd4b3add088d21",
+      "goal": "monitor",
+      "text": "把 AI 接管和脚本创作拆成两项独立业务。每日任务或活动卡住时，让 AI 在原授权内处理，能安全继续就交还原任务，不要从头重跑。让 AI 可以修改脚本配置，也能沿用活动包慢系统的做法，自己编写由 Rust 快系统执行的脚本。先预览和推演，再决定是否安装。架构图和开发记录也一起更新。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T03:45:40+08:00",
+      "codeFiles": [
+        "src/monitor.rs",
+        "src/repair.rs",
+        "src/script_engine/catalog.rs",
+        "src/script_engine/tests.rs",
+        "src/service.rs",
+        "src/service/adapters.rs",
+        "src/service/author.rs",
+        "src/service/takeover.rs",
+        "src/tests.rs",
+        "src/window.rs",
+        "src/window/checkpoint.rs",
+        "tests/plugins.rs",
+        "tools/roadmap/architecture.py",
+        "tools/roadmap/seed.py",
+        "tools/roadmap/test_roadmap.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts",
+        "events",
+        "run",
+        "aa297db62a414aab850a8eb0707c963e"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "e6ef9fdb7c3c4922a493bc559e4c97a9",
       "goal": "aa297db62a414aab850a8eb0707c963e",
       "text": "请把开发图按业务分成并排的矩形，用竖直虚线隔开。比如分身管理、连接模块和下面三个实现放在同一区，下一项业务排在右侧，允许留白。保留原有依赖和提示词。",

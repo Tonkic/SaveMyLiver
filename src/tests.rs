@@ -557,6 +557,8 @@ fn full_access_tools_are_registered() {
         "yomori_launch",
         "yomori_call",
         "daily_update",
+        "script_author",
+        "ai_takeover",
         "script_tasks",
         "script_run",
         "script_recover",
@@ -618,6 +620,35 @@ fn full_access_tools_are_registered() {
             "consolidated or removed tool should not be exposed: {removed}"
         );
     }
+}
+
+#[test]
+fn takeover_is_offline_until_an_original_provider_is_selected() -> Result<()> {
+    let help = service::dispatch("ai_takeover", json!({"action":"help"}))?;
+    assert_eq!(help["offline"], true);
+    assert_eq!(help["input_authorized"], false);
+    for args in [
+        json!({"action":"continue"}),
+        json!({"kind":"event","action":"continue","cursor":{}}),
+        json!({"kind":"script","action":"restart"}),
+        json!({"kind":"patrol","action":"continue"}),
+    ] {
+        assert!(service::dispatch("ai_takeover", args).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn authoring_is_not_an_input_or_arbitrary_file_api() -> Result<()> {
+    let help = service::dispatch("script_author", json!({"action":"help"}))?;
+    assert_eq!(help["offline"], true);
+    assert_eq!(help["input_authorized"], false);
+    for extra in ["path", "command", "runner", "confirm_input", "session"] {
+        let mut args = json!({"action":"help"});
+        args[extra] = json!(true);
+        assert!(service::dispatch("script_author", args).is_err());
+    }
+    Ok(())
 }
 
 #[test]

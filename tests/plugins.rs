@@ -159,6 +159,52 @@ fn repair_is_bound_to_original_and_can_roll_back() {
 }
 
 #[test]
+fn author_review_and_configuration_are_pinned_and_offline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let author = |args: Value, ok| run(home, &["call", "script_author", &args.to_string()], ok);
+    let mut draft = json!({"action":"preview","pack":"sample","version":"1.0.0","expected_base":"absent",
+        "graphs":{"sample":{"size":[64,64],"entry":"start","budget":2,"nodes":[
+            {"id":"start","skill":"wait","region":[0,0,8,8],"sha256":"a".repeat(64),"next":["done"]},
+            {"id":"done","region":[0,0,8,8],"sha256":"b".repeat(64),"next":[]}]}}});
+    let preview = author(draft.clone(), true);
+    assert_eq!(preview["saved"], false);
+    draft["action"] = json!("stage");
+    author(draft.clone(), false);
+    run(home, &["access-mode", "full"], true);
+    let new = author(draft, true);
+    assert_eq!(preview["draft_id"], new["draft_id"]);
+    let frames =
+        json!([{"id":"1","hits":["start"]},{"id":"2","hits":["done"]},{"id":"3","hits":["done"]}]);
+    let install = |d: &Value| json!({"action":"install","draft_id":d["draft_id"],"digest":d["digest"],"confirm_install":true,"frames":frames});
+    let mut request = install(&new);
+    request.as_object_mut().unwrap().remove("confirm_install");
+    author(request, false);
+    let mut request = install(&new);
+    request["frames"] = json!([]);
+    author(request, false);
+    assert!(!home.join("plugins/active.json").exists());
+    assert_eq!(author(install(&new), true)["input_authorized"], false);
+    let change = |version: &str, ms: u64| {
+        author(
+            json!({"action":"stage","pack":"sample","version":version,
+        "expected_base":new["digest"],"settings":{"transition_ms":{"start":ms}}}),
+            true,
+        )
+    };
+    let next = change("1.0.1", 300);
+    let stale = change("1.0.2", 400);
+    author(install(&next), true);
+    author(install(&stale), false);
+    let active = author(json!({"action":"read","pack":"sample"}), true);
+    assert_eq!(active["graphs"]["sample"]["nodes"][0]["transition_ms"], 300);
+    assert_eq!(
+        run(home, &["plugin", "rollback", "sample"], true)["digest"],
+        new["digest"]
+    );
+}
+
+#[test]
 fn legacy_exploration_zip_is_not_a_general_install_source() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();

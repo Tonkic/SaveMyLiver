@@ -1,0 +1,23 @@
+---
+description: AI 接管、ai_takeover 和活动断点；核对原运行，区分交还批次、恢复游标与重新派发。
+kind: architecture
+relations:
+  requires:
+    - runtime/input-authority.mdx
+    - runtime/execution.mdx
+code:
+  paths:
+    - src/service/takeover.rs
+    - src/service/adapters.rs
+    - src/window/checkpoint.rs
+---
+
+# AI 接管不创建第二个执行者
+
+`service::takeover::run` 按 kind 限制动作和参数，通过 `Handoff` 请求原提供方。`Runtime` 绑定现有实现。Agent 是当前 MCP 客户端，不是后台模型。巡检只报告进展和阻塞。`patrol` 处理已存在的观察记录，`script` 使用主控批次，二者不能交换运行号。交接申请不证明退出；交还前必须复核效果、输入释放和授权。继续原批次不是从头重跑。旧 `script_patrol` 的预检、派发和有次数上限的重试仍由原提供方负责。
+
+`window::run_inner` 仅在普通单段活动的识别阶段、清理成功且无未决输入时提供一次性恢复。`Progress::offer` 绑定包摘要、运行号、通道、窗口、主控端口和帧代次。`inspect` 复查最新运行，`consume` 先收回资格再继续。最长 120 秒且不超过原截止时间。`restore` 仅重建游标栈、调用数和预算；`Run::resume_from` 保留近期防循环证据。新鲜双帧必须匹配允许的后继。控制协议降级、过期、身份改变、取消、STOP 或回执不明时停止，不回放动作，不签发第二段断点。
+
+回归：`return_cannot_restart_change_owner_or_inject_a_cursor`、`reconstruct_nested_path_without_restarting_or_resetting_budgets`、`only_the_original_binding_can_consume_once`。合成测试不能证明实机输入或领奖。
+
+交还预检通过后，`Saved::claim` 与 `repair::stage` 通过 `monitor::decision_lock` 互斥。已提交或无法核验的修复提案使原断点失效。可恢复执行必须收到同一租约的明确关闭回执，缺失时保留 pending，见 `continuation_keeps_guard_unless_original_lease_closed`。

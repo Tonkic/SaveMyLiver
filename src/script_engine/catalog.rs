@@ -78,6 +78,10 @@ fn load(dir: &Path) -> Result<Package> {
         pins.push(pin);
         bytes.push(data);
     }
+    parse_package(bytes, pins)
+}
+
+fn parse_package(bytes: Vec<Vec<u8>>, pins: Vec<File>) -> Result<Package> {
     let manifest: Manifest =
         serde_json::from_slice(&bytes[0]).map_err(|_| anyhow::anyhow!("无效任务清单"))?;
     ensure!(
@@ -218,6 +222,80 @@ impl Store {
         file.persist(self.root.join("catalog.json"))
             .map_err(|e| e.error)?;
         Ok(())
+    }
+    /// Build a detached, disabled-by-construction proposal. The active catalog and
+    /// approved task list are never changed. Only the GUI can install a revision.
+    pub(crate) fn config_variant(
+        &self,
+        id: &str,
+        base: &str,
+        changes: &serde_json::Value,
+        reviewed: Option<&str>,
+    ) -> Result<Task> {
+        ensure!(valid_id(id) && valid_digest(base), "无效任务或摘要");
+        let _lock = self.lock()?;
+        self.ready()?;
+        self.enabled(id, base)?;
+        let original = load(&self.object(base))?;
+        ensure!(
+            original.task.task_id == id && original.task.digest == base,
+            "任务内容已变化"
+        );
+        let changes = changes.as_object().context("需要配置变更对象")?;
+        ensure!(
+            (1..=32).contains(&changes.len()),
+            "仅允许修改 1 至 32 个配置项"
+        );
+        let mut config: serde_json::Value = serde_json::from_slice(&original.bytes[1])?;
+        for (key, value) in changes {
+            ensure!(crate::queue::token(key), "需要顶层配置项名称");
+            let item = config.get_mut(key).context("配置项不存在")?;
+            ensure!(
+                (item.is_boolean() && value.is_boolean())
+                    || (item.is_u64() && value.as_u64().is_some_and(|v| u32::try_from(v).is_ok())),
+                "仅允许同类型开关或非负整数"
+            );
+            *item = value.clone();
+        }
+        let mut bytes = original.bytes;
+        ensure!(
+            config != serde_json::from_slice::<serde_json::Value>(&bytes[1])?,
+            "配置没有变化"
+        );
+        let version = original
+            .task
+            .version
+            .checked_add(1)
+            .context("任务版本溢出")?;
+        bytes[0] = serde_json::to_vec(
+            &serde_json::json!({"task_id":id,"name":original.task.name,"version":version}),
+        )?;
+        bytes[1] = serde_json::to_vec(&config)?;
+        ensure!(
+            bytes[0].len() <= 4096 && bytes[1].len() <= 256 * 1024,
+            "任务配置超限"
+        );
+        let proposal = parse_package(bytes, original.pins)?;
+        if let Some(expected) = reviewed {
+            ensure!(proposal.task.digest == expected, "配置预览已变化");
+            let folder = self.root.join("config-drafts");
+            let _pins = files::directories(&folder, true)?;
+            let dest = folder.join(expected);
+            if files::absent(&dest)? {
+                let stage = tempfile::tempdir_in(&folder)?;
+                {
+                    let _stage = files::directories(stage.path(), false)?;
+                    for ((name, _), data) in MEMBERS.into_iter().zip(&proposal.bytes) {
+                        files::write_new(&stage.path().join(name), data)?;
+                    }
+                }
+                self.ready()?;
+                fs::rename(stage.path(), &dest)?;
+                let _ = stage.keep();
+            }
+            ensure!(inspect(&dest)? == proposal.task, "配置草稿校验失败");
+        }
+        Ok(proposal.task)
     }
 
     /// expected is a trusted, independently pinned package digest. previous is

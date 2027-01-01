@@ -12,6 +12,8 @@ const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP�
 经授权的离线操作记录用 demonstration 导入和整理，草稿须复核，不授予输入权。\n\
 新活动先查包、攻略、exploration list/status 和已授权辅助。明确授权后才 exploration start；同轮沿用返回的 activity_id，敏感画面停止，end_round 后查 summary，保留失败经验。记录不是输入许可。\n\
 已知片段尽早 exploration draft/stage；第二次优先复用实验版，先 event_run、event_watch，再按摘要显式确认单次试跑。每轮 compare，失败或成功都可局部派生，录像和脚本分别交付。\n\
+中断用 ai_takeover：kind=script 查原批次，kind=patrol 查已有巡检，kind=event 仅按返回的断点检查并交还。原窗口、效果和释放不明时只查状态；交还不重启。\n\
+需要自行编写或调整 Rust 快系统脚本时，用 script_author 的 preview、stage、read、replay。仅创作声明式图，安装需单独授权，安装不是运行许可。每日配置走 daily_update 的计划与确认流程，不直接改第三方文件。\n\
 exploration promote 仅整理已验证范围，另获安装许可才用 plugin_manage install_experiment；绝不自动上传。\n\
 每轮游戏主动查一次 script_tasks(skills:true,game_name,channel_id)，不等用户点名。优先复用已授权且审阅过的对应任务；预设或名称不是授权。交接前查 script_patrol status，再用 script_patrol 或 script_run；不逐帧硬打，不用日常代替战斗，核实释放后再接管。配置用 daily_update，从 status 开始。";
 
@@ -334,6 +336,34 @@ pub fn tools() -> Vec<Value> {
         &["action"],
         false,
     );
+    add(
+        "ai_takeover",
+        "AI 接管。help 查绑定。script 使用原批次；patrol 只处理已有巡检；event 仅用同进程返回的断点。先 inspect；核实效果、释放和输入授权后 continue。无重启、无自动补点。",
+        json!({"action":{"type":"string","enum":["help","inspect","wait","request","review","continue","skip","resolve"]},
+            "kind":{"type":"string","enum":["script","patrol","event"]},"channel_id":text,"batch_id":text,"run_id":text,
+            "task":text,"task_digest":text,"target":text,"pack":text,"digest":text,"confirm_input":yes,
+            "confirm_released":yes,"confirm_resolved":yes,"verified_success":yes,"detail":flag,
+            "after_seq":{"type":"integer","minimum":0},"timeout_ms":{"type":"integer","minimum":1,"maximum":15000},
+            "timeout_secs":{"type":"integer","minimum":1,"maximum":3600}}),
+        &["action"],
+        false,
+    );
+    add(
+        "script_author",
+        "创作 Rust 快系统声明式脚本。help 查流程。preview/stage 传 pack、version、expected_base 和 graphs 或 settings。Windows 本机脚本配置用 config_preview/config_stage，仅生成待审副本。保存、安装和本机配置需 full，不启动游戏。",
+        json!({"action":{"type":"string","enum":["help","preview","stage","read","replay","install","config_preview","config_stage"]},
+            "task_id":text,"confirm_update":yes,"changes":{"type":"object","minProperties":1,"maxProperties":32,
+                "additionalProperties":{"oneOf":[flag,{"type":"integer","minimum":0,"maximum":4294967295_u64}]}},
+            "pack":text,"version":text,"expected_base":text,"draft_id":text,"digest":text,"confirm_install":yes,
+            "graphs":{"type":"object","additionalProperties":{"type":"object"}},
+            "settings":{"type":"object","additionalProperties":false,"properties":{
+                "budget":{"type":"integer","minimum":0,"maximum":512},
+                "entry":{"oneOf":[text,{"type":"array","items":text}]},
+                "transition_ms":{"type":"object","additionalProperties":{"type":"integer","minimum":100,"maximum":15000}}}},
+            "frames":{"type":"array","maxItems":modules::MAX_REPLAY_FRAMES}}),
+        &["action"],
+        false,
+    );
     for tool in &mut list {
         let name = tool["name"].as_str().unwrap().to_owned();
         let fields = &mut tool["inputSchema"]["properties"];
@@ -414,9 +444,12 @@ pub fn tools() -> Vec<Value> {
     list
 }
 
+mod adapters;
+mod author;
 mod keyframe;
 mod recovery;
 mod routing;
+mod takeover;
 mod usage;
 fn prepare(name: &str, args: &mut Value) -> Result<routing::Route> {
     let spec = tools()
@@ -523,6 +556,12 @@ fn invoke(name: &str, args: Value) -> Result<Value> {
     if name == "event_organize" {
         return crate::plugins::organize(&args);
     }
+    if name == "ai_takeover" {
+        return takeover::run(&adapters::Runtime, args);
+    }
+    if name == "script_author" {
+        return author::run(&adapters::Runtime, &args);
+    }
     if name == "event_repair" {
         return repair::stage(&args);
     }
@@ -546,13 +585,10 @@ fn invoke(name: &str, args: Value) -> Result<Value> {
         return crate::scripts::daily_update::run(&args);
     }
     if name == "script_patrol" {
-        return crate::scripts::patrol::run(&args);
+        return takeover::Handoff::patrol(&adapters::Runtime, &args);
     }
-    if name == "script_recover" {
-        return crate::scripts::run(&args);
-    }
-    if name == "script_run" {
-        return crate::scripts::run(&args);
+    if matches!(name, "script_recover" | "script_run") {
+        return takeover::Handoff::script(&adapters::Runtime, &args);
     }
     if matches!(
         name,
@@ -842,7 +878,7 @@ fn queued_ping_cannot_hide_cancellation_or_disconnect() -> Result<()> {
 fn offline_help(v: &Value) -> bool {
     matches!(
         v["params"]["name"].as_str(),
-        Some("daily_update" | "exploration" | "script_run")
+        Some("daily_update" | "exploration" | "script_run" | "script_author" | "ai_takeover")
     ) && v["params"]["arguments"]["action"] == "help"
 }
 

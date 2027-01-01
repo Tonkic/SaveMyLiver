@@ -17,6 +17,8 @@
 | 窗口输入与交接 | [登记检查](../src/targets.rs) → [派发锁](../src/dispatch.rs) → [输入权规则](../src/queue/state.rs) `permits` → [窗口执行](../src/window.rs) `checked_window_ref`、[身份规则](../src/window_identity.rs) `same_window` | 拿锁后再核对状态。窗口输入不能借用巡检预检，引用变化不能只凭类名重新绑定，释放不明不重试。 |
 | 观察、识别与导航 | [帧契约](../src/frames/contract.rs)、[帧源](../src/frames.rs) `retire_stream`、`accept_reopen`、[窗口执行](../src/window.rs) `restart_capture`、[识别](../src/recognition.rs)、[导航](../src/window/navigate.rs) | 观察不授权输入。帧源不选窗口。用 `RetiredCapture` 替身检查关闭、复核、重开顺序；任一步失败都要停止，不重放输入。 |
 | 锚点与 OCR | [像素锚点](../src/anchors.rs) `validate_mask`、`anchor`， [文字行](../src/ocr_text.rs) `OcrLine::new`， [引擎选择](../src/recognition.rs) `recognize_ocr_with_engine` | 保留旧摘要、遮罩边界和文字坐标。离线分析不调用窗口执行器，ONNX 引擎不依赖上层识别代码。 |
+| AI 接管 | [接管规则](../src/service/takeover.rs) `Handoff` → [提供方](../src/service/adapters.rs) | 用原批次或[活动断点](../src/window/checkpoint.rs)。不重放输入，不猜测第三方程序进度。 |
+| 脚本创作 | [创作规则](../src/service/author.rs) `Scripts` → [提供方](../src/service/adapters.rs) | 复用图校验和离线推演；本机配置只生成待审副本，不授予输入权。 |
 | 脚本交接与巡检 | [脚本](../src/scripts.rs) → [队列判断](../src/scripts/queue_policy.rs) `observe_queue`、`can_recover`；[协议和日志](../src/scripts/patrol.rs) `sample` → [进展判断](../src/scripts/patrol/policy.rs) `Progress::observe` | 分通道确认进展。未知不等于空闲，空闲不证明完成，结束不代表奖励到账。参见[运行证据](evidence-memory.md)。 |
 | 管理器、桌宠、更新 | [界面准则](ui-design.md)、[管理器](../src/desktop.rs)、[更新协调](../src/update_gate.rs)、[版本切换](../src/desktop/update/switch.rs) | 不打断输入和任务，不改用户开关；立即更新也要检查安全条件。 |
 | PR 与构建 | [交付流程](documentation-workflow.md)、[合并条件](../tools/pr_gate.py)、[产品工作流](../.github/workflows/windows-product.yml) | PR 只验证，不发布。自动审阅不是合并回执，合并也不是安装验收。 |

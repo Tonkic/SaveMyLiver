@@ -69,6 +69,12 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 2. 无未决时用 `discover` 查本机通道和任务，只分享 `recipe`。`preview` 核对差异和受影响任务，不按名称猜测；仅明确升级时传 `update_from`。已有 `full` 权限且用户确认后才按预览摘要 `apply` 一项。
 3. 回执不明只查 `status`，不重发。核实操作结束、处理完毕后才用本次状态摘要 `resolve`，去掉升级和确认参数再预览。`change:none` 只表示绑定一致。新任务停用，启用、登录和资源设置由本人决定。配置不启动游戏，不改日历。
 
+### AI 接管与脚本创作
+
+- 有 `ai_takeover` 时，按原执行方先 `inspect`。`kind:script` 绑定原通道、批次和运行号，`request` 申请交接，`wait` 核实交接状态；`kind:patrol` 只处理已有巡检。两者不混用。申请不等于输入释放。核实结果、释放和原授权后才 `continue` 交还批次，不重启。参数见 `help`。
+- `kind:event` 只用 `event_execute` 返回的断点，同一常驻 MCP 内检查并交还一次。核验新画面和动作结果，不补点，不重开根图。没有断点或需要改图时不强行继续；修复仍走 `event_repair`。
+- 用 `script_author` 编写 Rust 快系统的声明式图。先 `preview`，再 `stage`、`read`、`replay`；另获授权才按摘要 `install`，安装不授权输入。Windows 本机脚本配置用 `config_preview` 和 `config_stage` 生成待审副本，交由本人在脚本页安装并重新授权。不要直接改程序、批准清单或第三方文件。
+
 ### 每日脚本异常交接
 
 新版主控的 `run_status`、`wait_events`、`task_transfer` 可在 `game_targets` 查看。要在退出前验收，先 `script_patrol check`，再 `script_run start` 传 `wait:false`，不要同时启动巡检。以 `start_reply.batchId` 查 `run`，用 `wait_events` 等增量。`review` 预约退出验收，`handoff` 申请单项交接，参数按需查 `script_run help`。同一常驻 MCP 在 120 秒内核实当前实例、脚本已退、游戏存活和输入释放，再按双帧证据对原前台窗口单步操作。不要把 `restart` 当续跑，不以退出代替领奖证据。

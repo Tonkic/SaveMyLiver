@@ -23,6 +23,19 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_millis() as u64
 }
+// A repair and a continuation must not both claim the last handoff.
+pub(crate) fn decision_lock(target: &str) -> Result<fs::File> {
+    let lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(file(target)?.with_extension("decision.lock"))?;
+    lock.try_lock()
+        .context("another handoff decision is in progress")?;
+    Ok(lock)
+}
+
 pub fn latest(target: &str) -> Result<Value> {
     let path = file(target)?;
     if !path.try_exists()? {
@@ -109,11 +122,19 @@ impl Run {
             events.remove(0);
         }
     }
+    pub(crate) fn resume_from(&mut self, parent: &str, recent: &[Value]) {
+        self.data["parent_run_id"] = json!(parent);
+        // Keep the loop guard across a handoff without reporting old inputs as new.
+        self.data["prior_actions"] = json!(recent);
+        self.event("resume", json!({"parent_run_id":parent}));
+    }
     pub fn should_stop_for_loop(&mut self, node: &str, skill: Option<&str>) -> bool {
-        let actions = self.data["actions"].as_array().cloned().unwrap_or_default();
-        let repeated = self.cross_loop(node, skill)
-            || actions
-                .iter()
+        let cross_run = self.cross_loop(node, skill);
+        let prior = self.data["prior_actions"].as_array().into_iter().flatten();
+        let current = self.data["actions"].as_array().into_iter().flatten();
+        let repeated = cross_run
+            || prior
+                .chain(current)
                 .rev()
                 .take(3)
                 .filter(|a| a["node"] == node && a["skill"].as_str() == skill)

@@ -98,6 +98,16 @@ CONTRACTS = (
      '查看运行记录的 trace、reason 和 transition。confirmed 不证明奖励到账。',
      '迟到的确认不算成功。交接后先看时间线和最新画面，不重放动作。',
      'monitor.rs', 'confirm_transition', 'monitor.rs', 'late_confirmation_cannot_finish_a_transition'),
+    ('monitor', '中断后能从原处继续吗？', '原运行、程序摘要、窗口身份、时限和已推进的路径。',
+     '仅从服务端保存的路径重建模块栈和各层剩余预算。',
+     '核对新帧和允许的后继；脚本交还给原批次，不恢复第三方程序内部状态。',
+     '运行已替换、回执未决或释放不明时停止，不能重放输入。',
+     'window/checkpoint.rs', 'restore', 'window/checkpoint.rs', 'reconstruct_nested_path_without_restarting_or_resetting_budgets'),
+    ('events', '脚本草稿会直接运行吗？', '完整图或现有脚本的配置变更、版本和原摘要。',
+     '用和活动包相同的规则验证图与子模块，按草稿编号离线推演。',
+     '另获安装许可后核对摘要；安装不会向窗口派发输入。',
+     '未授权、摘要不符或模拟未到预期停止点时不安装。',
+     'service/author.rs', 'configure', 'service/author.rs', 'immutable_draft_replays_without_activating'),
 )
 
 # A reading order for one live activity, not the dependency DAG or a runtime trace.
@@ -127,8 +137,11 @@ def layered_graph(goals=()):
             node['candidate'] = True
         if goal in visible:
             node['goal'] = goal
-            # One anchor per archive goal; other roles share its prompts.
-            placements.setdefault(goal, key)
+            # Preserve the original planning anchors even when a new role uses the same goal.
+            if key in ('api', 'graph'):
+                placements[goal] = key
+            else:
+                placements.setdefault(goal, key)
         nodes.append(node)
     by_id = {node['id']: node for node in nodes}
     layer_ids = {layer['id'] for layer in layers}

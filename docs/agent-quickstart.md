@@ -138,6 +138,8 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `daily_update` | [搭建或更新每日任务](#搭建或更新每日任务)。从 `status` 开始；用 `help` 离线查动作和参数 | 写入需 `full`、摘要和明确确认 |
 | `script_tasks` | 每轮用 `skills:true` [发现本机脚本能力](#主动发现本机脚本能力)。不传参数时列出任务、安装项目和通道队列状态，隐藏本机路径 | 无 |
 | `script_patrol` | [按通道巡检与恢复](#脚本巡检与恢复)。等待异常或结束，跨会话查看阻塞和已复核的恢复经验 | 修改需 `full` 和 `confirm_input: true` |
+| `ai_takeover` | [AI 接管](#ai-接管)。检查原运行，按提供方交还 | 不自行启动或重试；交还需核实结果、释放和输入授权 |
+| `script_author` | [脚本创作](plugins.md#脚本创作)。编写图、调整配置、离线推演 | 保存、安装和本机配置需 `full`。安装和运行分别授权 |
 | `script_run` | 受控调用或监控 Yomori 已配置脚本。支持启动前 `pre_check`、资源检查 `resource_guard`、结束后 `post_check`、`stop_watch`、静默检测、窗口摘要和进度查询。 | 按需 |
 | `script_recover` | 按[本机配方只补领奖](#只领奖恢复)，不重启整套日常。 | `full` 和 `confirm_input:true` |
 | `guide_search` | 只读联网搜索游戏攻略/配队/装备/解谜（传 `query`，默认免 Key DuckDuckGo Lite/Wikipedia，支持宿主环境变量注入 `BOCHA_API_KEY`/`TAVILY_API_KEY`/`BRAVE_API_KEY`/`SML_SEARCH_URL`），或传 `url` 提取单个公开网页纯文本（防内网 SSRF、不绕过验证码，仅供不可信参考） | 无 |
@@ -399,6 +401,16 @@ MCP 工具 `admin_state`（`mode: "standard" | "full"`）可查询或切换同�
 先判断当前界面是否允许目标动作，再决定点哪里。核对副会话窗口、分辨率、缩放与布局，用两张递增的新帧确认静态状态标识。若按钮位置和可用性都已确定，优先使用固定点位或快捷键，不必给每个按钮制作模板。仅当位置或可用性变化时，再用局部颜色、模板、OCR 或画面判断。
 
 例如，确认进入战斗后可以使用已验证的固定操作，但技能是否就绪仍需单独判断。操作后重新观察。遇到弹窗、剧情选择、资源消耗或未决回执时停止确认。已有活动包不得跳过必需锚点；如需精简，先重新审阅并验证新图。每日任务只运行 Yomori 中已审阅的完整条件队列。
+
+## AI 接管
+
+正常执行由原队列或 Rust 执行器负责。出现阻塞时，让当前已授权的 Agent 调用 `ai_takeover`。这不会启动后台模型，也不会自动取得键鼠控制权。先核对 `admin_state`、原分身、窗口和新的 D3D11 画面。遇到 STOP 立即停止；回执不明时只查状态，不补点。
+
+1. **选择原执行方。** `kind: "script"` 使用 Yomori 的 `channel_id`、`batch_id`、`run_id`。`kind: "patrol"` 查询已有的本机巡检。不要混用两种运行编号。`kind: "event"` 仅使用 `event_execute` 返回的 `takeover` 中的 `target`、`run_id`、`pack` 和 `digest`。
+2. **用 `action: "inspect"` 检查。** 对支持交接的脚本，可加 `task`、`task_digest` 和 `confirm_input: true`，用 `request` 申请交接或 `review` 预约退出验收。用 `wait` 核对原批次，确认没有事件缺口、脚本退出、游戏仍在、输入已释放。受理不等于释放。已有巡检的 `request` 仅标记阻塞，不会停止脚本。
+3. **在授权范围内处理。** 脚本交接期间只按原有 `game_input` 交接约束操作，不改用活动包跑每日。每步后看新画面。核实操作结果、输入释放和继续授权后，在原绑定上加 `confirm_resolved: true`、`confirm_released: true` 和 `confirm_input: true`。脚本另带 `task`，用 `continue` 交还批次或 `skip` 跳过当前任务。这不是从第三方脚本内部断点恢复。已有巡检用 `resolve` 结案，重新派发仍须按下节单独预检。
+
+**活动只有返回断点才能继续。** 仅支持开启慢系统、完全访问、窗口绑定明确且使用 D3D11 控制租约的普通单段活动。用同一常驻 MCP 会话先 `inspect`，再 `continue` 一次。断点最多保留 120 秒，不延长原截止时间。交还时重新核验原包、窗口、会话代次和双帧后继，不重放已发动作。改图、实验、并行、循环保护关闭、进程重启或复核失败时，不从根图重开。需要改图时按原流程用 `event_repair`。
 
 ## 脚本巡检与恢复
 
