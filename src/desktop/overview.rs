@@ -152,10 +152,27 @@ mod tests {
     }
 
     #[test]
+    fn native_monitor_keeps_yomori_discovery_opt_in() {
+        let mut app = Desktop::initial();
+        assert!(app.session.native());
+        app.session.example("active");
+        app.last = Instant::now();
+        app.last_overview = Instant::now() - Duration::from_secs(60);
+        let ctx = egui::Context::default();
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.monitor(ui));
+        });
+        assert!(!app.compat_monitor && app.overview.is_none() && app.job.is_none());
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.text().contains("Yomori 兼容监控"))));
+    }
+
+    #[test]
     fn three_separate_resource_rings_above_tasks_in_both_themes() {
         for size in [vec2(340., 460.), vec2(420., 680.)] {
             for dark in [false, true] {
                 let mut app = Desktop::initial();
+                app.session.example_yomori();
                 let state = json!({"control_allowed":true,"channels":[{
                     "id":"test", "name":"很长的通道名字用于检查标题不会覆盖时间",
                     "state":"Connected", "online":true, "ready":true,
@@ -318,6 +335,7 @@ mod tests {
     fn same_snapshot_paints_identically_during_and_after_poll() {
         for size in [vec2(340., 460.), vec2(420., 680.)] {
             let mut app = Desktop::initial();
+            app.session.example_yomori();
             app.full_access = true;
             let state = json!({"channels":[{"name":"Long channel name for narrow window layout","state":"Connected","online":true,"ready":true,"id":"demo","enabled_tasks":[{"name":"example"}]}],"control_allowed":true});
             app.connection_state = Some(state.clone());
@@ -351,6 +369,7 @@ mod tests {
     fn queue_banner_during_press_keeps_the_original_channel_details_click() {
         for size in [vec2(340., 460.), vec2(420., 680.)] {
             let mut app = Desktop::initial();
+            app.session.example_yomori();
             app.full_access = false;
             let mut state = json!({"channels":[{"id":"demo-id","name":"Demo","state":"Connected","ready":true,"online":true}],"queue_running":false});
             app.apply_overview(Ok(state.clone()), true);
@@ -493,6 +512,7 @@ mod tests {
         for size in [vec2(340., 460.), vec2(420., 680.)] {
             for (offline, state, run) in &cases {
                 let mut app = Desktop::initial();
+                app.session.example_yomori();
                 app.compatibility = true;
                 app.yomori_offline = *offline;
                 if let Some(s) = state {
@@ -873,6 +893,7 @@ mod tests {
         }
 
         let mut app = Desktop::initial();
+        app.session.example_yomori();
         app.full_access = true;
         app.compatibility = true;
         app.connection = assistance::connection_summary(&live_state);
@@ -904,6 +925,7 @@ mod tests {
         capture("06_monitor_dark", vec2(440., 680.), true, &mut app);
 
         let mut cards = Desktop::initial();
+        cards.session.example_yomori();
         cards.resources.usage = [Some(36), Some(62), Some(48)];
         let state = json!({"control_allowed":true, "queue_running":true, "channels":[
             {"id":"one", "name":"星海一号", "state":"Connected", "ready":true, "online":true,
@@ -938,6 +960,7 @@ mod tests {
             ]
         });
         let mut run_app = Desktop::initial();
+        run_app.session.example_yomori();
         run_app.compatibility = true;
         run_app.connection = assistance::connection_summary(&running_state);
         run_app.connection_detail = Some(running_state.to_string());
