@@ -70,6 +70,29 @@
   ],
   "prompts": [
     {
+      "id": "652eefbd26be4d2581a9aef1bdab556e",
+      "goal": "aa297db62a414aab850a8eb0707c963e",
+      "text": "开发图里为什么把等待画面变化单独列成一个模块？看看实际用途，没有独立职责就合并。AI 接管里的中断修复要以恢复整个自动化流程为目标，处理卡住的步骤，让后续任务继续执行，而不只是判断能不能继续。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T04:20:02+08:00",
+      "codeFiles": [
+        "tools/roadmap/map.js",
+        "tools/roadmap/seed.py",
+        "tools/roadmap/test_roadmap.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "monitor",
+        "wait"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "042e3392bd474c078477ad7974300888",
       "goal": "session",
       "text": "希望 AI 能操作桌面分身里的程序。沿用现有接入方式，让我在分身里选择能看画面还是也能点按钮，操作不要影响主桌面。",

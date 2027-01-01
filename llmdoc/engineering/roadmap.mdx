@@ -23,7 +23,9 @@ code:
 
 `seed.ARCHITECTURE_GROUPS` 只决定显示位置。`layered_graph` 要求每个业务一个分区，所有节点恰好出现一次。`dag.js` 按最宽的一层定宽，其他层居中，保留空位；共享依赖不换端点，只有选中关联节点才显示跨区线。分区与开发项前置图互不影响。
 
-每日任务的直接依赖只有连接模块和脚本模块，AI 接管只依赖中断修复和 MCP 接入。这是目标职责，不代表 `scripts::daily_start::submit` 已完成依赖倒置：它仍核对 Yomori 连接、队列和资源，再经 `patrol::submit_start` 提交一次。桌面分身走本机脚本引擎；Windows 多开只查看其他会话，不是 Yomori 多开。`game_wait` 的等待画面变化与文字识别是两种能力，前者不限定 OCR。
+每日任务的直接依赖只有连接模块和脚本模块，AI 接管只依赖中断修复和 MCP 接入。这是目标职责，不代表 `scripts::daily_start::submit` 已完成依赖倒置：它仍核对 Yomori 连接、队列和资源，再经 `patrol::submit_start` 提交一次。桌面分身走本机脚本引擎；Windows 多开只查看其他会话，不是 Yomori 多开。
+
+中断修复的目标是恢复原流程。`observer` 保留原节点 ID，展示从发现阻塞到交还原批次的脚本恢复路径；巡检本身不负责续跑。`checkpoint` 表示活动续跑。`game_wait` 是画面识别里的连续检测方式，不再单列 `waiting` 抽象；原开发项 `wait` 关联 `screen_check`，保留历史提示词和前置关系。
 
 核对 `backend::SessionKey` 和 `service/routing.rs` 的能力分派，`frames/contract.rs` 的目标与新鲜度、`scripts/providers.rs` 的引擎绑定、`ocr_text::OcrLine` 的引擎无关结果、`Program::from_reader` 的目录与归档读取，以及 `update_gate::Session` 的请求排空。显存取帧是画面通路而非会话登录；FreeRDP 仅为候选。不能从图推断任一提供方已授权或接口可自动降级。
 

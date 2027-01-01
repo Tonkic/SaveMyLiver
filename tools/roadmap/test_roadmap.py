@@ -48,7 +48,11 @@ class RoadmapTests(unittest.TestCase):
         self.assertEqual([nodes[k]['name'] for k in ('native','multi','yomori')],
                          ['桌面分身','Windows 多开','Yomori 多开'])
         goals = {g['id']:g for g in data['goals']}
-        for role in ['connection','tasks','takeover','agent_service','text','waiting']:
+        self.assertNotIn('waiting', nodes)
+        self.assertEqual(graph['placements']['wait'], 'screen_check')
+        self.assertEqual(nodes['screen_check']['layer'], 'implementation')
+        self.assertIn('恢复', nodes['interrupt']['hint'])
+        for role in ['connection','tasks','takeover','agent_service','text']:
             self.assertEqual(nodes[role]['name'], goals[nodes[role]['goal']]['title'])
         goals['wait']['title'] = '条件等待'
         goals['ocr']['title'] = '自定义标题'
@@ -192,7 +196,10 @@ class RoadmapTests(unittest.TestCase):
         self.assertEqual({b for a,b in edges if a == 'takeover'}, {'interrupt', 'agent_service'})
         self.assertEqual({a for a,b in edges if b == 'multi'}, {'inventory'})
         self.assertIn(('recognition', 'text'), edges)
-        self.assertIn(('recognition', 'waiting'), edges)
+        self.assertIn(('recognition', 'features'), edges)
+        self.assertIn(('features', 'screen_check'), edges)
+        self.assertIn('screen_check', groups['recognition'])
+        self.assertTrue({('interrupt', 'observer'), ('interrupt', 'checkpoint')} <= edges)
         for shared, owners in [('interrupt', ('activity', 'takeover')),
                                ('agent_service', ('takeover', 'authoring')),
                                ('drafts', ('authoring', 'activity', 'exploration'))]:
