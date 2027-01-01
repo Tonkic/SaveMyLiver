@@ -101,7 +101,7 @@ function roleButton(n){
 }
 function layout() {
   const related=new Set([...records(selected).flatMap(p=>p.related||[]),...affected(selected).map(p=>p.goal)]);
-  return layeredDag(data.goals,architecture.layerGraph,{selected,roleId:activeRole(goal(selected))?.id,planning,related,metadata(g){
+  return layeredDag(data.goals,architecture.layerGraph,{selected,roleId:activeRole(goal(selected))?.id,planning,related,inspect:$('main').classList.contains('inspect'),metadata(g){
     return `<span class="metrics"><span>${planning?esc(g.status):'提示词'}</span><span title="所属开发项的提示词">${icon('chat',14)} ${records(g.id).length}</span></span>`;
   }});
 }
@@ -148,10 +148,10 @@ function board() {
   graph=layout();
   return `<div class="board"><div class="toolbar"><div><h1>分层开发图 <em>${data.goals.length} 个开发项</em></h1><div class="stats">${stats}</div></div>${readonly?btn('promptsAll',icon('chat')+`公开提示词 ${data.prompts.length}`,'','quiet'):btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
     <div class="dag-key"><div class="edge-switch" role="group" aria-label="连线含义"><button data-act="edges" data-id="roles" aria-pressed="${!planning}">架构依赖</button><button data-act="edges" data-id="plan" aria-pressed="${planning}">开发前置</button></div>
-    ${architecture.layerGraph.layers.map(l=>btn('lane',esc(l.name),l.id,'lane-link',`${l.name} · ${l.description}`)).join('')}<span>${planning?'前置开发项 → 后续开发项 · 虚线为提示词关联':'目标架构：业务 → 抽象 → 实现 · 虚线为候选'}</span></div>
+    ${architecture.layerGraph.layers.map(l=>btn('lane',esc(l.name),l.id,'lane-link',`${l.name} · ${l.description}`)).join('')}<span>${planning?'前置开发项 → 后续开发项 · 虚线为提示词关联':'竖虚线分隔业务 · 选中节点查看跨区依赖'}</span></div>
     <div id="canvas"><div id="scene">${graph.html}</div><div class="tools">${btn('minus',icon('minus'),'','square','缩小')}<span id="percent"></span>${btn('plus',icon('plus'),'','square','放大')}${btn('fit',icon('fit'),'','square','适应画布')}</div><div class="hint">${icon('hand',15)} 拖动画布 · 滚轮缩放</div></div></div><aside></aside>`;
 }
-function render(next=tab) {
+function render(next=tab, inspect=false) {
   const main=$('main'), same=tab===next;
   tab=next;resize?.disconnect();
   const visibleTabs=readonly?tabs.filter(([id])=>['features','dag','layered'].includes(id)):tabs;
@@ -165,7 +165,8 @@ function render(next=tab) {
     main.className='architectureView';renderArchitecture();
     if(!same)main.scrollTop=0;
   } else {
-    if(!same)main.className='workspace hidden';
+    if(inspect)main.className='workspace inspect';
+    else if(!same)main.className='workspace hidden';
     main.innerHTML=board();details();canvas();
   }
 }
@@ -352,12 +353,12 @@ function focusGoal(id,fromCard=false,role='') {
   const previous=planning;
   if(!architecture.layerGraph.placements[id])planning=true;
   else if(role&&!fromCard)planning=false;
-  if(tab!=='dag'||previous!==planning)render('dag');
+  if(tab!=='dag'||previous!==planning)render('dag',true);
   else {
+    $('main').className='workspace inspect';
     graph=layout();$('#scene').innerHTML=graph.html;details();
     if(!fromCard)fit(true);
   }
-  $('main').className='workspace inspect';
 }
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b||!data)return;
@@ -365,7 +366,9 @@ document.addEventListener('click',async e=>{
   if(handleMapAction(act,id))return;
   switch(act){
     case 'tab': render(id);break;
-    case 'hide': $('main').className='workspace hidden';break;
+    case 'hide':
+      $('main').className='workspace hidden';
+      graph=layout();$('#scene').innerHTML=graph.html;break;
     case 'close': modal.close();break;
     case 'search': search();break;
     case 'goal': focusGoal(id,b.classList.contains('dag-card'),b.dataset.role);break;
@@ -455,8 +458,7 @@ boot.then(s=>{
   roleId=linked?params.get('role'):'connection';
   planning=!architecture.layerGraph.placements[selected];
   expanded=featureOf(goal(selected));
-  render('dag');
-  if(linked)$('main').className='workspace inspect';
+  render('dag',Boolean(linked));
   if(!readonly){
     setInterval(refreshArchive,5000);
     modal.addEventListener('close',refreshArchive);

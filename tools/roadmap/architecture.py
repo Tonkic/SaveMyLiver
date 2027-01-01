@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
     from check_architecture import cycles, scan
-    from seed import ARCHITECTURE_EDGES, ARCHITECTURE_LAYERS, ARCHITECTURE_NODES
+    from seed import ARCHITECTURE_EDGES, ARCHITECTURE_GROUPS, ARCHITECTURE_LAYERS, ARCHITECTURE_NODES
 finally:
     sys.path.pop(0)
 
@@ -136,6 +136,13 @@ def layered_graph(goals=()):
         raise ValueError('分层架构图存在重复的层或节点')
     if any(n['layer'] not in layer_ids for n in nodes):
         raise ValueError('分层架构图引用了不存在的层')
+    business = [n['id'] for n in nodes if n['layer'] == 'business']
+    if set(business) != set(ARCHITECTURE_GROUPS):
+        raise ValueError('每个业务必须对应一个分区')
+    groups = {key: list(ARCHITECTURE_GROUPS[key]) for key in business}
+    assigned = business + [key for members in groups.values() for key in members]
+    if len(assigned) != len(nodes) or set(assigned) != set(by_id):
+        raise ValueError('业务分区必须覆盖所有节点且不能重复')
     edges = [dict(source=source, target=target) for source, target in ARCHITECTURE_EDGES]
     for edge in edges:
         if edge['source'] not in by_id or edge['target'] not in by_id:
@@ -144,7 +151,7 @@ def layered_graph(goals=()):
             raise ValueError('DDD 分层架构图禁止同层调度或调用')
         if by_id[edge['source']]['layer'] == 'business' and by_id[edge['target']]['layer'] != 'abstraction':
             raise ValueError('业务层只能依赖抽象层，不能直接绑定具体实现')
-    return dict(layers=layers, nodes=nodes, edges=edges, placements=placements)
+    return dict(layers=layers, nodes=nodes, edges=edges, placements=placements, groups=groups)
 
 
 def describe(root, tracked, goals=()):

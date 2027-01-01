@@ -51,6 +51,20 @@ ARCHITECTURE_NODES = (
     ('implementation', 'worker', '更新进程与锁', '独占切换程序，验证启动并处理回滚。', UPDATE),
 )
 
+# Display ownership only. Shared capabilities keep all their original edges.
+ARCHITECTURE_GROUPS = {
+    'sessions': ('connection', 'native', 'gpu', 'freerdp'),
+    'daily': ('tasks', 'yomori', 'builtin'),
+    'monitoring': ('receipt', 'api'),
+    'activity': ('window', 'input', 'control'),
+    'navigation': ('features', 'pixels'),
+    'waiting': ('text', 'winrt', 'onnx'),
+    'exploration': ('frame',),
+    'catalog': ('graph', 'reader', 'cursor', 'directory', 'bundle'),
+    'research': ('knowledge', 'sources'),
+    'upgrade': ('handoff', 'worker'),
+}
+
 # Capability dependencies, not historical prerequisites or observed calls.
 ARCHITECTURE_EDGES = (
     ('sessions', 'connection'), ('sessions', 'window'),

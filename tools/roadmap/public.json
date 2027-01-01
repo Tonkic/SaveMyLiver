@@ -70,6 +70,26 @@
   ],
   "prompts": [
     {
+      "id": "e6ef9fdb7c3c4922a493bc559e4c97a9",
+      "goal": "aa297db62a414aab850a8eb0707c963e",
+      "text": "请把开发图按业务分成并排的矩形，用竖直虚线隔开。比如分身管理、连接模块和下面三个实现放在同一区，下一项业务排在右侧，允许留白。保留原有依赖和提示词。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T01:33:04+08:00",
+      "codeFiles": [
+        "tools/roadmap/app.js",
+        "tools/roadmap/architecture.py",
+        "tools/roadmap/seed.py",
+        "tools/roadmap/test_roadmap.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "e99e6ff1e39147269bb4ed9b8e466bfd",
       "goal": "session",
       "text": "分身切换失败后，让我直接点一下再试。一次点击只处理一次，不要让上次留下的记录把按钮锁住，也不要让我自己去查系统服务。",

@@ -1,25 +1,45 @@
 'use strict';
 
 // Both views use horizontal lanes. Only planning edges use goal prerequisites.
-function layeredDag(goals, graph, {selected, roleId, planning=false, related=[], metadata} = {}) {
+function layeredDag(goals, graph, {selected, roleId, planning=false, related=[], metadata, inspect=false} = {}) {
   const byGoal = new Map(goals.map(g => [g.id,g]));
   const home = id => Object.hasOwn(graph.placements,id) ? graph.placements[id] : `goal:${id}`;
   const current = planning ? home(selected) : roleId || home(selected);
   const rows = graph.layers.map(layer => ({...layer, items:graph.nodes.filter(n=>
     n.layer===layer.id && (!planning || (n.goal && home(n.goal)===n.id)))}));
   const extra = goals.filter(g=>!Object.hasOwn(graph.placements,g.id));
-  const width=128, height=78, pitch=140, rail=144, step=174;
-  const totalWidth=rail+Math.max(...rows.map(row=>row.items.length),planning?extra.length:0)*pitch+12;
-  const totalHeight=(rows.length-1)*step+height+40+(planning && extra.length ? 110 : 0);
+  const width=128, height=78, pitch=144, rail=144, step=174;
+  const columns=[], slots=new Map();
+  let right=rail;
+  if(!planning){
+    // Size each business by its widest level, centering shorter rows without filling gaps.
+    const byId=new Map(graph.nodes.map(n=>[n.id,n]));
+    for(const [business,children] of Object.entries(graph.groups)){
+      const members=[business,...children].map(id=>byId.get(id));
+      const levels=rows.map(row=>members.filter(n=>n.layer===row.id));
+      const span=Math.max(208,36+pitch*Math.max(...levels.map(level=>level.length)));
+      columns.push({business,left:right,span});
+      for(const level of levels)level.forEach((node,i)=>{
+        const center=right+span/2+(i-(level.length-1)/2)*pitch;
+        slots.set(node.id,{business,x:center-width/2});
+      });
+      right+=span;
+    }
+  }
+  const totalWidth=planning?rail+Math.max(...rows.map(row=>row.items.length),extra.length)*pitch+12:right+12;
+  const totalHeight=(rows.length-1)*step+height+(planning?40:68)+(planning && extra.length ? 110 : 0);
   const pos=new Map(), lanes=[], cards=[], wires=[];
+  const panels=columns.map(({business,left,span},i)=>
+    `<div aria-hidden="true" data-business="${esc(business)}" class="business-panel${slots.get(current)?.business===business?' active':''}" style="left:${left}px;width:${span}px"><span>${String(i+1).padStart(2,'0')}</span></div>`);
   const edges=planning ? goals.flatMap(g=>g.deps.map(id=>({source:home(id),target:home(g.id)}))) : graph.edges;
   const neighbors=new Set();
   for(const {source,target} of edges){
+    if(!planning&&!inspect&&slots.get(source).business!==slots.get(target).business)continue;
     if(source===current)neighbors.add(target);
     if(target===current)neighbors.add(source);
   }
   function rowLayout(layer,index,support=false){
-    const y=support?totalHeight-96:18+index*step;
+    const y=support?totalHeight-96:(planning?18:34)+index*step;
     const spacing=(totalWidth-rail-12)/Math.max(1,layer.items.length);
     const count=layer.items.length;
     const summary=planning?`${count} 个开发项`:layer.id==='business'?`${count} 个用例`:
@@ -27,11 +47,13 @@ function layeredDag(goals, graph, {selected, roleId, planning=false, related=[],
     const title=`<strong>${esc(layer.name)}</strong><span>${summary}</span>`;
     const label=metadata&&!support?`<button type="button" class="lane-label" data-act="lane" data-id="${esc(layer.id)}">${title}</button>`:`<div class="lane-label">${title}</div>`;
     lanes.push(`<div class="${support?'support-rail':'dag-lane'}" data-layer="${esc(layer.id)}" style="top:${y-12}px" title="${esc(layer.description)}">${label}</div>`);
-    layer.items.forEach((n,i)=>{
+    const items=planning?layer.items:[...layer.items].sort((a,b)=>slots.get(a.id).x-slots.get(b.id).x);
+    items.forEach((n,i)=>{
       const g=byGoal.get(n.goal), primary=g&&home(g.id)===n.id;
       const cardWidth=support?Math.min(250,spacing-12):width;
-      const x=rail+i*spacing+(spacing-cardWidth)/2;
-      pos.set(n.id,{x,y,width:cardWidth,height,row:index});
+      const slot=slots.get(n.id);
+      const x=slot?slot.x:rail+i*spacing+(spacing-cardWidth)/2;
+      pos.set(n.id,{x,y,width:cardWidth,height,row:index,business:slot?.business});
       const caption=planning&&primary?g.title:n.name;
       const tooltip=[layer.name,n.description,g?.title].filter(Boolean).join(' · ');
       const kind=primary?(metadata?'node':'goal'):'role-card';
@@ -66,11 +88,13 @@ function layeredDag(goals, graph, {selected, roleId, planning=false, related=[],
     const delta=distance?-sign*7:-7;
     const arrow=impact?'':`<path class="arrow" d="M${end} ${dest}l-4 ${delta}h8Z"/>`;
     const candidate=!planning&&graph.nodes.some(n=>n.candidate&&(n.id===source||n.id===target));
-    wires.push(`<g class="${impact?'impact':hot?'hot':''} ${candidate?'candidate':''}" data-from="${esc(source)}" data-to="${esc(target)}"><path d="${d}"/>${arrow}</g>`);
+    const cross=!planning && a.business!==b.business;
+    const hidden=cross&&!(inspect&&hot);
+    wires.push(`<g class="${impact?'impact':hot?'hot':''} ${candidate?'candidate':''} ${cross?'cross-group':''}" ${hidden?'display="none"':''} data-from="${esc(source)}" data-to="${esc(target)}"><path d="${d}"/>${arrow}</g>`);
   }
   for(const {source,target} of edges)connect(source,target);
   if(planning&&selected)for(const id of related)connect(home(selected),home(id),true);
-  const html=`<div class="layered-dag" style="width:${totalWidth}px;height:${totalHeight}px">${lanes.join('')}
+  const html=`<div class="layered-dag ${planning?'planning':'grouped'}" style="width:${totalWidth}px;height:${totalHeight}px">${panels.join('')}${lanes.join('')}
     <svg class="wires" width="${totalWidth}" height="${totalHeight}" aria-label="${planning?'开发前置':'跨层依赖'}">${wires.join('')}</svg>${cards.join('')}</div>`;
   return {width:totalWidth,height:totalHeight,focus:pos.get(current),html};
 }

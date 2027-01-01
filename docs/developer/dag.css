@@ -24,3 +24,19 @@
 .edge-switch { display:inline-flex; background:#edf0f6; border:1px solid #e1e5ef; padding:3px; gap:3px; border-radius:10px }
 .edge-switch button { font:600 13px/1.4 system-ui,sans-serif; border:0; border-radius:7px; background:none; color:#58617a; padding:6px 12px; cursor:pointer }
 .edge-switch [aria-pressed=true] { background:white; color:#5140b9; box-shadow:0 1px 4px #15264a1c }
+
+/* One continuous separator per business boundary, independent of the three rows. */
+.business-panel { position:absolute; top:6px; bottom:6px; background:#ffffffc9; border-block:1px solid #d5dce7; pointer-events:none }
+.business-panel:first-child { border-left:1px solid #d5dce7; border-radius:14px 0 0 14px }
+.business-panel:not(:has(+ .business-panel)) { border-right:1px solid #d5dce7; border-radius:0 14px 14px 0 }
+.business-panel + .business-panel::before { content:''; position:absolute; inset:0 auto 0 -1px; width:2px; background:repeating-linear-gradient(to bottom,#99a8bf 0 7px,transparent 7px 14px) }
+.business-panel > span { position:absolute; left:14px; top:10px; font:600 13px/1.5 Consolas,monospace; letter-spacing:1px; color:#8391ab }
+.business-panel.active { background:#f6f5ff }
+.business-panel.active > span { color:#6346c5 }
+.grouped .dag-lane { width:134px; border-radius:10px; border-left-width:4px }
+.grouped .dag-card { border-color:color-mix(in srgb,var(--tone) 22%,white); background:color-mix(in srgb,var(--wash) 60%,white); box-shadow:0 2px 4px #20355609 }
+.grouped .dag-card b { color:var(--tone) }
+.grouped .dag-card.selected { background:var(--wash) }
+.grouped .wires g { color:#8798b3; stroke-width:1.8 }
+.grouped .wires g.hot { color:#6447cc; stroke-width:2.6 }
+.grouped .wires .cross-group { opacity:.85 }

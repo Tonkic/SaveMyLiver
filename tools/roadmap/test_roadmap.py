@@ -149,6 +149,21 @@ class RoadmapTests(unittest.TestCase):
         self.assertEqual(set(partial['placements']), {'run'})
         self.assertTrue(all(n.get('goal') in (None, 'run') for n in partial['nodes']))
 
+    def test_business_columns_cover_roles_once_and_preserve_shared_edges(self):
+        from architecture import layered_graph
+        graph = layered_graph()
+        groups = graph['groups']
+        business = [n['id'] for n in graph['nodes'] if n['layer'] == 'business']
+        self.assertEqual(list(groups), business)
+        self.assertCountEqual([*groups, *(key for ids in groups.values() for key in ids)],
+                              [n['id'] for n in graph['nodes']])
+        self.assertEqual(groups['sessions'], ['connection', 'native', 'gpu', 'freerdp'])
+        self.assertIn('yomori', groups['daily'])
+        self.assertIn(dict(source='connection', target='yomori'), graph['edges'])
+        for bad in ({**groups, 'daily': [*groups['daily'], 'gpu']}, {**groups, 'daily': []}):
+            with patch('architecture.ARCHITECTURE_GROUPS', bad), self.assertRaisesRegex(ValueError, '分区'):
+                layered_graph()
+
     def test_ddd_rejects_peers_and_business_bypasses(self):
         from architecture import layered_graph
         for edge, message in [(('activity', 'daily'), '同层'), (('daily', 'native'), '抽象'),
