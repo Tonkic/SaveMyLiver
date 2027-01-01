@@ -21,11 +21,11 @@ code:
 
 # 文档同步和 PR 审阅是两条流程
 
-开发者在同一轮更新用户步骤、开发说明和相关知识主题。`tools/docs_sync.py links --root .` 检查 Markdown 本地链接，也会看到未跟踪的 Markdown；不要把它当 HTML、MDX 或浏览器验收。另用 llmdoc 的 `validate` 和 `eval` 验证结构及路由，离线检查两份指南的互链和折叠内容。
+开发者同轮更新用户步骤、开发说明和相关知识主题。人类文档由维护者审阅。`python -B tools/docs_sync.py links --root .` 静态检查 Markdown 本地链接、标题和已跟踪 HTML 指南的链接、资源及锚点，不评价文案。浏览器交互另验，知识库结构与检索用 llmdoc 的 `validate` 和 `eval`。
 
 `/.llmdoc-tmp/` 存放本机检索缓存，不加入 Git。新增主题登记到 `llmdoc/meta.json`，检索回归维护在 `llmdoc.probes.json`。不要通过忽略源码或扩大通配范围来掩盖未映射的文件。
 
-**主线推送。** `docs-sync-tonkic.yml` 在开关允许时执行 `prepare`、`tools/tonkic_docs_sync.py` 和 `guard --check-remote`。`reference_documents` 从本次 Git 提交选取人类指南与相关 MDX，不跟随文档中的路径去读取任意文件。`manual_suggestions` 只给已提供的只读文档提意见。`changed_files` 只对应临时验证的四份 Markdown 白名单内的实际差异，可以和人工建议同时存在。守卫重算范围，作业只上传报告，不写回。不要靠扩大白名单修复失败。
+**主线推送。** `docs-sync-tonkic.yml` 在开关允许时执行 `prepare`、`tools/tonkic_docs_sync.py` 和 `guard --check-remote`。`REVIEW_PATHS` 同时约束文件清单和补丁。纯人类文档变更跳过模型；混合推送也不发送人类文档差异。以相关实现为依据，只审目标提交的 llmdoc 主题与前置项。`manual_suggestions` 只能指向已提供的 MDX；`changed_files` 始终为空。任何临时编辑都不被允许。
 
 **贡献 PR。** `pr-review-tonkic.yml` 将离线检查、安装器验证、模型审阅与合并判断分开。`tools/pr_gate.py` 再核对受保护主线、当前 base/head、资格与允许的文件。新提交使旧审阅失效；作业成功后仍须核实实际合并状态。权限和提交路径以 `AGENTS.md` 为准。
 

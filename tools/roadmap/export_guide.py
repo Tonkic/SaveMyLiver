@@ -7,7 +7,7 @@ from server import ROOT, architecture, git
 
 
 FILES = (
-    'guide/index.html', 'guide/developer.html', 'guide/map.css', 'guide/map.js',
+    'guide/index.html', 'guide/developer.html', 'guide/guide.css', 'guide/map.css', 'guide/map.js',
     'assets/savemyliver-icon.png', 'assets/savemyliver-avatar.png',
 )
 MARKER = '<script type="application/json" id="map-data">{}</script>'

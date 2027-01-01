@@ -73,7 +73,7 @@ def test_new_branch_reviews_full_tree(repo):
     root, _, head = repo
     context = sync.review_range(root, event("0" * 40, head), head)
     assert context["mode"] == "new_branch_full_tree"
-    assert context["changed_files"] == ["README.md", "src/example.py"]
+    assert context["changed_files"] == ["src/example.py"]
 
 
 def test_review_excludes_withdrawn_content_from_context_and_patch(repo, tmp_path):
@@ -82,22 +82,57 @@ def test_review_excludes_withdrawn_content_from_context_and_patch(repo, tmp_path
     before = commit(root, "tools/roadmap/public.json", '"WITHDRAWN_RECORD"\n')
     git(root, "rm", "tools/promo/local.py")
     commit(root, "tools/roadmap/public.json", "[]\n")
-    head = commit(root, "README.md", "# Public update\n")
+    commit(root, "README.md", "# Human update\n")
+    head = commit(root, "src/example.py", "# Public update\n")
     payload = tmp_path / "event.json"
     payload.write_text(json.dumps(event(before, head)), encoding="utf-8")
     assert sync.main(["prepare", "--root", str(root), "--event", str(payload),
                       "--head", head, "--output", str(tmp_path)]) == 0
     context = json.loads((tmp_path / "context.json").read_text(encoding="utf-8"))
-    assert context["changed_files"] == ["README.md"]
+    assert context["changed_files"] == ["src/example.py"]
     patch = (tmp_path / "changes.diff").read_text(encoding="utf-8")
-    assert "Public update" in patch
+    assert "Public update" in patch and "Human update" not in patch
     assert "PRIVATE_FILE" not in patch and "WITHDRAWN_RECORD" not in patch
 
 
-def test_human_documentation_push_is_not_ignored(repo):
-    root, _, before = repo
-    head = commit(root, "README.md", "# Human edit\n")
-    assert sync.review_range(root, event(before, head), head)["changed_files"] == ["README.md"]
+def test_human_only_push_skips_model_but_still_checks_links(repo, tmp_path, monkeypatch):
+    root, _, _ = repo
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    import tonkic_docs_sync as api
+
+    before = commit(root, "llmdoc/architecture.mdx", "# Overview\n")
+    for name in ("README.md", "INSTALL.md", "docs/design.md", "docs/guide/developer.html",
+                 "docs/guide/map.js", "docs/guide/map.css", "llmdoc/meta.json"):
+        commit(root, name, "Human only\n")
+    head = commit(root, "docs/guide/index.html", '<img src="missing.png">')
+    save(tmp_path, "event.json", json.dumps(event(before, head)))
+    common = ["--root", str(root), "--event", str(tmp_path / "event.json"), "--head", head]
+    assert sync.main(["prepare", *common, "--output", str(tmp_path)]) == 0
+    context = json.loads((tmp_path / "context.json").read_text(encoding="utf-8"))
+    assert context["changed_files"] == [] and context["reference_documents"] == {}
+    assert (tmp_path / "changes.diff").read_bytes() == b""
+    for var, name in [("DOCS_CONTEXT", "context.json"), ("DOCS_DIFF", "changes.diff"), ("DOCS_REPORT", "report.json")]:
+        monkeypatch.setenv(var, str(tmp_path / name))
+    monkeypatch.setattr(api, "call_api", lambda _: pytest.fail("unexpected model request"))
+    assert api.main() == 0
+    output = tmp_path / "report.json"
+    assert "跳过模型" in output.read_text(encoding="utf-8")
+    assert sync.main(["guard", *common, "--report", str(output)]) == 1
+    save(root, "docs/guide/missing.png", "fixture")
+    assert sync.local_checks(root) == 1
+
+
+def test_local_html_assets_and_cross_page_anchors(repo):
+    root, _, _ = repo
+    commit(root, "docs/guide/index.html", '<a href="developer.html#flow">map</a>')
+    commit(root, "docs/guide/developer.html", '<div id="flow"></div><script src="map.js"></script>')
+    with pytest.raises(sync.ReviewError, match="map.js"):
+        sync.local_checks(root)
+    save(root, "docs/guide/map.js", "")
+    assert sync.local_checks(root) == 2
+    save(root, "docs/guide/developer.html", '<div id="changed"></div>')
+    with pytest.raises(sync.ReviewError, match="Missing HTML anchor"):
+        sync.local_checks(root)
 
 
 @pytest.mark.parametrize("extra", [
@@ -135,7 +170,7 @@ def test_force_push_compares_explicit_trees(repo):
 def test_forbidden_proposals_are_rejected(repo, name):
     root, _, head = repo
     save(root, name, "forbidden change\n")
-    with pytest.raises(sync.ReviewError, match="allowlist"):
+    with pytest.raises(sync.ReviewError, match="Read-only"):
         sync.validate_proposal(root, head)
 
 
@@ -143,27 +178,28 @@ def test_committed_and_uncommitted_docs_are_checked(repo):
     root, _, head = repo
     commit(root, "README.md", "# Updated\n")
     save(root, "docs/design.md", "# Design\n")
-    assert sync.validate_proposal(root, head) == ["README.md", "docs/design.md"]
+    with pytest.raises(sync.ReviewError, match="Read-only"):
+        sync.validate_proposal(root, head)
 
 
 def test_deletion_is_rejected(repo):
     root, _, head = repo
     (root / "README.md").unlink()
-    with pytest.raises(sync.ReviewError, match="Deleting"):
+    with pytest.raises(sync.ReviewError, match="Read-only"):
         sync.validate_proposal(root, head)
 
 
 def test_renaming_source_to_document_cannot_bypass_allowlist(repo):
     root, _, head = repo
     git(root, "mv", "src/example.py", "example.md")
-    with pytest.raises(sync.ReviewError, match="allowlist"):
+    with pytest.raises(sync.ReviewError, match="Read-only"):
         sync.validate_proposal(root, head)
 
 
 def test_executable_index_mode_is_rejected(repo):
     root, _, head = repo
     git(root, "update-index", "--chmod=+x", "README.md")
-    with pytest.raises(sync.ReviewError, match="mode|Executable"):
+    with pytest.raises(sync.ReviewError, match="Read-only"):
         sync.validate_proposal(root, head)
 
 
@@ -172,13 +208,13 @@ def test_broken_links_fail(repo, link):
     root, _, head = repo
     save(root, "README.md", f"# Example\n[Bad]({link})\n")
     with pytest.raises(sync.ReviewError, match="link|heading"):
-        sync.validate_proposal(root, head)
+        sync.local_checks(root)
 
 
 def test_unicode_heading_links_pass(repo):
     root, _, head = repo
     save(root, "README.md", "# 查看结果\n[结果](#查看结果)\n")
-    assert sync.validate_proposal(root, head) == ["README.md"]
+    assert sync.local_checks(root) == 1
 
 
 @pytest.mark.parametrize("patch", [
@@ -210,15 +246,14 @@ def test_prepare_and_guard_cli_write_commit_bound_summary(repo, tmp_path, monkey
     common = ["--root", str(root), "--event", str(payload), "--head", head]
     assert sync.main(["prepare", *common, "--output", str(output)]) == 0
     assert json.loads((output / "context.json").read_text())["head"] == head
-    save(root, "README.md", "# Updated\n")
     proposal = tmp_path / "report.json"
-    proposal.write_text(json.dumps(report(before, head, ["README.md"])), encoding="utf-8")
+    proposal.write_text(json.dumps(report(before, head)), encoding="utf-8")
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     assert sync.main(["guard", *common, "--report", str(proposal)]) == 0
     assert head in summary.read_text(encoding="utf-8")
     assert "未验证" in summary.read_text(encoding="utf-8")
-    assert "建议修改（仅报告，未写入仓库）" in summary.read_text(encoding="utf-8")
+    assert "无需修改（仅报告，未写入仓库）" in summary.read_text(encoding="utf-8")
     proposal.unlink()
     assert sync.main(["guard", *common, "--report", str(proposal)]) == 1
 
@@ -261,7 +296,7 @@ def test_staged_forbidden_change_cannot_hide_behind_restored_worktree(repo):
     save(root, "src/example.py", "FORBIDDEN = True\n")
     git(root, "add", "src/example.py")
     save(root, "src/example.py", "VALUE = 1\n")
-    with pytest.raises(sync.ReviewError, match="allowlist"):
+    with pytest.raises(sync.ReviewError, match="Read-only"):
         sync.validate_proposal(root, head)
 
 
@@ -274,7 +309,7 @@ def test_renamed_heading_breaks_link_from_unchanged_page(repo):
     head = commit(root, "docs/help.md", "[Example](../README.md#example)\n")
     save(root, "README.md", "# Renamed heading\n")
     with pytest.raises(sync.ReviewError, match="Missing heading in docs/help.md"):
-        sync.validate_proposal(root, head)
+        sync.local_checks(root)
 
 
 def test_blocked_review_retains_reason_and_stops_publication(repo, tmp_path, monkeypatch):
@@ -282,10 +317,9 @@ def test_blocked_review_retains_reason_and_stops_publication(repo, tmp_path, mon
     monkeypatch.syspath_prepend(str(ROOT / "tools"))
     import tonkic_docs_sync as api
 
-    for name in (*api.ALLOWED, "docs/documentation-standard.md"):
-        if not (root / name).exists():
-            save(root, name, "# Example\n")
-    context = {"before": before, "head": head}
+    context = {"before": before, "head": head, "changed_files": ["src/example.py"],
+               "reference_documents": {"llmdoc/architecture.mdx": "# Overview"},
+               "reference_files": ["llmdoc/architecture.mdx"]}
     save(tmp_path, "context.json", json.dumps(context))
     save(tmp_path, "changes.diff", "")
     for var, name in [("DOCS_CONTEXT", "context.json"), ("DOCS_DIFF", "changes.diff"), ("DOCS_REPORT", "report.json")]:
@@ -302,7 +336,8 @@ def test_blocked_review_retains_reason_and_stops_publication(repo, tmp_path, mon
     monkeypatch.setattr(api, "call_api", review)
     assert api.main() == 1
     actual = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
-    assert actual == {k: v for k, v in model.items() if k != "edits"}
+    assert actual == {**{k: v for k, v in model.items() if k != "edits"},
+                      "reference_files": context["reference_files"], "manual_suggestions": {}}
     with pytest.raises(sync.ReviewError, match="缺少版本记录"):
         sync.validate_report(actual, context, [])
 
@@ -315,8 +350,7 @@ def test_blocked_review_retains_reason_and_stops_publication(repo, tmp_path, mon
 
 def test_reference_selection_uses_commit_and_closes_prerequisites(repo, tmp_path, capsys):
     root, _, _ = repo
-    for name in sync.READ_ONLY:
-        commit(root, name, "REFERENCE ONLY\n")
+    commit(root, "docs/guide/index.html", "HUMAN GUIDE\n")
     commit(root, "llmdoc/architecture.mdx", "# Overview\n")
     # Exercise CRLF even on Linux and ensure * does not consume a directory separator.
     (root / "llmdoc/other.mdx").write_bytes(b"---\r\ncode:\r\n  paths:\r\n    - src/*.rs\r\n---\r\nUNRELATED\r\n")
@@ -336,9 +370,8 @@ def test_reference_selection_uses_commit_and_closes_prerequisites(repo, tmp_path
     context = json.loads((tmp_path / "context.json").read_text(encoding="utf-8"))
     refs = context["reference_documents"]
     assert context["reference_files"] == sorted(refs)
-    assert set(refs) == {*sync.READ_ONLY, "llmdoc/architecture.mdx", "llmdoc/direct.mdx",
-                         "llmdoc/a.mdx", "llmdoc/b.mdx"}
-    assert refs["docs/guide/index.html"] == "REFERENCE ONLY\n"
+    assert set(refs) == {"llmdoc/architecture.mdx", "llmdoc/direct.mdx", "llmdoc/a.mdx", "llmdoc/b.mdx"}
+    assert "HUMAN GUIDE" not in json.dumps(context)
     assert "REFERENCE ONLY" not in capsys.readouterr().out
     for word in ("UNRELATED", "LOCAL DRAFT", "LEDGER"):
         assert word not in json.dumps(context)
@@ -346,30 +379,30 @@ def test_reference_selection_uses_commit_and_closes_prerequisites(repo, tmp_path
 
 def test_reference_limits_and_unsafe_git_mode(repo, monkeypatch):
     root, _, before = repo
-    head = commit(root, "docs/guide/index.html", "<h1>test</h1>")
+    head = commit(root, "llmdoc/architecture.mdx", "# Overview\n")
     with monkeypatch.context() as m:
         m.setattr(sync, "MAX_REFERENCE_BYTES", 2)
         with pytest.raises(sync.ReviewError, match="budget"):
             sync.reference_documents(root, sync.review_range(root, event(before, head), head))
-    git(root, "update-index", "--chmod=+x", "docs/guide/index.html")
+    git(root, "update-index", "--chmod=+x", "llmdoc/architecture.mdx")
     git(root, "commit", "-qm", "executable")
     head = git(root, "rev-parse", "HEAD")
     with pytest.raises(sync.ReviewError, match="Unsafe"):
         sync.reference_documents(root, sync.review_range(root, event(before, head), head))
 
 
-@pytest.mark.parametrize("with_edit", [False, True])
-def test_manual_suggestions_are_bound_to_read_only_sources(repo, tmp_path, monkeypatch, with_edit):
+def test_mixed_push_only_reviews_llmdoc_and_never_writes(repo, tmp_path, monkeypatch):
     root, _, _ = repo
     monkeypatch.syspath_prepend(str(ROOT / "tools"))
     import tonkic_docs_sync as api
 
-    assert api.ALLOWED == sync.ALLOWED_FILES
-    for name in (*api.ALLOWED[1:], "docs/documentation-standard.md"):
-        commit(root, name, "# Fixture\n")
+    topic = "llmdoc/architecture.mdx"
     page = "docs/guide/developer.html"
-    before = commit(root, page, "<p>Original page</p>\n")
-    head = commit(root, "src/example.py", "VALUE = 2\n")
+    commit(root, topic, "# Agent topic\n")
+    before = commit(root, page, "<p>OLD HUMAN PAGE</p>\n")
+    commit(root, page, "<p>NEW HUMAN PAGE</p>\n")
+    commit(root, "README.md", "HUMAN INTRO\n")
+    head = commit(root, "src/nested/example.rs", "// IMPLEMENTATION EVIDENCE\n")
     save(tmp_path, "push.json", json.dumps(event(before, head)))
     common = ["--root", str(root), "--event", str(tmp_path / "push.json"), "--head", head]
     assert sync.main(["prepare", *common, "--output", str(tmp_path)]) == 0
@@ -377,28 +410,31 @@ def test_manual_suggestions_are_bound_to_read_only_sources(repo, tmp_path, monke
                       ("DOCS_REPORT", "report.json"), ("GITHUB_STEP_SUMMARY", "summary.md")]:
         monkeypatch.setenv(var, str(tmp_path / name))
     monkeypatch.chdir(root)
-    edits = {"README.md": "# Edited\n"} if with_edit else {}
-    model = {**report(before, head, sorted(edits)), "status": "建议修改", "edits": edits,
-             "manual_suggestions": {page: "说明导出步骤"}}
+    model = {**report(before, head), "status": "建议修改", "manual_suggestions": {topic: "核对入口"}}
 
     def review(prompt):
-        assert "Original page" in prompt and "manual_suggestions" in prompt
+        assert "Agent topic" in prompt and "IMPLEMENTATION EVIDENCE" in prompt
+        assert "HUMAN" not in prompt and page not in prompt and "README.md" not in prompt
         return model
 
     monkeypatch.setattr(api, "call_api", review)
     assert api.main() == 0
     path = tmp_path / "report.json"
     actual = json.loads(path.read_text(encoding="utf-8"))
-    assert actual["changed_files"] == sorted(edits)
-    assert actual["reference_files"] == [page] and "Original page" not in json.dumps(actual)
+    assert actual["changed_files"] == []
+    assert actual["reference_files"] == [topic] and "Agent topic" not in json.dumps(actual)
     assert sync.main(["guard", *common, "--report", str(path)]) == 0
-    assert "说明导出步骤" in (tmp_path / "summary.md").read_text(encoding="utf-8")
-    context = {"before": before, "head": head, "reference_files": [page]}
+    assert "核对入口" in (tmp_path / "summary.md").read_text(encoding="utf-8")
+    context = {"before": before, "head": head, "reference_files": [topic]}
     for bad in ({"reference_files": []}, {"status": "无需修改"},
                 {"manual_suggestions": {"tools/docs_sync.py": "改规则"}},
-                {"manual_suggestions": {page: " "}}, {"changed_files": [page]}):
+                {"manual_suggestions": {topic: " "}}, {"changed_files": [page]},
+                {"manual_suggestions": {page: "修改页面"}}, {"edits": {topic: "change"}}):
         with pytest.raises(sync.ReviewError):
-            sync.validate_report({**actual, **bad}, context, sorted(edits))
-    model.update(edits={page: "forbidden"}, changed_files=[page])
+            sync.validate_report({**actual, **bad}, context, [])
+    for target in (topic, page, "README.md"):
+        model.update(edits={target: "forbidden"}, changed_files=[target])
+        assert api.main() == 1
+        assert not sync.proposal_paths(root, head)
+    model.update(edits={}, changed_files=[], manual_suggestions={page: "不应评阅"})
     assert api.main() == 1
-    assert (root / page).read_text(encoding="utf-8") == "<p>Original page</p>\n"

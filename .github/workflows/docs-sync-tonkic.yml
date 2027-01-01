@@ -33,7 +33,7 @@ jobs:
             --root "$GITHUB_WORKSPACE" --event "$GITHUB_EVENT_PATH" \
             --head "$SOURCE_SHA" --output /tmp/gh-aw/docs-sync
 
-      - name: Review documentation with TonKic API
+      - name: Review llmdoc only (skip API for human guides)
         env:
           TONKIC_API_KEY: ${{ secrets.TONKIC_API_KEY }}
           TONKIC_API_BASE: ${{ vars.TONKIC_API_BASE }}
@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           python3 -I tools/tonkic_docs_sync.py
 
-      - name: Validate report and documentation scope
+      - name: Check read-only report, local links and guide assets
         env:
           SOURCE_SHA: ${{ github.sha }}
         run: |

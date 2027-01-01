@@ -386,7 +386,7 @@ class MailPackIntakeTests(unittest.TestCase):
                              (ROOT / "catalog/games.json").read_bytes())
             self.assertTrue((out_dir / "index.html").is_file())
             docs = out_dir / "docs"
-            for asset in ("guide/index.html", "guide/map.js", "guide/map.css",
+            for asset in ("guide/index.html", "guide/guide.css", "guide/map.js", "guide/map.css",
                           "assets/savemyliver-icon.png", "assets/savemyliver-avatar.png"):
                 self.assertEqual((docs / asset).read_bytes(), (ROOT / "docs" / asset).read_bytes())
             page = (docs / "guide/developer.html").read_text(encoding="utf-8")

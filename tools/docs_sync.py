@@ -1,4 +1,4 @@
-"""Prepare a push review and reject unsafe documentation proposals (stdlib only)."""
+"""Prepare read-only llmdoc reviews and check local documentation links without a model."""
 
 from __future__ import annotations
 
@@ -7,25 +7,23 @@ from fnmatch import fnmatchcase
 import json
 import os
 import re
-import stat
+from html.parser import HTMLParser
 import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-ALLOWED_FILES = (
-    "README.md",
-    "docs/design.md",
-    "docs/evidence-memory.md",
-    "docs/agent-quickstart.md",
+# One pathspec for both the name list and the patch (including deleted lines).
+# Human documentation is checked locally and is never model review input.
+REVIEW_PATHS = (
+    "llmdoc/*.mdx", "llmdoc.probes.json", "Cargo.toml", "Cargo.lock", "build.rs",
+    "src/*.rs", "src/*.py", "tests/*.rs", "tests/*.py", "tools/*.py", "tools/*.ps1",
+    "tools/*.iss", "tools/*.cmd", ".github/workflows/*.yml", "event_packs/*/graph.json",
+    "catalog/*.json", "examples/*.json", ":(exclude,top,icase)tools/promo/",
 )
-READ_ONLY = ("INSTALL.md", "docs/development.md", "docs/roadmap.md",
-             "docs/guide/index.html", "docs/guide/developer.html")
+TOPIC = re.compile(r"llmdoc/(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.mdx")
 MAX_REFERENCE_BYTES = 200_000
-# Do not send removed local files or withdrawn roadmap entries to the review API.
-REVIEW_PATHS = (":(exclude,top,icase)tools/promo/", ":(exclude,top,icase)tools/roadmap/public.json")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
-MAX_PATCH_BYTES = 100_000
 MAX_DOCUMENT_BYTES = 120_000
 
 
@@ -113,7 +111,9 @@ def topic_matches(path: str, pattern: str) -> bool:
 
 def reference_documents(root: Path, context: dict) -> dict[str, str]:
     """Read only ordinary blobs from the reviewed commit, never a working copy or a path from MDX."""
-    tree = git(root, "ls-tree", "-rlz", context["head"], "--", *READ_ONLY, "llmdoc/")
+    if not context["changed_files"]:
+        return {}
+    tree = git(root, "ls-tree", "-rlz", context["head"], "--", "llmdoc/")
     documents = {}
     size = 0
     for entry in tree.split(b"\0"):
@@ -121,7 +121,7 @@ def reference_documents(root: Path, context: dict) -> dict[str, str]:
             continue
         info, path = entry.split(b"\t", 1)
         name = path.decode("utf-8")
-        if name not in READ_ONLY and not re.fullmatch(r"llmdoc/(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.mdx", name):
+        if not TOPIC.fullmatch(name):
             continue
         mode, kind, oid, length = info.split()
         if mode != b"100644" or kind != b"blob" or int(length) > MAX_DOCUMENT_BYTES:
@@ -135,12 +135,10 @@ def reference_documents(root: Path, context: dict) -> dict[str, str]:
     # SML uses plain, indented lists for code.paths and relations.requires.
     # This selects extra context only. Unknown path syntax includes the topic;
     # llmdoc validate/eval remain responsible for schema and routing checks.
-    selected = set(READ_ONLY) | {"llmdoc/architecture.mdx"}
+    selected = {"llmdoc/architecture.mdx"}
     requires = {}
     changed = context["changed_files"]
     for name, text in documents.items():
-        if not name.endswith(".mdx"):
-            continue
         header = text.split("\n---\n", 1)
         fields = header[0] + "\n" if len(header) == 2 and text.startswith("---\n") else ""
         lists = dict(re.findall(r"(?m)^  (paths|requires):\n((?:    - [^\n]+\n)+)", fields))
@@ -177,6 +175,29 @@ def tracked_markdown(root: Path) -> list[str]:
     return sorted((tracked - deleted) | untracked)
 
 
+class GuideLinks(HTMLParser):
+    """Collect only static links and anchors; never render or run page scripts."""
+
+    def __init__(self, text: str):
+        super().__init__()
+        self.anchors = set()
+        self.targets = []
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        for key, value in attrs:
+            if key == "id" and value:
+                self.anchors.add(value)
+            if key in ("href", "src") and value:
+                self.targets.append(value)
+
+
+def local_checks(root: Path) -> int:
+    pages = paths(git(root, "ls-files", "-z", "--", "docs/guide/*.html"))
+    return check_links(root, tracked_markdown(root) + pages)
+
+
 def check_links(root: Path, names: list[str] | tuple[str, ...]) -> int:
     count = 0
     for name in names:
@@ -186,9 +207,14 @@ def check_links(root: Path, names: list[str] | tuple[str, ...]) -> int:
         if not page.is_file() or page.stat().st_size > MAX_DOCUMENT_BYTES:
             raise ReviewError(f"Missing or oversized document: {name}")
         text = page.read_text(encoding="utf-8")
-        text = re.sub(r"(?ms)^\s*(`{3,}|~{3,}).*?^\s*\1\s*$", "", text)
-        text = re.sub(r"`[^`\n]+`", "", text)
-        for target in re.findall(r"\[[^\]\n]*\]\(([^\s)]+)\)", text):
+        if page.suffix == ".html":
+            targets = GuideLinks(text).targets
+        else:
+            text = re.sub(r"(?ms)^\s*(`{3,}|~{3,}).*?^\s*\1\s*$", "", text)
+            text = re.sub(r"`[^`\n]+`", "", text)
+            targets = re.findall(r"\[[^\]\n]*\]\(([^\s)]+)\)", text)
+            targets.extend(re.findall(r'<(?:img|a)\b[^>]*?\b(?:src|href)="([^"]+)"', text))
+        for target in targets:
             link = urlsplit(target.strip("<>"))
             if link.scheme or link.netloc:
                 continue
@@ -201,6 +227,10 @@ def check_links(root: Path, names: list[str] | tuple[str, ...]) -> int:
                         destination.read_text(encoding="utf-8")
                     )):
                 raise ReviewError(f"Missing heading in {name}: {target}")
+            if link.fragment and destination.suffix == ".html":
+                anchors = GuideLinks(destination.read_text(encoding="utf-8")).anchors
+                if unquote(link.fragment) not in anchors:
+                    raise ReviewError(f"Missing HTML anchor in {name}: {target}")
             count += 1
     return count
 
@@ -217,28 +247,9 @@ def proposal_paths(root: Path, head: str) -> list[str]:
 
 def validate_proposal(root: Path, head: str) -> list[str]:
     changed = proposal_paths(root, head)
-    forbidden = sorted(set(changed) - set(ALLOWED_FILES))
-    if forbidden:
-        raise ReviewError("Outside documentation allowlist: " + ", ".join(forbidden))
-    patch = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", head, "--")
-    if len(patch) > MAX_PATCH_BYTES:
-        raise ReviewError("Documentation patch exceeds the review budget")
-    for name in changed:
-        path = root / name
-        if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
-            raise ReviewError(f"Symlink or path escape is not allowed: {name}")
-        if not path.is_file() or not stat.S_ISREG(path.lstat().st_mode):
-            raise ReviewError(f"Deleting or replacing documents is not allowed: {name}")
-        if os.name != "nt" and path.stat().st_mode & 0o111:
-            raise ReviewError(f"Executable document is not allowed: {name}")
-        # Check staged modes as well as the worktree; neither symlinks nor gitlinks are documents.
-        entries = git(root, "ls-files", "--stage", "--", name).decode().splitlines()
-        if any(not entry.startswith("100644 ") for entry in entries):
-            raise ReviewError(f"Unsafe index file mode: {name}")
-        if path.stat().st_size > MAX_DOCUMENT_BYTES:
-            raise ReviewError(f"Oversized document: {name}")
-        path.read_text(encoding="utf-8")
-    check_links(root, sorted(set(changed) | set(tracked_markdown(root))))
+    if changed:
+        raise ReviewError("Read-only review modified the repository: " + ", ".join(changed))
+    local_checks(root)
     return changed
 
 
@@ -247,8 +258,8 @@ def validate_report(report: dict, context: dict, changed: list[str]) -> None:
         raise ReviewError("Report does not describe this exact push range")
     if report.get("status") not in {"建议修改", "无需修改", "受阻"}:
         raise ReviewError("Report must state 建议修改, 无需修改, or 受阻")
-    if report.get("changed_files") != changed:
-        raise ReviewError("Report changed_files must exactly match the sorted proposed changes")
+    if changed or report.get("changed_files") != [] or report.get("edits", {}) != {}:
+        raise ReviewError("Read-only reviews cannot include edits")
     if not isinstance(report.get("reason"), str) or not report["reason"].strip():
         raise ReviewError("Report must explain the documentation impact or no-change decision")
     for field in ("verification", "limitations"):
@@ -268,11 +279,12 @@ def validate_report(report: dict, context: dict, changed: list[str]) -> None:
         raise ReviewError("Report read-only references do not match this commit")
     manual = report.get("manual_suggestions", {})
     if not isinstance(manual, dict) or any(
-        name not in context.get("reference_files", []) or not isinstance(note, str) or not note.strip()
+        not TOPIC.fullmatch(name) or name not in context.get("reference_files", [])
+        or not isinstance(note, str) or not note.strip()
         for name, note in manual.items()
     ):
         raise ReviewError("Manual suggestions must refer to supplied read-only documents")
-    if bool(changed or manual) != (report["status"] == "建议修改"):
+    if bool(manual) != (report["status"] == "建议修改"):
         raise ReviewError("Report status disagrees with actual documentation changes")
 
 
@@ -280,12 +292,11 @@ def write_summary(context: dict, report: dict, changed: list[str]) -> None:
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if not summary:
         return
-    lines = ["## SaveMyLiver 文档检查", "",
+    lines = ["## SaveMyLiver · llmdoc 静态审阅", "",
              f"检查范围：`{context['before']}` → `{context['head']}`",
              f"文档结果：{report['status']}（仅报告，未写入仓库）", f"审阅说明：{report['reason']}",
-             "临时验证的编辑：" + (", ".join(changed) or "无"),
-             "只读对照范围：" + (", ".join(context.get("reference_files", [])) or "无"),
-             "验证与限制：仅执行范围、白名单、报告和本地链接静态检查；项目测试与实机未验证。"]
+             "知识库主题：" + (", ".join(context.get("reference_files", [])) or "无"),
+             "人类文档由维护者审阅；程序只核对本地链接和资源。项目测试与实机未验证。"]
     if report.get("manual_suggestions"):
         lines.extend(["", "### 需人工跟进（未编辑）"])
         lines.extend(f"- `{name}`：{note}" for name, note in report["manual_suggestions"].items())
@@ -309,8 +320,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         root = args.root.resolve()
         if args.command == "links":
-            names = tracked_markdown(root)
-            print(json.dumps({"status": "ok", "local_links": check_links(root, names)}))
+            print(json.dumps({"status": "ok", "local_links": local_checks(root)}))
             return 0
         if args.event is None or args.head is None:
             raise ReviewError("--event and --head are required")

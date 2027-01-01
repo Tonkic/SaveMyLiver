@@ -1,158 +1,114 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>开发者指南 · 护肝酱</title>
-<link rel="icon" href="../assets/savemyliver-icon.png">
-<style>
-*{box-sizing:border-box}
-:root{--ink:#212746;--text:#505875;--link:#494b98;--line:#e0e2ef}
-body{margin:0;color:var(--ink);background:#f8f9fe;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
-header,main,footer{width:min(1080px,92%);margin:auto}
-header,nav,.brand,footer,.selector,.hero{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
-header,footer{padding:20px 0}nav,footer{font-size:14px}nav{gap:22px}
-a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:4px}
-.brand{color:var(--ink);font-size:20px;font-weight:800;gap:9px}
-h1,h2,h3,p,ol{margin:0}h1{font-size:clamp(29px,4vw,46px);letter-spacing:-.04em;line-height:1.4;margin:5px 0 10px}h2{font-size:23px}h3{font-size:16px}
-.hero{color:white;background:radial-gradient(ellipse at 93% 115%,#21647f,transparent 52%),linear-gradient(120deg,#34345e,#0c1b3a);border-radius:22px;padding:30px 5%;flex-wrap:nowrap}
-.hero img{width:clamp(112px,16vw,164px);height:auto;border-radius:50%;margin-right:4%;box-shadow:0 0 0 2px #a2edff85,0 0 0 10px #9fddff10,0 0 52px #81e7fd45}
-.hero p{color:#e3e5fd}.hero small{font-weight:700;color:#90f7f2;letter-spacing:.12em}
-section{margin:32px 0 40px;scroll-margin-top:12px}
-.selector{gap:6px;margin-bottom:18px}.selector h2{margin-right:auto}
-input{position:absolute;opacity:0;width:1px;height:1px}label{cursor:pointer;font-weight:600;font-size:15px;border-radius:22px;border:1px solid var(--line);background:white;color:var(--text);padding:7px 16px}
-:checked+label{background:var(--link);color:white;border-color:var(--link)}:focus-visible,:focus-visible+label{outline:3px solid #297acc;outline-offset:3px}
-#flow:has(:checked) article{display:none}
-#flow:has(#daily:checked) #daily-path,#flow:has(#event:checked) #event-path,#flow:has(#offline:checked) #offline-path{display:block}
-article h3{margin-bottom:10px;color:var(--text);font-weight:500}
-ol{display:grid;grid-template-columns:repeat(4,1fr);gap:24px;padding:0;list-style:none;counter-reset:n}
-li{padding:17px 15px;position:relative;counter-increment:n;background:#e1f6fc;color:#185977;min-width:0;border-radius:15px;font-size:15px}
-li:nth-child(2){background:#eaeafd;color:#424684}li:nth-child(3){background:#ffeaf3;color:#8b395e}li:nth-child(4){background:#e3f5f2;color:#145f59}
-li:before{content:counter(n,decimal-leading-zero);font:600 13px monospace}li b{display:block;font-size:18px;margin:4px 0}
-li:not(:last-child):after{content:'→';position:absolute;left:100%;top:calc(50% - 14px);width:24px;text-align:center;color:#646d94;font-size:18px}
-.stop{margin-top:14px;border-left:4px solid #eeaf45;border-radius:6px;background:#fff3df;color:#71400b;padding:10px 15px;font-size:15px}
-.columns{display:grid;grid-template-columns:1fr 1fr;gap:12px 18px;margin-top:14px;align-items:start}
-details{border:1px solid var(--line);border-radius:14px;background:white;min-width:0}
-summary{display:flex;gap:12px;align-items:center;padding:16px;cursor:pointer;font-weight:650;list-style:none}
-summary::-webkit-details-marker{display:none}summary:after{content:'+';margin-left:auto;color:var(--link);font:22px system-ui}details[open] summary:after{content:'−'}
-summary span{font-size:13px;line-height:1.4;color:#474c90;background:#eff0ff;border-radius:7px;padding:4px 8px;white-space:nowrap}
-details p,.notes p{color:var(--text);font-size:15px;margin:0 16px 13px;overflow-wrap:anywhere}
-code{font: .93em/1.6 Consolas,monospace;color:#384389;overflow-wrap:anywhere}
-.notes{background:white;border:1px solid var(--line);border-radius:16px;padding:18px 6px 4px;margin-top:14px}
-.notes b{color:var(--ink);margin-right:8px}footer{border-top:1px solid var(--line);color:var(--text)}
-@media(max-width:820px){
-  .columns{grid-template-columns:1fr}li{padding:12px 10px}li b{font-size:16px}nav{gap:14px}
-}
-@media(max-width:700px){
-  header{padding:12px 0}.brand{font-size:18px}nav a:not(:last-child){display:none}
-  .hero{position:relative;display:block;padding:24px 16px}.hero img{position:absolute;top:16px;right:5px;width:52px;box-shadow:0 0 0 2px #94d3ff66}
-  h1{margin-top:28px;font-size:clamp(24px,6vw,34px)}h2{font-size:21px}.hero p{font-size:15px}
-  .selector h2{width:100%;margin-bottom:8px}label{flex:auto;text-align:center;padding:8px 3px;font-size:14px}
-  ol{grid-template-columns:1fr;gap:18px}li{padding:10px 14px}li b{display:inline;margin:0 12px}li:not(:last-child):after{content:'↓';top:100%;left:28px;line-height:18px}
-  section{margin:24px 0}summary{padding:13px 11px;gap:8px;font-size:15px}summary span{font-size:12px}
-}
-@media print{header,footer,.selector label{display:none}#flow article{display:block!important;margin-top:16px}article,details{break-inside:avoid}}
-</style>
-<link rel="stylesheet" href="map.css">
-<script defer src="map.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>护肝酱 · 开发者指南</title>
+  <link rel="icon" href="../assets/savemyliver-icon.png">
+  <link rel="stylesheet" href="guide.css">
+  <link rel="stylesheet" href="map.css">
+  <script defer src="map.js"></script>
 </head>
-<body id="top">
+<body>
 <header>
-  <a class="brand" href="#top"><img width="42" height="42" src="../assets/savemyliver-icon.png" alt="">护肝酱</a>
-  <nav aria-label="开发者指南"><a href="#flow">流程图</a><a href="#modules">源码导航</a><a href="#check">提交前</a><a href="#relations">架构地图</a><a href="index.html">用户指南 →</a></nav>
+  <a class="brand" href="developer.html"><img width="42" height="42" src="../assets/savemyliver-icon.png" alt="">护肝酱</a>
+  <a href="index.html">用户指南 →</a>
 </header>
 <main>
   <div class="hero">
-    <div><small>开发者指南　/　SaveMyLiver</small><h1>从一次请求读懂护肝酱</h1><p>AI 说明目标，护肝酱判断能否执行。<br>需要操作游戏时，Yomori 只在独立分身里执行。</p></div>
-    <img width="512" height="512" src="../assets/savemyliver-avatar.png" alt="护肝酱">
+    <div><small>SaveMyLiver　/　Rust</small><h1>开发者指南</h1></div>
+    <img width="512" height="512" src="../assets/savemyliver-avatar.png" alt="">
   </div>
+  <nav class="topics" aria-label="选择开发任务">
+    <a href="#flow"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="6" rx="1"/><path d="M12 8v4H5v4m7-4h7v4"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/></svg>看流程</a>
+    <a href="#modules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18"/></svg>找源码</a>
+    <a href="#relations"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2ZM9 3v16m6-14v16"/></svg>架构地图</a>
+    <a href="#check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v17h16V4h-4M8 3h8v4H8zM8 14l3 3 5-6"/></svg>提交前</a>
+  </nav>
   <section id="flow" aria-labelledby="question">
-    <div class="selector" role="radiogroup" aria-labelledby="question">
-      <h2 id="question">请求走哪条路？</h2>
-      <input type="radio" name="route" id="daily" aria-controls="daily-path" checked><label for="daily">一键每日</label>
-      <input type="radio" name="route" id="event" aria-controls="event-path"><label for="event">活动执行</label>
-      <input type="radio" name="route" id="offline" aria-controls="offline-path"><label for="offline">离线推演</label>
+    <div class="row"><h2 id="question">谁在执行？</h2>
+      <div class="tabs" role="radiogroup" aria-labelledby="question">
+        <input type="radio" name="route" id="daily" aria-controls="daily-path" checked><label for="daily">一键每日</label>
+        <input type="radio" name="route" id="event" aria-controls="event-path"><label for="event">活动执行</label>
+        <input type="radio" name="route" id="offline" aria-controls="offline-path"><label for="offline">离线推演</label>
+      </div>
     </div>
     <article id="daily-path">
-      <h3>一键每日 · 已配置的队列由 Yomori 运行，不要求 AI 在线。</h3>
-      <ol><li><b>检查任务</b>只读核对已启用的绑定</li><li><b>冻结选择</b>用户按分身确认</li><li><b>提交一次</b>锁内复核，先记未决</li><li><b>核对结果</b>看原分身、退出与释放</li></ol>
-      <p class="stop"><b>停在哪？</b> 启动回执丢失时保留未决标记，不能再发一次。队列空闲也不能证明奖励到账。</p>
+      <ol class="route">
+        <li><b>护肝酱</b>检查已启用的任务</li><li><b>用户</b>选分身，确认任务</li>
+        <li><b>Yomori</b>运行选中的脚本</li><li><b>用户</b>回游戏核对结果</li>
+      </ol>
+      <p class="stop"><b>没收到启动回执？</b> 保留未决记录，不再提交。队列空闲不代表已领奖。</p>
+      <details><summary>为什么不能自动重试？</summary><p>回执丢失时，任务可能已经启动。先查原分身，确认结果和键鼠释放。回归测试：<code>lost_receipt_blocks_another_launch</code>。</p></details>
     </article>
     <article id="event-path">
-      <h3>活动执行 · 活动包只描述条件和动作，不能运行任意代码。</h3>
-      <ol><li><b>解析活动包</b>核对授权、摘要和依赖</li><li><b>确认现场</b>检查输入权、窗口和新帧</li><li><b>执行当前步</b>匹配才派发，共享预算</li><li><b>复核后继</b>继续、结束或释放交接</li></ol>
-      <p class="stop"><b>停在哪？</b> 输入已发但下一帧丢失时，结果未知。先确认释放和新画面，不能自动补点。</p>
+      <ol class="route">
+        <li><b>AI</b>选已审阅的活动包</li><li><b>护肝酱</b>核对权限和两帧画面</li>
+        <li><b>Yomori</b>在目标分身操作一次</li><li><b>护肝酱</b>检查下一画面</li>
+      </ol>
+      <p class="stop"><b>输入后丢帧？</b> 不补点。先核对释放状态和新画面。</p>
+      <a href="#relations">逐步查看判断条件和测试 →</a>
     </article>
     <article id="offline-path">
-      <h3>离线推演 · 共用活动图和执行游标，不打开游戏窗口。</h3>
-      <ol><li><b>准备样例</b>活动图与模拟识别结果</li><li><b>解析依赖</b>检查子包、摘要和尺寸</li><li><b>推进游标</b>按分支扣减各层预算</li><li><b>检查轨迹</b>比对节点顺序与停止点</li></ol>
-      <p class="stop"><b>停在哪？</b> 样例缺帧时不从游戏补帧。推演通过只能说明给定输入下的路径，不能代替实机验收。</p>
+      <ol class="route">
+        <li><b>准备样例</b>图和模拟识别结果</li><li><b>解析依赖</b>核对子包与摘要</li>
+        <li><b>推进游标</b>逐层扣减预算</li><li><b>比对轨迹</b>检查分支和停止点</li>
+      </ol>
+      <p class="stop"><b>缺帧就停。</b> 本地推演不打开游戏、不发输入，也不能证明实机成功。</p>
+      <details><summary>从哪个样例开始？</summary><p>对照 <code>event_packs/reuse/graph.json</code> 和 <code>examples/reuse.json</code> 看子包返回与父级预算。</p></details>
     </article>
+  </section>
+  <section id="modules" aria-labelledby="where">
+    <h2 id="where">要改什么？</h2>
+    <div class="columns">
+      <details><summary><span>入口</span>工具参数</summary><p><code>src/main.rs</code> → <code>src/service.rs</code>。核对注册、分派和业务校验。</p><p>参数无效时不派发。看 <code>src/tests.rs</code>。</p></details>
+      <details><summary><span>分身</span>窗口与输入权</summary><p><code>src/queue/state.rs</code> 判断谁能操作，<code>src/window_identity.rs</code> 核对原窗口。</p><p>重连不授权；不能按同名窗口改投。</p></details>
+      <details><summary><span>视觉</span>取帧与识别</summary><p><code>src/frames.rs</code> → <code>src/recognition.rs</code> → <code>src/window/navigate.rs</code>。</p><p>同一帧读两次不能算双帧确认。</p></details>
+      <details><summary><span>脚本</span>配置与启动</summary><p>配置：<code>src/scripts/daily_update.rs</code><br>启动：<code>src/scripts/daily_start.rs</code><br>巡检：<code>src/scripts/patrol.rs</code><br>补领：<code>src/scripts/claims.rs</code></p></details>
+      <details><summary><span>活动</span>分支与子包</summary><p><code>src/event.rs</code> 校验单图，<code>src/modules.rs</code> 查依赖，<code>src/modules/cursor.rs</code> 管进度。</p><p>子包动作也消耗父级预算。</p></details>
+      <details><summary><span>证据</span>示教与复盘</summary><p><code>src/demonstration/</code> 读离线记录，<code>src/exploration.rs</code> 管实验版本。</p><p><code>src/journal.rs</code> 只作诊断。不能从日志猜点击。</p></details>
+      <details><summary><span>桌面</span>管理器与更新</summary><p>管理器看 <code>src/desktop.rs</code>，桌宠看 <code>src/desktop/pet.rs</code>，更新看 <code>src/update_gate.rs</code>。</p><p>不打断用户确认或工具回执。</p></details>
+      <details><summary><span>交付</span>社区与路线图</summary><p><code>tools/build_community_catalog.py</code> 生成目录，<code>tools/roadmap/</code> 导出路线图和指南。</p><p>构建通过不等于已发布。</p></details>
+    </div>
   </section>
   <section id="relations" aria-labelledby="map-title">
     <h2 id="map-title">架构地图</h2>
     <script type="application/json" id="map-data">{}</script>
-    <p id="map-help">交互地图需要 JavaScript 和路线图快照。可看<a href="https://tonkic.github.io/SaveMyLiver/docs/guide/developer.html#relations">在线地图 ↗</a>，或在仓库根目录运行 <code>python -B tools/roadmap/export_guide.py --out site/docs</code> 后，打开 <code>site/docs/guide/developer.html</code>。下方源码导航始终可离线阅读。</p>
+    <div id="map-help">
+      <p>地图需要 JavaScript 和导出的数据。<a href="https://tonkic.github.io/SaveMyLiver/docs/guide/developer.html#relations">查看在线地图 ↗</a></p>
+      <details><summary>如何离线查看？</summary><p>在仓库根目录运行：</p><p><code>python -B tools/roadmap/export_guide.py --out site/docs</code></p><p>启用 JavaScript，打开 <code>site/docs/guide/developer.html</code>，选择「架构地图」。</p></details>
+    </div>
     <div id="explorer" hidden>
       <p id="map-count"></p>
       <div class="map-panel">
-        <h3>一次活动怎么走？</h3>
+        <h3>选一步，看判断条件</h3>
         <div id="stages" role="group" aria-label="活动阅读顺序"></div>
-        <label for="contract">业务问题</label>
-        <select id="contract"></select>
+        <label for="contract">业务问题</label><select id="contract"></select>
         <div id="decision" aria-live="polite"></div>
       </div>
       <div class="map-panel">
-        <div class="map-head"><h3>模块之间怎么引用？</h3><button id="previous" type="button" disabled>返回上一模块</button></div>
-        <p>箭头表示源码引用，不是执行顺序。点模块名继续追踪，点行号查看引用位置。</p>
+        <div class="map-head"><h3>点模块名，沿引用追踪</h3><button id="previous" type="button" disabled>返回上一模块</button></div>
         <div class="neighbors">
           <div><h3>谁引用它</h3><div id="incoming"></div></div>
           <div class="current"><label for="module">当前模块</label><select id="module"></select><small id="degree" aria-live="polite"></small></div>
           <div><h3>它引用谁</h3><div id="outgoing"></div></div>
         </div>
-        <p class="legend">↔ 双向引用。扫描包括部分测试和条件代码，可能遗漏宏与别名。源码与测试链接需联网，测试入口不代表通过。</p>
+        <p class="legend">↔ 双向引用。引用不代表执行顺序。源码与测试链接需联网，测试入口不代表通过。</p>
       </div>
     </div>
   </section>
-  <section id="modules" aria-labelledby="where">
-    <h2 id="where">要改什么？</h2>
-    <div class="columns">
-      <details><summary><span>入口</span>增加参数或改工具返回值</summary>
-        <p><code>src/main.rs</code> → <code>src/service.rs</code> 的 <code>dispatch</code>、<code>invoke</code>。先区分 CLI 参数、MCP 工具说明和共享的业务校验。</p>
-        <p><b>反例：</b>参数不合法时，业务层不应派发。对照 <code>src/tests.rs</code>，同时更新接入手册中的示例。</p></details>
-      <details><summary><span>分身</span>连接、输入权与窗口重查</summary>
-        <p><code>src/targets.rs</code> 找候选，<code>src/dispatch.rs</code> 管互斥。<code>src/queue/state.rs</code> 判断谁能输入，<code>src/window_identity.rs</code> 判断是否仍是原窗口。</p>
-        <p><b>反例：</b>巡检预检通过不等于输入许可。窗口代次变化不能靠同名重绑。原生手动分身的只读列窗另看 <code>src/native_session/</code>。</p></details>
-      <details><summary><span>视觉</span>截图、识别、等待与导航</summary>
-        <p><code>src/frames.rs</code> 管帧的打开与归还；<code>src/recognition.rs</code> 识别锚点与文字；<code>src/window/navigate.rs</code> 决定下一步移动。</p>
-        <p><b>反例：</b>同一帧读两次不是双帧确认。按 <code>src/frames/contract.rs</code> 复核顺序；识别成功也不授权输入。</p></details>
-      <details><summary><span>脚本</span>配置、启动、巡检与补领</summary>
-        <p><code>src/scripts/daily_update.rs</code> 只改配置；首页从 <code>src/desktop/onboarding/quick.rs</code> 到 <code>src/scripts/daily_start.rs</code>。巡检进度和补领分别看 <code>patrol/policy.rs</code>、<code>claims.rs</code>。</p>
-        <p><b>回归：</b>找 <code>lost_receipt_blocks_another_launch</code>。模拟两次提交，第一次丢回执，实际只应派发一次。</p></details>
-      <details><summary><span>活动</span>增加分支或复用子包</summary>
-        <p><code>src/event.rs</code> 校验单图，<code>src/modules.rs</code> 解析依赖，<code>src/modules/cursor.rs</code> 管分支和调用栈。离线入口在 <code>src/modules/simulation.rs</code>，实机执行在 <code>src/window.rs</code>。</p>
-        <p><b>回归：</b>对照 <code>event_packs/reuse/graph.json</code> 和 <code>examples/reuse.json</code>。子包动作也要消耗父级预算。</p></details>
-      <details><summary><span>证据</span>示教、探索与失败复盘</summary>
-        <p><code>src/demonstration/</code> 读已授权的离线记录；<code>src/exploration.rs</code> 管试验版本；<code>src/journal.rs</code> 留脱敏诊断。三者用途不同。</p>
-        <p><b>反例：</b>没有真实操作回执，不能从日志猜一次点击。核对 <code>src/demonstration/tests.rs</code> 和 <code>src/exploration/tests.rs</code>。</p></details>
-      <details><summary><span>桌面</span>管理器、桌宠与更新</summary>
-        <p><code>src/desktop.rs</code> 管界面状态；<code>src/desktop/pet.rs</code> 管桌宠。更新请求先看 <code>src/update_gate.rs</code>，实际切换再看 <code>src/desktop/update/switch.rs</code>。</p>
-        <p><b>反例：</b>后台刷新不能换掉用户正在确认的对象；下载完成也不能打断尚未写完的工具回执。</p></details>
-      <details><summary><span>交付</span>社区、路线图与版本发布</summary>
-        <p>社区活动看 <code>tools/build_community_catalog.py</code>，路线图看 <code>tools/roadmap/</code>。客户端读取和安装活动包从 <code>src/community.rs</code> 与 <code>src/plugins.rs</code> 查起。</p>
-        <p><b>区分：</b>目录收录不授予执行权；Windows 构建通过也不是正式发布。版本、标签和 Release 由负责人决定。</p></details>
-    </div>
-  </section>
   <section id="check" aria-labelledby="verify">
-    <h2 id="verify">第一次改代码</h2>
-    <div class="notes">
-      <p><b>先划边界</b>读根目录 <code>AGENTS.md</code> 与 <code>docs/development.md</code>，核实工作区，按开发归档要求建立基线。写出一个正常结果和一个必须停止的反例。</p>
-      <p><b>找关联文档</b>例如改每日启动，在仓库根目录运行 <code>npx.cmd @tokenroll/llmdoc@3.9.0 context --files src/scripts/daily_start.rs</code>。离线也能直接读 <code>llmdoc/daily/quick-start.mdx</code> 和 <code>llmdoc/runtime/input-authority.mdx</code>。</p>
-      <p><b>本地轻检</b><code>python -B tools/check_architecture.py</code>　·　<code>python -B tools/docs_sync.py links --root .</code>　·　<code>git diff --check</code></p>
-      <p><b>交给云端</b>Rust 编译、Clippy、测试与打包只在 GitHub Actions 运行。按仓库规则推送后核对实际提交和检查结果，不能把模拟测试写成实机通过。</p>
-    </div>
+    <h2 id="verify">提交前检查</h2>
+    <ol class="route">
+      <li><b>定范围</b><p>读 AGENTS.md。按要求建基线，保留别人的改动。</p></li>
+      <li><b>验反例</b><p>写出何时必须停止，补回归测试，同步文档。</p></li>
+      <li><b>核对提交</b><p>按仓库规则交付，查看对应提交的 Actions。</p></li>
+    </ol>
+    <p class="notice">Rust 编译、测试和打包只在 GitHub Actions 运行。</p>
+    <details><summary>本地检查命令</summary><p><code>python -B tools/check_architecture.py</code><br><code>python -B tools/docs_sync.py links --root .</code><br><code>git diff --check</code></p></details>
+    <details><summary>按文件找 llmdoc</summary><p><code>npx.cmd @tokenroll/llmdoc@3.9.0 context --files src/scripts/daily_start.rs</code></p><p>离线可直接读 <code>llmdoc/architecture.mdx</code>。</p></details>
   </section>
 </main>
-<footer><span>在线查阅</span><nav aria-label="外部资料"><a href="https://github.com/Tonkic/SaveMyLiver/tree/main/src">源码 ↗</a><a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/design.md">架构说明 ↗</a><a href="https://tonkic.github.io/SaveMyLiver/roadmap/">路线图 ↗</a></nav><a href="#top">返回顶部 ↑</a></footer>
+<footer><a href="https://github.com/Tonkic/SaveMyLiver/tree/main/src">源码 ↗</a><a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/design.md">架构说明 ↗</a><a href="https://tonkic.github.io/SaveMyLiver/roadmap/">路线图 ↗</a></footer>
 </body>
 </html>

@@ -1,6 +1,6 @@
 # 准备文档同步工作流
 
-开发时同步更新受影响的文档，和代码一起提交。推送到 `main` 后，在 GitHub 的 **Actions → SaveMyLiver documentation sync (TonKic API) → Summary** 查看二次审阅结果。文档工作流只出报告，不创建分支或 PR，也不推送或合并。普通贡献 PR 仍由独立的 `pr-review-tonkic.yml` 审阅。
+开发时同步更新受影响的文档。人类文档由维护者审阅。推送到 `main` 后，在 **Actions → SaveMyLiver documentation sync (TonKic API) → Summary** 查看 llmdoc 建议与静态检查结果。普通贡献 PR 仍由独立的 `pr-review-tonkic.yml` 审阅。
 
 ## 更新主线
 
@@ -57,9 +57,9 @@ PR 说明至少回答三个问题：这次改变了什么业务行为或依赖�
 | 文件 | 用途 |
 | --- | --- |
 | [文档规范](documentation-standard.md) | 面向人类任务的写作和证据要求 |
-| [文档同步工作流](../.github/workflows/docs-sync-tonkic.yml) | 检查 `main` 的文档影响并上传审阅报告 |
+| [文档同步工作流](../.github/workflows/docs-sync-tonkic.yml) | 只读核对 llmdoc 并上传报告 |
 | [PR 工作流](../.github/workflows/pr-review-tonkic.yml) | 复用离线检查、安装冒烟、按条件审阅与合并 |
-| [检查程序](../tools/docs_sync.py) | push 范围、白名单、报告和本地链接检查 |
+| [检查程序](../tools/docs_sync.py) | 筛选审阅范围，验证工作区、报告和本地链接 |
 | [文档同步调用脚本](../tools/tonkic_docs_sync.py) | OpenAI 兼容 API 请求和文档返回校验 |
 | [PR 审阅调用脚本](../tools/tonkic_pr_review.py) | PR diff 自动审阅与 `AUTO_MERGE_ALLOWLIST` 门禁 |
 | [活动包检查](../src/packs.rs) | 通过 `cargo run --locked -- call event_catalog` 与 `cargo test --locked` 校验目录、数据契约和本机配置隔离 |
@@ -89,28 +89,19 @@ PR 说明至少回答三个问题：这次改变了什么业务行为或依赖�
 ## 运行边界
 
 1. `docs-sync-tonkic.yml` 仅在推送到 `main` 时触发，读取完整 `before` 与 `after` SHA。`tools/docs_sync.py` 处理新分支时优先相对默认分支计算 `merge-base`（`new_branch_merge_base`），仅在无共同祖先时回退到整棵当前树（`new_branch_full_tree`）；普通或强推使用明确的提交范围。缺少基准对象时停止，不猜测父提交。
-2. 唯一的 `review` 任务只有 `contents: read` 权限，检出时不保留 Git 凭据。发送给 TonKic 的文件列表和差异排除本机制作目录与路线图记录快照，避免把撤回的内容作为删除行再次发送。
-3. 审阅程序只在运行器的临时工作区尝试白名单内的建议。`tools/docs_sync.py guard` 复核范围、报告、文件和链接，并确认远端分支仍指向本次提交。建议不会写回仓库。
-4. 在运行摘要中查看建议和理由。需要修订时，核实后随代码或单独提交文档，不需要处理机器人 PR。
+2. `review` 任务只有 `contents: read` 权限，检出时不保留 Git 凭据。文档 Agent 只审 `llmdoc/` 中的 MDX，不试改任何文件。
+3. `tools/docs_sync.py guard` 复核审阅范围、报告、本地链接和远端提交。工作区、暂存区出现文件变更或新增未忽略的文件时，守卫拒绝通过。
+4. 在运行摘要查看知识库建议，由开发者核实后更新。README、安装说明、专题 Markdown 和两份 HTML 的文字与版式由维护者判断。
 5. 工作流不运行项目测试、不读取测试 CI 结果、不启动游戏。报告中的 `test_evidence` 固定为 `unavailable`，限制中必须明确项目测试和实机未验证。
 6. 同仓 PR 的审阅次数按 `github-actions[bot]` 已发布的评论计算，评论发布失败重跑会再次调用 API。前两轮审阅完整差异（超过 120,000 字符会截断并转人工合并）；第 3 轮起优先核对上一轮阻塞项。达到上限时，同仓白名单维护者的 PR 保留给人工决定；其他参加自动审阅的 PR 若仍未通过则关闭。最后一轮已通过且头提交未变时，重跑保留 PR，不再次自动合并。
 
-### 区分临时编辑和人工跟进
+### 哪些内容会交给模型？
 
-**临时编辑**：只有以下四份 Markdown 可在运行器中试改。`changed_files` 只列实际有差异的临时编辑，不是这次推送的文件清单。
+- **只有人类文档变化**：不调用模型。程序仍检查 Markdown 本地链接、标题，以及已跟踪 HTML 指南中静态引用的页面、锚点、图片、脚本和样式文件。不访问外链，不评价文案。
+- **知识库或相关实现变化**：只发送所选 MDX 和 `REVIEW_PATHS` 允许的差异。代码、测试、工作流、活动图和检索用例只作核对依据。文件列表和补丁使用同一范围，不包含 README、安装说明、`docs/`、本机制作目录、路线图记录或 `llmdoc/meta.json` 的改动，删除行也不例外。
+- **选择主题**：从目标提交读取总览、改动的 MDX、`code.paths` 命中项和 `relations.requires` 前置项。只解析现有缩进列表，不执行 MDX，也不替代 llmdoc 的 `validate` 和 `eval`。候选清单最多 100 份、合计 200,000 字节，超限停止。
 
-```text
-README.md
-docs/design.md
-docs/evidence-memory.md
-docs/agent-quickstart.md
-```
-
-**只读对照**：按本次推送的目标提交读取 `INSTALL.md`、`docs/development.md`、`docs/roadmap.md`、用户和开发者两份 HTML 指南及 `llmdoc/architecture.mdx`。另选本次修改的 MDX、`code.paths` 命中变更的主题和 `relations.requires` 前置项。选择器只识别仓库现用的缩进列表，不执行网页、脚本或 MDX，也不代替 llmdoc 的 `validate` 和 `eval`。只读资料清单最多 100 份、合计 200,000 字节，超限停止，不截断。
-
-在 Actions 摘要查看「只读对照范围」和「需人工跟进」。`reference_files` 是提供给模型的只读路径，不代表每项都已验证。`manual_suggestions` 按路径列出具体问题，不含这些文件的编辑。即使只有人工建议，状态也是 `建议修改`，此时 `changed_files` 为空。核对建议后由开发者修改并验证。
-
-守卫重新核对提交、只读范围、临时编辑白名单、模式、大小、补丁和 Markdown 本地链接。报告状态为 `建议修改`、`无需修改` 或 `受阻`。成功只上传 `tonkic-docs-review-<SHA>` 的 JSON，不附带网页、知识库或临时文档副本。失败查看失败步骤和可用的 `tonkic-docs-blocked-<SHA>`。本流程不验证浏览器效果或 Pages 部署状态。
+报告中的 `reference_files` 列出供模型核对的主题。`manual_suggestions` 只能引用这些 MDX。`changed_files` 始终为空。成功上传 `tonkic-docs-review-<SHA>`，失败时查看失败步骤和可用的 `tonkic-docs-blocked-<SHA>`。只上传 JSON，不附文档副本。
 
 ## 本地检查
 

@@ -1,183 +1,115 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>护肝酱使用指南 · 安装、每日与活动</title>
-<link rel="icon" href="../assets/savemyliver-icon.png">
-<style>
-*{box-sizing:border-box}
-:root{--ink:#212746;--muted:#515974;--accent:#50519a;--line:#e2e3ef;--paper:#f9f9fe}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
-header,main,footer{width:min(1080px,92%);margin:auto}
-header,nav,header a,footer,.switch,.notice{display:flex;align-items:center}
-header,footer{justify-content:space-between;padding:21px 0}
-nav{gap:26px;font-size:14px}
-a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:4px}
-.brand{font-size:20px;font-weight:800;gap:9px;color:var(--ink)}
-h1,h2,h3,p,figure,ol{margin:0}svg{display:block;max-width:100%}
-.hero{position:relative;overflow:hidden;color:#fff;border-radius:24px;padding:42px 5%;display:flex;align-items:center;min-height:260px;
-  background:radial-gradient(ellipse at 88% 112%,#23788f,transparent 45%),radial-gradient(ellipse at 10% 0,#383666,transparent 60%),#101c3d}
-.hero:before{content:'';position:absolute;inset:0;opacity:.58;pointer-events:none;
-  background:radial-gradient(circle,#bcfaff 1px,transparent 1.5px) 15px 0/119px 95px,radial-gradient(circle,#ffd5e5 1px,transparent 1.5px) 0 14px/77px 121px;mask-image:linear-gradient(90deg,transparent 28%,black 75%)}
-.hero img{position:absolute;right:10%;width:222px;height:auto;border-radius:50%;box-shadow:0 0 0 2px #a2edff85,0 0 0 10px #9fddff10,0 0 52px #81e7fd45}
-.kicker{color:#90f7f2;font-size:14px;letter-spacing:.12em;font-weight:700}
-h1{font-size:clamp(36px,4.2vw,54px);line-height:1.3;letter-spacing:-.04em;margin:7px 0 12px}
-.hero p:last-child{color:#e3e5fd}
-section{margin:32px 0 42px;scroll-margin-top:16px}
-h2{font-size:23px;letter-spacing:-.02em}.switch{gap:4px;flex-wrap:wrap}.switch h2{margin-right:auto}
-input{position:absolute;width:1px;height:1px;opacity:0}
-label{color:var(--muted);padding:9px 18px;cursor:pointer;border:1px solid var(--line);border-radius:30px;background:white;font-weight:600;font-size:15px}
-input:checked+label{background:var(--accent);color:white;border-color:var(--accent)}
-input:focus-visible+label,:focus-visible{outline:3px solid #277ad4;outline-offset:3px}
-#steps:has(#setup:checked) .run,#steps:has(#run:checked) .setup{display:none}
-.notice{margin:17px 0;gap:12px;background:#fff0d7;color:#74440b;padding:13px 18px;border-radius:12px;font-size:14px}
-.notice svg{flex:none}
-ol{display:grid;grid-template-columns:repeat(3,1fr);padding:0;gap:18px;list-style:none;counter-reset:step}
-li{min-width:0;border:1px solid var(--line);border-radius:18px;padding:12px 12px 21px;background:white;counter-increment:step}
-figure{display:grid;place-items:center;height:132px;border-radius:11px;background:#e1f7fb;color:#19637c}
-li:nth-child(2) figure{background:#edf0fc;color:#4c569b}li:last-child figure{background:#ffebf3;color:#97466f}
-figure svg{width:100%;height:126px;font-size:14px;font-weight:600;fill:currentColor}
-h3{display:flex;gap:10px;align-items:center;margin:17px 9px 8px;font-size:19px;line-height:1.45}
-h3:before{content:counter(step,decimal-leading-zero);font:bold 14px/1.4 ui-monospace,monospace;color:var(--accent)}
-li p{font-size:15px;color:var(--muted);margin:0 9px}li b{color:var(--ink)}
-#help h2{margin-bottom:12px}details{border-top:1px solid var(--line)}
-summary{display:flex;justify-content:space-between;align-items:center;gap:16px;font-weight:600;cursor:pointer;list-style:none;padding:16px 2px}
-summary::-webkit-details-marker{display:none}summary:after{content:'+';color:var(--accent);font:24px/1 system-ui}details[open] summary:after{content:'−'}
-details p{color:var(--muted);max-width:50em;padding:0 2px 18px}
-footer{border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
-@media(max-width:850px){
-  .hero{padding:28px 4%;min-height:215px}.hero img{width:176px;right:8%}
-  ol{gap:10px}li{padding:9px 9px 16px}li p,h3{margin-inline:4px}h3{font-size:17px}
-}
-@media(max-width:700px){
-  header{padding:14px 0;flex-wrap:wrap;gap:6px}.brand{font-size:18px}nav{gap:12px}header nav a:first-child{display:none}
-  .hero{flex-direction:column-reverse;gap:17px;text-align:center;padding:22px 10px}
-  .hero img{position:relative;width:118px;right:auto}.hero p:last-child{font-size:15px}h1{margin:4px 0;font-size:clamp(27px,8vw,36px)}
-  .switch h2{width:100%;margin-bottom:8px}label{flex:auto;text-align:center;padding:9px 5px}
-  ol{grid-template-columns:1fr;gap:15px}li{padding:12px 12px 20px}h3{margin-top:13px;font-size:19px}
-  .notice{align-items:start;padding:12px;gap:8px}section{margin:24px 0 32px}figure{height:118px}figure svg{height:116px}h2{font-size:21px}
-}
-.topics{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:repeat(5,1fr);gap:6px;padding:12px 0;background:var(--paper)}
-.topics a{font-weight:650;text-align:center;border-radius:12px;border:1px solid var(--line);padding:12px 0;background:white}
-.topics a:hover,.topics a:focus-visible{background:#eaebfc;text-decoration:none}
-.topics svg{width:24px;height:24px;margin:0 auto 3px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
-section{margin:12px 0 34px}section,summary,.switch label{scroll-margin-top:112px}
-section h2{margin-bottom:12px}.switch h2{margin-bottom:0}
-.modes{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
-.modes div{padding:16px 20px;border-radius:14px;background:#edeefe}.modes div+div{background:#e1f7fb}
-.modes h3{margin:0 0 4px}.modes h3:before{content:none}.modes p,.path{color:var(--muted);font-size:15px}
-.path{margin:10px 0 14px}.path strong{color:var(--ink)}
-.short li{padding:4px 12px 18px;position:relative;overflow-wrap:anywhere}.short li:not(:last-child):after{content:'→';position:absolute;right:-16px;top:40%;color:var(--accent)}
-section:target h2{color:var(--accent)}details{overflow-wrap:anywhere}
-.short{gap:19px}
-@media(max-width:700px){
-  .topics{gap:4px;font-size:13px}.topics a{padding:8px 0}
-  .modes{grid-template-columns:1fr;gap:8px}.modes div{padding:12px 14px}
-  .short li:not(:last-child):after{content:'↓';top:calc(100% - 5px);left:23px;right:auto}
-  section,summary,.switch label{scroll-margin-top:102px}.switch h2{margin-bottom:8px}
-}
-@media print{nav,.switch label,footer{display:none}li,details{break-inside:avoid}}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>护肝酱 · 使用指南</title>
+  <link rel="icon" href="../assets/savemyliver-icon.png">
+  <link rel="stylesheet" href="guide.css">
 </head>
-<body id="top">
-<svg width="0" height="0" aria-hidden="true" style="position:absolute">
-  <defs>
-    <symbol id="alert" viewBox="0 0 24 24"><path d="M10 4Q12 1 14 4L22 19Q23 21 20 21H4Q1 21 2 19Z M12 9V14M12 17V18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
-    <symbol id="panel" viewBox="0 0 300 126"><rect x="51" y="13" width="198" height="100" rx="11" fill="currentColor" opacity=".13" transform="translate(4 4)"/><rect x="51" y="13" width="198" height="100" rx="11" fill="white" stroke="currentColor" stroke-width="2"/><path d="M51 35H249" stroke="currentColor"/><circle cx="65" cy="24" r="3"/><circle cx="76" cy="24" r="3" opacity=".55"/><circle cx="87" cy="24" r="3" opacity=".25"/></symbol>
-    <symbol id="pointer" viewBox="0 0 300 126"><path d="M191 74L197 104L204 97L213 109L220 104L211 92L222 88Z" stroke="currentColor" fill="#ffce64" stroke-width="2.5" stroke-linejoin="round"/></symbol>
-    <symbol id="tick" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="currentColor"/><path d="M9 16L14 21L23 11" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  </defs>
-</svg>
+<body>
 <header>
-  <a class="brand" href="#top"><img src="../assets/savemyliver-icon.png" width="42" height="42" alt="">护肝酱</a>
-  <nav aria-label="其他入口"><a href="https://tonkic.github.io/SaveMyLiver/">社区目录 ↗</a><a href="https://gitee.com/savemyliver/SaveMyLiver/releases">下载 ↗</a><a href="developer.html">开发者 →</a></nav>
+  <a class="brand" href="index.html"><img src="../assets/savemyliver-icon.png" width="42" height="42" alt="">护肝酱</a>
+  <a href="developer.html">开发者指南 →</a>
 </header>
 <main>
   <div class="hero">
-    <div><p class="kicker">SaveMyLiver　/　Windows x64</p><h1>护肝酱使用指南</h1><p>想自己操作，还是让 AI 帮你清日常？<br>从选对分身开始。</p></div>
-    <img src="../assets/savemyliver-avatar.png" alt="护肝酱" width="512" height="512">
+    <div><small>SaveMyLiver　/　Windows x64</small><h1>使用指南</h1></div>
+    <img src="../assets/savemyliver-avatar.png" width="512" height="512" alt="">
   </div>
-  <nav class="topics" aria-label="按任务查看">
+  <nav class="topics" aria-label="选择任务">
     <a href="#install"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>安装</a>
-    <a href="#steps"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M9 15l2 2 4-4"/></svg>一键每日</a>
+    <a href="#steps"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M9 15l2 2 4-4"/></svg>每日</a>
     <a href="#packs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7 12 2l9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M8 4.5l9 5"/></svg>活动包</a>
     <a href="#play"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8v8l6-4z"/></svg>跑活动</a>
     <a href="#help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.8m0 3v.2"/></svg>排障</a>
   </nav>
   <section id="install" aria-labelledby="start">
-    <h2 id="start">先选分身，再安装</h2>
-    <div class="modes">
-      <div><h3>自己操作 → 桌面分身 · 单开</h3><p>未保存偏好时的默认选项。无需 Yomori。实验功能，与主桌面共享账户和文件，不是沙盒。</p></div>
-      <div><h3>多开或自动化 → Yomori · 可多开</h3><p>清日常、跑活动选这条。首次安装时，记得在「选择附加任务」勾选 Yomori。</p></div>
+    <div class="row"><h2 id="start">你想怎么用？</h2><a class="action" href="https://gitee.com/savemyliver/SaveMyLiver/releases">下载护肝酱 ↗</a></div>
+    <div class="choices" role="radiogroup" aria-labelledby="start">
+      <input type="radio" name="mode" id="solo" checked aria-controls="manual">
+      <label for="solo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3m-5 0h10"/></svg><b>自己玩</b><span>单开，不用装 Yomori</span></label>
+      <input type="radio" name="mode" id="auto" aria-controls="automation">
+      <label for="auto"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="15" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8M9 8l4 2-4 2z"/></svg><b>多开或自动跑</b><span>安装时勾选 Yomori</span></label>
     </div>
-    <ol class="short">
-      <li><h3>下载并核对</h3><p>从<a href="https://gitee.com/savemyliver/SaveMyLiver/releases">发行页 ↗</a>下载 <b>SaveMyLiver-Setup.exe</b>，按可信来源核对 SHA-256 后运行。</p></li>
-      <li><h3>打开护肝酱</h3><p>核对来源后，由你确认管理员提示。首页选择分身方式。切换标签不会自动连接。</p></li>
-      <li><h3>连接分身</h3><p>单开按提示打开分身。自动化选 <b>Yomori</b>，用首页 <b>… → 手动配置</b> 连接，亲自登录并核对画面。</p></li>
-    </ol>
-    <details><summary>第一次用 Yomori，或安装时漏选了？</summary><p>在「手动配置」补装并启动 Yomori。到 Yomori「设置 → 开发者」开启本机 MCP 服务，创建或复用通道，回护肝酱点「连接分身」。注册 AI 客户端不会自动开启这个服务。<a href="https://github.com/Tonkic/SaveMyLiver/blob/main/INSTALL.md">完整安装说明 ↗</a></p></details>
+    <article class="solo" id="manual">
+      <p class="notice">单开是实验功能，与主桌面共享账户和文件。请亲自确认管理员提示。</p>
+      <ol class="route">
+        <li><b>下载护肝酱</b><p>选 SaveMyLiver-Setup.exe。</p></li>
+        <li><b>核对 SHA-256 后安装</b><p>不用勾选 Yomori。</p></li>
+        <li><b>打开分身</b><p>首页选「桌面分身 · 单开」。</p></li>
+      </ol>
+    </article>
+    <article class="auto" id="automation">
+      <p class="notice">请亲自确认管理员提示、登录游戏并核对分身画面。</p>
+      <ol class="route">
+        <li><b>安装护肝酱</b><p>核对安装包 SHA-256，在「选择附加任务」勾选 Yomori。</p></li>
+        <li><b>创建分身</b><p>启动 Yomori，在「设置 → 开发者」开启 MCP，创建或复用通道。</p></li>
+        <li><b>连接分身</b><p>首页选「Yomori · 可多开」→「…」→「手动配置」。</p></li>
+      </ol>
+      <details><summary>安装时漏选了？</summary><p>打开首页「… → 手动配置 → 下载并安装 Yomori」，无需重装护肝酱。</p></details>
+    </article>
+    <p style="margin-top:16px"><a href="https://github.com/Tonkic/SaveMyLiver/blob/main/INSTALL.md">完整安装说明 ↗</a></p>
   </section>
   <section id="steps" aria-labelledby="which">
-    <div class="switch" role="radiogroup" aria-labelledby="which">
-      <h2 id="which">一键每日</h2>
-      <input type="radio" name="stage" id="setup" checked aria-controls="first"><label for="setup">首次配置</label>
-      <input type="radio" name="stage" id="run" aria-controls="later"><label for="run">已配好，直接启动</label>
+    <div class="row"><h2 id="which">一键每日</h2>
+      <div class="tabs" role="radiogroup" aria-labelledby="which">
+        <input type="radio" name="stage" id="setup" checked aria-controls="first"><label for="setup">首次配置</label>
+        <input type="radio" name="stage" id="run" aria-controls="later"><label for="run">已配好，直接启动</label>
+      </div>
     </div>
-    <div class="setup" id="first">
-      <p class="notice"><svg width="21" height="21" aria-hidden="true"><use href="#alert"/></svg><span><b>发送前请确认：</b>默认提示词允许 AI 安装和配置第三方脚本，并为每款游戏试跑一次完整日常，可能消耗资源。只复制不会运行。</span></p>
-      <ol>
-        <li><figure aria-hidden="true"><svg viewBox="0 0 300 126"><use href="#panel"/><text x="76" y="60">Yomori · 可多开</text><use href="#tick" x="207" y="44" width="20" height="20"/><rect x="70" y="70" width="160" height="31" rx="7"/><text x="98" y="91" fill="white">＋ 选择游戏</text><use href="#pointer"/></svg></figure>
-          <h3>选好游戏</h3><p>安装并启动 Yomori。在护肝酱首页选 <b>Yomori · 可多开</b>，点<b>选择游戏</b>。</p></li>
-        <li><figure aria-hidden="true"><svg viewBox="0 0 300 126"><rect x="42" y="20" width="134" height="55" rx="14" fill="white" stroke="currentColor" stroke-width="2"/><text x="72" y="53">复制提示词</text><path d="M105 81v15h31l-7-7m7 7-7 7" stroke="currentColor" stroke-width="2.5" fill="none"/><path d="M151 72q0-14 14-14h76q14 0 14 14v42l-14-10h-76q-14 0-14-14Z"/><text x="173" y="86" fill="white">发给 AI</text></svg></figure>
-          <h3>让 AI 帮你配置</h3><p>写入和试跑需要<b>完全访问</b>，这也允许本机 AI 免审批操作。核对授权后，点<b>复制提示词</b>，发给已接入的 AI。</p></li>
-        <li><figure aria-hidden="true"><svg viewBox="0 0 300 126"><use href="#panel"/><text x="77" y="61">登录分身</text><text x="77" y="92">启用任务</text><use href="#tick" x="199" y="45" width="21" height="21"/><rect x="181" y="75" width="42" height="22" rx="11"/><circle cx="212" cy="86" r="8" fill="white"/></svg></figure>
-          <h3>启用并核对试跑</h3><p>自己登录分身，核对资源预算，在 Yomori 启用任务。试跑后查看游戏结果，确认脚本已退出、键鼠已释放。<b>不确定就别重跑。</b></p></li>
+    <article class="setup" id="first">
+      <p class="notice"><b>发送前确认：</b>默认提示词允许 AI 安装第三方脚本，每款游戏试跑一次完整日常，可能消耗资源。完全访问会让本机 AI 免审批操作。</p>
+      <ol class="route">
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v6m-3-3h6m6-2h.1m3 3h.1M8 5h8q5 0 6 13-1 5-6-1H8q-5 6-6 1Q3 5 8 5Z"/></svg><b>选择游戏</b><p>首页选「Yomori · 可多开」。</p></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></svg><b>复制提示词</b><p>确认已授权完全访问，再发给已接入的 AI。复制不会运行。</p></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><b>启用任务</b><p>亲自登录，核对预算，在 Yomori 启用任务。试跑后核对游戏结果。</p></li>
       </ol>
-    </div>
-    <div class="run" id="later">
-      <p class="notice"><svg width="21" height="21" aria-hidden="true"><use href="#alert"/></svg><span><b>确认启动会实际操作游戏，可能消耗资源。</b>需已有完全访问权限。不要同时点 Yomori 主窗口的「开始」，它会运行整个已启用队列。</span></p>
-      <ol>
-        <li><figure aria-hidden="true"><svg viewBox="0 0 300 126"><use href="#panel"/><text x="76" y="60">游戏日常</text><use href="#tick" x="207" y="44" width="20" height="20"/><rect x="70" y="70" width="160" height="31" rx="7"/><text x="116" y="91" fill="white">一键每日</text><use href="#pointer"/></svg></figure>
-          <h3>看检查结果</h3><p>首页选 <b>Yomori · 可多开</b>，看「游戏日常」是否就绪。检查不会启动游戏。通过后点<b>一键每日</b>。</p></li>
-        <li><figure aria-hidden="true"><svg viewBox="0 0 300 126"><use href="#panel"/><use href="#tick" x="73" y="44" width="21" height="21"/><text x="104" y="60">分身 1 · 日常任务</text><rect x="70" y="70" width="160" height="31" rx="7"/><text x="113" y="91" fill="white">确认启动</text><use href="#pointer"/></svg></figure>
-          <h3>按分身确认</h3><p>核对画面、登录状态和资源预算。检查勾选项，再点对应分身下的<b>确认启动</b>。只提交该分身勾选的任务。</p></li>
-        <li><figure aria-hidden="true"><svg viewBox="0 0 300 126"><use href="#panel"/><text x="76" y="60">监控</text><rect x="76" y="75" width="145" height="10" rx="5" opacity=".16"/><rect x="76" y="75" width="87" height="10" rx="5"/><circle cx="217" cy="83" r="23" stroke="currentColor" fill="#ffdf8f" stroke-width="3"/><path d="M233 100l14 14" stroke="currentColor" stroke-width="7" stroke-linecap="round"/><path d="M217 71v13l9 5" fill="none" stroke="currentColor" stroke-width="3"/></svg></figure>
-          <h3>回到游戏看结果</h3><p>到<b>监控</b>查看进度或停止队列。队列结束不代表奖励到账。核对游戏结果，<b>状态不明时不要重复启动。</b></p></li>
+      <details><summary>只想看方案？</summary><p>别发默认提示词。告诉 AI：「只查方案，不下载、不安装、不改配置、不运行。」</p></details>
+    </article>
+    <article class="run" id="later">
+      <p class="notice"><b>确认启动会操作游戏，可能消耗资源。</b>需要完全访问权限。不要同时点 Yomori 的「开始」。</p>
+      <ol class="route">
+        <li><b>一键每日</b><p>首页的「游戏日常」检查通过后再点。</p></li>
+        <li><b>确认启动</b><p>核对分身画面、任务和预算。只提交当前分身的勾选项。</p></li>
+        <li><b>查看监控</b><p>可在这里停止。队列结束后，回游戏确认奖励。</p></li>
       </ol>
-    </div>
+    </article>
+    <p class="notice">没确认脚本已退出、键鼠已释放？不要重跑。</p>
+    <a href="#help">找不到按钮或无法启动？ →</a>
   </section>
   <section id="packs" aria-labelledby="pack-title">
-    <h2 id="pack-title">从社区安装活动包</h2>
-    <p class="path">活动包是游戏操作流程。<strong>安装不会运行游戏，也不会授予输入权限。</strong></p>
-    <ol class="short">
-      <li><h3>找到活动</h3><p>打开 <b>社区 → 发现</b>，获取官方社区目录，按游戏或活动名搜索。</p></li>
-      <li><h3>核对版本</h3><p>展开活动，核对来源、包名、版本和 SHA-256。校验值能比对内容，不能证明作者身份。</p></li>
-      <li><h3>安装或更新</h3><p>点 <b>安装</b> 或 <b>更新</b>。完成后到 <b>我的活动</b> 查看。校验失败就停，不要跳过检查。</p></li>
+    <h2 id="pack-title">安装活动包</h2>
+    <ol class="route">
+      <li><b>社区 → 发现</b><p>获取官方目录，搜游戏名。</p></li>
+      <li><b>展开活动</b><p>核对来源、版本和 SHA-256。校验失败就停。</p></li>
+      <li><b>安装或更新</b><p>到「我的活动」查看。安装不会运行游戏或授权操作。</p></li>
     </ol>
-    <details><summary>导入本地活动包、回滚或卸载</summary><p>确认来源后，在「设置 → 辅助脚本 → 导入」选择 .smlpack。已有历史版本时，可在活动的「更多」中回滚。卸载后可能重新显示同名内置包。回滚和卸载都不能撤销游戏里的操作。<a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/plugins.md">插件手册 ↗</a></p></details>
+    <a class="action" href="#play">已安装，怎么看流程？ →</a>
+    <details><summary>从本地导入</summary><p>确认来源可信后，在「设置 → 辅助脚本 → 导入」选择 .smlpack 文件。</p></details>
+    <details><summary>回滚或卸载</summary><p>在活动的「更多」里操作。回滚需要历史版本，不能撤销游戏内操作。卸载后可能显示同名内置包。</p></details>
   </section>
   <section id="play" aria-labelledby="play-title">
-    <h2 id="play-title">运行一个活动</h2>
-    <p class="notice"><svg width="21" height="21" aria-hidden="true"><use href="#alert"/></svg><span><b>窗口活动会真实操作游戏，可能消耗资源。</b>完全访问模式下，点「运行」不再二次确认。遇到未知画面、敏感弹窗或不明消耗就停。</span></p>
-    <ol class="short">
-      <li><h3>先看流程</h3><p>在 <b>社区 → 我的活动</b> 展开活动，点 <b>查看流程</b>，核对起点、按键、点击位置和依赖。</p></li>
-      <li><h3>对准起点</h3><p>确认是目标分身、正确游戏和对应界面。只想预览，可让 AI <b>只读演练，首次输入前停下</b>。</p></li>
-      <li><h3>再决定是否运行</h3><p>核对权限和预算后再点 <b>运行</b>。在 <b>监控</b> 看进度，最后回游戏核实结果。流程结束不代表已领奖。</p></li>
+    <h2 id="play-title">跑一次活动</h2>
+    <p class="notice"><b>运行会操作游戏，可能消耗资源。</b>完全访问模式不会二次确认。遇到陌生画面、敏感弹窗或不明消耗就停。</p>
+    <ol class="route">
+      <li><b>查看流程</b><p>「社区 → 我的活动」里选活动，核对起点和操作。</p></li>
+      <li><b>核对分身</b><p>确认游戏画面符合起点。让 AI 操作前，先确认它能看到分身原生画面。</p></li>
+      <li><b>运行</b><p>确认授权和预算后再点。在「监控」看进度，回游戏查结果。</p></li>
     </ol>
-    <details><summary>离线回放、只读演练和实机有什么区别？</summary><p>回放用样例，不进游戏。演练看当前画面，在第一次输入前停止。实机才操作游戏。让 AI 操作前，须确认它实际收到分身的 D3D11 原生图片。普通模式需要批准活动摘要并明确确认。动作序列和实验试跑即使在完全访问模式下也仍需核对摘要、明确确认和控制租约。</p></details>
+    <details><summary>只看不跑，怎么做？</summary><p>离线回放只看样例。要看真实起点，告诉 AI：「只读演练，第一次输入前停下。」</p></details>
+    <details><summary>什么时候需要确认？</summary><p>普通模式要批准活动摘要并确认。动作序列和实验试跑即使在完全访问下，也需要摘要、明确确认和控制租约。</p></details>
   </section>
   <section id="help" aria-labelledby="faq">
-    <h2 id="faq">遇到问题，先看这里</h2>
-    <details><summary>首页没有一键每日？</summary><p>手动单开不提供自动化。切换到「Yomori · 可多开」，再看「游戏日常」。已保存偏好时首页沿用上次选择。</p></details>
-    <details><summary>已连接，但 AI 看不到游戏画面？</summary><p>先停下。检查对应分身是否显存直连，保持 Yomori 预览可见。看到 D3D11_SOURCE_NOT_READY 时，先核实原通道和预览，不反复重连。让 AI 在当前客户端重新确认收到原生图片，不能用主桌面截图替代。</p></details>
-    <details><summary>原生分身提示环境冲突或服务切换待核对？</summary><p>多开可继续选 Yomori。切换系统环境可能中断其他人的连接，先保存所有人的工作，交给管理员处理。提示待核对时不要重复提交或直接重启。</p></details>
-    <details><summary>只想查方案，不想试跑？</summary><p>别发送默认提示词。直接告诉 AI：「只查询我的每日方案，不下载、不安装、不修改、不运行。」</p></details>
-    <details><summary>找不到分身，或 AI 找不到工具？</summary><p>在首页「选择游戏」旁点「… → 手动配置」，按提示连接 Yomori 分身。如果 AI 找不到工具，在「设置 → 高级」注册 AI 客户端，再重启客户端。</p></details>
-    <details><summary>为什么「一键每日」是灰色的？</summary><p>在 Yomori 检查分身连接、脚本设置和任务开关。首页只支持已绑定安装预设、已启用且检查通过的旧版脚本任务，不支持只按名称匹配的任务或新版日历任务。回到首页，点圆箭头重新检查。</p></details>
-    <details><summary>任务待确认，能再点一次吗？</summary><p>先别重试。到「监控」查看原分身，核对游戏结果、脚本退出和键鼠释放情况。仍不明确就保持停止，按<a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/evidence-memory.md#队列状态与未决标记恢复">恢复指南 ↗</a>排查。</p></details>
+    <h2 id="faq">卡在哪里？</h2>
+    <details><summary>没有「一键每日」</summary><p>首页改选「Yomori · 可多开」。手动单开不提供自动化。</p></details>
+    <details><summary>「一键每日」是灰色的</summary><p>检查分身连接、预设绑定和任务开关，再点首页圆箭头。这里只支持已启用的旧版脚本任务，不支持新版日历任务。</p></details>
+    <details><summary>AI 找不到工具</summary><p>在护肝酱「设置 → 高级」注册 AI 客户端，再重启客户端。</p></details>
+    <details><summary>已连接，但 AI 看不到画面</summary><p>先停下。保持对应 Yomori 预览可见，核对显存直连。确认 AI 收到 D3D11 原生图片再继续，不用主桌面截图代替。</p></details>
+    <details><summary>显示「任务待确认」</summary><p>不要重复启动。到「监控」核对原分身，确认游戏结果、脚本退出和键鼠释放。<a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/evidence-memory.md#队列状态与未决标记恢复">恢复说明 ↗</a></p></details>
+    <details><summary>分身环境冲突或服务切换待核对</summary><p>切换可能中断其他连接。先保存所有人的工作，由管理员核对。不要重复提交或直接重启。</p></details>
   </section>
 </main>
-<footer><span>护肝酱 · 操作示意图</span><a href="#top">返回顶部 ↑</a></footer>
+<footer><a href="https://tonkic.github.io/SaveMyLiver/">社区目录 ↗</a><a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/plugins.md">插件手册 ↗</a></footer>
 </body>
 </html>
