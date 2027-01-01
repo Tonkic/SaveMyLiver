@@ -9,14 +9,10 @@
 </head>
 <body>
 <header>
-  <a class="brand" href="index.html"><img src="../assets/savemyliver-icon.png" width="42" height="42" alt="">护肝酱</a>
-  <a href="developer.html">开发者指南 →</a>
+  <h1><a class="brand" href="index.html"><img src="../assets/savemyliver-avatar.png" width="40" height="40" alt="">护肝酱<span>使用手册</span></a></h1>
+  <a href="developer.html">开发者手册</a>
 </header>
 <main>
-  <div class="hero">
-    <div><small>SaveMyLiver　/　Windows x64</small><h1>使用指南</h1></div>
-    <img src="../assets/savemyliver-avatar.png" width="512" height="512" alt="">
-  </div>
   <nav class="topics" aria-label="选择任务">
     <a href="#install"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>安装</a>
     <a href="#steps"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M9 15l2 2 4-4"/></svg>每日</a>
@@ -25,48 +21,48 @@
     <a href="#help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.8m0 3v.2"/></svg>排障</a>
   </nav>
   <section id="install" aria-labelledby="start">
-    <div class="row"><h2 id="start">要开几个分身？</h2><a class="action" href="https://gitee.com/savemyliver/SaveMyLiver/releases">下载护肝酱 ↗</a></div>
-    <p class="mode-note">单开、多开都能让 AI / Agent 跑已授权的任务。</p>
-    <div class="choices" role="radiogroup" aria-labelledby="start">
+    <div class="row"><h2 id="start">安装护肝酱</h2><a class="action" href="https://gitee.com/savemyliver/SaveMyLiver/releases">下载 Windows 版</a></div>
+    <div class="choices" role="radiogroup" aria-label="分身模式">
       <input type="radio" name="mode" id="solo" checked aria-controls="single-session">
-      <label for="solo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3m-5 0h10"/></svg><b>单开</b><span>一个分身</span></label>
+      <label for="solo">单开</label>
       <input type="radio" name="mode" id="multi" aria-controls="multiple-sessions">
-      <label for="multi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="15" height="12" rx="2"/><path d="M7 19h12a2 2 0 0 0 2-2V7"/></svg><b>多开</b><span>多个分身</span></label>
+      <label for="multi">多开</label>
     </div>
+    <p class="mode-note">两种模式都支持 AI / Agent 跑任务。</p>
     <article id="single-session">
-      <p class="notice">单开与主桌面共享账户和文件。请亲自确认管理员提示。自动化需版本支持和单独授权。</p>
+      <p class="notice">与主桌面共享账户和文件。管理员提示请本人确认。</p>
       <ol class="route">
-        <li><b>安装护肝酱</b><p>核对 SaveMyLiver-Setup.exe 的 SHA-256，无需安装 Yomori。</p></li>
-        <li><b>打开分身</b><p>首页选「桌面分身 · 单开」。</p></li>
-        <li><b>让 AI 跑任务</b><p>在分身内开启自动化代理，核对并授权任务。</p></li>
+        <li>核对安装包的 SHA-256，安装时<strong>不选 Yomori</strong>。</li>
+        <li>首页 → 桌面分身 · 单开 → <strong>打开桌面分身</strong></li>
+        <li>在分身内开启自动化代理，授权 AI 运行指定任务。</li>
       </ol>
-      <details><summary>只看到「查看窗口」？</summary><p>列窗代理只能查看窗口清单，不能运行任务。原生自动化仍在开发中。若当前版本没有自动化代理，请先用 Yomori 连接一个分身。</p></details>
+      <details><summary>没有自动化代理？</summary><p>单开自动化需要版本支持。「查看窗口」只能列出窗口。若当前版本只支持列窗，可用 Yomori 连接所需分身。</p></details>
     </article>
     <article id="multiple-sessions">
       <p class="notice">请逐个核对分身和任务，亲自登录并确认授权。</p>
       <ol class="route">
-        <li><b>安装护肝酱</b><p>核对安装包 SHA-256，在「选择附加任务」勾选 Yomori。</p></li>
-        <li><b>连接多个分身</b><p>在 Yomori 创建通道。护肝酱首页选「Yomori · 可多开」。</p></li>
-        <li><b>让 AI 跑任务</b><p>告诉 AI 每个分身要跑什么，核对目标后再启动。</p></li>
+        <li>核对安装包的 SHA-256，在「选择附加任务」中<strong>勾选 Yomori</strong>。</li>
+        <li>在 Yomori 创建通道，回首页选<strong>「Yomori · 可多开」</strong>。</li>
+        <li>告诉 AI 每个分身要跑什么，核对目标再启动。</li>
       </ol>
       <details><summary>怎么连接通道？</summary><p>在 Yomori「设置 → 开发者」开启 MCP。回护肝酱首页，点「… → 手动配置 → 连接分身」。</p></details>
       <details><summary>安装时漏选了？</summary><p>打开首页「… → 手动配置 → 下载并安装 Yomori」，无需重装护肝酱。</p></details>
     </article>
-    <p style="margin-top:16px"><a href="https://github.com/Tonkic/SaveMyLiver/blob/main/INSTALL.md">完整安装说明 ↗</a></p>
+    <a class="more" href="https://github.com/Tonkic/SaveMyLiver/blob/main/INSTALL.md">完整安装说明</a>
   </section>
   <section id="steps" aria-labelledby="which">
     <div class="row"><h2 id="which">一键每日</h2>
       <div class="tabs" role="radiogroup" aria-labelledby="which">
         <input type="radio" name="stage" id="setup" checked aria-controls="first"><label for="setup">首次配置</label>
-        <input type="radio" name="stage" id="run" aria-controls="later"><label for="run">已配好，直接启动</label>
+        <input type="radio" name="stage" id="run" aria-controls="later"><label for="run">启动任务</label>
       </div>
     </div>
     <article class="setup" id="first">
-      <p class="notice"><b>发送前确认：</b>默认提示词允许 AI 安装第三方脚本，每款游戏试跑一次完整日常，可能消耗资源。完全访问会让本机 AI 免审批操作。</p>
+      <p class="notice">发送默认提示词会授权 AI 安装第三方脚本，并为每款游戏试跑一次，可能消耗资源。完全访问允许本机 AI 免审批操作。</p>
       <ol class="route">
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v6m-3-3h6m6-2h.1m3 3h.1M8 5h8q5 0 6 13-1 5-6-1H8q-5 6-6 1Q3 5 8 5Z"/></svg><b>选择游戏</b><p>首页选「Yomori · 可多开」。</p></li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></svg><b>复制提示词</b><p>确认已授权完全访问，再发给已接入的 AI。复制不会运行。</p></li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><b>启用任务</b><p>亲自登录，核对预算，在 Yomori 启用任务。试跑后核对游戏结果。</p></li>
+        <li><b>选择游戏</b><p>入口在首页的「Yomori · 可多开」下。</p></li>
+        <li><b>复制提示词</b><p>复制不会执行。确认完全访问权限后，再发给已接入的 AI。</p></li>
+        <li><b>启用任务</b><p>亲自登录、核对预算，在 Yomori 启用任务。试跑后回游戏确认结果。</p></li>
       </ol>
       <details><summary>只想看方案？</summary><p>别发默认提示词。告诉 AI：「只查方案，不下载、不安装、不改配置、不运行。」</p></details>
     </article>
@@ -79,7 +75,7 @@
       </ol>
     </article>
     <p class="notice">没确认脚本已退出、键鼠已释放？不要重跑。</p>
-    <a href="#help">找不到按钮或无法启动？ →</a>
+    <a class="more" href="#help">无法启动？</a>
   </section>
   <section id="packs" aria-labelledby="pack-title">
     <h2 id="pack-title">安装活动包</h2>
@@ -88,7 +84,7 @@
       <li><b>展开活动</b><p>核对来源、版本和 SHA-256。校验失败就停。</p></li>
       <li><b>安装或更新</b><p>到「我的活动」查看。安装不会运行游戏或授权操作。</p></li>
     </ol>
-    <a class="action" href="#play">已安装，怎么看流程？ →</a>
+    <a class="more" href="#play">下一步：运行活动 →</a>
     <details><summary>从本地导入</summary><p>确认来源可信后，在「设置 → 辅助脚本 → 导入」选择 .smlpack 文件。</p></details>
     <details><summary>回滚或卸载</summary><p>在活动的「更多」里操作。回滚需要历史版本，不能撤销游戏内操作。卸载后可能显示同名内置包。</p></details>
   </section>
@@ -105,7 +101,7 @@
   </section>
   <section id="help" aria-labelledby="faq">
     <h2 id="faq">卡在哪里？</h2>
-    <details><summary>没有「一键每日」</summary><p>这个按钮在「Yomori · 可多开」下。只跑一个分身也可以用它。单开的 AI 任务看分身内的自动化授权。</p></details>
+    <details><summary>没有「一键每日」</summary><p>这个按钮在「Yomori · 可多开」下，也能只跑一个分身。原生单开需在分身内另行授权 AI 任务。</p></details>
     <details><summary>「一键每日」是灰色的</summary><p>检查分身连接、预设绑定和任务开关，再点首页圆箭头。这里只支持已启用的旧版脚本任务，不支持新版日历任务。</p></details>
     <details><summary>AI 找不到工具</summary><p>在护肝酱「设置 → 高级」注册 AI 客户端，再重启客户端。</p></details>
     <details><summary>已连接，但 AI 看不到画面</summary><p>先停下。单开检查分身内的画面授权；多开检查 Yomori 显存直连，保持预览可见。确认 AI 收到 D3D11 原生图片再继续，不用主桌面截图代替。</p></details>
@@ -113,6 +109,6 @@
     <details><summary>分身环境冲突或服务切换待核对</summary><p>切换可能中断其他连接。先保存所有人的工作，由管理员核对。不要重复提交或直接重启。</p></details>
   </section>
 </main>
-<footer><a href="https://tonkic.github.io/SaveMyLiver/">社区目录 ↗</a><a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/plugins.md">插件手册 ↗</a></footer>
+<footer><a href="https://tonkic.github.io/SaveMyLiver/">社区目录</a><a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/plugins.md">插件手册</a></footer>
 </body>
 </html>

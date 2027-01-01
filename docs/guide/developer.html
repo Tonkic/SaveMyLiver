@@ -11,14 +11,10 @@
 </head>
 <body>
 <header>
-  <a class="brand" href="developer.html"><img width="42" height="42" src="../assets/savemyliver-icon.png" alt="">护肝酱</a>
-  <a href="index.html">用户指南 →</a>
+  <h1><a class="brand" href="developer.html"><img width="40" height="40" src="../assets/savemyliver-avatar.png" alt="">护肝酱<span>开发者手册</span></a></h1>
+  <a href="index.html">使用手册</a>
 </header>
 <main>
-  <div class="hero">
-    <div><small>SaveMyLiver　/　Rust</small><h1>开发者指南</h1></div>
-    <img width="512" height="512" src="../assets/savemyliver-avatar.png" alt="">
-  </div>
   <nav class="topics" aria-label="选择开发任务">
     <a href="#flow"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="6" rx="1"/><path d="M12 8v4H5v4m7-4h7v4"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/></svg>看流程</a>
     <a href="#modules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18"/></svg>找源码</a>
@@ -26,7 +22,7 @@
     <a href="#check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v17h16V4h-4M8 3h8v4H8zM8 14l3 3 5-6"/></svg>提交前</a>
   </nav>
   <section id="flow" aria-labelledby="question">
-    <div class="row"><h2 id="question">谁在执行？</h2>
+    <div class="row"><h2 id="question">执行流程</h2>
       <div class="tabs" role="radiogroup" aria-labelledby="question">
         <input type="radio" name="route" id="daily" aria-controls="daily-path" checked><label for="daily">一键每日</label>
         <input type="radio" name="route" id="event" aria-controls="event-path"><label for="event">活动执行</label>
@@ -38,16 +34,16 @@
         <li><b>护肝酱</b>检查已启用的任务</li><li><b>用户</b>选分身，确认任务</li>
         <li><b>Yomori</b>运行选中的脚本</li><li><b>用户</b>回游戏核对结果</li>
       </ol>
-      <p class="stop"><b>没收到启动回执？</b> 保留未决记录，不再提交。队列空闲不代表已领奖。</p>
-      <details><summary>为什么不能自动重试？</summary><p>回执丢失时，任务可能已经启动。先查原分身，确认结果和键鼠释放。回归测试：<code>lost_receipt_blocks_another_launch</code>。</p></details>
+      <p class="stop"><b>没收到回执时不要重试。</b>任务可能已经启动，先核对原分身。</p>
+      <details><summary>怎么判断任务是否完成？</summary><p>确认脚本已退出、键鼠已释放，再核对游戏结果。队列空闲不代表已领奖。</p><p>回归测试：<code>lost_receipt_blocks_another_launch</code></p></details>
     </article>
     <article id="event-path">
       <ol class="route">
         <li><b>AI</b>选已审阅的活动包</li><li><b>护肝酱</b>核对权限和两帧画面</li>
         <li><b>Yomori</b>在目标分身操作一次</li><li><b>护肝酱</b>检查下一画面</li>
       </ol>
-      <p class="stop"><b>输入后丢帧？</b> 不补点。先核对释放状态和新画面。</p>
-      <a href="#relations">逐步查看判断条件和测试 →</a>
+      <p class="stop"><b>输入后丢帧，不要补点。</b>先确认键鼠已释放，再看新画面。</p>
+      <a class="more" href="#relations">查看判断条件和测试 →</a>
     </article>
     <article id="offline-path">
       <ol class="route">
@@ -59,7 +55,7 @@
     </article>
   </section>
   <section id="modules" aria-labelledby="where">
-    <h2 id="where">要改什么？</h2>
+    <h2 id="where">源码导航</h2>
     <div class="columns">
       <details><summary><span>入口</span>工具参数</summary><p><code>src/main.rs</code> → <code>src/service.rs</code>。核对注册、分派和业务校验。</p><p>参数无效时不派发。看 <code>src/tests.rs</code>。</p></details>
       <details><summary><span>分身</span>窗口与输入权</summary><p><code>src/queue/state.rs</code> 判断谁能操作，<code>src/window_identity.rs</code> 核对原窗口。</p><p>重连不授权；不能按同名窗口改投。</p></details>
@@ -81,13 +77,13 @@
     <div id="explorer" hidden>
       <p id="map-count"></p>
       <div class="map-panel">
-        <h3>选一步，看判断条件</h3>
+        <h3>活动步骤</h3>
         <div id="stages" role="group" aria-label="活动阅读顺序"></div>
         <label for="contract">业务问题</label><select id="contract"></select>
         <div id="decision" aria-live="polite"></div>
       </div>
       <div class="map-panel">
-        <div class="map-head"><h3>点模块名，沿引用追踪</h3><button id="previous" type="button" disabled>返回上一模块</button></div>
+        <div class="map-head"><h3>模块引用</h3><button id="previous" type="button" disabled>返回上一模块</button></div>
         <div class="neighbors">
           <div><h3>谁引用它</h3><div id="incoming"></div></div>
           <div class="current"><label for="module">当前模块</label><select id="module"></select><small id="degree" aria-live="polite"></small></div>
@@ -100,15 +96,15 @@
   <section id="check" aria-labelledby="verify">
     <h2 id="verify">提交前检查</h2>
     <ol class="route">
-      <li><b>定范围</b><p>读 AGENTS.md。按要求建基线，保留别人的改动。</p></li>
-      <li><b>验反例</b><p>写出何时必须停止，补回归测试，同步文档。</p></li>
-      <li><b>核对提交</b><p>按仓库规则交付，查看对应提交的 Actions。</p></li>
+      <li><b>确认范围</b><p>读 AGENTS.md，按要求建基线。保留别人的改动。</p></li>
+      <li><b>补回归测试</b><p>覆盖正常和必须停止的情况，同步受影响的文档。</p></li>
+      <li><b>核对提交</b><p>推送后查看对应提交的 GitHub Actions。</p></li>
     </ol>
     <p class="notice">Rust 编译、测试和打包只在 GitHub Actions 运行。</p>
     <details><summary>本地检查命令</summary><p><code>python -B tools/check_architecture.py</code><br><code>python -B tools/docs_sync.py links --root .</code><br><code>git diff --check</code></p></details>
     <details><summary>按文件找 llmdoc</summary><p><code>npx.cmd @tokenroll/llmdoc@3.9.0 context --files src/scripts/daily_start.rs</code></p><p>离线可直接读 <code>llmdoc/architecture.mdx</code>。</p></details>
   </section>
 </main>
-<footer><a href="https://github.com/Tonkic/SaveMyLiver/tree/main/src">源码 ↗</a><a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/design.md">架构说明 ↗</a><a href="https://tonkic.github.io/SaveMyLiver/roadmap/">路线图 ↗</a></footer>
+<footer><a href="https://github.com/Tonkic/SaveMyLiver/tree/main/src">源码</a><a href="https://github.com/Tonkic/SaveMyLiver/blob/main/docs/design.md">架构说明</a><a href="https://tonkic.github.io/SaveMyLiver/roadmap/">路线图</a></footer>
 </body>
 </html>
