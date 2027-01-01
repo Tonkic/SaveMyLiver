@@ -1,6 +1,6 @@
 //! Local, non-executable UI notes. Never use these as input bindings.
-use crate::{event, packs, plugins};
-use anyhow::{Context, Result, ensure};
+use crate::{event, local_paths};
+use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::PathBuf};
@@ -45,9 +45,12 @@ fn validate(v: &Value) -> Result<String> {
     Ok(g.game_name)
 }
 fn path() -> Result<PathBuf> {
-    let dir = packs::home()?.join("local");
+    let dir = local_paths::home()?.join("local");
     fs::create_dir_all(&dir)?;
-    ensure!(packs::plain(&dir)?.is_dir(), "invalid local directory");
+    ensure!(
+        local_paths::plain(&dir)?.is_dir(),
+        "invalid local directory"
+    );
     Ok(dir.join("game-guides.json"))
 }
 fn load() -> Result<BTreeMap<String, Value>> {
@@ -55,7 +58,7 @@ fn load() -> Result<BTreeMap<String, Value>> {
     if !p.try_exists()? {
         return Ok(BTreeMap::new());
     }
-    let m = packs::plain(&p)?;
+    let m = local_paths::plain(&p)?;
     ensure!(m.is_file() && m.len() <= 1048576, "invalid game guides");
     let notes: BTreeMap<String, Value> = serde_json::from_slice(&fs::read(p)?)?;
     for (name, v) in &notes {
@@ -82,7 +85,7 @@ pub fn save(args: &Value) -> Result<Value> {
         .open(p.with_extension("lock"))?;
     lock.try_lock()?;
     let mut notes = load()?;
-    let full = crate::repair::is_full_access().unwrap_or(false);
+    let full = local_paths::access::is_full_access().unwrap_or(false);
     if let Some(existing) = notes.get(&game) {
         ensure!(
             (full && args.get("previous").is_none()) || args["previous"] == *existing,
@@ -94,16 +97,11 @@ pub fn save(args: &Value) -> Result<Value> {
     notes.insert(game.clone(), v.clone());
     let data = serde_json::to_vec_pretty(&notes)?;
     ensure!(data.len() <= 1048576, "game guides full");
-    plugins::atomic(&p, &data)?;
+    local_paths::atomic(&p, &data)?;
     Ok(json!({"game_name":game,"local_only":true,"input_authorized":false}))
 }
-pub fn read(args: &Value) -> Result<Value> {
-    if let Some(game) = args.get("game_name") {
-        return Ok(
-            json!({"guide":get(game.as_str().context("missing game name")?)?,"input_authorized":false}),
-        );
-    }
-    Ok(json!({"games":load()?.keys().collect::<Vec<_>>()}))
+pub(crate) fn names() -> Result<Vec<String>> {
+    Ok(load()?.into_keys().collect())
 }
 
 #[cfg(test)]

@@ -1,108 +1,27 @@
-//! Repair proposals and local access-mode settings.
-use crate::{bundle::Bundle, monitor, packs, plugins, queue};
+//! Activity repair proposals and the enriched handoff view.
+use crate::local_paths::access::{enabled, is_full_access};
+use crate::modules::activity::max_budget;
+use crate::{
+    bundle::Bundle,
+    journal::live,
+    local_paths::{self, access::folder},
+    plugins, queue,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-fn folder() -> Result<PathBuf> {
-    folder_in(&packs::home()?)
-}
-fn folder_in(root: &Path) -> Result<PathBuf> {
-    let d = root.join("local");
-    fs::create_dir_all(&d)?;
-    ensure!(packs::plain(&d)?.is_dir(), "invalid settings folder");
-    Ok(d)
-}
-pub fn enabled() -> Result<bool> {
-    enabled_in(&packs::home()?)
-}
-pub(crate) fn agent_only_in(root: &Path) -> Result<bool> {
-    Ok(is_full_access_in(root)? && enabled_in(root)?)
-}
-fn enabled_in(root: &Path) -> Result<bool> {
-    let p = folder_in(root)?.join("compatibility.json");
-    if !p.try_exists()? {
-        return Ok(true);
+use std::{fs, path::PathBuf};
+
+pub(crate) fn latest(target: &str) -> Result<Value> {
+    let mut run = live::read(target)?;
+    if run["route"] == "slow" && run["state"] == "handoff" {
+        attach_pending(&mut run)?;
     }
-    let m = packs::plain(&p)?;
-    ensure!(m.is_file() && m.len() < 64, "invalid setting");
-    Ok(serde_json::from_slice(&fs::read(p)?)?)
-}
-pub fn configure(on: bool) -> Result<Value> {
-    plugins::atomic(
-        &folder()?.join("compatibility.json"),
-        &serde_json::to_vec(&on)?,
-    )?;
-    Ok(json!({"compatibility":on}))
-}
-pub fn access_mode() -> Result<&'static str> {
-    access_mode_in(&packs::home()?)
-}
-pub fn access_mode_in(root: &Path) -> Result<&'static str> {
-    let dir = root.join("local");
-    if !dir.try_exists()? {
-        return Ok("standard");
-    }
-    ensure!(packs::plain(&dir)?.is_dir(), "invalid settings folder");
-    let p = dir.join("access_mode.json");
-    if p.try_exists()? {
-        let m = packs::plain(&p)?;
-        ensure!(m.is_file() && m.len() < 64, "invalid access mode setting");
-        let mode: String = serde_json::from_slice(&fs::read(p)?)?;
-        ensure!(
-            matches!(mode.as_str(), "standard" | "full"),
-            "invalid access mode"
-        );
-        return Ok(if mode == "full" { "full" } else { "standard" });
-    }
-    Ok(if full_access_enabled_in(&dir)? {
-        "full"
-    } else {
-        "standard"
-    })
-}
-pub fn is_full_access() -> Result<bool> {
-    Ok(access_mode()? == "full")
-}
-pub fn is_full_access_in(root: &Path) -> Result<bool> {
-    Ok(access_mode_in(root)? == "full")
-}
-pub fn require_full_access() -> Result<()> {
-    ensure!(
-        is_full_access()?,
-        "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
-    );
-    Ok(())
-}
-pub fn configure_access_mode(mode: &str) -> Result<Value> {
-    configure_access_mode_in(&packs::home()?, mode)
-}
-pub fn configure_access_mode_in(root: &Path, mode: &str) -> Result<Value> {
-    ensure!(
-        matches!(mode, "standard" | "full"),
-        "access mode must be standard or full"
-    );
-    plugins::atomic(
-        &folder_in(root)?.join("access_mode.json"),
-        &serde_json::to_vec(mode)?,
-    )?;
-    Ok(json!({"access_mode":mode,"full_access":mode == "full"}))
-}
-fn full_access_enabled_in(dir: &Path) -> Result<bool> {
-    let p = dir.join("full_access.json");
-    if !p.try_exists()? {
-        return Ok(false);
-    }
-    let m = packs::plain(&p)?;
-    ensure!(m.is_file() && m.len() < 64, "invalid full access setting");
-    Ok(serde_json::from_slice(&fs::read(p)?)?)
+    Ok(run)
 }
 fn candidates() -> Result<PathBuf> {
     let d = folder()?.join("repairs");
     fs::create_dir_all(&d)?;
-    ensure!(packs::plain(&d)?.is_dir(), "invalid repair folder");
+    ensure!(local_paths::plain(&d)?.is_dir(), "invalid repair folder");
     Ok(d)
 }
 pub fn candidate(pin: &Value) -> Result<Bundle> {
@@ -115,7 +34,7 @@ pub fn checked_candidate(pin: &Value) -> Result<(Bundle, String)> {
     ensure!(queue::digest(pin), "invalid repair id");
     let hash = pin.as_str().unwrap();
     let p = candidates()?.join(format!("{hash}.smlpack"));
-    let m = packs::plain(&p)?;
+    let m = local_paths::plain(&p)?;
     ensure!(
         m.is_file() && m.len() <= crate::bundle::MAX as u64,
         "invalid proposal"
@@ -132,18 +51,15 @@ pub fn checked_candidate(pin: &Value) -> Result<(Bundle, String)> {
 pub fn check_ready() -> Result<()> {
     ensure!(enabled()?, "slow repair is disabled");
     // Editing a candidate or checking a read-only preview grants no input.
-    ensure!(!packs::home()?.join("STOP").try_exists()?, "stopped");
+    ensure!(!local_paths::home()?.join("STOP").try_exists()?, "stopped");
     Ok(())
-}
-pub(crate) fn max_budget(full: bool) -> usize {
-    if full { 512 } else { 32 }
 }
 
 pub fn stage(args: &Value) -> Result<Value> {
     check_ready()?;
     let target = queue::id(&args["target"])?;
-    let _decision = monitor::decision_lock(target)?;
-    let run = monitor::latest(target)?;
+    let _decision = live::decision_lock(target)?;
+    let run = latest(target)?;
     ensure!(
         run["route"] == "slow" && run["id"] == args["run_id"] && run["digest"] == args["digest"],
         "stale or ineligible repair"
@@ -179,19 +95,6 @@ pub fn stage(args: &Value) -> Result<Value> {
         json!({"candidate":pin,"installed":false,"input_authorized":false,"version":b.meta.version,"watch":{"target":target,"pack":id,"digest":updated.digest,"candidate":pin}}),
     )
 }
-pub fn recoverable(e: &anyhow::Error) -> bool {
-    matches!(
-        e.to_string().as_str(),
-        "unknown screen; handoff"
-            | "ambiguous screen; handoff"
-            | "transition timeout; handoff"
-            | "ambiguous transition; handoff"
-            | "unexpected state; handoff"
-            | "repeated action; handoff"
-            | "previous screen returned; handoff"
-            | "unstable screen; handoff"
-    )
-}
 
 fn reference(run: &Value) -> Result<PathBuf> {
     let key = plugins::hash(&serde_json::to_vec(&(
@@ -201,13 +104,13 @@ fn reference(run: &Value) -> Result<PathBuf> {
     ))?);
     Ok(candidates()?.join(format!("run-{key}.txt")))
 }
-pub fn attach_pending(run: &mut Value) -> Result<()> {
+fn attach_pending(run: &mut Value) -> Result<()> {
     let path = reference(run)?;
     if !path.try_exists()? {
         run["proposal"] = Value::Null;
         return Ok(());
     }
-    let m = packs::plain(&path)?;
+    let m = local_paths::plain(&path)?;
     ensure!(m.is_file() && m.len() == 64, "invalid repair reference");
     let pin = json!(fs::read_to_string(path)?);
     ensure!(queue::digest(&pin), "invalid repair reference");

@@ -6,15 +6,16 @@
 //!   until within `arrive_radius_px` (or optional visual `stop_on` condition), with obstacle stuck guard.
 //! - `beacon_approach`: steer a 3D screen-space beacon (color_blob or template) toward screen center
 //!   and step forward until size/area threshold or optional visual `stop_on` condition is confirmed.
-use super::align::{
-    AxisMode, Detection, Matcher, RelativeDispatchOpts, ServoConfig, ServoController,
-    dispatch_relative_v2, parse_positive_f64, parse_reference_point,
+use super::tracking::{
+    Detection, Matcher, RelativeDispatchOpts, dispatch_relative_v2, parse_positive_f64,
+    parse_reference_point,
 };
 use super::*;
 use crate::recognition::{
     MAX_COLOR_BLOB_PIXELS, MinimapHeadingSpec, estimate_minimap_heading, normalize_angle_360,
     shortest_angle_diff, union_rect,
 };
+use crate::steering::{AxisMode, ServoConfig, ServoController, correction};
 use anyhow::bail;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,21 +113,16 @@ impl HeadingController {
         if self.in_deadzone(turn_err_deg) {
             return 0;
         }
-        if let Some(prev) = self.prev_err
-            && prev * turn_err_deg < 0.0
-        {
-            self.damping = (self.damping * 0.5).max(0.125);
-        }
-        let sign = if self.cfg.invert_x { -1.0 } else { 1.0 };
-        let max_step = f64::from(self.cfg.max_turn_delta);
-        let raw = sign * turn_err_deg * self.cfg.deg_gain * self.damping;
-        let clamped = raw.round().clamp(-max_step, max_step) as i32;
+        let dx = correction(
+            turn_err_deg,
+            self.prev_err,
+            &mut self.damping,
+            self.cfg.deg_gain,
+            self.cfg.invert_x,
+            self.cfg.max_turn_delta,
+        );
         self.prev_err = Some(turn_err_deg);
-        if clamped == 0 {
-            if sign * turn_err_deg > 0.0 { 1 } else { -1 }
-        } else {
-            clamped
-        }
+        dx
     }
 }
 
@@ -1145,7 +1141,7 @@ fn parse_optional_stop_matcher(
 
 pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Result<Value> {
     ensure!(
-        crate::repair::is_full_access_in(root)?,
+        crate::local_paths::access::is_full_access_in(root)?,
         "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
     );
     let stop = root.join("STOP");
@@ -1370,13 +1366,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         "game_navigate requires Yomori v2 yomori_input(action=\"move_relative\") (Yomori 3.2.20+)"
     );
 
-    let (_lock, guard) = direct_access(root, api, t, args, Some(&proto))?;
-
-    if proto.window_v2
-        && let Some(exe) = t.process_exe.as_deref()
-    {
-        check_activation(&api.activate_window(&t.channel_id, exe, t.window_ref.as_deref())?)?;
-    }
+    let (_lock, guard) = motion_access(root, api, t, args, &proto)?;
 
     let start = Instant::now();
     let deadline = Duration::from_secs(timeout_secs);
@@ -1403,7 +1393,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             let (spec, validated) = minimap_bundle.as_ref().unwrap();
             let mut frames = 0u32;
             check_abort()?;
-            let f1 = source.next()?;
+            let f1 = motion_capture(source.next())?;
             frames += 1;
             let r1 = estimate_minimap_heading(&f1.pixels, spec, validated, origin)?;
             let Some(h1) = r1.heading_deg else {
@@ -1434,7 +1424,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 MAX_CALIBRATE_SETTLE_FRAMES,
                 Duration::from_millis(MAX_CALIBRATE_SETTLE_MS),
                 || {
-                    let f = source.next()?;
+                    let f = motion_capture(source.next())?;
                     Ok(estimate_minimap_heading(&f.pixels, spec, validated, origin)?.heading_deg)
                 },
                 check_abort,
@@ -1533,7 +1523,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 let report = run_turn_loop(
                     h_cfg,
                     || {
-                        let f = source_cell.borrow_mut().next()?;
+                        let f = motion_capture(source_cell.borrow_mut().next())?;
                         let stop_matched = check_stop(&f.pixels)?;
                         let r = estimate_minimap_heading(&f.pixels, spec, validated, origin)?;
                         let (target_deg, target_ambiguous) = if let Some(d) = fixed_target_deg {
@@ -1684,7 +1674,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 let report = run_minimap_approach_loop(
                     app_cfg,
                     || {
-                        let f = source_cell.borrow_mut().next()?;
+                        let f = motion_capture(source_cell.borrow_mut().next())?;
                         let stop_matched = check_stop(&f.pixels)?;
                         let r = estimate_minimap_heading(&f.pixels, spec, validated, origin)?;
                         let (bearing, dist, amb) = match r.target {
@@ -1741,7 +1731,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
                 let report = run_beacon_approach_loop(
                     cfg.clone(),
                     || {
-                        let f = source_cell.borrow_mut().next()?;
+                        let f = motion_capture(source_cell.borrow_mut().next())?;
                         let stop_matched = check_stop(&f.pixels)?;
                         let detection = matcher.detect_in_frame(&f.pixels, origin)?;
                         let scene_signature =

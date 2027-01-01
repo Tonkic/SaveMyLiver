@@ -50,7 +50,7 @@ fn builtin(name: &str, args: &Value) -> Result<Value> {
             args["confirm_input"] == true,
             "confirm_input: true required"
         );
-        crate::repair::require_full_access()?;
+        crate::local_paths::access::require_full_access()?;
     }
     #[cfg(windows)]
     {

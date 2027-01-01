@@ -399,19 +399,8 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
         }
         WaitMode::OcrContains => {
             let ocr_engine = crate::recognition::OcrEngineMode::parse(args.get("ocr_engine"))?;
-            let lang = args
-                .get("ocr_language")
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    if ocr_engine == crate::recognition::OcrEngineMode::Onnx
-                        || (ocr_engine == crate::recognition::OcrEngineMode::Auto
-                            && crate::ocr_onnx::models_present())
-                    {
-                        Some("multi")
-                    } else {
-                        None
-                    }
-                })
+            let lang = ocr_engine
+                .language(args, ocr_engine == crate::recognition::OcrEngineMode::Auto)
                 .context("until=ocr_contains requires ocr_language (or ocr_engine: \"onnx\")")?;
             let white_text = args["white_text"] == true;
             let mut queries = Vec::new();

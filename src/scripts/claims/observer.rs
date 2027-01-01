@@ -105,7 +105,7 @@ fn observe(root: &Path, port: u16, a: &Value, state: &Value) -> Result<()> {
         let watch = !matched
             && r.get("screen").is_some()
             && !root.join("STOP").try_exists()?
-            && repair::is_full_access_in(root)?;
+            && access::is_full_access_in(root)?;
         let view = runs::snapshot(
             &api,
             ch,

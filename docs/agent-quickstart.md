@@ -332,6 +332,8 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 先在 `game_targets` 查看 `run_status`、`wait_events` 和 `task_transfer`。缺少能力时使用原有队列查询和巡检，不尝试模拟交接。`script_run` 的 `{"action":"help"}` 可离线查看参数。以下示例的标识只说明格式，请替换为本次实际值。
 
+普通启动若返回拒绝或未确认，先用 `admin_state` 的 `input_status` 查原通道。看到 `script_start` 时不要重新提交；按[未决标记恢复](evidence-memory.md#队列状态与未决标记恢复)核实原批次、实际效果和释放。主控只返回 `batch_id` 时，提交结果也会提供 `batchId`，这不证明任务已经执行。
+
 1. 按原流程核对分身、直连画面和已审阅任务，并用 `script_patrol check` 预检。需要退出验收时，用 `script_run start` 和 `wait:false` 单次提交，保留 `start_reply.batchId`。同一通道不要同时启动旧巡检。巡检自己的 `run_id` 不是主控的 `currentRunId`。
 2. 查询指定批次，核对 `currentTaskId`、`currentRunId`、`taskState` 和 `kind`。`detail:true` 才展开任务、历史尝试和事件。`kind:finish` 是收尾。心跳、耗时和没有运行编号的日志不证明任务有进展。
 

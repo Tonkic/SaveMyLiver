@@ -1,18 +1,39 @@
 //! Bind the application ports here, not in interruption or editing policies.
 use super::{author, takeover};
-use crate::{bundle::Bundle, modules, packs, plugins, queue, repair, scripts, window::checkpoint};
+use crate::{
+    bundle::Bundle, local_paths::access, modules, packs, plugins, queue, scripts,
+    window::checkpoint,
+};
 use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::{fs, path::PathBuf};
 
 pub(super) struct Runtime;
+mod queries;
+mod routes;
+pub(super) use queries::ControllerInventory;
+pub(super) use routes::execute;
+
+impl crate::exploration::Source for Runtime {
+    fn target(&self, args: &Value) -> Result<(crate::frames::Target, Value)> {
+        crate::window::exploration_target(args)
+    }
+    fn base(&self, id: &str) -> Result<Bundle> {
+        plugins::get(id)
+    }
+}
+impl crate::exploration::Trial for Runtime {
+    fn execute(&self, name: &str, args: &Value, program: modules::Program) -> Result<Value> {
+        crate::window::run_program(name, args, Some(program))
+    }
+}
 
 impl takeover::Handoff for Runtime {
     fn script(&self, request: &Value) -> Result<Value> {
         scripts::run(request)
     }
     fn patrol(&self, request: &Value) -> Result<Value> {
-        scripts::patrol::run(request)
+        scripts::patrol::run(request, scripts::run)
     }
     fn inspect(&self, binding: &Value) -> Result<Value> {
         checkpoint::inspect(binding)
@@ -57,7 +78,7 @@ impl author::Scripts for Runtime {
     fn drafts(&self, write: bool) -> Result<Self::Store> {
         let root = packs::home()?;
         if write {
-            repair::require_full_access()?;
+            access::require_full_access()?;
             ensure!(!root.join("STOP").try_exists()?, "stopped");
         }
         Ok(LocalDrafts(root))
@@ -90,5 +111,45 @@ impl author::Scripts for Runtime {
                 "saved":reviewed.is_some(),"installed":false,"requires_local_review":true,"input_authorized":false}),
             )
         }
+    }
+}
+
+// Compatibility RPCs are a transport adapter, never an application fallback.
+pub(super) fn controller(name: &str, args: &Value) -> Result<Value> {
+    use crate::{local_paths::access, yomori::Local};
+    use anyhow::Context;
+    use serde_json::json;
+    match name {
+        "yomori_launch" => {
+            crate::yomori::launch_controller(args.get("timeout_secs").and_then(Value::as_u64))
+        }
+        "script_tasks" => scripts::list_tasks(&Local::new()?, args),
+        "game_connect" => crate::channel::connect(&Local::new()?, args),
+        "yomori_call" => {
+            access::require_full_access()?;
+            let api = Local::new()?;
+            let tool = args["tool"].as_str().context("tool required")?;
+            let tool_args = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let raw_transfer = tool.eq_ignore_ascii_case("yomori_tasks")
+                && tool_args["action"].as_str().is_some_and(|op| {
+                    matches!(
+                        op.trim().to_ascii_lowercase().as_str(),
+                        "review" | "handoff" | "continue" | "restart" | "skip" | "resume"
+                    )
+                });
+            ensure!(
+                !tool.eq_ignore_ascii_case("yomori_input") && !raw_transfer,
+                "use game_input or script_run for guarded operations"
+            );
+            if tool == "yomori_tasks" && tool_args["action"] == "start" {
+                scripts::patrol::guard_raw(&packs::home()?, &api, &tool_args)?;
+            }
+            api.raw_call(
+                tool,
+                tool_args,
+                args.get("timeout_secs").and_then(Value::as_u64),
+            )
+        }
+        _ => anyhow::bail!("unknown controller operation"),
     }
 }

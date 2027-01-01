@@ -189,7 +189,7 @@ fn run_evidence(api: &Local, args: &Value) -> Result<Value> {
 
 pub(crate) fn run(args: &Value) -> Result<Value> {
     let root = packs::home()?;
-    let full = repair::is_full_access_in(&root)?;
+    let full = access::is_full_access_in(&root)?;
     ensure!(
         full || args["confirm_input"] == true,
         "confirm_input: true required for reward recovery"

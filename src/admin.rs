@@ -1,6 +1,7 @@
 //! Full-access local administration for targets, guard markers, and plugins.
 use crate::{
     bundle::{Bundle, Manifest, valid},
+    local_paths::access,
     packs, plugins, queue, repair,
     targets::load_targets,
     yomori::{Backend, Local},
@@ -28,7 +29,7 @@ pub fn targets_list() -> Result<Value> {
 pub(crate) fn targets_list_in(root: &Path) -> Result<Value> {
     let targets = load_targets(root)?;
     Ok(json!({
-        "access_mode": repair::access_mode_in(root)?,
+        "access_mode": access::access_mode_in(root)?,
         "count": targets.len(),
         "targets": targets
     }))
@@ -75,7 +76,7 @@ pub fn target_manage(args: &Value) -> Result<Value> {
 }
 
 pub fn target_save(args: &Value) -> Result<Value> {
-    repair::require_full_access()?;
+    access::require_full_access()?;
     let local = Local::new().ok();
     let default_port = local.as_ref().map(|l| l.port).unwrap_or(23100);
     let mut resolved = args.clone();
@@ -94,7 +95,7 @@ pub fn target_save(args: &Value) -> Result<Value> {
 
 pub(crate) fn target_save_in(root: &Path, args: &Value, default_port: u16) -> Result<Value> {
     ensure!(
-        repair::is_full_access_in(root)?,
+        access::is_full_access_in(root)?,
         "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
     );
     let alias = queue::id(&args["target"])?;
@@ -195,13 +196,13 @@ pub(crate) fn target_save_in(root: &Path, args: &Value, default_port: u16) -> Re
 }
 
 pub fn target_remove(args: &Value) -> Result<Value> {
-    repair::require_full_access()?;
+    access::require_full_access()?;
     target_remove_in(&packs::home()?, args)
 }
 
 pub(crate) fn target_remove_in(root: &Path, args: &Value) -> Result<Value> {
     ensure!(
-        repair::is_full_access_in(root)?,
+        access::is_full_access_in(root)?,
         "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
     );
     let alias = queue::id(&args["target"])?;
@@ -242,17 +243,17 @@ pub fn state(args: &Value) -> Result<Value> {
 
 pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
     let stop_path = root.join("STOP");
-    let daily_pending = root.join("runs/rust-daily/pending.json");
-    let legacy_pending = root.join("runs/daily/pending-scope.json");
+    let daily_pending = root.join(crate::local_state::DAILY);
+    let legacy_pending = root.join(crate::local_state::LEGACY);
 
     let mut cleared = vec![];
     if let Some(mode) = args.get("mode").and_then(Value::as_str) {
-        repair::configure_access_mode_in(root, mode)?;
+        access::configure_access_mode_in(root, mode)?;
     }
     let mutating = args.get("clear").is_some() || args.get("set_stop").is_some();
     if mutating {
         ensure!(
-            repair::is_full_access_in(root)?,
+            access::is_full_access_in(root)?,
             "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
         );
         if let Some(items) = args.get("clear") {
@@ -317,35 +318,13 @@ pub(crate) fn state_in(root: &Path, args: &Value, port: u16) -> Result<Value> {
         }
     }
 
-    let access_mode = repair::access_mode_in(root)?;
-    let agent_only = access_mode == "full" && repair::agent_only_in(root).unwrap_or(false);
-    let stop = stop_path.try_exists()?;
-    let input_pending = crate::dispatch::has_any_input_pending(root)?;
-    let dialogue_choice = match (stop, input_pending, agent_only) {
-        (true, _, _) => "stop",
-        (_, true, _) => "verify_delivery",
-        (_, _, true) => "goal_or_first",
-        _ => "default",
-    };
-    Ok(json!({
-        "access_mode": access_mode,
-        "full_access": access_mode == "full",
-        "agent_only": agent_only,
-        "dialogue_choice": dialogue_choice,
-        "yomori_port": port,
-        "home": root.display().to_string(),
-        "markers": {
-            "stop": stop,
-            "input_pending": input_pending,
-            "daily_pending": daily_pending.try_exists()?,
-            "legacy_daily_pending": legacy_pending.try_exists()?
-        },
-        "cleared": cleared
-    }))
+    let mut status = crate::local_state::snapshot(root, port)?;
+    status["cleared"] = json!(cleared);
+    Ok(status)
 }
 
 pub fn plugin_save(args: &Value) -> Result<Value> {
-    repair::require_full_access()?;
+    access::require_full_access()?;
     let id_val = args
         .get("id")
         .or_else(|| args.get("pack"))
@@ -401,12 +380,13 @@ pub fn plugin_save(args: &Value) -> Result<Value> {
 }
 
 pub fn plugin_promote(args: &Value) -> Result<Value> {
-    repair::require_full_access()?;
+    access::require_full_access()?;
     let candidate = args["candidate"]
         .as_str()
         .context("candidate hash required")?;
     ensure!(queue::digest(&json!(candidate)), "invalid candidate hash");
-    plugins::command(&["promote".into(), candidate.into()])
+    let (bundle, base) = repair::checked_candidate(&json!(candidate))?;
+    plugins::install_reviewed(bundle, &base)
 }
 
 pub fn plugin_community_list(args: &Value) -> Result<Value> {
@@ -459,7 +439,7 @@ pub fn plugin_community_list(args: &Value) -> Result<Value> {
 }
 
 pub fn plugin_community_install(args: &Value) -> Result<Value> {
-    repair::require_full_access()?;
+    access::require_full_access()?;
     let feed = args
         .get("feed")
         .and_then(Value::as_str)
@@ -493,7 +473,7 @@ pub fn plugin_manage(args: &Value) -> Result<Value> {
     if action == "community_list" {
         return plugin_community_list(args);
     }
-    repair::require_full_access()?;
+    access::require_full_access()?;
     match action {
         "save" => plugin_save(args),
         "promote" => plugin_promote(args),
@@ -504,7 +484,7 @@ pub fn plugin_manage(args: &Value) -> Result<Value> {
                 .or_else(|| args.get("id"))
                 .context("pack required")?;
             let pack = queue::id(pack_val)?;
-            plugins::command(&[action.into(), pack.into()])
+            plugins::remove(pack, action == "rollback")
         }
         _ => bail!(
             "action must be save, promote, rollback, uninstall, community_list, or community_install"

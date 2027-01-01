@@ -359,7 +359,7 @@ fn admin_targets_and_markers_require_full_access() -> Result<()> {
         json!("standard")
     );
 
-    repair::configure_access_mode_in(&tmp.0, "full")?;
+    crate::local_paths::access::configure_access_mode_in(&tmp.0, "full")?;
     let saved = admin::target_save_in(&tmp.0, &save_args, 23100)?;
     assert_eq!(saved["saved"], true);
     assert_eq!(saved["config"]["port"], 23100);
@@ -754,8 +754,8 @@ fn protocol_detects_v1_and_v2_yomori_surfaces() {
 
 #[test]
 fn repair_max_budget_matches_access_mode() {
-    assert_eq!(repair::max_budget(false), 32);
-    assert_eq!(repair::max_budget(true), 512);
+    assert_eq!(crate::modules::activity::max_budget(false), 32);
+    assert_eq!(crate::modules::activity::max_budget(true), 512);
 }
 
 #[test]
@@ -993,11 +993,19 @@ fn any_anchors_matches_any_alternative_and_skip_packs_audit_clean() -> Result<()
     let node = &graph.nodes[0];
     let area = modules::nodes_area([node])?;
     assert_eq!(area, [0, 0, 36, 36]);
-    assert!(window::matches_node(node, &img, [0, 0, 64, 64])?);
+    assert!(crate::modules::scene::matches_node(
+        node,
+        &img,
+        [0, 0, 64, 64]
+    )?);
 
     // Mutating the alternative region breaks both any_anchors -> no match
     img.put_pixel(25, 25, image::Rgb([255, 0, 0]));
-    assert!(!window::matches_node(node, &img, [0, 0, 64, 64])?);
+    assert!(!crate::modules::scene::matches_node(
+        node,
+        &img,
+        [0, 0, 64, 64]
+    )?);
 
     Ok(())
 }

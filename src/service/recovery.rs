@@ -1,4 +1,4 @@
-use crate::{packs, repair};
+use crate::{local_paths::access, packs};
 use serde_json::{Value, json};
 
 const POLICY: &str = "双开关已开启：中断只交给当前 Agent，不请求用户审批。先查 admin_state 和新画面。普通对白不是未决输入。仅当脚本已释放且 dialogue_choice=goal_or_first 时，自选推进任务的对白，等价时选第一条可用项。只读错误可修正后重试。确认未派发、输入已释放且目标仍匹配后，可在原授权和预算内重试；已派发则核实结果，从未完成处继续。未决、释放不明或需新增授权时保留现场，跳过受阻项，仅继续不受影响的独立任务。STOP 立即停止，不清标记。";
@@ -21,7 +21,7 @@ pub(super) fn annotate(mut v: Value) -> Value {
 
 fn active() -> bool {
     packs::home()
-        .and_then(|root| repair::agent_only_in(&root))
+        .and_then(|root| access::agent_only_in(&root))
         .unwrap_or(false)
 }
 
@@ -46,14 +46,14 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         for mode in ["standard", "full"] {
-            repair::configure_access_mode_in(root, mode)?;
+            access::configure_access_mode_in(root, mode)?;
             for on in [true, false] {
                 std::fs::write(
                     root.join("local/compatibility.json"),
                     serde_json::to_vec(&on)?,
                 )?;
                 let expected = on && mode == "full";
-                assert_eq!(repair::agent_only_in(root)?, expected);
+                assert_eq!(access::agent_only_in(root)?, expected);
                 let state = crate::admin::state_in(root, &json!({}), 23100)?;
                 assert_eq!(state["agent_only"], expected);
                 let choice = if expected { "goal_or_first" } else { "default" };
@@ -62,7 +62,7 @@ mod tests {
         }
         std::fs::remove_file(root.join("local/compatibility.json"))?;
         std::fs::write(root.join("STOP"), b"STOP")?;
-        assert!(repair::agent_only_in(root)?);
+        assert!(access::agent_only_in(root)?);
         let pending = crate::dispatch::input_pending_path(root, None);
         std::fs::create_dir_all(pending.parent().unwrap())?;
         std::fs::write(&pending, b"pending")?;
@@ -76,7 +76,7 @@ mod tests {
         assert_eq!(state["dialogue_choice"], "verify_delivery");
         assert!(pending.exists());
         std::fs::write(root.join("local/compatibility.json"), b"bad")?;
-        assert!(repair::agent_only_in(root).is_err());
+        assert!(access::agent_only_in(root).is_err());
         Ok(())
     }
 

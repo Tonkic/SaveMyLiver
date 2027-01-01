@@ -169,7 +169,7 @@ pub fn prepare(
             "trial ID not issued for this watch"
         );
         ensure!(
-            crate::repair::is_full_access()?
+            crate::local_paths::access::is_full_access()?
                 && a["confirm_input"] == true
                 && a["watch_id"].is_string()
                 && a["watch_id"] == watch["id"]

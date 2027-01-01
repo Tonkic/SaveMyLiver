@@ -1,7 +1,7 @@
 //! Select once, before trial dispatch, usage capture, or client construction.
 //! No desktop preferences, discovery-based defaults or cross-adapter retries.
 use crate::backend::{BackendKind, Id, SessionKey};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 mod scripts;
@@ -19,55 +19,6 @@ pub(super) enum Route {
     Frames,
     Window,
     Provider,
-}
-
-impl Route {
-    pub(super) fn execute(self, name: &str, args: &Value) -> Result<Value> {
-        match self {
-            Self::Legacy => bail!("expected an explicit route"),
-            Self::NativeStatus => crate::native_session::status(),
-            Self::NativeWindows => crate::native_session::windows(args["process_exe"].as_str()),
-            Self::Agent => {
-                #[cfg(windows)]
-                {
-                    let runtime = crate::native_session::discover_runtime()?;
-                    let mut result = serde_json::to_value(runtime)?;
-                    result["native_actions"] = native_actions(
-                        &result["available"],
-                        crate::repair::is_full_access().unwrap_or(false),
-                    );
-                    result["input_authorized"] = json!(false);
-                    Ok(result)
-                }
-                #[cfg(not(windows))]
-                bail!("unsupported: native agent requires Windows")
-            }
-            Self::Targets(pin) => native_targets(&pin),
-            Self::Multi => crate::multi_session::status(),
-            Self::Plan(key) => {
-                crate::multi_session::connection_plan(&key, args["confirm_connect"] == true)
-            }
-            Self::Frames => crate::frames::native::execute(name, args),
-            Self::Window => {
-                if name != "event_watch" {
-                    crate::repair::require_full_access()?;
-                }
-                crate::window::native::execute(name, args)
-            }
-            Self::Provider => crate::scripts::providers::execute(name, args),
-        }
-    }
-}
-
-#[cfg(windows)]
-fn native_targets(pin: &SessionKey) -> Result<Value> {
-    let targets = crate::frames::native::targets(pin)?;
-    Ok(json!({"session":pin,"targets":targets,"input_authorized":false}))
-}
-
-#[cfg(not(windows))]
-fn native_targets(_: &SessionKey) -> Result<Value> {
-    bail!("unsupported: native targets require Windows")
 }
 
 fn session_schema(multi: bool) -> Value {
@@ -318,7 +269,7 @@ fn game(name: &str, args: &Value) -> Result<Route> {
 }
 
 #[cfg(any(windows, test))]
-fn native_actions(available: &Value, full: bool) -> Value {
+pub(super) fn native_actions(available: &Value, full: bool) -> Value {
     let has = |key: &str| {
         available
             .as_array()

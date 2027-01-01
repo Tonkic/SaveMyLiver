@@ -3,6 +3,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Instant};
+pub(crate) mod live;
 mod store;
 #[cfg(test)]
 mod tests;

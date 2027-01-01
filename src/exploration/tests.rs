@@ -1,7 +1,7 @@
 use super::*;
 #[test]
 fn consent_options_and_private_input_are_fail_closed() -> Result<()> {
-    let mut a = run(&json!({"action":"help"}))?["start"].clone();
+    let mut a = run(&Offline, &json!({"action":"help"}))?["start"].clone();
     a["action"] = json!("start");
     policy::validate(&a)?;
     let t = policy::new_task(&a)?;
@@ -20,7 +20,16 @@ fn consent_options_and_private_input_are_fail_closed() -> Result<()> {
             &json!({"actions":[{"type":"click"},action]})
         ));
     }
-    assert!(capture("game_input", Some("smlx-old"), json!({}), |_| panic!()).is_err());
+    assert!(
+        capture(
+            &Offline,
+            "game_input",
+            Some("smlx-old"),
+            json!({}),
+            |_| panic!()
+        )
+        .is_err()
+    );
     assert!(!ev::active());
     assert!(policy::validate(&json!({"action":"list","goal":{}})).is_err());
     Ok(())
@@ -210,21 +219,22 @@ fn continuous_segment_stops_at_the_first_gap() -> Result<()> {
 #[test]
 fn isolation_stale_revisions_and_reverting_pointers() -> Result<()> {
     let tmp = tempfile::tempdir()?;
-    let mut t = policy::new_task(&run(&json!({"action":"help"}))?["start"])?;
+    let mut t = policy::new_task(&run(&Offline, &json!({"action":"help"}))?["start"])?;
     let dir = tmp.path().join(queue::id(&t["exploration_id"])?);
     fs::create_dir(&dir)?;
     t["rounds"] =
         json!([{"round_id":"r","state":"sealed","pending":false,"dropped":0,"size":[32,32]}]);
     let mut a = json!({"action":"stage","round_id":"r","reason":"manual","expected_revision":0,"pack":"demo","graphs":{"demo":{"budget":1,"size":[32,32],"entry":"end","nodes":[{"id":"end","region":[0,0,8,8],"sha256":"a".repeat(64),"next":[]}]}}});
-    let v = versions::run(&dir, &mut t, &a)?;
-    assert_eq!(versions::run(&dir, &mut t, &a)?, v);
+    let v = versions::run(&Offline, &dir, &mut t, &a)?;
+    assert_eq!(versions::run(&Offline, &dir, &mut t, &a)?, v);
     a["parent_version"] = v["version_digest"].clone();
     a["graphs"]["demo"]["nodes"][0]["sha256"] = json!("b".repeat(64));
-    assert!(versions::run(&dir, &mut t, &a).is_err());
+    assert!(versions::run(&Offline, &dir, &mut t, &a).is_err());
     a["expected_revision"] = json!(1);
-    let v2 = versions::run(&dir, &mut t, &a)?;
+    let v2 = versions::run(&Offline, &dir, &mut t, &a)?;
     assert_ne!(v2["digest"], v["digest"]);
     versions::run(
+        &Offline,
         &dir,
         &mut t,
         &json!({"action":"checkout","version_digest":v["version_digest"],"expected_revision":2}),
@@ -236,7 +246,7 @@ fn isolation_stale_revisions_and_reverting_pointers() -> Result<()> {
 #[test]
 fn expiration_skips_locked_records_and_rejects_overquota_writes() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let mut task = policy::new_task(&run(&json!({"action":"help"}))?["start"])?;
+    let mut task = policy::new_task(&run(&Offline, &json!({"action":"help"}))?["start"])?;
     let dir = root.path().join(queue::id(&task["exploration_id"])?);
     fs::create_dir(&dir)?;
     task["expires"] = json!(1);
@@ -261,7 +271,7 @@ fn expiration_skips_locked_records_and_rejects_overquota_writes() -> Result<()> 
 
 #[test]
 fn changing_the_testing_pointer_does_not_replenish_limits() -> Result<()> {
-    let task = policy::new_task(&run(&json!({"action":"help"}))?["start"])?;
+    let task = policy::new_task(&run(&Offline, &json!({"action":"help"}))?["start"])?;
     for (field, limit) in [
         ("spent", "actions"),
         ("failures", "failures"),
@@ -294,7 +304,7 @@ fn single_peak_is_not_stability() {
 
 #[test]
 fn rating_trials_do_not_treat_a_lower_grade_or_missing_evidence_as_progress() -> Result<()> {
-    let mut t = policy::new_task(&run(&json!({"action":"help"}))?["start"])?;
+    let mut t = policy::new_task(&run(&Offline, &json!({"action":"help"}))?["start"])?;
     t["goal"] = json!({"metric":"rating","condition":"finish","threshold":1,"sha256":"a".repeat(64),"levels":[{"label":"S","sha256":"b".repeat(64)},{"label":"A","sha256":"c".repeat(64)},{"label":"B","sha256":"d".repeat(64)}]});
     for (i, (version, letter, expected_best)) in [
         ("v1", "c", "v1"),

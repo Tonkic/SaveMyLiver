@@ -9,6 +9,8 @@ code:
     - src/community.rs
     - src/bundle.rs
     - src/plugins.rs
+    - src/service/catalog.rs
+    - src/service/package_cli.rs
     - src/repair.rs
     - tests/plugins.rs
     - docs/plugins.md
@@ -21,3 +23,5 @@ code:
 3. `src/repair.rs` 的 `stage` 需要匹配最新慢系统交接和原图。候选仍未安装，`checked_candidate` 在提升前复核基线；原图已变就停。自示教的实验凭据另走 `src/exploration/candidate.rs`。任何安装都不授予实机输入权。
 
 回归：`tests/plugins.rs` 中 `bundled_modules_are_pinned_and_extra_paths_rejected`、`community_checks_the_published_name`、`repair_is_bound_to_original_and_can_roll_back`。这些隔离 CLI 测试不代替场景验收。发布端查社区目录构建主题。
+
+`service/catalog.rs` 通过 `PackReader` 查询、核对候选和离线推演。CLI 和桌面共用 `service/package_cli.rs`，不要把接受文件路径的命令开放给 MCP。

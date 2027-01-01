@@ -7,6 +7,13 @@ relations:
 code:
   paths:
     - src/scripts.rs
+    - src/scripts/submission.rs
+    - src/scripts/providers.rs
+    - src/scripts/providers/*.rs
+    - src/script_engine/mod.rs
+    - src/script_engine/engine.rs
+    - src/script_engine/files.rs
+    - src/script_engine/windows.rs
     - src/scripts/assist.rs
     - src/scripts/transfer.rs
     - src/scripts/queue_policy.rs
@@ -18,6 +25,10 @@ code:
 # 脚本巡检不拥有输入
 
 **先认运行实例。** `src/scripts.rs` 处理已审阅任务。`assist.rs` 校验独立辅助范围；只要独立战斗就不要启动整套每日。`transfer.rs` 的 `route` 配合 `src/yomori/runs.rs` 绑定主控批次与运行身份，不从队列徽标重建批次。交接失败不重提任务。
+
+`submission::dispatch` 在普通派发前复核空闲或交给 `patrol::observe_submission`。巡检先保存观察记录，再使用单次回调。`submit_start` 只判定提交回执，不判断任务是否执行。
+
+普通提交在通道锁内先记录 `script_start`。`checked_reply` 统一 `batch_id` / `batchId`，不伪造 `started`。拒绝、丢回执或批次冲突时保留标记，核对原通道和释放后才可人工处置。巡检和补领奖各自保留原观察或恢复记录。
 
 **观察和派发分开。** `patrol.rs` 的 `run` 区分预检、挂接与启动。`check` 不派发，`start` 和 `resume` 要完全访问和输入确认。`worker` 按通道采样；`patrol/policy.rs` 的 `Progress::observe` 只从时间和观察结果判断。另一路前进不能重置本路停滞计时。STOP 或观察缺口不能当作已释放。
 

@@ -1,11 +1,13 @@
 //! A read-only observer, not a second scheduler. Only the existing script dispatcher
 //! can return control to a task. Keep one unresolved run per isolated channel.
 mod policy;
-use super::{ResolvedTask, channel_input_locked, queue_policy::Lane, require_idle};
+use super::{ResolvedTask, channel_input_locked, queue_policy::Lane};
 use crate::{
-    dispatch, packs, plugins,
+    dispatch,
+    local_paths::access,
+    packs, plugins,
     queue::{self, Access, QueueState, channel_queue, queue_state},
-    repair, window,
+    window,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -714,50 +716,23 @@ fn candidate(root: &Path, ch: &str, task: &str, args: &Value) -> Result<Run> {
     Ok(run)
 }
 
-// Submission is not proof of execution. Keep patrol persistence and ordinary
-// queue monitoring separate, but interpret explicit controller refusals alike.
-pub(super) fn submit_start(api: &impl Backend, req: Value) -> Result<Value> {
-    let reply = api
-        .call("yomori_tasks", req)
-        .context("dispatch unconfirmed; check script_run status")?;
-    use crate::bridges::yomori::{SubmitReceipt, parse_submit_receipt};
-    match parse_submit_receipt(&reply) {
-        SubmitReceipt::Rejected { .. } => anyhow::bail!("start rejected; verify queue and release"),
-        SubmitReceipt::Submitted { .. } => Ok(reply),
-        // Legacy controllers can acknowledge without a batch ID. Preserve the
-        // response for queue monitoring, but never invent a batch or run ID.
-        SubmitReceipt::Unknown { .. } if reply["started"] == true => Ok(reply),
-        SubmitReceipt::Unknown { .. } => {
-            anyhow::bail!("dispatch unconfirmed; check script_run status")
-        }
-    }
+pub(super) fn require_clear(root: &Path, ch: &str) -> Result<()> {
+    ensure!(
+        load(root, ch)?.is_none(),
+        "unresolved patrol; inspect script_patrol status"
+    );
+    Ok(())
 }
 
-// Called under the channel dispatch lock, after the real two-frame pre_check.
-pub(super) fn dispatch(
+// The observer persists its fence before accepting exactly one submission callback.
+pub(super) fn observe_submission(
     api: &impl Backend,
     root: &Path,
     ch: &str,
     tasks: &[ResolvedTask],
     args: &Value,
-    req: Value,
+    submit: impl FnOnce() -> Result<Value>,
 ) -> Result<Value> {
-    ensure!(!root.join("STOP").try_exists()?, "stopped");
-    super::claims::require_settled(root)?;
-    super::daily_update::require_settled(root)?;
-    if args["patrol"] != true {
-        ensure!(
-            load(root, ch)?.is_none(),
-            "unresolved patrol; inspect script_patrol status"
-        );
-        // Preparing a channel and checking the screen can outlive the initial snapshot.
-        require_idle(
-            &api.call("yomori_status", json!({"log_lines":0}))?,
-            Some(ch),
-        )?;
-        ensure!(!root.join("STOP").try_exists()?, "stopped");
-        return submit_start(api, req);
-    }
     ensure!(
         tasks.len() == 1 && args["task"] == tasks[0].task_id && args["channel_id"] == ch,
         "exact task and channel IDs required"
@@ -772,7 +747,7 @@ pub(super) fn dispatch(
     ensure!(!root.join("STOP").try_exists()?, "stopped");
     run.reason = Some("dispatch_unconfirmed".into());
     save(root, &run)?;
-    let receipt = submit_start(api, req)?;
+    let receipt = submit()?;
     if !receipt["batchId"].is_null() {
         run.batch_id = Some(
             receipt["batchId"]
@@ -825,7 +800,7 @@ fn input_pending(root: &Path, ch: &str) -> Result<bool> {
         || dispatch::input_pending_path(root, Some(ch)).try_exists()?)
 }
 
-pub(crate) fn run(args: &Value) -> Result<Value> {
+pub(crate) fn run(args: &Value, start: impl FnOnce(&Value) -> Result<Value>) -> Result<Value> {
     let root = packs::home()?;
     let action = args["action"].as_str().context("action required")?;
     if matches!(action, "status" | "wait") {
@@ -881,7 +856,7 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
         };
     }
     ensure!(
-        repair::is_full_access_in(&root)? && args["confirm_input"] == true,
+        access::is_full_access_in(&root)? && args["confirm_input"] == true,
         "full access and confirm_input required"
     );
     if matches!(action, "start" | "resume") {
@@ -895,7 +870,7 @@ pub(crate) fn run(args: &Value) -> Result<Value> {
         } else {
             ensure!(args.get("run_id").is_none(), "use resume for blocked tasks");
         }
-        return super::run(&request);
+        return start(&request);
     }
     let _dispatch = observer_lock(&root, ch)?;
     let _guard = lock(&root, ch, "update")?;

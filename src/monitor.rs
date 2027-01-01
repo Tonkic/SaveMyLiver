@@ -1,4 +1,4 @@
-use crate::{packs, queue};
+use crate::journal::live::{cancel_file, file, now};
 use anyhow::{Context, Result, ensure};
 mod telemetry;
 use serde_json::{Value, json};
@@ -6,64 +6,13 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::PathBuf,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 pub use telemetry::cached;
 
-fn file(target: &str) -> Result<PathBuf> {
-    ensure!(queue::token(target), "invalid target");
-    let dir = packs::home()?.join("runs").join("monitor");
-    fs::create_dir_all(&dir)?;
-    ensure!(packs::plain(&dir)?.is_dir(), "invalid monitor directory");
-    Ok(dir.join(format!("{:x}.json", Sha256::digest(target.as_bytes()))))
-}
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-// A repair and a continuation must not both claim the last handoff.
-pub(crate) fn decision_lock(target: &str) -> Result<fs::File> {
-    let lock = fs::File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(file(target)?.with_extension("decision.lock"))?;
-    lock.try_lock()
-        .context("another handoff decision is in progress")?;
-    Ok(lock)
-}
-
-pub fn latest(target: &str) -> Result<Value> {
-    let path = file(target)?;
-    if !path.try_exists()? {
-        return Ok(Value::Null);
-    }
-    let m = packs::plain(&path)?;
-    ensure!(m.is_file() && m.len() < 1048576, "invalid run record");
-    let mut v: Value = serde_json::from_slice(&fs::read(&path)?)?;
-    ensure!(v["target"] == target, "record mismatch");
-    if v["state"] == "running"
-        && now().saturating_sub(v["updated_ms"].as_u64().unwrap_or(0)) > 15000
-    {
-        v["state"] = json!("stale");
-    } else if v["state"] == "running" && v["can_cancel"] == true {
-        v["stopping"] = json!(cancel_file(&path, &v)?.try_exists()?);
-    } else if v["route"] == "slow" && v["state"] == "handoff" {
-        crate::repair::attach_pending(&mut v)?;
-    }
-    Ok(v)
-}
-fn cancel_file(path: &std::path::Path, record: &Value) -> Result<PathBuf> {
-    let id = uuid::Uuid::parse_str(record["id"].as_str().context("missing run id")?)?;
-    Ok(path.with_file_name(format!("{id}.cancel")))
-}
-
 #[cfg(windows)]
 pub fn request_stop(target: &str, record: &Value) -> Result<()> {
-    let current = latest(target)?;
+    let current = crate::journal::live::read(target)?;
     ensure!(
         current["state"] == "running"
             && current["can_cancel"] == true
@@ -334,7 +283,7 @@ fn slow_timeout_keeps_the_full_count_beyond_the_action_tail() -> Result<()> {
         if n == 1 || n == 7 {
             run.start_transition(Instant::now(), 0, json!({}));
             let error = run.check_transition().unwrap_err();
-            assert!(crate::repair::recoverable(&error));
+            assert!(crate::modules::activity::recoverable(&error));
             let result = run.handoff(error.to_string());
             assert_eq!(result["action_count"], n);
             assert_eq!(

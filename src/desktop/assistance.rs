@@ -179,7 +179,7 @@ fn verified(run: &Value) -> bool {
 }
 pub(super) fn promote(args: &Value) -> Result<Value> {
     repair::check_ready()?;
-    let run = monitor::latest(queue::id(&args["target"])?)?;
+    let run = repair::latest(queue::id(&args["target"])?)?;
     ensure!(
         verified(&run)
             && run["id"] == args["run_id"]
@@ -193,7 +193,7 @@ pub(super) fn promote(args: &Value) -> Result<Value> {
         run["pack"] == b.meta.id && run["digest"] == b.program()?.digest,
         "复验摘要不一致"
     );
-    plugins::command(&[
+    crate::service::plugin_command(&[
         "promote".into(),
         run["candidate"]
             .as_str()
@@ -203,7 +203,7 @@ pub(super) fn promote(args: &Value) -> Result<Value> {
 }
 fn watch(run: &Value, pin: &Value) -> Result<Value> {
     repair::check_ready()?;
-    let current = monitor::latest(queue::id(&run["target"])?)?;
+    let current = repair::latest(queue::id(&run["target"])?)?;
     ensure!(
         current["id"] == run["id"] && (current["proposal"] == *pin || current["candidate"] == *pin),
         "运行记录已变化"

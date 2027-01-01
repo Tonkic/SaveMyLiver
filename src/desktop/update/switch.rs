@@ -257,7 +257,7 @@ impl Restart {
                 *status = "等待活动结束超时，请在监控中核对。".into();
                 return false;
             }
-            let current = crate::monitor::latest(target).ok();
+            let current = crate::journal::live::read(target).ok();
             let Some(record) =
                 current.filter(|r| r["id"].as_str() == Some(id.as_str()) && r["state"] != "stale")
             else {

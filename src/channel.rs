@@ -1,5 +1,7 @@
 use crate::{
-    dispatch, packs, repair, targets,
+    dispatch,
+    local_paths::{self, access},
+    targets,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, ensure};
@@ -99,7 +101,7 @@ pub(crate) fn prepare_mode(api: &Local, channel_id: &str, full: bool) -> Result<
 
 pub(crate) fn connect(api: &Local, args: &Value) -> Result<Value> {
     connect_in(
-        &packs::home()?,
+        &local_paths::home()?,
         api.port,
         args,
         || api.targets(),
@@ -125,7 +127,7 @@ fn connect_in(
         "target and channel_id are mutually exclusive"
     );
 
-    let full = repair::is_full_access_in(root)?;
+    let full = access::is_full_access_in(root)?;
     if disconnect {
         ensure!(full, "full access mode required to disconnect a channel");
     }
@@ -227,7 +229,7 @@ mod tests {
     fn reconnect_for_inspection_preserves_history_and_never_grants_dispatch() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path();
-        repair::configure_access_mode_in(root, "standard")?;
+        access::configure_access_mode_in(root, "standard")?;
         let path = dispatch::input_pending_path(root, Some("a"));
         std::fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, [])?;
@@ -309,7 +311,7 @@ mod tests {
         let mut connecting = snapshot(false);
         connecting["channels"][0]["state"] = json!("Connecting");
         for disconnect in [false, true] {
-            repair::configure_access_mode_in(
+            access::configure_access_mode_in(
                 dir.path(),
                 if disconnect { "full" } else { "standard" },
             )?;

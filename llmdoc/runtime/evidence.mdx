@@ -15,5 +15,6 @@ code:
 - `src/journal.rs` 的 `Call` 记录允许的字段，`patrol`、`archive` 和 `recall` 分别处理巡检、归档和指定范围的回顾。`journal/store.rs` 管本机有界 JSONL。不要原样存工具输入、凭据、图像或私人路径。写日志不能改变原始回复。
 - 未配对的开始记录只是排障线索，不能据此补点、清标记或认定退出。回执未知时回到原通道，核对当前任务、输入释放与对应未决状态。历史记录不是实时状态，也不能补造示教步骤。
 - 计量查 `src/service/usage.rs`，查看轮次时区分实际覆盖和缺失采样。关键帧留档另查 `src/service/keyframe.rs`，需要单独授权与去隐私区域。普通观察不能默认留图，留档不能反过来当作实机输入依据。探索特征见 `src/exploration_evidence.rs`。
+- `journal/live.rs` 读取当前运行证据，不改写历史；`repair::latest` 仅为慢系统交接附加候选。读取历史帧时 `service/handoff.rs` 先核对原运行 ID，缓存失效不补拍。
 
 回归：`src/journal/tests.rs` 的 `private_fields_never_reach_the_journal_or_change_the_reply`。状态恢复和活动开销解释见 `docs/evidence-memory.md`，严禁提交个人记录。

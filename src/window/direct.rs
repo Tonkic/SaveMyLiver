@@ -636,28 +636,6 @@ where
     Ok(results)
 }
 
-// A commands list issues a fresh token on every enumeration. Check the snapshot,
-// but never return its token: the agent validates the original binding on use.
-fn check_pinned_window(t: &Target, list: &Value, foreground: bool) -> Result<()> {
-    let (row, listed) = unique_window(t, list)?;
-    let id = identity(row)?;
-    ensure!(
-        t.window_ref
-            .as_deref()
-            .is_some_and(commands::valid_reference)
-            && commands::valid_reference(listed)
-            && list.get("partial").is_none_or(|v| v == false)
-            && ["channelId", "channel_id"].iter().all(|k| list
-                .get(*k)
-                .is_none_or(|v| v.as_str() == Some(t.channel_id.as_str())))
-            && t.window_identity.as_ref() == Some(&id)
-            && (!foreground
-                || (row["foreground"] == true && row.get("input_ready").is_none_or(|v| v == true))),
-        "unconfirmed pinned window; check target and original reference"
-    );
-    Ok(())
-}
-
 fn direct_capture_target(api: &Local, t: &Target, commands: bool) -> Result<Target> {
     if commands && let Some(exe) = t.process_exe.as_deref() {
         check_pinned_window(t, &api.windows(&t.channel_id, Some(exe))?, true)?;
@@ -985,7 +963,7 @@ fn should_settle_after_activate(reply: &Result<Value>) -> bool {
 
 pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Result<Value> {
     ensure!(
-        crate::repair::is_full_access_in(root)?,
+        crate::local_paths::access::is_full_access_in(root)?,
         "full access mode required; enable it in Settings or run `savemyliver access-mode full`"
     );
     let stop = root.join("STOP");
@@ -1081,18 +1059,13 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             check_pinned_window(t, &api.windows(&t.channel_id, Some(exe))?, true)
         })?
     } else {
-        with_direct_access(root, api, t, args, || {
-            if proto.window_input_v1 {
-                return Ok(());
-            }
-            if proto.input_commands
-                && let Some(exe) = t.process_exe.as_deref()
-            {
-                ensure!(proto.window_v2, "missing v2 window binding");
-                return check_pinned_window(t, &api.windows(&t.channel_id, Some(exe))?, false);
-            }
-            verify_input_target(api, t, &proto)
-        })?
+        direct_access(
+            root,
+            api,
+            t,
+            args,
+            (!proto.window_input_v1).then_some(&proto),
+        )?
     };
     let start = Instant::now();
     let (protocol_name, results) = if proto.window_input_v1 {

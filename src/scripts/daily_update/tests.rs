@@ -128,7 +128,7 @@ fn cold_start_resumes_download_then_creates_once() -> Result<()> {
     assert_eq!(plan["change"], "download");
     let apply = approve(preview(), &plan);
     assert!(call(apply.clone()).is_err());
-    repair::configure_access_mode_in(root, "full")?;
+    access::configure_access_mode_in(root, "full")?;
     let pending = call(apply.clone())?;
     assert_eq!(pending["operation_id"], "OP");
     assert_ne!(pending["digest"], plan["digest"]);
@@ -179,7 +179,7 @@ fn cold_start_resumes_download_then_creates_once() -> Result<()> {
 #[test]
 fn scoped_or_conflicting_idle_cannot_authorize_a_shared_update() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    repair::configure_access_mode_in(dir.path(), "full")?;
+    access::configure_access_mode_in(dir.path(), "full")?;
     let api = Fake::new();
     let call = |args: Value| execute(&api, dir.path(), 23100, &args);
     let mut baseline = api.status.borrow().clone();
@@ -219,7 +219,7 @@ fn scoped_or_conflicting_idle_cannot_authorize_a_shared_update() -> Result<()> {
 fn drift_ambiguity_and_busy_queue_do_not_overwrite_existing_task() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
-    repair::configure_access_mode_in(root, "full")?;
+    access::configure_access_mode_in(root, "full")?;
     let api = Fake::new();
     let call = |args: Value| execute(&api, root, 23100, &args);
     let mut old = task();
@@ -274,7 +274,7 @@ fn missing_inventory_unverified_hint_and_untrusted_fields_fail_closed() -> Resul
 #[test]
 fn managed_refresh_lost_reply_is_not_replayed() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    repair::configure_access_mode_in(dir.path(), "full")?;
+    access::configure_access_mode_in(dir.path(), "full")?;
     let mut api = Fake::new();
     api.lose_reply = true;
     let call = |args: Value| execute(&api, dir.path(), 23100, &args);
@@ -361,7 +361,7 @@ fn controller_progress_never_implies_an_outcome() {
 #[test]
 fn early_failure_keeps_the_receipt_and_never_retries() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    repair::configure_access_mode_in(dir.path(), "full")?;
+    access::configure_access_mode_in(dir.path(), "full")?;
     let api = Fake::new();
     api.status.borrow_mut()["initial_status"] = json!("download_failed");
     api.status.borrow_mut()["inspect_reply"] =
@@ -411,7 +411,7 @@ fn picker_requires_exact_task_binding_not_just_a_game_name() -> Result<()> {
 fn historical_input_does_not_block_preview_or_an_independent_binding() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
-    repair::configure_access_mode_in(root, "full")?;
+    access::configure_access_mode_in(root, "full")?;
     let api = Fake::new();
     api.status.borrow_mut()["channels"]
         .as_array_mut()

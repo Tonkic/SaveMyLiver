@@ -85,7 +85,7 @@ pub(super) fn run(root: &Path, api: &impl Backend, args: &Value) -> Result<Value
     }
     if resolve {
         ensure!(
-            repair::is_full_access_in(root)?
+            access::is_full_access_in(root)?
                 && args["confirm_resolved"] == true
                 && args["confirm_released"] == true
                 && queue::digest(&args["digest"]),
@@ -126,6 +126,7 @@ pub(super) fn run(root: &Path, api: &impl Backend, args: &Value) -> Result<Value
                 "invalid local input record; leave it intact"
             );
             match marker["kind"].as_str() {
+                Some("script_start") => (),
                 Some("daily_start") => {
                     let tasks = marker["task_ids"]
                         .as_array()
@@ -244,13 +245,19 @@ mod tests {
         assert_eq!(info["release_verified"], false);
         assert_eq!(info["retry_safe"], false);
         assert_eq!(fs::read_to_string(&path)?, record.to_string());
+        let script = json!({"format":2,"kind":"script_start","channel_id":"a","operation_id":ID,"created_at":123});
+        fs::write(&path, script.to_string())?;
+        let info = run(root, &api, &read)?;
+        assert_eq!(info["kind"], "script_start");
+        assert!(info.get("request_id").is_none());
+        assert_eq!(info["retry_safe"], false);
         Ok(())
     }
     #[test]
     fn recovery_is_scoped_and_bound_to_current_record() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path();
-        repair::configure_access_mode_in(root, "full")?;
+        access::configure_access_mode_in(root, "full")?;
         let a = dispatch::input_pending_path(root, Some("a"));
         let b = dispatch::input_pending_path(root, Some("b"));
         fs::create_dir_all(a.parent().unwrap())?;

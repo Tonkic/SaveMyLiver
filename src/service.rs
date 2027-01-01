@@ -1,4 +1,4 @@
-use crate::{admin, modules, packs, queue, repair, yomori::Local};
+use crate::{admin, modules, packs, queue};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
@@ -445,6 +445,17 @@ pub fn tools() -> Vec<Value> {
 }
 
 mod adapters;
+mod catalog;
+mod handoff;
+mod package_cli;
+mod ports;
+mod research;
+mod sessions;
+#[cfg(any(windows, test))]
+pub(crate) mod upgrade;
+#[cfg(windows)]
+pub(crate) use crate::scripts::daily_start;
+pub(crate) use package_cli::plugin_command;
 mod author;
 mod keyframe;
 mod recovery;
@@ -495,7 +506,7 @@ pub fn dispatch(name: &str, mut args: Value) -> Result<Value> {
     // Trial routing and exploration can run a Yomori program before invoke().
     // A pinned call must never enter those paths, even on adapter failure.
     if !matches!(route, routing::Route::Legacy) {
-        return usage::measure(name, args, |args| route.execute(name, &args));
+        return usage::measure(name, args, |args| adapters::execute(route, name, &args));
     }
     if name == "activity_metrics" {
         if let Some(scope) = args["history"].as_str() {
@@ -516,7 +527,7 @@ pub fn dispatch(name: &str, mut args: Value) -> Result<Value> {
         return usage::measure(name, args, |args| keyframe::capture(&id, &args));
     }
     if name == "exploration" {
-        return crate::exploration::run(&args);
+        return crate::exploration::run(&adapters::Runtime, &args);
     }
     if let Some(reply) = crate::exploration::trial::route(name, &args)? {
         return Ok(reply);
@@ -526,184 +537,46 @@ pub fn dispatch(name: &str, mut args: Value) -> Result<Value> {
 
 fn invoke(name: &str, args: Value) -> Result<Value> {
     ensure!(args.get("experiment").is_none(), "unbound trial");
-    if name == "admin_state" {
-        return admin::state(&args);
-    }
-    if name == "game_target" {
-        return admin::target_manage(&args);
-    }
-    if name == "plugin_manage" && args["action"] == "install_experiment" {
-        return crate::exploration::candidate::install(&args);
-    }
-    if name == "plugin_manage" {
-        ensure!(
-            ["exploration_id", "expected_base", "confirm_install"]
-                .iter()
-                .all(|k| args.get(*k).is_none()),
-            "unexpected exploration installation options"
-        );
-        return admin::plugin_manage(&args);
-    }
-    if name == "game_guide" {
-        return crate::guides::read(&args);
-    }
-    if name == "game_guide_save" {
-        return crate::guides::save(&args);
-    }
-    if name == "guide_search" {
-        return crate::web::run(&args);
-    }
-    if name == "event_organize" {
-        return crate::plugins::organize(&args);
-    }
-    if name == "ai_takeover" {
-        return takeover::run(&adapters::Runtime, args);
-    }
-    if name == "script_author" {
-        return author::run(&adapters::Runtime, &args);
-    }
-    if name == "event_repair" {
-        return repair::stage(&args);
-    }
-    if name == "demonstration" {
-        return crate::demonstration::run(&crate::local_paths::home()?, &args);
-    }
-    if name == "event_run" {
-        let has_pack = args.get("pack").is_some();
-        let has_graph = args.get("graph").is_some();
-        ensure!(has_pack ^ has_graph, "specify either pack or graph");
-        return if has_graph {
-            modules::replay(args)
-        } else {
-            packs::call("event_run", &args)
-        };
-    }
-    if name == "yomori_launch" {
-        return crate::yomori::launch_controller(args.get("timeout_secs").and_then(Value::as_u64));
-    }
-    if name == "daily_update" {
-        return crate::scripts::daily_update::run(&args);
-    }
-    if name == "script_patrol" {
-        return takeover::Handoff::patrol(&adapters::Runtime, &args);
-    }
-    if matches!(name, "script_recover" | "script_run") {
-        return takeover::Handoff::script(&adapters::Runtime, &args);
-    }
-    if matches!(
-        name,
-        "event_record" | "game_input" | "game_align" | "game_navigate"
-    ) {
-        return crate::window::run(name, &args);
-    }
-    if matches!(name, "game_view" | "event_handoff") {
-        if let Some(hash) = args.get("if_changed_since") {
-            ensure!(queue::digest(hash), "invalid image digest");
-        }
-        if name == "event_handoff" {
-            let alias = if let Some(t) = args.get("target") {
-                queue::id(t)?.to_owned()
-            } else {
-                let root = packs::home()?;
-                let full = repair::is_full_access_in(&root)?;
-                let api = Local::new()?;
-                crate::window::resolve_target(&root, &api, &args, full)?.alias
-            };
-            let picture = args["include_image"] == true;
-            if let Some(frame) = args.get("frame") {
-                ensure!(
-                    picture
-                        && args.get("region").is_none()
-                        && args.get("if_changed_since").is_none(),
-                    "historical frame requires include_image without crop or digest"
-                );
-                let run = crate::monitor::latest(&alias)?;
-                ensure!(
-                    args["run_id"].is_string() && args["run_id"] == run["id"],
-                    "run changed"
-                );
-                return crate::monitor::cached(&run, frame, args["auto_annotate"] == true);
-            }
-            ensure!(
-                args.get("run_id").is_none() && args.get("auto_annotate").is_none(),
-                "historical frame required"
-            );
-            ensure!(
-                picture || (args.get("region").is_none() && args.get("if_changed_since").is_none()),
-                "include_image required for image parameters"
-            );
-            let mut out = if picture {
-                crate::window::run(name, &args)?
-            } else {
-                json!({"input_authorized":false})
-            };
-            out["run"] = crate::monitor::latest(&alias)?;
-            return Ok(out);
-        }
-        return crate::window::run(name, &args);
-    }
-    if matches!(
-        name,
-        "event_execute" | "event_watch" | "game_observe" | "game_wait"
-    ) {
-        return crate::window::run(name, &args);
-    }
-    if name.starts_with("event_") {
-        return packs::call(name, &args);
-    }
-    if name == "yomori_call" {
-        repair::require_full_access()?;
-        let api = Local::new()?;
-        let tool = args["tool"].as_str().context("tool required")?;
-        let tool_args = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
-        let raw_transfer = tool.eq_ignore_ascii_case("yomori_tasks")
-            && tool_args["action"].as_str().is_some_and(|op| {
-                matches!(
-                    op.trim().to_ascii_lowercase().as_str(),
-                    "review" | "handoff" | "continue" | "restart" | "skip" | "resume"
-                )
-            });
-        ensure!(
-            !tool.eq_ignore_ascii_case("yomori_input") && !raw_transfer,
-            "use game_input or script_run for guarded operations"
-        );
-        if tool == "yomori_tasks" && tool_args["action"] == "start" {
-            crate::scripts::patrol::guard_raw(&packs::home()?, &api, &tool_args)?;
-        }
-        let timeout = args.get("timeout_secs").and_then(Value::as_u64);
-        return api.raw_call(tool, tool_args, timeout);
-    }
-    if name == "game_targets" && args.get("scope").and_then(Value::as_str) == Some("registered") {
-        return admin::targets_list();
-    }
-    let api = Local::new()?;
-    if name == "script_tasks" {
-        return crate::scripts::list_tasks(&api, &args);
-    }
-    let root = packs::home()?;
-    let full = repair::is_full_access_in(&root)?;
+    let runtime = adapters::Runtime;
     match name {
-        "game_targets" => {
-            let scope = args.get("scope").and_then(Value::as_str).unwrap_or("all");
-            let wants_windows = scope == "windows"
-                || args.get("channel").is_some()
-                || args.get("channel_id").is_some()
-                || args.get("process_exe").is_some();
-            let mut out = if wants_windows {
-                crate::window::list_windows(&api, &args, full)?
-            } else {
-                api.targets_overview()?
-            };
-            if let Ok(registered) = admin::targets_list_in(&root) {
-                out["registered_targets"] = registered["targets"].clone();
-                out["registered_count"] = registered["count"].clone();
-            }
-            if args["include_yomori_tools"] == true {
-                out["yomori_tools"] = api.list_tools()?["tools"].clone();
-            }
-            Ok(out)
+        "admin_state" => admin::state(&args),
+        "game_target" => admin::target_manage(&args),
+        "game_targets" => sessions::list(&adapters::ControllerInventory::default(), &args),
+        "game_guide" | "game_guide_save" | "guide_search" => research::run(&runtime, name, &args),
+        "plugin_manage" if args["action"] == "install_experiment" => {
+            crate::exploration::candidate::install(&args, crate::plugins::install_reviewed)
         }
-        "game_connect" => crate::channel::connect(&api, &args),
+        "plugin_manage" => {
+            ensure!(
+                ["exploration_id", "expected_base", "confirm_install"]
+                    .iter()
+                    .all(|k| args.get(*k).is_none()),
+                "unexpected exploration installation options"
+            );
+            admin::plugin_manage(&args)
+        }
+        "event_catalog" | "event_context" | "event_run" => catalog::query(&runtime, name, args),
+        "event_organize" => crate::plugins::organize(&args),
+        "event_repair" => crate::repair::stage(&args),
+        "event_handoff" => handoff::inspect(&runtime, &args),
+        "ai_takeover" => takeover::run(&runtime, args),
+        "script_author" => author::run(&runtime, &args),
+        "demonstration" => crate::demonstration::run(&crate::local_paths::home()?, &args),
+        "daily_update" => crate::scripts::daily_update::run(&args),
+        "script_patrol" => takeover::Handoff::patrol(&runtime, &args),
+        "script_recover" | "script_run" => takeover::Handoff::script(&runtime, &args),
+        "game_connect" | "script_tasks" | "yomori_launch" | "yomori_call" => {
+            adapters::controller(name, &args)
+        }
+        "game_view" | "game_observe" | "game_wait" | "game_input" | "game_align"
+        | "game_navigate" | "event_execute" | "event_watch" | "event_record" => {
+            if name == "game_view"
+                && let Some(hash) = args.get("if_changed_since")
+            {
+                ensure!(queue::digest(hash), "invalid image digest");
+            }
+            crate::window::run(name, &args)
+        }
         _ => anyhow::bail!("unknown tool"),
     }
 }

@@ -160,7 +160,7 @@ mod agent {
                     let engine = self.ensure_engine(&pin).map_err(|_| Failure::Unavailable)?;
                     let report = engine
                         .start(&pin, &task_id, &digest, || {
-                            crate::repair::require_full_access()?;
+                            crate::local_paths::access::require_full_access()?;
                             call.recheck()
                         })
                         // Err means ResumeThread was never attempted.

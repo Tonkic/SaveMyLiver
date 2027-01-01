@@ -1,5 +1,5 @@
 //! Only a deliberate GUI click invokes a tool-free, ephemeral PI process.
-use crate::{guides, monitor, plugins, queue, repair};
+use crate::{guides, plugins, queue, repair};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -82,7 +82,7 @@ fn ask(mut cmd: Command, data: Vec<u8>) -> Result<Value> {
 }
 pub(super) fn repair_run(run: &Value) -> Result<Value> {
     repair::check_ready()?;
-    let current = monitor::latest(queue::id(&run["target"])?)?;
+    let current = repair::latest(queue::id(&run["target"])?)?;
     ensure!(
         current["id"] == run["id"]
             && current["route"] == "slow"

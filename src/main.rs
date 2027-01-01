@@ -7,6 +7,8 @@ mod bundle;
 mod channel;
 mod community;
 mod connect;
+#[cfg(any(windows, test))]
+mod daily;
 mod demonstration;
 #[cfg(windows)]
 mod desktop;
@@ -22,6 +24,7 @@ mod guides;
 mod input_control;
 mod journal;
 mod local_paths;
+mod local_state;
 mod migration;
 mod modules;
 mod monitor;
@@ -44,6 +47,7 @@ mod scripts;
 mod service;
 #[cfg(any(windows, test))]
 mod session_agent;
+mod steering;
 mod system_resources;
 mod targets;
 #[cfg(windows)]
@@ -75,18 +79,20 @@ fn main() -> Result<()> {
         }
         "compatibility" => {
             let state = match args.next().as_deref() {
-                Some("on") => repair::configure(true)?,
-                Some("off") => repair::configure(false)?,
-                None => json!({"compatibility":repair::enabled()?}),
+                Some("on") => local_paths::access::configure(true)?,
+                Some("off") => local_paths::access::configure(false)?,
+                None => json!({"compatibility":local_paths::access::enabled()?}),
                 _ => anyhow::bail!("compatibility [on|off]"),
             };
             println!("{state}");
         }
         "full-access" | "access-mode" => {
             let state = match args.next().as_deref() {
-                Some("on") | Some("full") => repair::configure_access_mode("full")?,
-                Some("off") | Some("standard") => repair::configure_access_mode("standard")?,
-                None => json!({"access_mode":repair::access_mode()?}),
+                Some("on") | Some("full") => local_paths::access::configure_access_mode("full")?,
+                Some("off") | Some("standard") => {
+                    local_paths::access::configure_access_mode("standard")?
+                }
+                None => json!({"access_mode":local_paths::access::access_mode()?}),
                 _ => anyhow::bail!("access-mode [standard|full]"),
             };
             println!("{state}");
@@ -161,7 +167,7 @@ fn main() -> Result<()> {
         }
         "plugin" => println!(
             "{}",
-            serde_json::to_string_pretty(&plugins::command(&args.collect::<Vec<_>>())?)?
+            serde_json::to_string_pretty(&service::plugin_command(&args.collect::<Vec<_>>())?)?
         ),
         "--version" => println!("SaveMyLiver {} (Rust)", env!("SML_DISPLAY_VERSION")),
         #[cfg(windows)]

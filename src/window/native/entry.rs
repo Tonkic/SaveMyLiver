@@ -3,9 +3,8 @@ use super::control::check_action;
 use crate::{
     backend::{BackendKind, Id, SessionKey},
     dispatch,
-    modules::{Cursor, Program},
+    modules::{Cursor, Program, scene},
     session_agent::{Action, Failure, Reply, Request, Target, TargetInfo},
-    window::{hit, matches_node},
 };
 use anyhow::{Context, Result, bail, ensure};
 use image::RgbImage;
@@ -228,7 +227,7 @@ pub(super) fn approve(
 ) -> Result<()> {
     let graph = &program.graphs[&program.name];
     ensure!(
-        graph.size == Some(size) && graph.budget <= crate::repair::max_budget(full),
+        graph.size == Some(size) && graph.budget <= crate::modules::activity::max_budget(full),
         "visual pack size or budget mismatch"
     );
     // Native pins have no registered Yomori approval. Never borrow one by name.
@@ -294,34 +293,15 @@ pub(super) fn observe(
         let graph = cursor.graph();
         let a = next(transition)?;
         frames += 1;
-        if let Some(last) = previous
-            && matches_node(last, &a, area)?
-        {
-            for other in &graph.nodes {
-                if other.call.is_none() && !std::ptr::eq(last, other) {
-                    ensure!(
-                        !matches_node(other, &a, area)?,
-                        "ambiguous transition; handoff"
-                    );
-                }
-            }
+        if scene::previous_only(graph, previous, &a, area)? {
             continue;
         }
-        let node = hit(graph, &a, area)?;
+        let node = scene::hit(graph, &a, area)?;
         ensure!(cursor.accepts(&node.id), "unexpected state; handoff");
         drop(a);
         let b = next(transition)?;
         frames += 1;
-        if let Some(last) = previous {
-            ensure!(
-                !matches_node(last, &b, area)?,
-                "previous screen returned; handoff"
-            );
-        }
-        ensure!(
-            hit(graph, &b, area)?.id == node.id,
-            "unstable screen; handoff"
-        );
+        scene::confirm(graph, previous, node, &b, area)?;
         check()?;
         ensure!(
             transition.is_none_or(|d| Instant::now() < d),

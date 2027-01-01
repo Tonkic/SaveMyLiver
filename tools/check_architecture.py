@@ -6,12 +6,8 @@ from collections import defaultdict, deque
 from pathlib import Path
 import re
 
-# Existing reciprocal references only. Delete an entry when either direction disappears.
-EXISTING = {
-    ('community', 'plugins'), ('guides', 'packs'), ('monitor', 'repair'),
-    ('monitor', 'vision'), ('packs', 'plugins'),
-    ('packs', 'repair'), ('plugins', 'repair'),
-}
+# No historical exceptions remain. Tests can pass a synthetic baseline explicitly.
+EXISTING: set[tuple[str, str]] = set()
 # Keep offsets for diagnostics. Ignore examples embedded in comments and literals.
 NON_CODE = re.compile(r'//[^\n]*|/\*.*?\*/|(?:br|r)(\#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'', re.S)
 TOKENS = re.compile(r'\w+|[{},;]')
@@ -103,7 +99,70 @@ MODEL_BOUNDARY = {'packs', 'bundle', 'plugins', 'window', 'yomori', 'dispatch', 
                   'admin', 'channel', 'scripts', 'repair', 'service', 'desktop', 'frames', 'gpu', 'exploration'}
 NO_WINDOW = {'admin', 'channel', 'repair', 'targets', 'frames', 'vision', 'analysis'}
 LEAVES = {'anchors', 'ocr_text', 'window_identity', 'queue', 'dispatch', 'local_paths',
-          'exploration_evidence', 'input_control'}
+          'exploration_evidence', 'input_control', 'daily', 'steering'}
+
+# Production rules may only read these types/helpers or the local port declarations.
+# Target names are intentionally independent of the diagram's display groups.
+POLICIES = {
+    'daily.rs': set(), 'steering.rs': set(),
+    'modules/activity.rs': {'Program'},
+    'modules/scene.rs': {'event', 'anchors', 'recognition'},
+    'service/ports.rs': {'bundle'},
+    'service/catalog.rs': {'ports', 'event', 'modules', 'queue'},
+    'service/research.rs': {'ports'}, 'service/sessions.rs': {'ports'},
+    'service/handoff.rs': {'ports', 'queue'}, 'service/upgrade.rs': set(),
+    'service/author.rs': {'bundle', 'queue'}, 'service/takeover.rs': {'queue'},
+    'service/routing.rs': {'backend', 'queue', 'local_paths'},
+    'service/routing/scripts.rs': {'BackendKind', 'Route', 'only', 'pin', 'queue'},
+}
+NAVIGATION = {'window/align.rs', 'window/navigate.rs', 'window/tracking.rs'}
+
+
+def production_code(text):
+    """Mask literals and inline test modules, retaining diagnostic line numbers."""
+    def mask(value):
+        return re.sub(r'[^\n]', ' ', value)
+    code = NON_CODE.sub(lambda m: mask(m[0]), text)
+    for match in re.finditer(r'#\[cfg\(test\)\]\s*mod\s+\w+\s*\{', code):
+        nesting = 1
+        for i in range(match.end(), len(code)):
+            nesting += (code[i] == '{') - (code[i] == '}')
+            if nesting == 0:
+                code = code[:match.start()] + mask(code[match.start():i+1]) + code[i+1:]
+                break
+    return code
+
+
+def policy_violations(owner, text):
+    code = production_code(text)
+    if owner in NAVIGATION:
+        # Catch both grouped sibling imports and qualified calls via the parent.
+        for match in re.finditer(r'\b(?:align|navigate)\s*::|\b(?:super|window)\s*::\s*(?:align|navigate)\b', code):
+            line = code.count('\n', 0, match.start()) + 1
+            yield f'src/{owner}:{line}: navigation must use shared capabilities'
+        return
+    allowed = POLICIES[owner]
+    # Normalize relative paths so that grouped imports and aliases use the same parser.
+    normalized = re.sub(r'\b(?:super\s*::\s*)+', 'crate::', code)
+    for target, line in references(normalized):
+        if target not in allowed:
+            yield f'src/{owner}:{line}: forbidden policy dependency on {target}'
+    for match in re.finditer(r'\b(?:fs|net|process|windows|reqwest|Local)\s*::|\b(?:super|crate)\s*::\s*\*', code):
+        line = code.count('\n', 0, match.start()) + 1
+        yield f'src/{owner}:{line}: direct infrastructure or wildcard import in policy'
+    for target, line in references(re.sub(r'\bstd\s*::', 'crate::', code)):
+        if target in {'fs', 'net', 'process'}:
+            yield f'src/{owner}:{line}: system access in policy: {target}'
+
+
+def check_policies(src):
+    for owner in sorted(POLICIES.keys() | NAVIGATION):
+        path = src / owner
+        parent = src / ('main.rs' if path.parent == src else path.parent.relative_to(src).as_posix() + '.rs')
+        if not path.is_file() or not re.search(rf'\bmod\s+{path.stem}\s*;', production_code(parent.read_text(encoding='utf8'))):
+            yield f'src/{owner}: missing policy or module declaration in {parent.name}'
+            continue
+        yield from policy_violations(owner, path.read_text(encoding='utf8'))
 
 
 def violations(edges, existing=EXISTING):
@@ -115,6 +174,12 @@ def violations(edges, existing=EXISTING):
     for (a, b), where in edges.items():
         if ((b == 'desktop' and a != 'main') or (a == 'update_gate' and b != 'local_paths')
                 or (a in {'window', 'scripts', 'frames'} and b == 'exploration')
+                or (a == 'exploration' and b in {'window', 'plugins', 'scripts', 'repair', 'yomori'})
+                or (a == 'window' and b in {'ocr_onnx', 'admin'})
+                or (a in {'scripts', 'monitor', 'native_host', 'vision', 'channel', 'yomori'} and b == 'repair')
+                or (a == 'journal' and b not in {'local_paths', 'queue'})
+                or (a == 'packs' and b not in {'local_paths', 'modules', 'queue'})
+                or (a == 'local_state' and b not in {'local_paths', 'dispatch'})
                 or (a == 'targets' and b not in {'frames', 'local_paths', 'queue'})
                 or (a == 'ocr_onnx' and b not in {'ocr_text', 'local_paths'})
                 or (a == 'window_delivery' and b != 'input_control')
@@ -136,13 +201,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--show', action='store_true', help='list references with the first source location')
     args = parser.parse_args()
-    edges = scan(Path(__file__).resolve().parents[1] / 'src')
+    src = Path(__file__).resolve().parents[1] / 'src'
+    edges = scan(src)
     if args.show:
         for (a, b), where in sorted(edges.items()):
             print(f'{a} -> {b}  {where}')
         for path in cycles(edges):
             print('cycle: ' + describe_path(path, edges))
-    errors = list(violations(edges))
+    errors = [*violations(edges), *check_policies(src)]
     if errors:
         raise SystemExit('\n'.join(errors))
     print(f'Architecture OK: {len(edges)} explicit edges; {len(EXISTING)} known reciprocal pairs; '

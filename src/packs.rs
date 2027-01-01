@@ -1,6 +1,8 @@
 //! Shared packages contain data only. Machine state never defaults to the checkout.
-use crate::{event, modules, queue};
-use anyhow::{Context, Result, ensure};
+#[cfg(test)]
+use crate::modules;
+use crate::queue;
+use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::{
     env, fs,
@@ -47,45 +49,4 @@ pub fn directory() -> PathBuf {
                 bundled
             }
         })
-}
-pub fn call(name: &str, args: &Value) -> Result<Value> {
-    if name == "event_catalog" {
-        return crate::plugins::list();
-    }
-    let id = queue::id(&args["pack"])?;
-    let bundle = if let Some(pin) = args.get("candidate") {
-        let b = crate::repair::candidate(pin)?;
-        ensure!(b.meta.id == id, "wrong candidate");
-        b
-    } else {
-        crate::plugins::get(id)?
-    };
-    let program = bundle.program()?;
-    if name == "event_context" {
-        let mut info = program.info();
-        if let Some(game) = program.graphs[id].game_name.as_deref() {
-            info["local_guide"] = crate::guides::get(game)?;
-        }
-        info["version"] = serde_json::json!(bundle.meta.version);
-        let target_module = if let Some(module) = args.get("module") {
-            let module = queue::id(module)?;
-            info["graph"] = bundle
-                .graphs
-                .get(module)
-                .context("module not in this plugin")?
-                .clone();
-            info["module"] = serde_json::json!(module);
-            module
-        } else {
-            id
-        };
-        if let Some(graph) = program.graphs.get(target_module) {
-            let warnings = event::audit(graph);
-            if !warnings.is_empty() {
-                info["warnings"] = serde_json::json!(warnings);
-            }
-        }
-        return Ok(info);
-    }
-    modules::simulate(&program, &args["frames"])
 }

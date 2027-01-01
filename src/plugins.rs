@@ -1,15 +1,14 @@
+pub(crate) use crate::local_paths::{atomic, hash};
 use crate::{
     bundle::{Bundle, valid},
     packs,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use semver::Version;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io::Write,
     path::{Path, PathBuf},
 };
 type State = BTreeMap<String, Vec<String>>;
@@ -37,16 +36,6 @@ fn state(dir: &Path) -> Result<State> {
         );
     }
     Ok(s)
-}
-pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut f = tempfile::NamedTempFile::new_in(path.parent().context("missing directory")?)?;
-    f.write_all(bytes)?;
-    f.as_file().sync_all()?;
-    f.persist(path)?;
-    Ok(())
-}
-pub fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 fn read(dir: &Path, id: &str, h: &str) -> Result<Bundle> {
     let p = dir.join(format!("{h}.smlpack"));
@@ -199,7 +188,7 @@ fn install_checked(b: Bundle, update: bool, base: Option<&str>) -> Result<Value>
         Ok(info)
     })
 }
-fn remove(id: &str, rollback: bool) -> Result<Value> {
+pub(crate) fn remove(id: &str, rollback: bool) -> Result<Value> {
     valid(id)?;
     transaction(|dir, s| {
         let history = s.get_mut(id).context("not installed")?;
@@ -211,75 +200,4 @@ fn remove(id: &str, rollback: bool) -> Result<Value> {
         s.remove(id);
         Ok(json!({"uninstalled":id,"bundled_available":packs::directory().join(id).is_dir()}))
     })
-}
-pub fn command(args: &[String]) -> Result<Value> {
-    let a: Vec<_> = args.iter().map(String::as_str).collect();
-    match a.as_slice() {
-        ["list"] => list(),
-        ["--help"] => Ok(json!([
-            "list",
-            "inspect/install/import/update FILE",
-            "uninstall/rollback ID",
-            "export ID FILE",
-            "unpack ID NEW_DIR",
-            "pack DIR VERSION FILE",
-            "index DIR",
-            "community [INDEX]",
-            "fetch INDEX ID SHA256",
-            "candidate HASH",
-            "promote HASH"
-        ])),
-        ["candidate", pin] => crate::repair::candidate(&json!(pin))?.info(),
-        ["promote", pin] => {
-            let (bundle, base) = crate::repair::checked_candidate(&json!(pin))?;
-            install_checked(bundle, true, Some(&base))
-        }
-        ["inspect", p] => Bundle::import(Path::new(p))?.info(),
-        [op @ ("install" | "import" | "update"), p] => {
-            // Older exploration builds kept a raw ZIP here. Do not treat it
-            // as a normal installation source, even through a directory alias.
-            let private = packs::home()?.join("explorations");
-            if private.try_exists()? {
-                ensure!(
-                    packs::plain(&private)?.is_dir()
-                        && !Path::new(p)
-                            .canonicalize()?
-                            .starts_with(private.canonicalize()?),
-                    "exploration storage is not an installation source"
-                );
-            }
-            install(Bundle::import(Path::new(p))?, *op == "update")
-        }
-        [op @ ("uninstall" | "rollback"), id] => remove(id, *op == "rollback"),
-        ["export", id, p] => {
-            let b = get(id)?;
-            b.export(Path::new(p))?;
-            b.info()
-        }
-        ["pack", src, version, p] => {
-            let mut b = Bundle::import(Path::new(src))?;
-            b.meta.version = version.parse()?;
-            b.export(Path::new(p))?;
-            b.info()
-        }
-        ["unpack", id, dest] => {
-            let b = get(id)?;
-            let root = Path::new(dest);
-            fs::create_dir(root)?;
-            for (name, g) in &b.graphs {
-                valid(name)?;
-                let p = root.join(name);
-                fs::create_dir(&p)?;
-                fs::write(p.join("graph.json"), serde_json::to_vec(g)?)?;
-            }
-            b.info()
-        }
-        ["index", dir] => crate::community::index(Path::new(dir)),
-        ["community"] => crate::community::list(crate::community::OFFICIAL_FEED),
-        ["community", src] => crate::community::list(src),
-        ["fetch", src, id, pin] => crate::community::fetch(src, id, pin),
-        _ => bail!(
-            "plugin list | inspect/install/import/update FILE | uninstall/rollback ID | export ID FILE | unpack ID NEW_DIR | pack DIR VERSION FILE | index DIR | community [INDEX] | fetch INDEX ID SHA256"
-        ),
-    }
 }

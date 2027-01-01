@@ -2,6 +2,10 @@
 use crate::anchors::{anchor, validate_mask};
 use crate::frames::{self, Transport};
 pub(crate) use crate::frames::{Frame, Target, fresh};
+use crate::modules::{
+    activity,
+    scene::{self, hit, matches_node},
+};
 use crate::{
     dispatch::{direct_guard, dispatch_guard_for, dispatch_lock_for, input_pending_path},
     event::Graph,
@@ -64,17 +68,6 @@ impl frames::Source<'_> {
     }
 }
 
-fn rect_within([x, y, w, h]: [u32; 4], [ax, ay, aw, ah]: [u32; 4]) -> bool {
-    x >= ax
-        && y >= ay
-        && x.saturating_add(w) <= ax.saturating_add(aw)
-        && y.saturating_add(h) <= ay.saturating_add(ah)
-}
-fn node_within_area(n: &crate::event::Node, area: [u32; 4]) -> bool {
-    n.region.is_some_and(|r| rect_within(r, area))
-        && n.anchors.iter().all(|a| rect_within(a.region, area))
-        && n.any_anchors.iter().all(|a| rect_within(a.region, area))
-}
 fn configure_overlays(
     mut program: crate::modules::Program,
     enabled: bool,
@@ -95,81 +88,6 @@ fn configure_overlays(
         }
     }
     program
-}
-pub(crate) fn matches_node(n: &crate::event::Node, img: &RgbImage, area: [u32; 4]) -> Result<bool> {
-    let matches = |[x, y, w, h]: [u32; 4],
-                   white,
-                   mask,
-                   digest: &str,
-                   adaptive: bool,
-                   template: Option<&crate::recognition::Template>|
-     -> Result<bool> {
-        let local = [
-            x.checked_sub(area[0]).context("anchor outside area")?,
-            y.checked_sub(area[1]).context("anchor outside area")?,
-            w,
-            h,
-        ];
-        if let Some(template) = template {
-            if adaptive {
-                return template.matches_overlay(img, local);
-            }
-            return template.matches(img, local);
-        }
-        Ok(anchor(img, local, white, mask)?.as_deref() == Some(digest))
-    };
-    if !matches(
-        n.region.context("missing region")?,
-        n.white_text,
-        n.mask,
-        n.sha256.as_deref().context("no digest")?,
-        false,
-        n.template.as_ref(),
-    )? {
-        return Ok(false);
-    }
-    for a in &n.anchors {
-        if !matches(
-            a.region,
-            a.white_text,
-            a.mask,
-            &a.sha256,
-            a.adaptive_contrast,
-            a.template.as_ref(),
-        )? {
-            return Ok(false);
-        }
-    }
-    if !n.any_anchors.is_empty() {
-        let mut matched_any = false;
-        for a in &n.any_anchors {
-            if matches(
-                a.region,
-                a.white_text,
-                a.mask,
-                &a.sha256,
-                false,
-                a.template.as_ref(),
-            )? {
-                matched_any = true;
-                break;
-            }
-        }
-        if !matched_any {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-fn hit<'a>(g: &'a Graph, img: &RgbImage, area: [u32; 4]) -> Result<&'a crate::event::Node> {
-    let mut found = None;
-    for n in &g.nodes {
-        if n.call.is_none() && node_within_area(n, area) && matches_node(n, img, area)? {
-            ensure!(found.is_none(), "ambiguous screen; handoff");
-            found = Some(n)
-        }
-    }
-    found.context("unknown screen; handoff")
 }
 fn post_action_changed(still_visible: [bool; 2]) -> bool {
     still_visible.iter().any(|visible| !visible)
@@ -232,6 +150,27 @@ fn check_channel(status: &Value, ch: &str, access: Access) -> Result<()> {
     Ok(())
 }
 
+// Commands enumeration rotates references. Validate the snapshot, but send only the original pin.
+fn check_pinned_window(t: &Target, list: &Value, foreground: bool) -> Result<()> {
+    let (row, listed) = unique_window(t, list)?;
+    let id = identity(row)?;
+    ensure!(
+        t.window_ref
+            .as_deref()
+            .is_some_and(commands::valid_reference)
+            && commands::valid_reference(listed)
+            && list.get("partial").is_none_or(|v| v == false)
+            && ["channelId", "channel_id"].iter().all(|k| list
+                .get(*k)
+                .is_none_or(|v| v.as_str() == Some(t.channel_id.as_str())))
+            && t.window_identity.as_ref() == Some(&id)
+            && (!foreground
+                || (row["foreground"] == true && row.get("input_ready").is_none_or(|v| v == true))),
+        "unconfirmed pinned window; check target and original reference"
+    );
+    Ok(())
+}
+
 fn direct_access(
     root: &Path,
     api: &Local,
@@ -240,11 +179,36 @@ fn direct_access(
     v2: Option<&crate::yomori::Protocol>,
 ) -> Result<(File, std::path::PathBuf)> {
     with_direct_access(root, api, t, args, || {
-        if let Some(proto) = v2 {
-            verify_input_target(api, t, proto)?;
+        let Some(proto) = v2 else {
+            return Ok(());
+        };
+        if proto.input_commands
+            && let Some(exe) = t.process_exe.as_deref()
+        {
+            ensure!(proto.window_v2, "missing v2 window binding");
+            return check_pinned_window(t, &api.windows(&t.channel_id, Some(exe))?, false);
         }
-        Ok(())
+        verify_input_target(api, t, proto)
     })
+}
+
+fn motion_access(
+    root: &Path,
+    api: &Local,
+    t: &Target,
+    args: &Value,
+    proto: &crate::yomori::Protocol,
+) -> Result<(File, std::path::PathBuf)> {
+    let permit = direct_access(root, api, t, args, Some(proto))?;
+    if proto.window_v2
+        && let Some(exe) = t.process_exe.as_deref()
+    {
+        check_activation(&api.activate_window(&t.channel_id, exe, t.window_ref.as_deref())?)?;
+        if proto.input_commands {
+            check_pinned_window(t, &api.windows(&t.channel_id, Some(exe))?, true)?;
+        }
+    }
+    Ok(permit)
 }
 
 fn with_direct_access(
@@ -920,7 +884,22 @@ fn capture_handoff(out: &mut Value, error: anyhow::Error) {
 #[derive(Default)]
 struct MotionLog {
     dispatched: Vec<Value>,
-    restart_failed: bool,
+}
+
+#[derive(Debug)]
+struct MotionCapture(String);
+
+impl std::fmt::Display for MotionCapture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn motion_capture<T>(result: Result<T>) -> Result<T> {
+    result.map_err(|error| {
+        let detail = MotionCapture(error.to_string());
+        error.context(detail)
+    })
 }
 
 impl MotionLog {
@@ -930,7 +909,7 @@ impl MotionLog {
         restart: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         self.dispatched.push(action);
-        restart().inspect_err(|_| self.restart_failed = true)
+        motion_capture(restart())
     }
 
     fn finish(
@@ -941,7 +920,7 @@ impl MotionLog {
     ) -> Result<Value> {
         let mut out = match result {
             Ok(out) => out,
-            Err(error) if self.restart_failed => {
+            Err(error) if !self.dispatched.is_empty() && error.is::<MotionCapture>() => {
                 let mut out = json!({"mode":mode,"rewards_verified":false,"dispatched_actions":self.dispatched});
                 capture_handoff(&mut out, error);
                 return Ok(out);
@@ -1255,7 +1234,7 @@ fn run_inner(
     let experimental = trial.is_some();
     let live = name == "event_execute";
     let root = packs::home()?;
-    let full = crate::repair::is_full_access_in(&root)?;
+    let full = crate::local_paths::access::is_full_access_in(&root)?;
     let adaptive = args["adaptive_contrast"] == true;
     if adaptive {
         ensure!(
@@ -1692,18 +1671,7 @@ fn run_inner(
         let ocr_scale = crate::recognition::parse_ocr_scale(args.get("ocr_scale"))?;
         let ocr_engine = crate::recognition::OcrEngineMode::parse(args.get("ocr_engine"))?;
         let explicit_ocr_engine = args.get("ocr_engine").is_some();
-        let effective_ocr_lang = args
-            .get("ocr_language")
-            .and_then(Value::as_str)
-            .or_else(|| {
-                if ocr_engine == crate::recognition::OcrEngineMode::Onnx
-                    || (has_ocr_query && crate::ocr_onnx::models_present())
-                {
-                    Some("multi")
-                } else {
-                    None
-                }
-            });
+        let effective_ocr_lang = ocr_engine.language(args, has_ocr_query);
         if has_ocr_query || ocr_scale.is_some() || explicit_ocr_engine {
             ensure!(
                 effective_ocr_lang.is_some(),
@@ -1792,7 +1760,7 @@ fn run_inner(
                             .extend(shot.as_object().unwrap().clone());
                     }
                     if args["include_status"] == true {
-                        let state = crate::admin::state(&json!({}))?;
+                        let state = crate::local_state::snapshot(&root, api.port)?;
                         let status = &snapshot;
                         let channel = status["channels"]
                             .as_array()
@@ -2012,81 +1980,29 @@ fn run_inner(
         crate::plugins::get(key)?.program()?
     };
     let program = configure_overlays(program, adaptive);
-    let digest_ok = match args.get("digest") {
-        Some(d) => d == &json!(program.digest),
-        None => full,
-    };
-    let confirm_ok = match args.get("confirm_input") {
-        Some(v) => v == &json!(true),
-        None => full,
-    };
-    ensure!(
-        digest_ok
-            && (name == "event_watch"
-                || (live && confirm_ok && (full || t.approved.get(key) == Some(&program.digest)))),
-        "local digest approval required"
-    );
-    let graph = &program.graphs[key];
-    let max_budget = crate::repair::max_budget(full);
-    ensure!(
-        graph.size == Some(t.size) && graph.budget <= max_budget,
-        "visual pack or smaller budget required"
-    );
-    let timeout_secs = match args.get("timeout_secs").and_then(Value::as_u64) {
-        Some(secs) => {
-            ensure!((1..=600).contains(&secs), "timeout_secs must be 1..=600");
-            secs
-        }
-        None if full => 300,
-        None => 60,
-    };
-    let allow_busy_queue = full && args["allow_busy_queue"] == true;
+    ensure!(live || name == "event_watch", "unsupported activity mode");
+    let activity::Limits {
+        timeout_secs,
+        segments,
+        allow_busy_queue,
+        ignore_loop,
+    } = activity::authorize(
+        &program,
+        args,
+        t.size,
+        t.approved.get(key).map(String::as_str),
+        full,
+        live,
+    )?;
     let input_access = Access::Input {
         allow_parallel: allow_busy_queue,
     };
-    let ignore_loop = full && args["ignore_loop"] == true;
-    let segments = args
-        .get("max_segments")
-        .map(|v| v.as_u64().unwrap_or(0))
-        .unwrap_or(1);
-    ensure!((1..=4).contains(&segments), "max_segments must be 1..=4");
-    if segments > 1 {
-        ensure!(
-            live && full
-                && args["confirm_input"] == true
-                && args.get("digest").is_some()
-                && args.get("candidate").is_none()
-                && !allow_busy_queue
-                && !ignore_loop
-                && program.graphs.len() == 1
-                && graph.entries.len() == 1
-                && graph
-                    .nodes
-                    .iter()
-                    .all(|n| n.key.is_none() && n.call.is_none()),
-            "continuous mode requires a pinned standalone click graph, full access and explicit confirmation"
-        );
-    }
     let mut cursor = crate::modules::Cursor::tracking(&program, experimental && live)?;
-    if segments > 1 {
-        ensure!(
-            graph.nodes.iter().all(|n| {
-                if n.id == graph.entries[0] {
-                    n.skill.as_deref() == Some("click")
-                        && !n.next.is_empty()
-                        && !n.next.contains(&graph.entries[0])
-                } else {
-                    n.skill.as_deref() == Some("click_handoff") && n.next.is_empty()
-                }
-            }),
-            "expected two-step click and confirm graph"
-        );
-    }
     let mut previous = if let Some(saved) = &continuation {
         ensure!(
             live && full
                 && !experimental
-                && crate::repair::enabled()?
+                && crate::local_paths::access::enabled()?
                 && !crate::exploration_evidence::active()
                 && !crate::dispatch::patrol_path(&root, &t.channel_id).try_exists()?,
             "activity return not allowed"
@@ -2100,7 +2016,8 @@ fn run_inner(
     let area = cursor.step_area(previous)?;
     let stop = root.join("STOP");
     ensure!(!stop.try_exists()?, "stopped");
-    let fallback = !experimental && args.get("candidate").is_none() && crate::repair::enabled()?;
+    let fallback =
+        !experimental && args.get("candidate").is_none() && crate::local_paths::access::enabled()?;
     if live {
         if continuation.is_none() {
             crate::channel::prepare_mode(&api, &t.channel_id, full)?;
@@ -2246,20 +2163,7 @@ fn run_inner(
                 monitor.frame_image(frames, &a.pixels)?;
                 check()?;
                 monitor.check_transition()?;
-                if let Some(last) = previous
-                    && matches_node(last, &a.pixels, step_area)?
-                {
-                    for other in &cursor.graph().nodes {
-                        if other.call.is_none()
-                            && !std::ptr::eq(other, last)
-                            && node_within_area(other, step_area)
-                        {
-                            ensure!(
-                                !matches_node(other, &a.pixels, step_area)?,
-                                "ambiguous transition; handoff"
-                            );
-                        }
-                    }
+                if scene::previous_only(cursor.graph(), previous, &a.pixels, step_area)? {
                     ensure!(
                         continuation.is_none() || monitor.in_transition(),
                         "previous screen returned; handoff"
@@ -2290,19 +2194,9 @@ fn run_inner(
                 monitor.frame_image(frames, &b.pixels)?;
                 check()?;
                 monitor.check_transition()?;
-                if let Some(last) = previous {
-                    ensure!(
-                        !matches_node(last, &b.pixels, step_area)?,
-                        "previous screen returned; handoff"
-                    );
-                }
-                ensure!(
-                    monitor
-                        .timed("confirmation", || hit(graph, &b.pixels, step_area))?
-                        .id
-                        == node.id,
-                    "unstable screen; handoff"
-                );
+                monitor.timed("confirmation", || {
+                    scene::confirm(graph, previous, node, &b.pixels, step_area)
+                })?;
                 check()?;
                 monitor.confirm_transition(cursor.label(node))?;
                 progress.observing = false;
@@ -2562,7 +2456,7 @@ fn run_inner(
     let result = match result {
         Err(ref error)
             if fallback
-                && crate::repair::recoverable(error)
+                && activity::recoverable(error)
                 && !guard.try_exists()?
                 && !cancel.try_exists()?
                 && !stop.try_exists()? =>
@@ -2893,6 +2787,7 @@ mod navigate;
 mod recognition_tests;
 mod recording;
 mod sequence;
+mod tracking;
 mod trigger;
 mod wait;
 
@@ -3071,6 +2966,23 @@ fn motion_restart_failure_preserves_dispatch_without_retrying_capture() {
     assert_eq!(out["reason"], "post_input_capture_failed");
     assert_eq!(out["input_dispatched"], true);
     assert_eq!(out["rewards_verified"], false);
+}
+
+#[test]
+fn motion_read_failure_after_reopen_preserves_the_original_dispatch() {
+    let read = || motion_capture(Err(anyhow::anyhow!("frame unavailable")));
+    let no_retry = |_| panic!("no extra capture");
+    assert!(
+        MotionLog::default()
+            .finish(read(), "align", no_retry)
+            .is_err()
+    );
+    let mut log = MotionLog::default();
+    log.after_dispatch(json!({"dx":3}), || Ok(())).unwrap();
+    let out = log.finish(read(), "align", no_retry).unwrap();
+    assert_eq!(out["reason"], "post_input_capture_failed");
+    assert_eq!(out["dispatched_actions"], json!([{"dx":3}]));
+    assert_eq!(out["capture_error"], "frame unavailable");
 }
 
 #[test]

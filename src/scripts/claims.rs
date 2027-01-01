@@ -204,7 +204,7 @@ pub(super) fn run(root: &Path, api: &Local, a: &Value) -> Result<Value> {
         ch != "local"
             && a["action"] == "recover_rewards"
             && a["confirm_input"] == true
-            && repair::is_full_access_in(root)?,
+            && access::is_full_access_in(root)?,
         "full access and explicit reward recovery confirmation required"
     );
     let b = Binding::parse(ch, a)?;
@@ -259,7 +259,7 @@ pub(super) fn run(root: &Path, api: &Local, a: &Value) -> Result<Value> {
         store::verify_config(&recipe, &state)?;
         ensure!(
             preflight_memory(&recipe, a)?["guard_ok"] == true
-                && repair::is_full_access_in(root)?
+                && access::is_full_access_in(root)?
                 && !root.join("STOP").try_exists()?,
             "preflight changed"
         );
@@ -279,8 +279,9 @@ pub(super) fn run(root: &Path, api: &Local, a: &Value) -> Result<Value> {
         store::advance(root, &mut state, "prepared", None)?;
         return settle(root, api, &b, &recipe, &state);
     }
-    let reply = patrol::submit_start(api, json!({"action":"start","channel":ch,"tasks":[b.task]}))
-        .context("claim dispatch uncertain; do not resend")?;
+    let reply =
+        submission::submit_start(api, json!({"action":"start","channel":ch,"tasks":[b.task]}))
+            .context("claim dispatch uncertain; do not resend")?;
     let batch = reply["batchId"]
         .as_str()
         .filter(|s| runs::batch_id(s) && *s != b.batch)

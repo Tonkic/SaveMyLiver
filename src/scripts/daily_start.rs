@@ -3,35 +3,18 @@
 use super::*;
 use std::collections::BTreeSet;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Item {
-    pub channel: String,
-    pub channel_name: String,
-    pub game: String,
-    pub name: String,
-    pub label: String,
-    pub id: String,
-    pub blocked: Option<&'static str>,
-    // Only a digest crosses into the UI; no script arguments or local paths.
-    task_digest: String,
-    pin: String,
-}
+use crate::daily::{self, Item};
+use std::fs::File;
 
-#[cfg(all(test, windows))]
-impl Item {
-    pub(crate) fn example(id: &str, game: &str) -> Self {
-        Self {
-            channel: "ch1".into(),
-            channel_name: "分身 1".into(),
-            game: game.into(),
-            name: "每日任务".into(),
-            label: "完成日常后退出".into(),
-            id: id.into(),
-            blocked: None,
-            pin: "fixture".into(),
-            task_digest: "fixture".into(),
-        }
-    }
+struct Provider<'a, B> {
+    api: &'a B,
+    root: &'a Path,
+    port: u16,
+}
+struct Permit {
+    _lane: File,
+    _queue: File,
+    marker: std::path::PathBuf,
 }
 
 fn guards(root: &Path) -> Result<()> {
@@ -169,7 +152,7 @@ fn inspect(api: &impl Backend, port: u16) -> Result<Vec<Item>> {
             label: field(&card["label"]),
             blocked,
             task_digest: field(&card["task_digest"]),
-            pin: crate::plugins::hash(&serde_json::to_vec(&(port, card, entry, binding))?),
+            pin: crate::local_paths::hash(&serde_json::to_vec(&(port, card, entry, binding))?),
         });
     }
     Ok(items)
@@ -182,115 +165,122 @@ pub(crate) fn launch_confirmed(tasks: &[Item]) -> Result<Value> {
 }
 
 fn submit(api: &impl Backend, root: &Path, port: u16, review: &[Item]) -> Result<Value> {
-    ensure!(
-        (1..=MAX_TASKS_PER_RUN).contains(&review.len()),
-        "请核对任务数量"
-    );
-    let ch = &review[0].channel;
-    let mut ids = BTreeSet::new();
-    ensure!(
-        review
-            .iter()
-            .all(|t| t.channel == *ch && t.blocked.is_none() && ids.insert(t.id.as_str())),
-        "请核对同一分身的任务"
-    );
-    let _queue_lock =
-        dispatch::dispatch_guard_for(root, None).context("正在核对其他任务，请稍后重试")?;
-    let (_lock, marker) =
-        dispatch::dispatch_guard_for(root, Some(ch)).context("请先核对未决操作或运行中的任务")?;
-    guards(root)?;
-    ensure!(
-        lane_block(root, ch)?.is_none(),
-        "请核对当前分身的操作或巡检"
-    );
-    ensure!(repair::is_full_access_in(root)?, "启动需要完全访问");
-    let latest = inspect(api, port).context("未能复核任务，未启动")?;
-    let selected: Vec<_> = latest
-        .iter()
-        .filter(|t| ids.contains(t.id.as_str()))
-        .cloned()
-        .collect();
-    ensure!(selected == review, "任务、分身或顺序已变化，请重新检查");
-    window::channel_ready(
-        api,
-        ch,
-        Access::Input {
-            allow_parallel: false,
-        },
-    )
-    .context("分身未就绪或队列忙")?;
-    let last_list = api
-        .call("yomori_tasks", json!({"action":"list"}))
-        .context("无法复核任务，未启动")?;
-    let last_rows = assist::inventory(&last_list)?;
-    let mut seen = BTreeSet::new();
-    for row in last_rows {
+    daily::launch(&Provider { api, root, port }, review, MAX_TASKS_PER_RUN)
+}
+
+impl<B: Backend> daily::Tasks for Provider<'_, B> {
+    type Permit = Permit;
+    fn reserve(&self, ch: &str) -> Result<Permit> {
+        let root = self.root;
+        let (queue_lock, _) =
+            dispatch::dispatch_guard_for(root, None).context("正在核对其他任务，请稍后重试")?;
+        let (lane_lock, marker) = dispatch::dispatch_guard_for(root, Some(ch))
+            .context("请先核对未决操作或运行中的任务")?;
+        guards(root)?;
         ensure!(
-            seen.insert(queue::id(&row["taskId"])?.to_ascii_lowercase()),
-            "任务编号冲突"
+            lane_block(root, ch)?.is_none(),
+            "请核对当前分身的操作或巡检"
         );
+        ensure!(access::is_full_access_in(root)?, "启动需要完全访问");
+        Ok(Permit {
+            _queue: queue_lock,
+            _lane: lane_lock,
+            marker,
+        })
     }
-    let mut selected = last_rows
-        .iter()
-        .filter(|r| r["taskId"].as_str().is_some_and(|id| ids.contains(id)));
-    ensure!(
-        last_list["isRunning"] == false
-            && review
-                .iter()
-                .all(
-                    |item| selected.next().is_some_and(|row| row["taskId"] == item.id
-                        && row["channelId"] == *ch
-                        && row["enabled"] == true
-                        && row["badge"] == "空闲"
-                        && assist::fingerprint(row) == item.task_digest)
-                ),
-        "任务已变化，未启动"
-    );
-    let status = api
-        .call("yomori_status", json!({"log_lines":0}))
-        .context("无法复核队列，未启动")?;
-    frames::check_gpu_channel(&status, ch).context("分身状态已变化")?;
-    ensure!(
-        status["channels"]
-            .as_array()
-            .is_some_and(|channels| channels
-                .iter()
-                .filter(|c| c["id"]
-                    .as_str()
-                    .is_some_and(|id| id.eq_ignore_ascii_case(ch)))
-                .count()
-                == 1),
-        "分身编号冲突"
-    );
-    require_idle(&status, Some(ch)).context("队列状态已变化")?;
-    ensure!(repair::is_full_access_in(root)?, "访问权限已变化");
-    guards(root)?;
-    ensure!(
-        lane_block(root, ch)?.is_none(),
-        "当前分身状态已变化，请重新检查"
-    );
-    let tasks = review.iter().map(|t| &t.id).collect::<Vec<_>>();
-    let ids: Vec<_> = tasks.iter().map(|id| id.as_str()).collect();
-    let guard = claims::preflight(root, ch, &ids, None)?;
-    ensure!(
-        guard["guard_ok"] == true,
-        "内存不足或无法采样，请核对上一个游戏已退出后重试"
-    );
-    let logs = diagnosis::baseline(root, ch, &ids);
-    let req = json!({"action":"start","channel":ch,"tasks":tasks});
-    // This local operation ID is not a controller request ID. Publish a complete
-    // record before submission, never replacing an existing receipt.
-    dispatch::record_pending(
-        &marker,
-        json!({"format":2,"kind":"daily_start","channel_id":ch,"task_ids":tasks}),
-    )?;
-    let reply = patrol::submit_start(api, req).context("启动回执待核对，勿重复启动")?;
-    ensure!(reply["started"] == true, "启动回执不明，请核对原分身");
-    std::fs::remove_file(marker).context("已提交，请核对未决标记")?;
-    diagnosis::save(root, ch, &reply, logs);
-    Ok(
-        json!({"channel_id":ch,"submitted":review.len(),"batch_id":reply["batchId"],"rewards_verified":false}),
-    )
+    fn inventory(&self) -> Result<Vec<Item>> {
+        inspect(self.api, self.port)
+    }
+    fn confirm_tasks(&self, ch: &str, review: &[Item], ids: &BTreeSet<&str>) -> Result<()> {
+        let api = self.api;
+        let last_list = api
+            .call("yomori_tasks", json!({"action":"list"}))
+            .context("无法复核任务，未启动")?;
+        let last_rows = assist::inventory(&last_list)?;
+        let mut seen = BTreeSet::new();
+        for row in last_rows {
+            ensure!(
+                seen.insert(queue::id(&row["taskId"])?.to_ascii_lowercase()),
+                "任务编号冲突"
+            );
+        }
+        let mut selected = last_rows
+            .iter()
+            .filter(|r| r["taskId"].as_str().is_some_and(|id| ids.contains(id)));
+        ensure!(
+            last_list["isRunning"] == false
+                && review
+                    .iter()
+                    .all(
+                        |item| selected.next().is_some_and(|row| row["taskId"] == item.id
+                            && row["channelId"] == ch
+                            && row["enabled"] == true
+                            && row["badge"] == "空闲"
+                            && assist::fingerprint(row) == item.task_digest)
+                    ),
+            "任务已变化，未启动"
+        );
+        Ok(())
+    }
+    fn submit_once(&self, permit: Permit, ch: &str, ids: &[&str]) -> Result<Value> {
+        let root = self.root;
+        ensure!(access::is_full_access_in(root)?, "访问权限已变化");
+        guards(root)?;
+        ensure!(
+            lane_block(root, ch)?.is_none(),
+            "当前分身状态已变化，请重新检查"
+        );
+        let guard = claims::preflight(root, ch, ids, None)?;
+        ensure!(
+            guard["guard_ok"] == true,
+            "内存不足或无法采样，请核对上一个游戏已退出后重试"
+        );
+        let logs = diagnosis::baseline(root, ch, ids);
+        let req = json!({"action":"start","channel":ch,"tasks":ids});
+        dispatch::record_pending(
+            &permit.marker,
+            json!({"format":2,"kind":"daily_start","channel_id":ch,"task_ids":ids}),
+        )?;
+        let reply =
+            submission::submit_start(self.api, req).context("启动回执待核对，勿重复启动")?;
+        ensure!(reply["started"] == true, "启动回执不明，请核对原分身");
+        std::fs::remove_file(&permit.marker).context("已提交，请核对未决标记")?;
+        diagnosis::save(root, ch, &reply, logs);
+        Ok(reply["batchId"].clone())
+    }
+}
+
+impl<B: Backend> daily::Connection for Provider<'_, B> {
+    fn require_ready(&self, ch: &str) -> Result<()> {
+        window::channel_ready(
+            self.api,
+            ch,
+            Access::Input {
+                allow_parallel: false,
+            },
+        )
+        .context("分身未就绪或队列忙")
+    }
+    fn confirm_idle(&self, ch: &str) -> Result<()> {
+        let api = self.api;
+        let status = api
+            .call("yomori_status", json!({"log_lines":0}))
+            .context("无法复核队列，未启动")?;
+        frames::check_gpu_channel(&status, ch).context("分身状态已变化")?;
+        ensure!(
+            status["channels"]
+                .as_array()
+                .is_some_and(|channels| channels
+                    .iter()
+                    .filter(|c| c["id"]
+                        .as_str()
+                        .is_some_and(|id| id.eq_ignore_ascii_case(ch)))
+                    .count()
+                    == 1),
+            "分身编号冲突"
+        );
+        require_idle(&status, Some(ch)).context("队列状态已变化")
+    }
 }
 
 #[cfg(test)]
@@ -346,7 +336,7 @@ mod tests {
         assert!(!format!("{items:?}").contains("private"));
         let launch = |items: &[Item]| submit(&api, root, 23100, items);
         assert!(launch(&items[..2]).is_err());
-        repair::configure_access_mode_in(root, "full")?;
+        access::configure_access_mode_in(root, "full")?;
         assert!(launch(&items).is_err() && launch(&[]).is_err());
         assert!(submit(&api, root, 23101, &items[..2]).is_err());
         let rows = api.list.borrow().clone();
@@ -397,7 +387,7 @@ mod tests {
     fn history_only_blocks_the_affected_lane_not_the_whole_picker() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
-        repair::configure_access_mode_in(root, "full")?;
+        access::configure_access_mode_in(root, "full")?;
         let api = Fake::new();
         let mut items = inspect(&api, 23100)?;
         items[1].channel = "two".into();
@@ -433,7 +423,7 @@ mod tests {
     fn lost_receipt_blocks_another_launch() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
-        repair::configure_access_mode_in(root, "full")?;
+        access::configure_access_mode_in(root, "full")?;
         let api = Fake {
             lost: true,
             ..Fake::new()

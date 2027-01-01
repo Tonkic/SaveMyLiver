@@ -370,7 +370,7 @@ pub fn capture(api: &Local, t: &Target, args: &Value) -> Result<Value> {
             DynamicImage::ImageRgb8(collage)
         } else {
             if args["auto_annotate"] == true {
-                let run = crate::monitor::latest(&t.alias)?;
+                let run = crate::journal::live::read(&t.alias)?;
                 debug =
                     json!({"run_id":run["id"],"focus":run["focus"],"diagnosis":run["diagnosis"]});
                 frame.pixels = overlay(frame.pixels, &run["focus"], capture_region)?;

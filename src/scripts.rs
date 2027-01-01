@@ -4,9 +4,10 @@
 use crate::{
     dispatch,
     event::{Graph, Node},
-    frames, packs,
+    frames,
+    local_paths::access,
+    packs,
     queue::{self, Access, QueueState, channel_queue, queue_state},
-    repair,
     window::{self, Target},
     yomori::{Backend, Local},
 };
@@ -27,6 +28,7 @@ pub(crate) mod patrol;
 pub(crate) mod providers;
 mod queue_policy;
 mod skills;
+mod submission;
 mod transfer;
 use crate::system_resources;
 use queue_policy::{Phase, TaskScope};
@@ -1070,7 +1072,9 @@ fn match_watch_frame(
             WatchRule::Packs(packs) => {
                 for (pack_id, graph) in packs {
                     for node in &graph.nodes {
-                        if node.call.is_none() && window::matches_node(node, img, area)? {
+                        if node.call.is_none()
+                            && crate::modules::scene::matches_node(node, img, area)?
+                        {
                             return Ok(Some(format!("{pack_id}::{}", node.id)));
                         }
                     }
@@ -1480,7 +1484,7 @@ pub fn run(args: &Value) -> Result<Value> {
         );
     }
     let root = packs::home()?;
-    let full = repair::is_full_access_in(&root)?;
+    let full = access::is_full_access_in(&root)?;
     let api = Local::new()?;
     let proto = api.protocol()?;
     ensure!(proto.tasks, "Yomori yomori_tasks tool unavailable");
@@ -1976,7 +1980,7 @@ where
             .context("missing tasks array from yomori_tasks")?;
         resolve_task_refs(rows, &refs, channel_filter.as_deref())?
     };
-    let (lock, _guard) = dispatch::dispatch_guard_for(root, Some(&channel_id))?;
+    let (lock, marker) = dispatch::dispatch_guard_for(root, Some(&channel_id))?;
     let access = if args["patrol"] == true {
         let lane = patrol::snapshot(api, &channel_id, &resolved[0].task_id)?;
         patrol::check_lane(&lane, &channel_id)?;
@@ -2017,7 +2021,7 @@ where
         ));
     }
     let logs = diagnosis::baseline(root, &channel_id, &task_ids);
-    let start_reply = patrol::dispatch(
+    let start_reply = submission::dispatch(
         api,
         root,
         &channel_id,
@@ -2028,6 +2032,7 @@ where
             "channel": channel_id,
             "tasks": task_ids
         }),
+        &marker,
     )?;
     diagnosis::save(root, &channel_id, &start_reply, logs);
     Ok((channel_id, resolved, (start_reply, pre_outcome), lock))
@@ -2274,7 +2279,6 @@ mod tests {
 
     #[test]
     fn ordinary_start_never_hands_off_a_refusal_or_retries_a_lost_reply() -> Result<()> {
-        let tmp = tempfile::tempdir()?;
         for wait in [true, false] {
             for reply in [
                 Some(json!({"started":false})),
@@ -2283,6 +2287,7 @@ mod tests {
                 Some(json!({"error":"refused"})),
                 None,
             ] {
+                let tmp = tempfile::tempdir()?;
                 let mut mock = MockYomori::new(vec![status_json(false)]);
                 let expected = if reply.is_some() {
                     "start rejected"
@@ -2302,6 +2307,16 @@ mod tests {
                     panic!("unexpected handoff")
                 };
                 assert!(error.to_string().contains(expected), "{error}");
+                assert!(dispatch::has_any_input_pending(tmp.path())?);
+                let retry = start_checked(
+                    &mock,
+                    tmp.path(),
+                    &json!({"task":"t_daily","wait":wait}),
+                    true,
+                    |_| Ok(()),
+                    |_| Ok(PreStartResult::Proceed(())),
+                );
+                assert!(matches!(retry, Err(e) if e.to_string().contains("unresolved operation")));
                 assert_eq!(
                     mock.calls
                         .borrow()

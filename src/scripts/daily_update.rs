@@ -1,7 +1,9 @@
 //! One reviewed change at a time. Yomori owns the inventory, task settings and queue.
 use super::patrol;
 use crate::{
-    dispatch, packs, plugins, queue, repair,
+    dispatch,
+    local_paths::access,
+    packs, plugins, queue,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -209,7 +211,7 @@ fn execute(api: &impl Backend, root: &Path, port: u16, args: &Value) -> Result<V
         ensure!(
             args["confirm_update"] == true
                 && queue::digest(&args["digest"])
-                && repair::is_full_access_in(root)?,
+                && access::is_full_access_in(root)?,
             "full access, confirm_update and digest required"
         );
         safe(root)?;

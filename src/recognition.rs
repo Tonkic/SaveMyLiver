@@ -1291,6 +1291,16 @@ pub enum OcrEngineMode {
 }
 
 impl OcrEngineMode {
+    // An explicit language always wins. Callers decide whether a query permits a cached model default.
+    pub(crate) fn language(self, args: &Value, allow_cached: bool) -> Option<&str> {
+        args.get("ocr_language")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                (self == Self::Onnx || (allow_cached && crate::ocr_onnx::models_present()))
+                    .then_some("multi")
+            })
+    }
+
     pub fn parse(raw: Option<&Value>) -> Result<Self> {
         use anyhow::Context;
         match raw {
@@ -1308,6 +1318,16 @@ impl OcrEngineMode {
             },
         }
     }
+}
+
+#[test]
+fn language_defaults_do_not_force_a_model_lookup() {
+    let empty = Value::Null;
+    assert_eq!(OcrEngineMode::Auto.language(&empty, false), None);
+    assert_eq!(OcrEngineMode::Winrt.language(&empty, false), None);
+    assert_eq!(OcrEngineMode::Onnx.language(&empty, false), Some("multi"));
+    let explicit = serde_json::json!({"ocr_language":"en"});
+    assert_eq!(OcrEngineMode::Onnx.language(&explicit, true), Some("en"));
 }
 
 #[test]

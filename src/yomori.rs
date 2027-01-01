@@ -1,4 +1,4 @@
-use crate::repair;
+use crate::local_paths::access;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{blocking::Client, redirect, retry};
 use serde_json::{Value, json};
@@ -299,7 +299,7 @@ impl Local {
         let list = self.rpc("tools/list", json!({}))?;
         Ok(json!({
             "port": self.port,
-            "access_mode": repair::access_mode().unwrap_or("standard"),
+            "access_mode": access::access_mode().unwrap_or("standard"),
             "tools": list["tools"]
         }))
     }
@@ -498,7 +498,7 @@ impl Local {
             "none"
         };
         let out = json!({
-            "access_mode": repair::access_mode().unwrap_or("standard"),
+            "access_mode": access::access_mode().unwrap_or("standard"),
             "controller_version": status.get("controllerVersion").cloned().unwrap_or(Value::Null),
             "channels": channels,
             "control_allowed": status["controlAllowed"],

@@ -153,7 +153,7 @@ impl Handler for Worker {
                 }
                 self.controls.handle(call, &request, &mut self.frames, || {
                     let root = crate::local_paths::home().map_err(|_| Failure::Unavailable)?;
-                    if !crate::repair::is_full_access_in(&root).unwrap_or(false) {
+                    if !crate::local_paths::access::is_full_access_in(&root).unwrap_or(false) {
                         return Err(Failure::Denied);
                     }
                     if Store::pending(call.session).unwrap_or(true) {

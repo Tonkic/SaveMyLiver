@@ -134,7 +134,7 @@ impl Run {
         self.data["history"] = json!([]);
         let p = self.history_path();
         if self.data["mode"] == "event_execute" && p.try_exists()? {
-            let meta = packs::plain(&p)?;
+            let meta = crate::local_paths::plain(&p)?;
             ensure!(
                 meta.is_file() && meta.len() < 65536,
                 "invalid action history"
@@ -156,7 +156,7 @@ impl Run {
             h.remove(0);
         }
         h.push(item);
-        crate::plugins::atomic(
+        crate::local_paths::atomic(
             &self.history_path(),
             &serde_json::to_vec(&self.data["history"])?,
         )
@@ -231,7 +231,7 @@ impl Run {
             if code == "terminal_confirmed" {
                 self.data["history"] = json!([]);
             }
-            crate::plugins::atomic(
+            crate::local_paths::atomic(
                 &self.history_path(),
                 &serde_json::to_vec(&self.data["history"])?,
             )?;

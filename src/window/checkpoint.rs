@@ -47,7 +47,7 @@ impl Saved {
     }
 
     fn current(&self) -> Result<Value> {
-        let latest = monitor::latest(&self.target.alias)?;
+        let latest = crate::repair::latest(&self.target.alias)?;
         self.verify_record(&latest)?;
         Ok(latest)
     }
@@ -68,7 +68,7 @@ impl Saved {
     }
 
     pub(super) fn claim(&self) -> Result<std::fs::File> {
-        let decision = monitor::decision_lock(&self.target.alias)?;
+        let decision = crate::journal::live::decision_lock(&self.target.alias)?;
         self.current()?;
         let mut map = slots()
             .lock()

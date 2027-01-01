@@ -8,6 +8,7 @@ code:
   paths:
     - src/desktop/onboarding/quick.rs
     - src/scripts/daily_start.rs
+    - src/daily.rs
 ---
 
 # 一键每日：确认的是哪一组任务？
@@ -17,7 +18,7 @@ code:
 ## 从界面追到提交
 
 1. `src/desktop/onboarding/quick.rs`：`daily_actions` 在运行中打开监控；空闲且可用时进入确认。`open_review` 固定展示对象，仅在唯一可用时预选。后台清单迟到不能换掉复选框对应的任务。
-2. `review_quick` 按分身确认。`src/scripts/daily_start.rs` 的 `check` / `inspect` 只读检查绑定和就绪状态。`submit` 只接受同分身、不重复的 1 至 16 项。先取全局锁再取分身锁，复核完全访问、未决操作、任务顺序和摘要、通道输入权、空闲状态与内存。检查结果不是持续有效的授权。
+2. `review_quick` 按分身确认。`src/daily.rs` 的 `launch` 只依赖 `Connection` 和 `Tasks`，要求同分身、不重复的 1 至 16 项。`src/scripts/daily_start.rs` 的 `Provider` 先取全局锁再取分身锁，复核完全访问、未决操作、任务顺序和摘要、通道输入权、空闲状态与内存。`check` / `inspect` 的清单不是持续有效的授权。
 3. 发送前先写 `daily_start` 未决标记。只有 `started: true` 才进入移除标记的分支。回执不明时保留标记，核对原分身，不再提交。操作编号不是主控请求编号；恢复条件查 `src/admin/input.rs` 和 `docs/evidence-memory.md`。
 
 ## 三个不能互推的结果

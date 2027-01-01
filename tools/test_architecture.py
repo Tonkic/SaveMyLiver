@@ -2,10 +2,43 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tools.check_architecture import references, scan, violations
+from tools.check_architecture import policy_violations, references, scan, violations
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_rules_cannot_construct_providers_or_dispatch_sibling_business(self):
+        for owner, bad in [
+            ('service/catalog.rs', 'use super::{ports::PackReader, adapters::Runtime};'),
+            ('service/research.rs', 'use crate::{queue, service::catalog};'),
+            ('service/ports.rs', 'use crate::yomori::Local;'),
+            ('service/routing.rs', 'crate::native_session::status();'),
+            ('service/takeover.rs', 'super::author::run();'),
+            ('service/upgrade.rs', 'use std::{collections::HashSet, fs::File};'),
+            ('daily.rs', 'std::process::Command::new("x");'),
+            ('modules/activity.rs', 'use crate::plugins;'),
+            ('window/navigate.rs', 'use super::{align::Matcher, Target};'),
+            ('window/align.rs', 'crate::window::navigate::execute();'),
+        ]:
+            with self.subTest(owner=owner, bad=bad):
+                errors = list(policy_violations(owner, '// example\n' + bad))
+                self.assertTrue(errors)
+                self.assertIn(f'src/{owner}:2', errors[0])
+
+    def test_ports_and_test_only_bindings_are_allowed(self):
+        code = '''use super::ports::PackReader;
+use crate::{event, modules, queue};
+let example = "crate::window::run()";
+#[cfg(test)] mod tests { use crate::service::adapters::Runtime; }'''
+        self.assertFalse(list(policy_violations('service/catalog.rs', code)))
+        self.assertTrue(list(policy_violations('service/catalog.rs', code + '\nuse std::net;')))
+        self.assertFalse(list(policy_violations('window/navigate.rs', 'use super::tracking::Matcher;')))
+
+    def test_no_reintroduction_of_runtime_back_edges(self):
+        for edge in [('exploration', 'window'), ('exploration', 'plugins'), ('scripts', 'repair'),
+                     ('monitor', 'repair'), ('daily', 'scripts'), ('steering', 'window'),
+                     ('window', 'ocr_onnx'), ('journal', 'repair'), ('packs', 'plugins')]:
+            self.assertTrue(list(violations({edge: 'where'}, set())), edge)
+
     def test_ignore_examples_and_keep_grouped_imports(self):
         src = '''// crate::desktop
 /* crate::service */ let example = r#"crate::desktop"#;

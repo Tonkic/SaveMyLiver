@@ -1,5 +1,7 @@
 //! Resolve all pinned dependencies before opening any window. Calls are control flow, not input.
+pub(crate) mod activity;
 mod cursor;
+pub(crate) mod scene;
 mod simulation;
 
 use crate::event::{self, Graph, Node};

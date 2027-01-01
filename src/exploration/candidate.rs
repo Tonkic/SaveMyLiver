@@ -197,8 +197,11 @@ pub fn create(dir: &Path, t: &Value, pin: &Value, version: &str) -> Result<Value
         json!({"candidate":candidate,"pack":b.meta.id,"version":b.meta.version,"digest":b.program()?.digest,"version_digest":pin,"verified_edges":edges,"review_required":true,"input_authorized":false,"installed":false,"published":false}),
     )
 }
-pub fn install(a: &Value) -> Result<Value> {
-    crate::repair::require_full_access()?;
+pub(crate) fn install(
+    a: &Value,
+    commit: impl FnOnce(Bundle, &str) -> Result<Value>,
+) -> Result<Value> {
+    crate::local_paths::access::require_full_access()?;
     ensure!(
         a["confirm_install"] == true
             && a.as_object().is_some_and(|o| o.keys().all(|k| matches!(
@@ -223,18 +226,19 @@ pub fn install(a: &Value) -> Result<Value> {
         "stale candidate"
     );
     let b = reviewed(&dir, &t, c)?;
-    crate::plugins::install_reviewed(b, queue::id(&a["expected_base"])?)
+    commit(b, queue::id(&a["expected_base"])?)
 }
 #[test]
 fn candidate_needs_every_edge_and_untampered_evidence() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
-    let mut t = policy::new_task(&run(&json!({"action":"help"}))?["start"])?;
+    let mut t = policy::new_task(&run(&Offline, &json!({"action":"help"}))?["start"])?;
     t["regions"] = json!([[0, 0, 8, 8]]);
     t["rounds"] =
         json!([{"round_id":"r","state":"sealed","size":[32,32],"pending":false,"dropped":0}]);
     let graph = json!({"entry":"a","budget":1,"size":[32,32],"nodes":[{"id":"a","region":[0,0,8,8],"sha256":"a".repeat(64),"skill":"click","click":[1,1],"next":["b"]},{"id":"b","region":[0,0,8,8],"sha256":"b".repeat(64),"next":[]}]});
     let version = versions::run(
+        &Offline,
         dir,
         &mut t,
         &json!({"action":"stage","round_id":"r","pack":"demo","graphs":{"demo":graph},"reason":"manual","expected_revision":0}),

@@ -21,6 +21,8 @@
 
 `event_execute` 在新版输入成功后，若无法确认旧显存流已关闭、复核窗口或重开显存流，会返回 `handoff: true` 和 `reason: post_input_capture_failed`。`game_input` 在派发后无法提供请求的附图时也会这样交接。
 
+对准和导航已派发动作后，即使帧流重开成功，后续取帧仍可能失败。此时按 `post_input_capture_failed` 交接，查看 `dispatched_actions`，不要重试位移或自动反向复位。首次输入前的取帧错误不表示已派发。
+
 如果同时看到 `input_stage: preposition` 和 `click_dispatched: false`，本步只派发了指针移动，尚未点击。`trace` 仅保留此前的动作。不要把 `input_dispatched: true` 当成本步点击成功的证据，也不要直接补点。
 
 `game_align` 和 `game_navigate` 在派发后重开帧流失败时，立即停止，`dispatched_actions` 按顺序列出已发送的位移或按键，包括最后一次。若动作报告已经生成、只有结果附图失败，则保留原报告，用 `motion_reason` 表示原停止原因。没有派发输入时，附图错误不算输入后交接。
@@ -44,7 +46,7 @@
 
 在用户目录创建 `STOP` 文件可阻止后续活动点击、按键和 `game_input` 的新动作，并中断直接输入的本地等待。它不能撤回已发出的请求，也不等于队列已经停止。只读观察工具（`game_view`、`game_observe`、`event_handoff`）不占用通道派发锁，也不受未决标记或队列运行状态阻塞。
 
-执行器按通道建立 `runs/rust-daily/input.<channel_id>.pending`，也识别旧版全局 `runs/rust-daily/input.pending`。新记录先写完再发布，不覆盖旧记录。`input_status` 区分 `command`（带请求号的输入）、`lease`（租约）、`stateless`（无请求号的输入）、`post_dispatch`（派发后状态不明）和 `daily_start`（每日启动）。`lease` 可附带会话代号，供排查使用。旧空记录仍显示 `legacy:true`，不推断操作类型。
+执行器按通道建立 `runs/rust-daily/input.<channel_id>.pending`，也识别旧版全局 `runs/rust-daily/input.pending`。新记录先写完再发布，不覆盖旧记录。`input_status` 区分 `command`（带请求号的输入）、`lease`（租约）、`stateless`（无请求号的输入）、`post_dispatch`（派发后状态不明）、`script_start`（普通脚本提交）和 `daily_start`（每日启动）。`lease` 可附带会话代号，供排查使用。旧空记录仍显示 `legacy:true`，不推断操作类型。
 
 - **v1 租约输入**：遇到 `STOP` 仍尝试松开按键和鼠标、关闭租约。仅本地等待中断且派发和释放均已确认时，移除本次标记。若按下、移动或原子点击的回执存疑，即使租约已关闭，仍保留标记。
 - **v2 通道输入**：`commands` 发送前记录通道、请求号、时间和预期投递数，不写入按键或正文。正常收到完整成功回执后，批次按原计划继续。明确拒绝且已核实未派发和释放时，结束批次并移除本次标记。
@@ -78,6 +80,8 @@
 脚本启动回执未确认时，用 `script_run` 的 `action: "status"` 核对原通道；巡检任务还要查 `script_patrol` 的 `status`。一次空闲快照不能排除延迟启动，也不能证明输入已释放。如果还未观察到运行就遇到 `STOP`，仅见 `idle` 时仍返回 `queue_idle: false`。核实脚本状态和输入释放前，不要重复启动或接管输入。
 
 管理器 **一键每日** 按分身检查。某个分身上次操作待核对时，仍可选择其他就绪分身。若所有分身都不能启动，先检查 `STOP`、旧全局输入记录 `input.pending`、旧每日记录 `pending.json` 和 `pending-scope.json`，再查每日配置变更是否已结束。启动前还要确认队列和所选分身空闲。切换分身环境不处理游戏回执，原记录保留。
+
+普通 `script_run start` 在原通道写入 `script_start` 后才发送。明确受理并带批次编号，或旧版返回 `started:true` 且没有批次编号，才移除记录。拒绝、回执丢失、批次字段冲突或清理失败时保留标记。先查原通道队列、实际效果和输入释放，再按本页的人工复核流程处理。`operation_id` 不能作为主控请求号，`batch_id` 和 `batchId` 表示同一批次，不代表任务已完成。
 
 提交前，管理器在原通道创建 `input.<通道标识>.pending`，主控明确返回启动成功后移除。新记录包含 `kind:"daily_start"`、通道、任务编号列表、提交时间 `created_at`（Unix 秒）和本地 `operation_id`。这个编号不是主控的键鼠 `request_id`。`input_status` 只展示这些信息，不重发。旧空记录也可能来自脚本启动，不能据此推断某个按键失败。
 

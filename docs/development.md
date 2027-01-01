@@ -12,6 +12,9 @@
 | 要改什么 | 从哪里读起 | 至少保留的行为 |
 | --- | --- | --- |
 | CLI、MCP、工具参数 | [入口](../src/main.rs) → [分派](../src/service.rs) `dispatch`、`invoke` | 校验失败不派发；回执未写完不能切换版本。 |
+| 分身、活动包、交接证据和攻略 | [能力声明](../src/service/ports.rs) → [查询提供方](../src/service/adapters/queries.rs)；[路由选择](../src/service/routing.rs)与[后端装配](../src/service/adapters/routes.rs)分开 | 离线查询不启动控制器，显式路由失败不改派。 |
+| 一键每日 | [规则](../src/daily.rs) `launch` → [任务提供方](../src/scripts/daily_start.rs) → [共用提交](../src/scripts/submission.rs) | 锁内复核原顺序和摘要，未决回执不重提。不要从每日入口调用活动或接管业务。 |
+| 活动判断与导航 | [授权限制](../src/modules/activity.rs)、[同帧匹配](../src/modules/scene.rs)、[转向计算](../src/steering.rs)和[跟踪适配器](../src/window/tracking.rs) | 策略不打开窗口。前后帧不能拼凑锚点，检测到歧义不移动。 |
 | 活动包与执行 | [目录](../src/packs.rs)或[归档](../src/bundle.rs)提供图数据 → [模块解析器](../src/modules.rs)和[单图校验](../src/event.rs) → [执行游标](../src/modules/cursor.rs)，供[离线回放](../src/modules/simulation.rs)与[窗口执行](../src/window.rs)使用 | 解析器自己计算摘要，拒绝冲突的依赖。同一子图重复调用仍受上层预算限制。已派发但结果未知时保留证据，不补点。 |
 | [探索记录](exploration.md) | [编排](../src/exploration.rs)、[受限事件](../src/exploration_evidence.rs)、[合成测试](../src/exploration/tests.rs) | 记录许可不传递到输入。未订阅不额外取帧，写入不得阻挡释放。 |
 | 操作示教 | [记录契约](../src/demonstration.rs) → [本机存储](../src/demonstration/store.rs)、[证据转换](../src/demonstration/draft.rs)和[合成用例](../src/demonstration/tests.rs) | 不接管输入，不从诊断日志反推操作；无法核对的步骤阻断整条草稿。 |
@@ -83,6 +86,8 @@ git status -sb -uall
 ```
 
 `--show` 列出显式引用和首个位置。遇到 `new reciprocal dependency`，读两个方向的引用。遇到 `remove obsolete exception`，确认引用已移除后删除相应例外。`forbidden dependency` 会列出越过受保护边界的路径，逐跳核对读取方是否只需要一个更小的能力。
+
+`POLICIES` 按生产文件列出业务可引用的模型、规则和接口。新增规则同时登记父模块声明并补违规样例。`forbidden policy dependency` 表示业务越过了这条边界。先把文件操作、网络请求或设备构造放回提供方，不要把提供方加入业务白名单。
 
 `multi-hop cycle` 表示去掉双向引用后仍有环，必须解除。`cycle:` 列出包括双向边在内的多跳环路示例，便于复核。每条边只找一条最短的非直接返回路径，不枚举所有环。检查只识别常见 Rust 路径和分组导入，不解析所有宏、别名或条件编译；不能代替代码审阅和编译。
 

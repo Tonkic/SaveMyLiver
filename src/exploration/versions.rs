@@ -85,7 +85,7 @@ fn draft(dir: &Path, t: &Value, a: &Value) -> Result<Value> {
     out["revision"] = t["revision"].clone();
     Ok(out)
 }
-fn stage(dir: &Path, t: &mut Value, a: &Value) -> Result<Value> {
+fn stage(provider: &impl Source, dir: &Path, t: &mut Value, a: &Value) -> Result<Value> {
     let parent = &a["parent_version"];
     let base = &a["base_pack"];
     let draft = &a["draft_digest"];
@@ -130,7 +130,7 @@ fn stage(dir: &Path, t: &mut Value, a: &Value) -> Result<Value> {
         let b = if !parent.is_null() {
             bundle(dir, t, parent)?
         } else {
-            let b = crate::plugins::get(queue::id(base)?)?;
+            let b = provider.base(queue::id(base)?)?;
             ensure!(a["base_digest"] == b.program()?.digest, "base changed");
             b
         };
@@ -191,14 +191,14 @@ fn revision(t: &Value, a: &Value) -> Result<()> {
     );
     Ok(())
 }
-pub fn run(dir: &Path, t: &mut Value, a: &Value) -> Result<Value> {
+pub(super) fn run(provider: &impl Source, dir: &Path, t: &mut Value, a: &Value) -> Result<Value> {
     ensure!(
         now()? < t["expires"].as_u64().context("invalid expiry")?,
         "expired"
     );
     match a["action"].as_str() {
         Some("draft") => draft(dir, t, a),
-        Some("stage") => stage(dir, t, a),
+        Some("stage") => stage(provider, dir, t, a),
         Some("checkout") => {
             revision(t, a)?;
             bundle(dir, t, &a["version_digest"])?;

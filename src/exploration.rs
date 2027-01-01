@@ -18,6 +18,32 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+pub(crate) trait Source {
+    fn target(&self, args: &Value) -> Result<(Target, Value)>;
+    fn base(&self, id: &str) -> Result<crate::bundle::Bundle>;
+}
+pub(crate) trait Trial: Source {
+    fn execute(&self, name: &str, args: &Value, program: crate::modules::Program) -> Result<Value>;
+}
+
+#[cfg(test)]
+struct Offline;
+#[cfg(test)]
+impl Source for Offline {
+    fn target(&self, _: &Value) -> Result<(Target, Value)> {
+        panic!("offline exploration must not probe a window")
+    }
+    fn base(&self, _: &str) -> Result<crate::bundle::Bundle> {
+        panic!("unexpected installed pack lookup")
+    }
+}
+#[cfg(test)]
+impl Trial for Offline {
+    fn execute(&self, _: &str, _: &Value, _: crate::modules::Program) -> Result<Value> {
+        panic!("no trial execution")
+    }
+}
+
 struct Session {
     dir: PathBuf,
     activity: String,
@@ -89,7 +115,14 @@ fn status(t: &Value, dir: &Path) -> Value {
     let orphan = last["state"] == "open" && store::lock(dir, "writer").is_ok();
     json!({"exploration_id":t["exploration_id"],"scope":t["scope"],"created":t["created"],"goal":t["goal"],"limits":t["limits"],"spent":t["spent"],"expires":t["expires"],"revision":t["revision"],"rounds":rounds.len(),"round_id":last["round_id"],"activity_id":last["activity_id"],"state":if orphan {json!("incomplete")}else{last["state"].clone()},"steps":last["steps"],"dropped":last["dropped"],"pending":last["pending"],"stopped":t["stopped"]==true,"testing":t["testing"],"best_observed":t["best_observed"],"stable":t["stable"],"candidate":t["candidate"],"last_result":last["outcome"],"input_authorized":false})
 }
-fn begin(base: &Path, dir: PathBuf, mut t: Value, a: &Value, writer: File) -> Result<Value> {
+fn begin(
+    source: &impl Source,
+    base: &Path,
+    dir: PathBuf,
+    mut t: Value,
+    a: &Value,
+    writer: File,
+) -> Result<Value> {
     ensure!(
         SESSION.with_borrow(Option::is_none),
         "finish the active round first"
@@ -102,7 +135,7 @@ fn begin(base: &Path, dir: PathBuf, mut t: Value, a: &Value, writer: File) -> Re
             && rounds.last().is_none_or(|r| r["state"] == "sealed"),
         "round limit or unresolved round"
     );
-    let (target, generation) = crate::window::exploration_target(a)?;
+    let (target, generation) = source.target(a)?;
     let game = target
         .process_exe
         .as_deref()
@@ -152,7 +185,7 @@ fn begin(base: &Path, dir: PathBuf, mut t: Value, a: &Value, writer: File) -> Re
     });
     Ok(status(&t, &dir))
 }
-pub fn run(a: &Value) -> Result<Value> {
+pub(crate) fn run(source: &impl Source, a: &Value) -> Result<Value> {
     let action = policy::validate(a)?;
     if action == "help" {
         return Ok(
@@ -168,7 +201,7 @@ pub fn run(a: &Value) -> Result<Value> {
         let dir = base.join(queue::id(&t["exploration_id"])?);
         fs::create_dir(&dir)?;
         let writer = store::lock(&dir, "writer")?;
-        let result = begin(&base, dir.clone(), t, a, writer);
+        let result = begin(source, &base, dir.clone(), t, a, writer);
         if result.is_err() {
             let _ = fs::remove_file(dir.join("writer.lock"));
             let _ = fs::remove_dir(dir);
@@ -192,7 +225,14 @@ pub fn run(a: &Value) -> Result<Value> {
         return Ok(status(&t, &dir));
     }
     if action == "begin_round" {
-        return begin(&base, dir, t, a, guard.context("round already active")?);
+        return begin(
+            source,
+            &base,
+            dir,
+            t,
+            a,
+            guard.context("round already active")?,
+        );
     }
     if action == "promote" {
         ensure!(!mine, "close the current round before promotion");
@@ -211,7 +251,7 @@ pub fn run(a: &Value) -> Result<Value> {
         action,
         "draft" | "stage" | "versions" | "compare" | "checkout"
     ) {
-        return versions::run(&dir, &mut t, a);
+        return versions::run(source, &dir, &mut t, a);
     }
     let index = t["rounds"]
         .as_array()
@@ -290,7 +330,8 @@ pub fn run(a: &Value) -> Result<Value> {
 fn increment(t: &mut Value, k: &str, n: u64) {
     t[k] = json!(t[k].as_u64().unwrap_or_default().saturating_add(n));
 }
-pub fn capture(
+pub(crate) fn capture(
+    provider: &impl Trial,
     name: &str,
     id: Option<&str>,
     args: Value,
@@ -304,10 +345,11 @@ pub fn capture(
             .as_ref()
             .filter(|s| s.activity == id)
             .context("inactive exploration; check exploration status and activity_id")?;
-        record_call(s, name, id, args, run)
+        record_call(provider, s, name, id, args, run)
     })
 }
 fn record_call(
+    provider: &impl Trial,
     s: &Session,
     name: &str,
     id: &str,
@@ -371,16 +413,15 @@ fn record_call(
     }
     if !script {
         args["auto_connect"] = json!(false);
-        let verified =
-            crate::window::exploration_target(&args).is_ok_and(|(target, generation)| {
-                generation == s.generation
-                    && target.channel_id == s.target.channel_id
-                    && target.window_identity == s.target.window_identity
-                    && target.window_ref == s.target.window_ref
-                    && target.size == s.target.size
-                    && target.client_origin == s.target.client_origin
-                    && target.process_exe == s.target.process_exe
-            });
+        let verified = provider.target(&args).is_ok_and(|(target, generation)| {
+            generation == s.generation
+                && target.channel_id == s.target.channel_id
+                && target.window_identity == s.target.window_identity
+                && target.window_ref == s.target.window_ref
+                && target.size == s.target.size
+                && target.client_origin == s.target.client_origin
+                && target.process_exe == s.target.process_exe
+        });
         if !verified {
             t["rounds"][i]["state"] = json!("blocked");
             t["rounds"][i]["reason"] = json!("window_or_generation_changed");
@@ -417,7 +458,7 @@ fn record_call(
     let before = s.start.elapsed().as_micros();
     let mut result = if let Some(program) = program {
         ev::install(c);
-        let mut reply = crate::window::run_program(name, &args, Some(program));
+        let mut reply = provider.execute(name, &args, program);
         c = ev::take();
         if let Ok(v) = &mut reply {
             v["experiment_digest"] = args["digest"].clone();

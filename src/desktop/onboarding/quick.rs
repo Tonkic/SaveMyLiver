@@ -1,6 +1,6 @@
 //! The home screen observes configuration. Only an explicit, reviewed launch hands off input.
 use super::*;
-use crate::scripts::daily_start::{self, Item};
+use crate::{daily::Item, service::daily_start};
 use std::collections::BTreeSet;
 
 #[derive(Default)]

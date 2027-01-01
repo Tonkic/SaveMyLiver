@@ -49,32 +49,38 @@ fn check_records(root: &Path, manual: bool) -> Result<()> {
     gate::require_dispatch_idle(root)
 }
 
+struct UpdateSource<'a>(&'a Path);
+
+impl crate::service::upgrade::UpdateCheck for UpdateSource<'_> {
+    type Running = Value;
+    fn local_idle(&self, manual: bool) -> Result<()> {
+        check_records(self.0, manual)
+    }
+    fn queue(&self) -> Result<crate::service::upgrade::Queue<Value>> {
+        use crate::service::upgrade::Queue;
+        Ok(
+            match Local::new()
+                .and_then(|api| api.raw_call("yomori_status", json!({"log_lines":0}), Some(3)))
+            {
+                Ok(reply) if queue_idle(&reply) => Queue::Idle,
+                Ok(reply) if reply["structured"]["queue"]["isRunning"] == true => {
+                    Queue::Busy(reply)
+                }
+                Err(_) if yomori_absent()? => Queue::Absent,
+                _ => Queue::Unknown,
+            },
+        )
+    }
+    fn busy_error(&self, reply: Value) -> anyhow::Error {
+        match priority::offer(&reply).context("请在监控中确认并停止任务后再更新") {
+            Ok(busy) => busy.into(),
+            Err(error) => error,
+        }
+    }
+}
+
 pub(super) fn idle(root: &Path, manual: bool) -> Result<bool> {
-    if !manual {
-        check_records(root, false)?;
-    }
-    match Local::new()
-        .and_then(|api| api.raw_call("yomori_status", json!({"log_lines":0}), Some(3)))
-    {
-        Ok(reply) if queue_idle(&reply) => {
-            if manual {
-                check_records(root, true)?;
-            }
-            Ok(true)
-        }
-        Ok(reply) if manual && reply["structured"]["queue"]["isRunning"] == true => {
-            Err(priority::offer(&reply)
-                .context("请在监控中确认并停止任务后再更新")?
-                .into())
-        }
-        Err(_) if yomori_absent()? => {
-            if manual {
-                check_records(root, true)?;
-            }
-            Ok(false)
-        }
-        _ => anyhow::bail!("队列正在运行或状态不明"),
-    }
+    crate::service::upgrade::check(&UpdateSource(root), manual)
 }
 
 #[derive(Deserialize)]

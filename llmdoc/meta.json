@@ -104,6 +104,12 @@
     "desktop/assets.mdx": {
       "validatedRevision": "de35794142251b20ae7be61fe27ae93f123dffc0",
       "verifiedAt": "2026-12-31T23:18:08.216Z"
+    },
+    "events/authoring.mdx": {
+      "validatedRevision": null
+    },
+    "runtime/takeover.mdx": {
+      "validatedRevision": null
     }
   },
   "convergence": {

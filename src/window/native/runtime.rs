@@ -50,7 +50,7 @@ impl Selection<'_> {
             ensure!(self.current()? == *target, "native window changed");
             self.check(root)?;
             ensure!(
-                crate::repair::is_full_access_in(root)?,
+                crate::local_paths::access::is_full_access_in(root)?,
                 "full access required"
             );
             Ok(())
@@ -161,7 +161,7 @@ pub(crate) fn execute(name: &str, args: &Value) -> Result<Value> {
     );
     let root = crate::packs::home()?;
     let (_lock, marker) = selected.lock(&root)?;
-    let full = crate::repair::is_full_access_in(&root)?;
+    let full = crate::local_paths::access::is_full_access_in(&root)?;
     ensure!(
         name == "event_watch" || full,
         "full access required for native control"

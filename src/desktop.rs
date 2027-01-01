@@ -507,8 +507,8 @@ impl Desktop {
             rows: vec![],
             filter: String::new(),
             expanded: None,
-            full_access: crate::repair::access_mode().unwrap_or("standard") == "full",
-            compatibility: crate::repair::enabled().unwrap_or(false),
+            full_access: crate::local_paths::access::is_full_access().unwrap_or(false),
+            compatibility: crate::local_paths::access::enabled().unwrap_or(false),
             dark_mode: false,
             pet_enabled: false,
             standalone_pet: false,
@@ -587,7 +587,7 @@ impl Desktop {
     fn refresh_runs(&mut self) {
         self.runs.clear();
         for item in &self.targets {
-            if let Ok(run) = monitor::latest(&item.id)
+            if let Ok(run) = crate::repair::latest(&item.id)
                 && !run.is_null()
             {
                 self.runs.insert(item.id.clone(), run);
@@ -852,7 +852,7 @@ impl Desktop {
     fn plugin(&mut self, cmd: &str, params: Vec<String>) {
         let mut args = vec![cmd.to_owned()];
         args.extend(params);
-        self.start(move || plugins::command(&args));
+        self.start(move || service::plugin_command(&args));
     }
     fn import(&mut self, op: &str) {
         if let Some(p) = rfd::FileDialog::new()
@@ -1588,7 +1588,7 @@ impl Desktop {
                 ui,
                 "中断时交给 AI",
                 &mut self.compatibility,
-                crate::repair::configure,
+                crate::local_paths::access::configure,
             ) {
                 self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }
@@ -1597,7 +1597,13 @@ impl Desktop {
                 ui,
                 "完全访问模式（免审批）",
                 &mut self.full_access,
-                |on| crate::repair::configure_access_mode(if on { "full" } else { "standard" }),
+                |on| {
+                    crate::local_paths::access::configure_access_mode(if on {
+                        "full"
+                    } else {
+                        "standard"
+                    })
+                },
             ) {
                 self.message = result.err().map(|e| e.to_string()).unwrap_or_default();
             }

@@ -5,6 +5,22 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod access;
+
+pub(crate) fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut f = tempfile::NamedTempFile::new_in(path.parent().context("missing directory")?)?;
+    f.write_all(bytes)?;
+    f.as_file().sync_all()?;
+    f.persist(path)?;
+    Ok(())
+}
+
+pub(crate) fn hash(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 pub(crate) fn validate_exe_name(exe: &str) -> Result<()> {
     ensure!(
         exe.to_ascii_lowercase().ends_with(".exe") && !exe.contains(['/', ':', '\\']),

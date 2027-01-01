@@ -14,6 +14,8 @@ code:
     - src/ocr_onnx.rs
     - src/ocr_text.rs
     - src/window/align.rs
+    - src/steering.rs
+    - src/window/tracking.rs
     - src/window/navigate.rs
     - src/window/recognition_tests.rs
     - src/window/wait.rs
@@ -26,5 +28,9 @@ code:
 **再查坐标和时间。** `src/ocr_text.rs` 的 `OcrLine` 保留裁剪内文本框和匹配文本；`src/ocr_onnx.rs` 是推理后端。`src/recognition.rs` 的 `recognize_ocr_with_engine` 选择引擎，上层做双帧判定与窗口坐标换算。检查是否重复加偏移。静态成立须来自递增的新帧，不能重复使用同一帧或靠固定延时。
 
 **最后查执行。** `src/window/wait.rs` 只等条件，不发键鼠。`align.rs` 做目标对准，`navigate.rs` 管转向、小地图与信标接近。到达一次和另一种停止条件一次不能合成确认；必须连续满足同一条件，等待复核期间不继续移动。识别命中也不能替代窗口输入许可。
+
+`steering::correction` 只计算位移。对准与导航共用 `window/tracking.rs` 的匹配和相对位移适配器，不互调。观察和等待通过 `OcrEngineMode::language` 决定默认语言，不直接探测引擎文件。
+
+`window::motion_access` 在锁内复核目标。`commands` 列窗可产生新引用，`check_pinned_window` 只用新快照核验唯一窗口、通道、身份和客户区，不返回新引用。激活后复核前台，操作仍绑定原引用。取帧或重开失败时 `MotionLog` 保留已派发动作，不补发。
 
 回归：`analysis_returns_auto_mask_and_method_scores`、`beacon_needs_two_consecutive_hits_of_the_same_condition` 及 `src/window/recognition_tests.rs` 的合成用例。

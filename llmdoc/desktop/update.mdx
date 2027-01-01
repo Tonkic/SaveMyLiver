@@ -4,6 +4,7 @@ kind: architecture
 code:
   paths:
     - src/desktop/update.rs
+    - src/service/upgrade.rs
     - src/desktop/update/**/*.rs
     - src/update_gate.rs
 ---
@@ -15,3 +16,5 @@ code:
 3. `src/desktop/update/switch.rs` 与 `switch/apply.rs` 的工作进程重新核对候选、备份、独占状态和 READY/COMMIT 交接，安装后检查试启动。`restore` 只恢复已核实的程序文件，不回滚用户记录、重跑任务或解除安全标记。
 
 回归：`busy_or_unknown_queues_block_updates`、`both_install_modes_preserve_history_and_refuse_live_workers` 和 `rollback_restores_only_verified_program_files_and_pauses_bad_build`。制品来源和发布另查工程发布主题。
+
+`service::upgrade::check` 通过 `UpdateCheck` 判断本机与队列是否空闲。`switch/apply.rs` 负责查询主控、核实进程是否不存在。查询失败不能直接当作主控不存在。
