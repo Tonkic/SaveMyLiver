@@ -95,7 +95,9 @@ PR 说明至少回答三个问题：这次改变了什么业务行为或依赖�
 5. 工作流不运行项目测试、不读取测试 CI 结果、不启动游戏。报告中的 `test_evidence` 固定为 `unavailable`，限制中必须明确项目测试和实机未验证。
 6. 同仓 PR 的审阅次数按 `github-actions[bot]` 已发布的评论计算，评论发布失败重跑会再次调用 API。前两轮审阅完整差异（超过 120,000 字符会截断并转人工合并）；第 3 轮起优先核对上一轮阻塞项。达到上限时，同仓白名单维护者的 PR 保留给人工决定；其他参加自动审阅的 PR 若仍未通过则关闭。最后一轮已通过且头提交未变时，重跑保留 PR，不再次自动合并。
 
-云端可提出修改建议的文档为：
+### 区分临时编辑和人工跟进
+
+**临时编辑**：只有以下四份 Markdown 可在运行器中试改。`changed_files` 只列实际有差异的临时编辑，不是这次推送的文件清单。
 
 ```text
 README.md
@@ -104,7 +106,11 @@ docs/evidence-memory.md
 docs/agent-quickstart.md
 ```
 
-守卫校验文件白名单、模式、大小、补丁大小及仓库已跟踪 Markdown 的本地链接和标题。报告状态为 `建议修改`、`无需修改` 或 `受阻`。成功时只上传 `tonkic-docs-review-<SHA>` 中的 JSON 报告，不附带文档副本。失败时查看失败步骤；若已生成报告，可从 `tonkic-docs-blocked-<SHA>` 下载。受阻报告不代表建议通过校验。
+**只读对照**：按本次推送的目标提交读取 `INSTALL.md`、`docs/development.md`、`docs/roadmap.md`、用户和开发者两份 HTML 指南及 `llmdoc/architecture.mdx`。另选本次修改的 MDX、`code.paths` 命中变更的主题和 `relations.requires` 前置项。选择器只识别仓库现用的缩进列表，不执行网页、脚本或 MDX，也不代替 llmdoc 的 `validate` 和 `eval`。只读资料清单最多 100 份、合计 200,000 字节，超限停止，不截断。
+
+在 Actions 摘要查看「只读对照范围」和「需人工跟进」。`reference_files` 是提供给模型的只读路径，不代表每项都已验证。`manual_suggestions` 按路径列出具体问题，不含这些文件的编辑。即使只有人工建议，状态也是 `建议修改`，此时 `changed_files` 为空。核对建议后由开发者修改并验证。
+
+守卫重新核对提交、只读范围、临时编辑白名单、模式、大小、补丁和 Markdown 本地链接。报告状态为 `建议修改`、`无需修改` 或 `受阻`。成功只上传 `tonkic-docs-review-<SHA>` 的 JSON，不附带网页、知识库或临时文档副本。失败查看失败步骤和可用的 `tonkic-docs-blocked-<SHA>`。本流程不验证浏览器效果或 Pages 部署状态。
 
 ## 本地检查
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from fnmatch import fnmatchcase
 import json
 import os
 import re
@@ -18,6 +19,9 @@ ALLOWED_FILES = (
     "docs/evidence-memory.md",
     "docs/agent-quickstart.md",
 )
+READ_ONLY = ("INSTALL.md", "docs/development.md", "docs/roadmap.md",
+             "docs/guide/index.html", "docs/guide/developer.html")
+MAX_REFERENCE_BYTES = 200_000
 # Do not send removed local files or withdrawn roadmap entries to the review API.
 REVIEW_PATHS = (":(exclude,top,icase)tools/promo/", ":(exclude,top,icase)tools/roadmap/public.json")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -98,6 +102,60 @@ def review_range(root: Path, event: dict, expected_head: str) -> dict:
                         "--name-only", "-z", base, head, "--", *REVIEW_PATHS))
     return {"before": before, "base": base, "head": head, "branch": branch,
             "mode": mode, "changed_files": changed, "test_evidence": "unavailable"}
+
+
+def topic_matches(path: str, pattern: str) -> bool:
+    # fnmatch alone lets a single star consume a slash. Only **/ spans directories.
+    if "**/" in pattern:
+        return fnmatchcase(path, pattern) or fnmatchcase(path, pattern.replace("**/", ""))
+    return path.count("/") == pattern.count("/") and fnmatchcase(path, pattern)
+
+
+def reference_documents(root: Path, context: dict) -> dict[str, str]:
+    """Read only ordinary blobs from the reviewed commit, never a working copy or a path from MDX."""
+    tree = git(root, "ls-tree", "-rlz", context["head"], "--", *READ_ONLY, "llmdoc/")
+    documents = {}
+    size = 0
+    for entry in tree.split(b"\0"):
+        if not entry:
+            continue
+        info, path = entry.split(b"\t", 1)
+        name = path.decode("utf-8")
+        if name not in READ_ONLY and not re.fullmatch(r"llmdoc/(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.mdx", name):
+            continue
+        mode, kind, oid, length = info.split()
+        if mode != b"100644" or kind != b"blob" or int(length) > MAX_DOCUMENT_BYTES:
+            raise ReviewError(f"Unsafe or oversized review reference: {name}")
+        size += int(length)
+        if size > MAX_REFERENCE_BYTES or len(documents) >= 100:
+            raise ReviewError("Review reference inventory exceeds its budget")
+        blob = git(root, "cat-file", "blob", oid.decode("ascii"))
+        documents[name] = blob.decode("utf-8").replace("\r\n", "\n")
+
+    # SML uses plain, indented lists for code.paths and relations.requires.
+    # This selects extra context only. Unknown path syntax includes the topic;
+    # llmdoc validate/eval remain responsible for schema and routing checks.
+    selected = set(READ_ONLY) | {"llmdoc/architecture.mdx"}
+    requires = {}
+    changed = context["changed_files"]
+    for name, text in documents.items():
+        if not name.endswith(".mdx"):
+            continue
+        header = text.split("\n---\n", 1)
+        fields = header[0] + "\n" if len(header) == 2 and text.startswith("---\n") else ""
+        lists = dict(re.findall(r"(?m)^  (paths|requires):\n((?:    - [^\n]+\n)+)", fields))
+        patterns = [line[6:] for line in lists.get("paths", "").splitlines()]
+        requires[name] = {"llmdoc/" + line[6:] for line in lists.get("requires", "").splitlines()}
+        if (name in changed or not patterns
+                or any(not re.fullmatch(r"[\w./*-]+", p) for p in patterns)
+                or any(topic_matches(path, pattern) for pattern in patterns for path in changed)):
+            selected.add(name)
+    pending = list(selected)
+    while pending:
+        for prerequisite in requires.get(pending.pop(), set()) - selected:
+            selected.add(prerequisite)
+            pending.append(prerequisite)
+    return {name: documents[name] for name in sorted(selected & documents.keys())}
 
 
 def markdown_headings(text: str) -> set[str]:
@@ -206,7 +264,15 @@ def validate_report(report: dict, context: dict, changed: list[str]) -> None:
         raise ReviewError("Missing test evidence must be explicitly labelled 未验证")
     if report["status"] == "受阻":
         raise ReviewError("Agent reported a blocker: " + report["reason"])
-    if bool(changed) != (report["status"] == "建议修改"):
+    if report.get("reference_files", []) != context.get("reference_files", []):
+        raise ReviewError("Report read-only references do not match this commit")
+    manual = report.get("manual_suggestions", {})
+    if not isinstance(manual, dict) or any(
+        name not in context.get("reference_files", []) or not isinstance(note, str) or not note.strip()
+        for name, note in manual.items()
+    ):
+        raise ReviewError("Manual suggestions must refer to supplied read-only documents")
+    if bool(changed or manual) != (report["status"] == "建议修改"):
         raise ReviewError("Report status disagrees with actual documentation changes")
 
 
@@ -217,8 +283,14 @@ def write_summary(context: dict, report: dict, changed: list[str]) -> None:
     lines = ["## SaveMyLiver 文档检查", "",
              f"检查范围：`{context['before']}` → `{context['head']}`",
              f"文档结果：{report['status']}（仅报告，未写入仓库）", f"审阅说明：{report['reason']}",
-             "建议修改的文件：" + (", ".join(changed) or "无"),
+             "临时验证的编辑：" + (", ".join(changed) or "无"),
+             "只读对照范围：" + (", ".join(context.get("reference_files", [])) or "无"),
              "验证与限制：仅执行范围、白名单、报告和本地链接静态检查；项目测试与实机未验证。"]
+    if report.get("manual_suggestions"):
+        lines.extend(["", "### 需人工跟进（未编辑）"])
+        lines.extend(f"- `{name}`：{note}" for name, note in report["manual_suggestions"].items())
+    lines.extend(["", "### 静态核对与限制"])
+    lines.extend("- " + item for item in report["verification"])
     lines.extend("- " + item for item in report["limitations"])
     with Path(summary).open("a", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
@@ -244,12 +316,15 @@ def main(argv: list[str] | None = None) -> int:
             raise ReviewError("--event and --head are required")
         event = json.loads(args.event.read_text(encoding="utf-8"))
         context = review_range(root, event, args.head)
+        references = reference_documents(root, context)
+        context["reference_files"] = list(references)
         if args.command == "prepare":
             if args.output is None:
                 raise ReviewError("--output is required")
             args.output.mkdir(parents=True, exist_ok=True)
             (args.output / "context.json").write_text(
-                json.dumps(context, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                json.dumps({**context, "reference_documents": references}, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8"
             )
             # Keep the same privacy exclusions for paths and patch, including deleted lines.
             patch = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",

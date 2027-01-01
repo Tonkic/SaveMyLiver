@@ -122,7 +122,10 @@ Yomori 在线时可搜索脚本目录，按方案说明比较执行范围。下�
 
 ## 文档索引
 
-**离线图解**：从源码目录打开 `docs/guide/index.html` 看用户操作，或打开 `docs/guide/developer.html` 看开发流程与源码导航。要离线查看交互架构地图，请先[导出图解](docs/roadmap.md#导出离线图解)。面向 AI 的 `llmdoc/` 按模块检索，使用方法见[开发指南](docs/development.md)。
+- **在线**：打开[用户图解](https://tonkic.github.io/SaveMyLiver/docs/guide/)或[开发者架构地图](https://tonkic.github.io/SaveMyLiver/docs/guide/developer.html#relations)。
+- **离线基础图解**：从源码目录打开 `docs/guide/index.html` 看用户操作，或打开 `docs/guide/developer.html` 看开发流程与源码导航。
+- **离线交互地图**：先[导出图解](docs/roadmap.md#导出离线图解)，再用启用 JavaScript 的浏览器打开 `site/docs/guide/developer.html`。可离线查看模块引用，跳转到 GitHub 源码和测试仍需联网。
+- **AI 知识库**：`llmdoc/` 按模块检索，使用方法见[开发指南](docs/development.md)。
 
 个人安装、配置或使用无需提交或提 PR。项目代码开发须交付到 GitHub：负责人 `Tonkic` 提交并推送到 `main`，其他贡献者通过 PR 交付。
 
