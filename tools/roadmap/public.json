@@ -70,6 +70,33 @@
   ],
   "prompts": [
     {
+      "id": "8f65bbedecd64730abe58690588c48f3",
+      "goal": "aa297db62a414aab850a8eb0707c963e",
+      "text": "现在看 DAG 时还得切到别的页面才知道每个开发项属于哪一层。能不能在同一张图上看到业务层、抽象层和具体接口实现层？保留全部节点、依赖和提示词，开发者文档也用这张图。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T00:43:54+08:00",
+      "codeFiles": [
+        "tools/roadmap/app.js",
+        "tools/roadmap/architecture.py",
+        "tools/roadmap/export_guide.py",
+        "tools/roadmap/export_static.py",
+        "tools/roadmap/index.html",
+        "tools/roadmap/map.js",
+        "tools/roadmap/server.py",
+        "tools/roadmap/style.css",
+        "tools/roadmap/test_guide.py",
+        "tools/roadmap/test_roadmap.py",
+        "tools/test_mail_pack_intake.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "ef513758c7e6425d9023710019e8b46b",
       "goal": "aa297db62a414aab850a8eb0707c963e",
       "text": "现在路线图里只能看到分层架构，原来 DAG 里的开发项没显示全。请把所有公开开发项和前置关系放回来，继续保存开发提示词，让我能按节点查看公开记录。",

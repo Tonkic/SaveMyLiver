@@ -102,7 +102,10 @@ class RoadmapTests(unittest.TestCase):
             validate_public(state['data'])
             self.assertTrue(all(not m['files'] for m in state['data']['modules']))
             self.assertTrue(state['readonly'])
-            self.assertEqual(state['architecture'], {'layerGraph': layered_graph()})
+            self.assertEqual(state['architecture'], {'layerGraph': layered_graph(data['goals'])})
+            self.assertNotIn('custom', state['architecture']['layerGraph']['placements'])
+            self.assertIn('dag.js', html)
+            self.assertIn('dag.css', html)
             self.assertEqual([(g['id'], g['deps']) for g in state['data']['goals']],
                              [(g['id'], g['deps']) for g in data['goals']])
             prompt, = state['data']['prompts']
@@ -116,6 +119,24 @@ class RoadmapTests(unittest.TestCase):
                 pub.write_text(json.dumps(raw), encoding='utf-8')
                 with self.assertRaises(ValueError):
                     export_static(out, public_path=pub)
+
+    def test_all_current_goals_have_a_primary_layer_and_no_private_ids_leak(self):
+        from architecture import layered_graph
+        goals = load_public_snapshot()['goals']
+        graph = layered_graph(goals)
+        self.assertEqual(set(graph['placements']), {g['id'] for g in goals})
+        self.assertEqual(set(graph['placements'].values()), {l['id'] for l in graph['layers']})
+        self.assertEqual(layered_graph([{'id': 'run'}])['placements'], {'run': 'business'})
+        self.assertEqual(graph['placements']['events'], 'abstraction')
+        self.assertEqual(graph['placements']['agent'], 'implementation')
+
+    def test_ddd_rejects_peers_but_allows_upward_and_non_adjacent_edges(self):
+        from architecture import layered_graph
+        with patch('architecture.ARCHITECTURE_EDGES', [('activity', 'daily')]):
+            with self.assertRaisesRegex(ValueError, '同层'):
+                layered_graph()
+        with patch('architecture.ARCHITECTURE_EDGES', [('storage', 'activity'), ('frame', 'access')]):
+            self.assertEqual(len(layered_graph()['edges']), 2)
 
     def test_contracts_link_to_real_functions_and_tests(self):
         from server import ROOT, architecture

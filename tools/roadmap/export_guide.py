@@ -11,6 +11,7 @@ from server import ROOT, git
 FILES = (
     'user/index.html', 'developer/developer.html', 'user/guide.css',
     'developer/guide.css', 'developer/map.css', 'developer/map.js',
+    'developer/dag.css', 'developer/dag.js',
     'assets/savemyliver-icon.png', 'assets/savemyliver-avatar.png',
 )
 MARKER = '<script type="application/json" id="map-data">{}</script>'
@@ -21,7 +22,7 @@ def render_developer(template, graph, revision, goals):
         raise ValueError('Expected exactly one guide map placeholder')
     # Never embed commits, prompt history or local workbench state.
     data = dict(graph, revision=revision,
-                goals=[{k: g[k] for k in ('id', 'title', 'deps')} for g in goals])
+                goals=[{k: g[k] for k in ('id', 'title', 'deps', 'status')} for g in goals])
     encoded = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
     return template.replace(MARKER, MARKER.replace('{}', encoded))
 
@@ -32,8 +33,8 @@ def export_guide(out):
     if out == docs or docs in out.parents:
         raise ValueError('Choose an output directory outside the source docs')
     revision = git('rev-parse', 'HEAD').strip()
-    graph = layered_graph()
     goals = load_public_snapshot()['goals']
+    graph = layered_graph(goals)
     for name in FILES:
         source = docs / name
         target = out / name

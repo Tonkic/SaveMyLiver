@@ -7,6 +7,8 @@
   <link rel="icon" href="../assets/savemyliver-icon.png">
   <link rel="stylesheet" href="guide.css">
   <link rel="stylesheet" href="map.css">
+  <link rel="stylesheet" href="dag.css">
+  <script defer src="dag.js"></script>
   <script defer src="map.js"></script>
 </head>
 <body>
@@ -16,8 +18,8 @@
 </header>
 <main>
   <section id="dag" aria-labelledby="dag-title">
-    <h2 id="dag-title">开发项依赖图 <small id="goal-count"></small></h2>
-    <p>从左到右看前置能力。选择开发项，在<a href="https://tonkic.github.io/SaveMyLiver/roadmap/">在线路线图</a>查看对应提示词。</p>
+    <h2 id="dag-title">分层开发图 <small id="goal-count"></small></h2>
+    <p>横向分区表示主要职责。箭头从前置能力指向后续开发项，不表示调用。选择开发项，在<a href="https://tonkic.github.io/SaveMyLiver/roadmap/">在线路线图</a>查看对应提示词。</p>
     <script type="application/json" id="map-data">{}</script>
     <div id="map-help">
       <p>地图需要 JavaScript 和导出的数据。</p>
@@ -26,7 +28,7 @@
     <div id="goal-map"></div>
   </section>
   <section id="architecture" aria-labelledby="architecture-title">
-    <h2 id="architecture-title">DDD 分层架构</h2>
+    <h2 id="architecture-title">各层职责与调用边界</h2>
     <p>这里的箭头表示架构依赖，不是开发顺序。同层之间禁止调度或调用，不同层可向上、向下或跨层调用。</p>
     <div id="layer-map" hidden></div>
   </section>

@@ -26,7 +26,7 @@ function btn(act, label, id='', cls='', title='') {
   return `<button type="button" class="${cls}" data-act="${act}" data-id="${esc(id)}" ${title ? `title="${esc(title)}" aria-label="${esc(title)}"` : ''}>${label}</button>`;
 }
 const closeBtn = btn('close',icon('close'),'','square','关闭');
-const tabs=[['features','branch','按功能分类'],['dag','graph','DAG 图'],['layered','box','分层架构'],['contracts','box','业务规则'],['dependencies','code','源码依赖']];
+const tabs=[['dag','graph','分层 DAG'],['features','branch','按功能分类'],['layered','box','职责与调用'],['contracts','box','业务规则'],['dependencies','code','源码依赖']];
 let architecture;
 let data, rev, commits, statuses, branch, pending, readonly=false, repoUrl='', tab='features', selected='nav', toastTimer, resize;
 const goal = id => data.goals.find(g=>g.id===id);
@@ -72,7 +72,8 @@ function details() {
   const g=goal(selected), list=readonly?[]:files(g), ps=records(g.id), cs=related(list);
   const controls=readonly?'':btn('editGoal',`${icon('edit',15)} 编辑`,g.id,'quiet');
   const promptEmpty=readonly?'暂无公开提示词。':'暂无记录，Git 不包含原始提示词。';
-  $('aside').innerHTML=`<div class="asideHead">目标详情 ${controls}${btn('hide',icon('close'),'','square','收起详情')}</div>
+  const layer=goalLayer(g);
+  $('aside').innerHTML=`<div class="asideHead">${esc(layer?.name||'待归层')} · 目标详情 ${controls}${btn('hide',icon('close'),'','square','收起详情')}</div>
     <div class="scroll"><div class="hero"><div class="flex">${tile(g.id,24)}<div><div class="meta">${number(g)}　${badge(g.status)}</div><h2>${esc(g.title)}</h2></div></div>
     <p>${esc(g.note)}</p><div class="relations"><span>前置目标</span>${g.deps.map(id=>jump(goal(id))).join('')||'无'}</div>
     <div class="relations"><span>后续目标</span>${data.goals.filter(n=>n.deps.includes(g.id)).map(jump).join('')||'无'}</div></div>
@@ -84,57 +85,17 @@ function details() {
     ${readonly?'':section('验收记录',g.evidence?`<p>${esc(g.evidence)}</p>`:none('未记录验收证据'),btn('editGoal','填写',g.id,'link'))}</div>`;
 }
 
-// Dependency depth defines columns; keep insertion order within each column.
+function goalLayer(g) {
+  const graph=architecture.layerGraph;
+  return graph.layers.find(layer=>layer.id===graph.placements[g.id]);
+}
 function layout() {
-  const level=new Map(), rows=[];
-  const pending=new Set(data.goals);
-  while(pending.size) {
-    const ready=[...pending].filter(g=>g.deps.every(id=>level.has(id)));
-    if(!ready.length) throw Error('依赖图存在循环');
-    rows.push(ready);
-    ready.forEach(g=>{level.set(g.id,rows.length-1);pending.delete(g);});
-  }
-  const compact=innerWidth>=600 && innerWidth<1160;
-  const W=184, H=readonly?54:(compact?128:116), dx=compact?224:242;
-  const dy=readonly?68:(compact?212:182), topPad=readonly?44:66;
-  const bodyH=Math.max(...rows.map(r=>r.length))*dy;
-  const height=bodyH+topPad+20;
-  const width=(rows.length-1)*dx+W;
-  const pos=new Map();
-  rows.forEach((col,i)=>col.forEach((g,j)=>pos.set(g.id,{x:i*dx,y:(bodyH-col.length*dy)/2+j*dy+topPad})));
-  const active=new Set([selected]);
-  for(const col of [...rows].reverse()) for(const g of col) if(active.has(g.id)) g.deps.forEach(d=>active.add(d));
-  const after=new Set([selected]);
-  for(const col of rows) for(const g of col) if(g.deps.some(d=>after.has(d))) after.add(g.id);
-  const wires=[];
-  const neighbors=new Set([...records(selected).flatMap(p=>p.related||[]),...affected(selected).map(p=>p.goal)]);
-  for(const id of neighbors){
-    const a=pos.get(selected), b=pos.get(id);
-    const x=a.x+W/2, end=b.x+W/2;
-    const lane=a.x===b.x?a.x+W+32:(x+end)/2;
-    wires.push(`<g class="impact"><title>关联优化（非依赖）</title><path d="M${x},${a.y+H/2} C${lane},${a.y-45} ${lane},${b.y-45} ${end},${b.y+H/2}"/></g>`);
-  }
-  let skipIdx=0;
-  for(const g of data.goals) for(const id of g.deps) {
-    const a=pos.get(id), b=pos.get(g.id), x=a.x+W, y=a.y+H/2, end=b.y+H/2;
-    const focus=(active.has(id)&&active.has(g.id))||(after.has(id)&&after.has(g.id));
-    let d=`M${x},${y} C${x+35},${y} ${b.x-35},${end} ${b.x},${end}`;
-    if(b.x-x>dx) {
-      const lane=38+(skipIdx++%3)*9;
-      d=`M${x},${y} C${x+34},${y} ${x+8},${lane} ${x+43},${lane} H${b.x-43} C${b.x-8},${lane} ${b.x-34},${end} ${b.x},${end}`;
-    }
-    wires.push(`<g class="${focus?'hot':''}"><path d="${d}"/><circle cx="${x}" cy="${y}" r="3.5"/><path class="arrow" d="M${b.x-6} ${end-4}l6 4-6 4Z"/></g>`);
-  }
-  const labels=rows.map((_,i)=>`<div class="stage" style="left:${dx*i}px"><strong>${String(i+1).padStart(2,'0')}</strong> ${i?'依赖层 '+i:'无前置依赖'}</div>`).join('');
-  const cards=data.goals.map(g=>{
-    const {x,y}=pos.get(g.id);
-    const count=`${icon('chat',14)} ${records(g.id).length} 提示词`;
-    const title=`<b>${esc(g.title)}</b>`;
-    const body=readonly?`${title}<span class="flex">${badge(g.status)}<span class="meta">${count}</span></span>`:
-      `<span class="flex">${tile(g.id)}${badge(g.status)}</span>${title}<span class="meta">${icon('code',15)} ${files(g).length} 文件 <i></i> ${count}</span>`;
-    return `<button class="node ${readonly?'brief':''} ${g.id===selected?'selected':''} ${g.status==='计划中'?'planned':''}" style="left:${x}px;top:${y}px;width:${W}px;height:${H}px" data-id="${g.id}" data-act="goal" title="${esc(g.title)}">${body}</button>`;
-  }).join('');
-  return {width,height,pos,html:`<svg class="wires" width="${width}" height="${height}">${wires.join('')}</svg>${labels}${cards}`};
+  const related=new Set([...records(selected).flatMap(p=>p.related||[]),...affected(selected).map(p=>p.goal)]);
+  return layeredDag(data.goals,architecture.layerGraph,{selected,related,metadata(g){
+    const count=records(g.id).length;
+    const text=readonly?`${count} 提示词`:`${files(g).length} 文件 · ${count} 条`;
+    return `<span class="flex">${badge(g.status)}<span class="meta">${icon('chat',14)} ${text}</span></span>`;
+  }});
 }
 let graph, scale=1, tx=0, ty=0;
 function transform() {
@@ -147,7 +108,10 @@ function fit(focus=false) {
   scale=Math.min(1.25,Math.max(minScale,Math.min((w-38)/graph.width,(h-36)/graph.height)));
   tx=(w-scale*graph.width)/2;ty=(h-scale*graph.height)/2;
   const {x,y}=graph.pos.get(selected);
-  if(focus && (tx<0||ty<0)) {tx=w/2-(x+92)*scale;ty=h/2-(y+(readonly?27:58))*scale;}
+  if(focus && (tx<0||ty<0)) {
+    tx=Math.min(12,Math.max(w-graph.width*scale-12,w/2-(x+92)*scale));
+    if(ty<0)ty=Math.min(10,Math.max(h-graph.height*scale-10,h/2-(y+28)*scale));
+  }
   transform();
 }
 function zoom(factor,x=$('#canvas').clientWidth/2,y=$('#canvas').clientHeight/2) {
@@ -174,7 +138,8 @@ function statusStats(){
 function board() {
   const stats=statusStats();
   graph=layout();
-  return `<div class="board"><div class="toolbar"><div><h1>开发项依赖 <em>${data.goals.length}</em></h1><div class="stats">${stats}</div></div>${readonly?btn('promptsAll',icon('chat')+`公开提示词 ${data.prompts.length}`,'','quiet'):btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
+  return `<div class="board"><div class="toolbar"><div><h1>分层开发图 <em>${data.goals.length}</em></h1><div class="stats">${stats}</div></div>${readonly?btn('promptsAll',icon('chat')+`公开提示词 ${data.prompts.length}`,'','quiet'):btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
+    <div class="dag-key">${architecture.layerGraph.layers.map(l=>btn('lane',esc(l.name),l.id,'lane-link',`${l.name} · ${l.description}`)).join('')}<span>前置能力 → 后续开发项 · 非调用</span></div>
     <div id="canvas"><div id="scene">${graph.html}</div><div class="tools">${btn('minus',icon('minus'),'','square','缩小')}<span id="percent"></span>${btn('plus',icon('plus'),'','square','放大')}${btn('fit',icon('fit'),'','square','适应画布')}</div><div class="hint">${icon('hand',15)} 拖动画布 · 滚轮缩放</div></div></div><aside></aside>`;
 }
 function render(next=tab) {
@@ -466,7 +431,7 @@ boot.then(s=>{
   }
   const linked=readonly&&goal(new URLSearchParams(location.search).get('goal'));
   if(linked)selected=linked.id;
-  render(readonly?'dag':tab);
+  render('dag');
   if(linked)$('main').classList.add('inspect');
   if(!readonly){
     setInterval(refreshArchive,5000);

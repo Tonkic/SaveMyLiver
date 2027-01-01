@@ -51,6 +51,19 @@ function handleMapAction(act,id) {
       $('.opened')?.scrollIntoView({block:'nearest'});
       break;
     }
+    case 'lane': {
+      const {layers,nodes,edges}=architecture.layerGraph;
+      const layer=layers.find(l=>l.id===id);
+      const members=data.goals.filter(g=>goalLayer(g)?.id===id);
+      const roles=nodes.filter(n=>n.layer===id);
+      const links=edges.filter(e=>roles.some(n=>n.id===e.source||n.id===e.target));
+      const name=key=>esc(nodes.find(n=>n.id===key).name);
+      show(layer.name,`<p>${esc(layer.description)}</p>`+
+        section(`开发项 · ${members.length}`,members.map(jump).join('')||none('暂无开发项'))+
+        section('职责',roles.map(n=>`<p><b>${esc(n.name)}</b>　${esc(n.description)}</p>`).join(''))+
+        section('跨层依赖',links.map(e=>`<p>${name(e.source)} → ${name(e.target)}</p>`).join('')));
+      break;
+    }
     case 'toggleAll': expandAll=!expandAll; if(!expandAll)expanded=''; renderFeatures(); break;
     case 'filterStatus': statusFilter=id; renderFeatures(); break;
     case 'sources': sourceView(goal(id));break;

@@ -14,14 +14,7 @@
 .layerLegend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--text); }
 .layerLegend b { color: var(--link); margin-right: 4px; }
 #architecture { margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--line) }
-#layer-map, .dag-scroll { overflow-x: auto }
+#layer-map, #goal-map { overflow-x: auto }
+#goal-map { margin-top: 12px }
 #goal-count { font-size: 14px; font-weight: 500; white-space: nowrap }
-.dag-scroll { padding: 6px; margin: 20px -6px 12px }
-.dag { position: relative }
-.dag svg > path { stroke: #8680b9; stroke-width: 1.6; fill: none }
-.goal { display: grid; place-items: center; padding: 4px 8px; text-align: center; font-size: 14px; line-height: 1.3; min-height: 48px; border-radius: 9px; border: 1px solid #dcd9f0; background: #faf9ff; font-weight: 600 }
-.dag .goal { position: absolute; width: 160px; height: 48px; overflow: auto }
-.goal:hover, .goal:focus-visible { background: var(--soft); border-color: var(--link) }
-.independent { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px }
-.independent .goal { background: white; min-height: 40px; padding-inline: 14px }
 @media print { #map-help { display: none; } }

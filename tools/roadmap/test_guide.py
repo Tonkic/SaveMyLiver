@@ -17,9 +17,12 @@ class GuideTest(unittest.TestCase):
             graph = json.loads(page.split('id="map-data">', 1)[1].split('</script>', 1)[0])
             self.assertEqual(graph.pop('revision'), guide.git('rev-parse', 'HEAD').strip())
             from export_static import load_public_snapshot
-            self.assertEqual(graph.pop('goals'), [{k: goal[k] for k in ('id', 'title', 'deps')}
-                                                  for goal in load_public_snapshot()['goals']])
-            self.assertEqual(graph, guide.layered_graph())
+            goals = load_public_snapshot()['goals']
+            self.assertEqual(graph.pop('goals'), [{k: goal[k] for k in ('id', 'title', 'deps', 'status')}
+                                                  for goal in goals])
+            self.assertEqual(graph, guide.layered_graph(goals))
+            self.assertIn('dag.js', page)
+            self.assertIn('dag.css', page)
             self.assertNotIn('prompts', page)
             self.assertEqual([layer['id'] for layer in graph['layers']],
                              ['business', 'abstraction', 'implementation'])
@@ -30,7 +33,7 @@ class GuideTest(unittest.TestCase):
 
     def test_no_script_breakout_or_extra_payload(self):
         graph = dict(layers=[], nodes=[], edges=[])
-        goals = [dict(id='test', title='</script><script>', deps=[], note='private')]
+        goals = [dict(id='test', title='</script><script>', deps=[], status='开发中', note='private')]
         page = guide.render_developer(guide.MARKER, graph, 'abc', goals)
         self.assertNotIn('revision', graph)
         self.assertEqual(page.count('</script>'), 1)

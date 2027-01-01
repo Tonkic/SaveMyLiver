@@ -1,0 +1,19 @@
+.layered-dag { position: relative; isolation: isolate; font: 14px/1.4 'Segoe UI','Microsoft YaHei UI',sans-serif }
+.layered-dag [data-layer] { --tone: #53617c; --wash: #f3f5f8 }
+.layered-dag [data-layer=business] { --tone: #614cc8; --wash: #f1eeff }
+.layered-dag [data-layer=abstraction] { --tone: #09776e; --wash: #e7f7f3 }
+.layered-dag [data-layer=implementation] { --tone: #265eaa; --wash: #eaf2ff }
+.dag-lane { position: absolute; inset-inline: 0; border-radius: 13px; background: var(--wash); border-left: 4px solid var(--tone); display: flex; align-items: center; color: var(--tone) }
+.dag-lane > div { width: 134px; padding-left: 13px; display: grid; gap: 5px }
+.dag-lane strong { font-size: 16px; letter-spacing: -.3px }
+.dag-lane span { font-size: 13px }
+.layered-dag .wires { position: absolute; inset: 0; overflow: visible; pointer-events: none }
+.layered-dag .wires g { fill: none; stroke: currentColor; color: #94a2bd; stroke-width: 1.6 }
+.layered-dag .wires .hot { color: #6047db; stroke-width: 2.5 }
+.layered-dag .wires .arrow { fill: currentColor; stroke-width: 1 }
+.layered-dag .dag-card { position: absolute; display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; padding: 5px 10px; border-radius: 9px; border: 1px solid #d4dbe6; background: white; text-align: left; text-decoration: none; color: #242c42; gap: 0 }
+.layered-dag .dag-card b { font-size: 15px; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.layered-dag .dag-card small { color: var(--tone); font-size: 12px }
+.layered-dag .dag-card:is(:hover,:focus-visible,.selected) { border-color: var(--tone); outline: 2px solid var(--tone); outline-offset: -1px; color: var(--tone) }
+.layered-dag .dag-card .meta { font-size: 12px; gap: 4px; white-space: nowrap }
+.layered-dag .dag-card .flex { gap: 4px }

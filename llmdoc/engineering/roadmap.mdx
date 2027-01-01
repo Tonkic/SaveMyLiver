@@ -6,6 +6,8 @@ code:
     - docs/roadmap.md
     - docs/developer/map.css
     - docs/developer/map.js
+    - docs/developer/dag.js
+    - docs/developer/dag.css
     - tools/roadmap/*
     - tools/check_architecture.py
     - tools/test_architecture.py
@@ -17,7 +19,9 @@ code:
 
 `record.py finish` 对比基线，保存提示词及文件关联到本机 SQLite。`--private` 不公开，`--ai-summary` 标记整理稿。修改同步范围后用 `export_static.py --sync-public` 同步，核对 `public.json` 差异并执行 `--check-public`。公开快照是仓库文件，不等同于 Pages 展示字段。只含私有请求的自定义目标和独占模块不能因再次同步而公开。
 
-`export_guide.py` 从同一份公开快照提取开发项 ID、标题和依赖。`docs/developer/map.js` 用 `?goal=` 链到对应线上记录，不嵌入提示词。两处导出另用 `architecture.layered_graph()` 校验 DDD 图，禁止同层边，允许不同层之间任一方向。不要把这条约束套用到规划 DAG。源码扫描与本机工作台保留各自的校验。
+`architecture.py` 的 `GOAL_LAYERS` 用稳定开发项 ID 标注主要职责。`layered_graph(goals)` 仅把当前可见项的归属写入 `placements`。新开发项先保留在「待归层」，公开提交时补齐归属，不复制节点、不改写归档。`docs/developer/dag.js` 和 `dag.css` 共用于工作台、静态站和指南：职责决定横向分区，前置深度决定列，独立项填入本层空位。`tools/roadmap/map.js` 的 `lane` 操作展示该层开发项、职责和跨层边。
+
+`export_guide.py` 仅提取开发项 ID、标题、状态和依赖，通过 `?goal=` 链到在线记录，不嵌入提示词。架构边只连接不同层的职责，允许向上、向下和跨层，不把开发前置或提示词关联当作调用。源码扫描另行校验。
 
 回归：`python -B -m unittest discover -s tools/roadmap`。社区集成测试比较导出后的节点和分层图；嵌入数据的 HTML 不能与源模板逐字节比较。
 

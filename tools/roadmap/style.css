@@ -16,3 +16,10 @@ form{display:grid;gap:15px;grid-template-columns:minmax(0,1fr)}label,legend{font
 .node.brief .meta{flex-wrap:nowrap;font-size:13px;color:#525d76}
 .toolbar .quiet{white-space:nowrap;min-height:36px}
 @media(max-width:540px){.toolbar .quiet{padding:6px 8px}.toolbar .quiet svg{display:none}}
+.dag-key{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:2px 26px 6px;font-size:12px;color:var(--muted)}
+.lane-link{font-weight:600;color:#614cc8;min-height:28px}
+.lane-link::before{content:'';width:8px;height:8px;background:currentColor;border-radius:3px}
+.lane-link[data-id=abstraction]{color:#09776e}
+.lane-link[data-id=implementation]{color:#265eaa}
+.lane-link:hover{text-decoration:underline}
+@media(max-width:760px){.dag-key{padding:2px 14px 4px;gap:2px 12px}.dag-key>span{width:100%}.lane-link{font-size:13px;gap:4px}}

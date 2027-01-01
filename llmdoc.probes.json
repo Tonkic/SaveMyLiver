@@ -42,6 +42,8 @@
     { "path": "tools/check_architecture.py", "expectOwner": "engineering/roadmap.mdx" },
     { "path": "docs/developer/map.js", "expectOwner": "engineering/roadmap.mdx" },
     { "path": "docs/developer/map.css", "expectOwner": "engineering/roadmap.mdx" },
+    { "path": "docs/developer/dag.js", "expectOwner": "engineering/roadmap.mdx" },
+    { "path": "docs/developer/dag.css", "expectOwner": "engineering/roadmap.mdx" },
     { "path": "tools/roadmap/export_guide.py", "expectOwner": "engineering/roadmap.mdx" },
     { "path": "tools/mail_pack_intake.py", "expectOwner": "engineering/community.mdx" },
     { "path": ".github/workflows/pr-review-tonkic.yml", "expectOwner": "engineering/review.mdx" },

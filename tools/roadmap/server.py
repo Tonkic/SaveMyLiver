@@ -26,6 +26,8 @@ ASSETS = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascri
           '/style.css': ('style.css', 'text/css'), '/map.css': ('map.css', 'text/css'),
           '/architecture.js': ('architecture.js', 'text/javascript'),
           '/architecture.css': ('architecture.css', 'text/css'),
+          '/dag.js': (ROOT / 'docs/developer/dag.js', 'text/javascript'),
+          '/dag.css': (ROOT / 'docs/developer/dag.css', 'text/css'),
           '/map.js': ('map.js', 'text/javascript')}
 
 
@@ -43,8 +45,8 @@ def git(*args):
                                    cwd=ROOT, timeout=30, stderr=subprocess.PIPE).decode('utf-8', 'replace')
 
 
-def architecture():
-    return describe(ROOT, git('ls-files', '-z', '--', 'src').split('\0'))
+def architecture(goals=()):
+    return describe(ROOT, git('ls-files', '-z', '--', 'src').split('\0'), goals)
 
 
 def history():
@@ -271,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.index = {c['sha']: c['files'] for c in commits}
                 return self.reply(200, dict(rev=rev, data=data, commits=commits, branch=branch,
                                             statuses=STATUSES, pending=len(self.server.archive.inbox()),
-                                            architecture=architecture(),
+                                            architecture=architecture(data['goals']),
                                             plans=self.server.archive.plans()))
             if not post and url.path == '/api/diff':
                 args = parse_qs(url.query)

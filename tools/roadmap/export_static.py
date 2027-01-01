@@ -12,7 +12,7 @@ from architecture import layered_graph
 from server import ASSETS, Archive, HERE, STATUSES, archive_path, check, git, validate
 
 REPO_URL = 'https://github.com/Tonkic/SaveMyLiver'
-STATIC_ASSETS = tuple(name for url, (name, _) in ASSETS.items() if url != '/')
+STATIC_ASSETS = {url[1:]: HERE / name for url, (name, _) in ASSETS.items() if url != '/'}
 PUBLIC_PATH = HERE / 'public.json'
 MAX_COMMITS = 200
 LOCAL_PATH = re.compile(r'tools[/\\]+promo(?:[/\\]+|$)', re.I)
@@ -247,11 +247,11 @@ def export_static(
     public_path: Path | None = PUBLIC_PATH,
 ) -> dict:
     data = roadmap_view(load_public_snapshot(public_path))
-    layered = layered_graph()
+    layered = layered_graph(data['goals'])
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    for name in STATIC_ASSETS:
-        shutil.copy2(HERE / name, out / name)
+    for name, source in STATIC_ASSETS.items():
+        shutil.copy2(source, out / name)
 
     html = (HERE / 'index.html').read_text(encoding='utf-8')
     meta = '  <meta name="roadmap-static" content="./static-state.json">\n'
