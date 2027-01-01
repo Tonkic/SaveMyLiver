@@ -1,6 +1,8 @@
 mod admin;
 mod analysis;
 mod anchors;
+mod backend;
+mod bridges;
 mod bundle;
 mod channel;
 mod community;
@@ -18,8 +20,14 @@ mod gpu;
 mod guides;
 mod journal;
 mod local_paths;
+mod migration;
 mod modules;
 mod monitor;
+mod multi_session;
+#[cfg(any(windows, test))]
+mod native_capture;
+#[cfg(any(windows, test))]
+mod native_host;
 mod native_session;
 mod ocr_onnx;
 mod ocr_text;
@@ -28,8 +36,12 @@ mod plugins;
 mod queue;
 mod recognition;
 mod repair;
+#[cfg(any(windows, test))]
+mod script_engine;
 mod scripts;
 mod service;
+#[cfg(any(windows, test))]
+mod session_agent;
 mod system_resources;
 mod targets;
 #[cfg(windows)]
@@ -112,6 +124,19 @@ fn main() -> Result<()> {
             );
             native_session::serve()?;
         }
+        #[cfg(windows)]
+        "native-panel" => {
+            ensure!(args.next().is_none(), "native-panel takes no arguments");
+            desktop::open_native_panel()?;
+        }
+        #[cfg(windows)]
+        "native-automation-agent" => {
+            ensure!(
+                args.next().is_none(),
+                "native-automation-agent takes no arguments"
+            );
+            native_host::offer()?;
+        }
         "yomori-launch" => {
             let timeout = match args.next() {
                 Some(raw) => Some(raw.parse::<u64>()?),
@@ -159,7 +184,7 @@ fn main() -> Result<()> {
         #[cfg(not(windows))]
         "" | "gui" | "pet" => anyhow::bail!("Desktop requires Windows; use --help"),
         "--help" | "-h" => println!(
-            "savemyliver pet | gui | native-check (Windows, read only) | native-session | native-window-agent (Windows child only) | install [TARGET|PATH.json] | mcp-config [FORMAT] | setup [PROJECT] [HOST] | yomori-launch [SECS] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
+            "savemyliver pet | gui | native-check (Windows, read only) | native-session | native-panel (Windows console, standard user) | native-window-agent | native-automation-agent (Windows child only) | install [TARGET|PATH.json] | mcp-config [FORMAT] | setup [PROJECT] [HOST] | yomori-launch [SECS] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
         ),
         "tools" => println!("{}", serde_json::to_string_pretty(&service::tools())?),
         "patrol-worker" => {

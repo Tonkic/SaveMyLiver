@@ -5,6 +5,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) fn validate_exe_name(exe: &str) -> Result<()> {
+    ensure!(
+        exe.to_ascii_lowercase().ends_with(".exe") && !exe.contains(['/', ':', '\\']),
+        "process_exe must be a plain .exe filename"
+    );
+    Ok(())
+}
+
 pub(crate) fn home() -> Result<PathBuf> {
     let path = if let Some(p) = env::var_os("SML_HOME") {
         PathBuf::from(p)

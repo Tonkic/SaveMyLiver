@@ -24,6 +24,7 @@ pub(crate) mod daily_start;
 pub(crate) mod daily_update;
 mod diagnosis;
 pub(crate) mod patrol;
+pub(crate) mod providers;
 mod queue_policy;
 mod skills;
 mod transfer;

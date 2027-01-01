@@ -87,7 +87,7 @@ pub(crate) fn offer_agent() -> Result<()> {
     })
 }
 
-fn session_info(id: u32, kind: WTS_INFO_CLASS) -> Result<Vec<u16>> {
+pub(super) fn session_info(id: u32, kind: WTS_INFO_CLASS) -> Result<Vec<u16>> {
     let mut buf = null_mut();
     let mut bytes = 0;
     // WTS allocates an array of UTF-16 units or a four-byte connection state.
@@ -127,7 +127,7 @@ fn verify(id: u32, console: u32) -> Result<()> {
     Ok(())
 }
 
-fn window(hwnd: HWND, id: u32) -> Option<Window> {
+pub(super) fn window(hwnd: HWND, id: u32) -> Option<Window> {
     let mut pid = 0;
     let mut area = RECT::default();
     // Never read titles or send messages to the enumerated processes.

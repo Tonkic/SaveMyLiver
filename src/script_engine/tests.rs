@@ -1,0 +1,251 @@
+use super::*;
+use std::{cell::Cell, fs, path::Path, rc::Rc};
+
+fn pin() -> SessionKey {
+    SessionKey {
+        backend: BackendKind::Native,
+        session_id: Id::Number(9),
+        session_generation: Id::Token("a".repeat(32)),
+    }
+}
+
+// Deliberately not a runnable image. No executable or OS process is used by these tests.
+fn fixture(dir: &Path, version: u64) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut image = [0u8; 128];
+    image[..2].copy_from_slice(b"MZ");
+    image[60] = 64;
+    image[64..70].copy_from_slice(b"PE\0\0\x64\x86");
+    image[86] = 2;
+    fs::write(dir.join("runner.exe"), image)?;
+    fs::write(dir.join("config.json"), br#"{"mode":"private-value"}"#)?;
+    fs::write(
+        dir.join("task.json"),
+        format!(r#"{{"task_id":"demo","name":"Daily","version":{version}}}"#),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn exact_review_upgrade_and_revocation() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let source = tmp.path().join("source");
+    let store = Store::at(tmp.path())?;
+    fixture(&source, 1)?;
+    let first = inspect(&source)?;
+    assert!(!serde_json::to_string(&first)?.contains("private-value"));
+    assert!(store.list()?.is_empty());
+    fs::write(source.join("config.json"), b"{}")?;
+    assert!(store.install(&source, &first.digest, None).is_err());
+    fixture(&source, 1)?;
+    store.install(&source, &first.digest, None)?;
+    assert_eq!(store.list()?, vec![first.clone()]);
+    assert!(
+        store
+            .reviewed("Demo", &first.digest, std::slice::from_ref(&first))
+            .is_err()
+    );
+    assert!(store.reviewed("demo", &first.digest, &[]).is_err());
+    assert!(
+        store
+            .reviewed("demo", "", std::slice::from_ref(&first))
+            .is_err()
+    );
+    store.reviewed("demo", &first.digest, std::slice::from_ref(&first))?;
+    fixture(&source, 2)?;
+    let next = inspect(&source)?;
+    assert_ne!(first.digest, next.digest);
+    assert!(store.install(&source, &next.digest, None).is_err());
+    store.install(&source, &next.digest, Some(&first.digest))?;
+    assert!(
+        store
+            .reviewed("demo", &next.digest, std::slice::from_ref(&first))
+            .is_err()
+    );
+    fixture(&source, 1)?;
+    assert!(
+        store
+            .install(&source, &first.digest, Some(&next.digest))
+            .is_err()
+    );
+    assert!(store.disable("demo", &first.digest).is_err());
+    store.disable("demo", &next.digest)?;
+    assert!(store.list()?.is_empty());
+    assert!(
+        store
+            .reviewed("demo", &next.digest, std::slice::from_ref(&next))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_escapes_links_extra_libraries_and_tampering() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let source = tmp.path().join("source");
+    fixture(&source, 1)?;
+    let store = Store::at(tmp.path())?;
+    let task = inspect(&source)?;
+    store.install(&source, &task.digest, None)?;
+    for id in ["..", "../a", "A:B", "a\\b", "a.b", "", "DEMO"] {
+        fs::write(
+            source.join("task.json"),
+            format!(r#"{{"task_id":"{id}","name":"D","version":1}}"#),
+        )?;
+        assert!(inspect(&source).is_err());
+    }
+    fixture(&source, 1)?;
+    fs::hard_link(source.join("runner.exe"), tmp.path().join("alias"))?;
+    assert!(inspect(&source).is_err());
+    fs::remove_file(tmp.path().join("alias"))?;
+    #[cfg(unix)]
+    {
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&source, &link)?;
+        assert!(inspect(&link).is_err());
+    }
+    let installed = store.object(&task.digest);
+    let extra = installed.join("unreviewed.dll");
+    fs::write(&extra, [])?;
+    assert!(store.list().is_err());
+    fs::remove_file(extra)?;
+    fs::write(installed.join("config.json"), b"{}")?;
+    assert!(
+        store
+            .reviewed("demo", &task.digest, std::slice::from_ref(&task))
+            .is_err()
+    );
+    fs::copy(source.join("config.json"), installed.join("config.json"))?;
+    fs::write(installed.join("runner.exe"), b"MZ")?;
+    assert!(store.list().is_err());
+    store.disable("demo", &task.digest)?;
+    Ok(())
+}
+
+#[test]
+fn native_pin_requires_real_child_and_fresh_generation() {
+    let key = pin();
+    let child = "0123456789abcdef#1";
+    assert!(validate_child(&key, 9, 1, child, true).is_ok());
+    for (id, console, name, active) in [
+        (9, 9, child, true),
+        (8, 1, child, true),
+        (9, 0, child, true),
+        (9, 1, "RDP-Tcp#1", true),
+        (9, 1, child, false),
+    ] {
+        assert!(validate_child(&key, id, console, name, active).is_err());
+    }
+    let mut changed = key.clone();
+    changed.session_generation = Id::Token(String::new());
+    assert!(validate_child(&changed, 9, 1, child, true).is_err());
+    changed.session_generation = Id::Token("b".repeat(32));
+    assert!(check_owner(&key, &changed, "one", "one").is_err());
+    assert!(check_owner(&key, &key, "one", "two").is_err());
+    assert!(check_owner(&key, &key, "", "").is_err());
+}
+
+#[derive(Default)]
+struct Fake {
+    stops: Rc<Cell<u32>>,
+    lost: bool,
+    exited: Option<u32>,
+}
+impl Process for Fake {
+    fn resume(&mut self) -> bool {
+        !self.lost
+    }
+    fn stop(&mut self) -> bool {
+        self.stops.set(self.stops.get() + 1);
+        !self.lost
+    }
+    fn exit(&self) -> Result<Option<u32>> {
+        Ok(self.exited)
+    }
+}
+
+#[test]
+fn unknown_receipts_never_replay_or_confirm_release() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let store = Store::at(tmp.path())?;
+    let key = pin();
+    let fake = Fake {
+        lost: true,
+        ..Default::default()
+    };
+    let stops = fake.stops.clone();
+    let mut run = Run::begin(fake, store.reserve(&key, "demo", &"d".repeat(64))?);
+    assert_eq!(run.report.state, State::Unknown);
+    run.observe(true);
+    run.observe(true);
+    assert_eq!(stops.get(), 1);
+    assert_eq!(run.report.state, State::Unknown);
+    run.process.exited = Some(0);
+    run.observe(false);
+    assert_eq!(run.report.state, State::Unknown);
+    assert_eq!(run.report.exit_code, Some(0));
+    assert!(run.settle(|| panic!("unknown cannot settle")).is_err());
+    assert!(store.reserve(&key, "demo", &"d".repeat(64)).is_err());
+    drop(run);
+    let mut other = key.clone();
+    other.session_generation = Id::Token("e".repeat(32));
+    assert!(store.reserve(&other, "demo", &"d".repeat(64)).is_err());
+    Ok(())
+}
+
+#[test]
+fn stop_is_sticky_and_even_confirmed_exit_needs_external_settlement() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let store = Store::at(tmp.path())?;
+    let key = pin();
+    let digest = "d".repeat(64);
+    let mut run = Run::begin(Fake::default(), store.reserve(&key, "demo", &digest)?);
+    let id = run.report.run_id.clone();
+    assert_eq!(run.report.state, State::Running);
+    fs::write(tmp.path().join("STOP"), [])?;
+    run.observe(store.ready().is_err());
+    run.observe(true);
+    assert_eq!(run.report.state, State::Stopping);
+    assert_eq!(run.process.stops.get(), 1);
+    assert!(run.settle(|| Ok(())).is_err());
+    run.process.exited = Some(7);
+    run.observe(false);
+    assert_eq!(run.report.state, State::Stopped);
+    assert_eq!(run.report.exit_code, Some(7));
+    assert!(run.settle(|| anyhow::bail!("not released")).is_err());
+    assert!(store.reserve(&key, "demo", &digest).is_err());
+    fs::remove_file(tmp.path().join("STOP"))?;
+    run.settle(|| Ok(()))?;
+    drop(run);
+    let mut later = Run::begin(Fake::default(), store.reserve(&key, "demo", &digest)?);
+    assert_ne!(later.report.run_id, id);
+    later.process.exited = Some(0);
+    later.observe(false);
+    assert_eq!(later.report.state, State::Exited);
+    assert!(store.reserve(&key, "demo", &digest).is_err());
+    Ok(())
+}
+
+#[test]
+fn malformed_catalog_and_pending_evidence_fail_closed() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let store = Store::at(tmp.path())?;
+    let lock = store.lock()?;
+    assert!(store.lock().is_err());
+    drop(lock);
+    let index = store.root.join("catalog.json");
+    fs::write(&index, [])?;
+    assert!(store.list().is_err());
+    fs::write(
+        &index,
+        br#"[{"task_id":"demo","version":1,"enabled":true,"digest":"../fake"}]"#,
+    )?;
+    assert!(store.list().is_err());
+    let pending = store.root.join("native-9.pending");
+    for content in ["", r#"{"state":"exited","exit_code":0}"#] {
+        fs::write(&pending, content)?;
+        assert!(store.reserve(&pin(), "demo", &"e".repeat(64)).is_err());
+        assert_eq!(fs::read_to_string(&pending)?, content);
+    }
+    Ok(())
+}

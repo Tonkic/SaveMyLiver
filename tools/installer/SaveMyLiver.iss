@@ -44,7 +44,8 @@ Name: "zhcn"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式（护肝酱）"; GroupDescription: "快捷方式："
-Name: "yomori"; Description: "下载并安装 Yomori 2.6.5 绿色版（自动测速 Gitee / GitHub，校验 SHA-256）"; GroupDescription: "可选组件（多开、每日任务和游戏自动化）："; Flags: unchecked; Check: ShouldShowYomoriTask
+Name: "nativeautomationicon"; Description: "在开始菜单创建“分身自动化授权”快捷方式（仅在原生分身内手动打开）"; GroupDescription: "快捷方式："; Flags: unchecked
+Name: "yomori"; Description: "下载并安装 Yomori 2.6.5 绿色版（自动测速 Gitee / GitHub，校验 SHA-256）"; GroupDescription: "可选组件（多开或一键每日需要，原生单开无需安装）："; Flags: unchecked checkedonce; Check: ShouldShowYomoriTask
 
 [Files]
 Source: "{#StageDir}\savemyliver.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -61,12 +62,13 @@ Source: "{#StageDir}\.agents\*"; DestDir: "{app}\.agents"; Flags: ignoreversion 
 ; Sample packs and user-editable PI project config are preserved across upgrades and uninstall.
 Source: "{#StageDir}\event_packs\*"; DestDir: "{app}\event_packs"; Flags: onlyifdoesntexist uninsneveruninstall recursesubdirs createallsubdirs
 Source: "{#StageDir}\.pi\mcp.json"; DestDir: "{app}\.pi"; Flags: onlyifdoesntexist uninsneveruninstall
-; Temporary Yomori helper extracted only when Yomori import is selected.
+; Also used for target process and update checks, independently of Yomori import.
 Source: "yomori-helper.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\护肝酱 SaveMyLiver"; Filename: "{app}\savemyliver.exe"; Parameters: "gui"; WorkingDir: "{app}"; IconFilename: "{app}\savemyliver.exe"; Comment: "护肝酱 · SaveMyLiver 主管理器"; AppUserModelID: "SaveMyLiver.App"
 Name: "{group}\护肝酱 桌宠"; Filename: "{app}\savemyliver.exe"; Parameters: "pet"; WorkingDir: "{app}"; IconFilename: "{app}\savemyliver.exe"; Comment: "护肝酱 · SaveMyLiver 桌面宠物"; AppUserModelID: "SaveMyLiver.App"
+Name: "{group}\护肝酱 分身自动化授权"; Filename: "{app}\savemyliver.exe"; Parameters: "native-automation-agent"; WorkingDir: "{app}"; Comment: "仅在 Windows 原生分身内打开，按提示逐项授权"; Tasks: nativeautomationicon
 Name: "{group}\卸载 护肝酱 SaveMyLiver"; Filename: "{uninstallexe}"; Comment: "卸载 护肝酱 (SaveMyLiver)"
 Name: "{autodesktop}\护肝酱"; Filename: "{app}\savemyliver.exe"; Parameters: "gui"; WorkingDir: "{app}"; IconFilename: "{app}\savemyliver.exe"; Comment: "护肝酱 · SaveMyLiver"; AppUserModelID: "SaveMyLiver.App"; Tasks: desktopicon
 
@@ -95,21 +97,29 @@ begin
   Result := ExpandConstant('{param:SKIPREG|0}') = '1';
 end;
 
-function HasSwitch(const Name: string): Boolean;
+function IsSmlUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:SMLUPDATE|0}') = '1';
+end;
+
+function SilentYomoriRequested: Boolean;
 var
   I: Integer;
-  Target: string;
+  Arg: string;
 begin
-  Target := UpperCase('/' + Name);
+  Result := Trim(ExpandConstant('{param:YOMORIPACKAGE|}')) <> '';
   for I := 1 to ParamCount do
   begin
-    if (UpperCase(ParamStr(I)) = Target) or (Pos(Target + '=', UpperCase(ParamStr(I))) = 1) then
+    Arg := UpperCase(ParamStr(I));
+    if (Arg = '/INSTALLYOMORI') or (Arg = '/INSTALLYOMORI=1') then
+      Result := True
+    else if Pos('/INSTALLYOMORI=', Arg) = 1 then
     begin
-      Result := True;
+      { An explicit opt-out or invalid value overrides even a package path. }
+      Result := False;
       Exit;
     end;
   end;
-  Result := False;
 end;
 
 function GetYomoriDestDir: string;
@@ -125,13 +135,15 @@ end;
 
 function ShouldShowYomoriTask: Boolean;
 begin
-  Result := not DirExists(GetYomoriDestDir);
+  Result := not IsSmlUpdate and not WizardSilent and not DirExists(GetYomoriDestDir);
 end;
 
 function ShouldInstallYomori: Boolean;
 begin
-  if WizardSilent then
-    Result := HasSwitch('INSTALLYOMORI') or (Trim(ExpandConstant('{param:YOMORIPACKAGE|}')) <> '')
+  if IsSmlUpdate then
+    Result := False
+  else if WizardSilent then
+    Result := SilentYomoriRequested
   else
     Result := ShouldShowYomoriTask and WizardIsTaskSelected('yomori');
 end;
@@ -253,16 +265,16 @@ begin
   if not ShouldInstallYomori then
     Exit;
 
-  if not ValidateMirrorSourceArg(PrimaryUrl, SecondaryUrl, NeedsProbe) then
-  begin
-    Result := False;
-    Exit;
-  end;
-
   DestDir := GetYomoriDestDir;
   if DirExists(DestDir) then
   begin
     Log('Existing Yomori directory left unchanged: ' + DestDir);
+    Exit;
+  end;
+
+  if not ValidateMirrorSourceArg(PrimaryUrl, SecondaryUrl, NeedsProbe) then
+  begin
+    Result := False;
     Exit;
   end;
 
@@ -328,11 +340,11 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
-  if CurPageID = wpReady then
+  if (CurPageID = wpReady) and not WizardSilent then
   begin
     if not PrepareYomoriArchive then
     begin
-      if (YomoriStageError <> '') and (not WizardSilent) then
+      if YomoriStageError <> '' then
         MsgBox(YomoriStageError, mbError, MB_OK);
       Result := False;
     end;
@@ -351,7 +363,7 @@ begin
 
   HelperPath := ExpandConstant('{tmp}\yomori-helper.ps1');
   ExtractTemporaryFile('yomori-helper.ps1');
-  if ExpandConstant('{param:SMLUPDATE|0}') = '1' then
+  if IsSmlUpdate then
   begin
     Args := '-Action CheckIdle -TargetExe "' + TargetExe + '"';
     if ExpandConstant('{param:SMLMANUAL|0}') = '1' then
@@ -406,9 +418,6 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := StopRunningTargetExe;
-  if Result <> '' then
-    Exit;
   if WizardSilent then
   begin
     if not PrepareYomoriArchive then
@@ -417,8 +426,10 @@ begin
         Result := YomoriStageError
       else
         Result := 'Yomori preparation failed';
+      Exit;
     end;
   end;
+  Result := StopRunningTargetExe;
 end;
 
 procedure CleanupLegacyCustomInstallerArtifacts;
@@ -479,7 +490,7 @@ begin
     end;
 
     McpInstallFailed := False;
-    if ExpandConstant('{param:SMLUPDATE|0}') = '1' then
+    if IsSmlUpdate then
       Exit;
     if (not Exec(ExpandConstant('{app}\savemyliver.exe'), 'install', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ExitCode)) or (ExitCode <> 0) then
     begin

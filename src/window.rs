@@ -1,4 +1,4 @@
-//! Window identity and lease ownership belong to Yomori, never to a pack.
+//! Window identity and input ownership belong to the pinned backend, never to a pack.
 use crate::anchors::{anchor, validate_mask};
 use crate::frames::{self, Transport};
 pub(crate) use crate::frames::{Frame, Target, fresh};
@@ -2750,6 +2750,7 @@ pub(crate) fn scale_minimap_spec(
 mod align;
 mod commands;
 mod direct;
+pub(crate) mod native;
 mod navigate;
 #[cfg(test)]
 mod recognition_tests;

@@ -24,7 +24,7 @@ pub(super) struct Inventory {
 }
 
 pub(super) fn check_name(name: &str) -> Result<()> {
-    crate::targets::validate_exe_name(name)?;
+    crate::local_paths::validate_exe_name(name)?;
     ensure!(
         name.len() <= 260 && !name.chars().any(char::is_control),
         "invalid process name"

@@ -5,6 +5,8 @@ use serde_json::Value;
 #[cfg(windows)]
 mod agent;
 #[cfg(any(windows, test))]
+mod automation;
+#[cfg(any(windows, test))]
 mod environment;
 #[cfg(any(windows, test))]
 mod inventory;
@@ -14,6 +16,10 @@ mod pipe;
 mod transition;
 #[cfg(windows)]
 pub(crate) use agent::{in_child, offer_agent, serve};
+#[cfg(windows)]
+pub(crate) use automation::{AutomationGrant, agent_request, discover_runtime, offer_automation};
+#[cfg(windows)]
+pub(crate) use policy::child_id;
 #[cfg(windows)]
 pub(crate) use transition::{Activation, Direction, check_runtime, request as request_transition};
 
@@ -57,7 +63,7 @@ mod policy {
         Busy(u32),
     }
 
-    pub(super) fn child_id(query: std::io::Result<u32>) -> Result<Option<u32>> {
+    pub(crate) fn child_id(query: std::io::Result<u32>) -> Result<Option<u32>> {
         match query {
             Ok(u32::MAX) => Ok(None),
             Err(e) if e.raw_os_error() == Some(1168) => Ok(None), // ERROR_NOT_FOUND

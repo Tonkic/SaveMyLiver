@@ -39,6 +39,11 @@ try {
     # 1. Fresh isolated install into CJK path with spaces + PI MCP auto-registration.
     $code = Invoke-Setup $setup $baseArgs
     Assert ($code -eq 0 -and [IO.File]::Exists($exe) -and [IO.File]::Exists($directMl) -and [IO.File]::Exists($uninstaller) -and !(Test-Path $yomori)) "standalone Inno setup failed (exit $code)"
+    $extraExe = Get-ChildItem -LiteralPath $install -File -Filter '*.exe' -Recurse | Where-Object { $_.FullName -notin @($exe,$uninstaller) }
+    Assert (!$extraExe) 'unexpected bundled executable in clean install'
+    Assert ([IO.File]::Exists((Join-Path $install 'docs\session-backends.md'))) 'session guide missing'
+    $helpText = & $exe --help | Out-String
+    Assert ($LASTEXITCODE -eq 0 -and $helpText.Contains('native-window-agent') -and $helpText.Contains('native-automation-agent')) 'native agent entry points missing'
     $pi=[IO.File]::ReadAllText($config)
     $servers=($pi|ConvertFrom-Json).mcpServers
     Assert ($servers.other.command -eq 'keep' -and $servers.savemyliver.custom -eq 42 -and $servers.savemyliver.command -eq $exe) 'PI merge failed'
@@ -70,6 +75,12 @@ try {
     $sample=Join-Path $install 'event_packs\reuse\graph.json'
     $readme=Join-Path $install 'README.md'
     $piLocal=Join-Path $install '.pi\mcp.json'
+    $preferences = Join-Path $env:SML_HOME 'local'
+    [void][IO.Directory]::CreateDirectory($preferences)
+    $sessionChoice = Join-Path $preferences 'desktop_session.json'
+    $updateChannel = Join-Path $preferences 'update-channel.json'
+    [IO.File]::WriteAllText($sessionChoice,'"yomori"')
+    [IO.File]::WriteAllText($updateChannel,'"beta"')
     [IO.File]::WriteAllText($sample,'preserve')
     [IO.File]::WriteAllText($readme,'old')
     [IO.File]::WriteAllText($piLocal,'{"preserve":true}')
@@ -93,8 +104,12 @@ try {
         $updateArgs = $baseArgs + @('/SMLUPDATE=1','/NOCLOSEAPPLICATIONS')
         $blocked = Invoke-Setup $setup $updateArgs
         Assert ($blocked -ne 0 -and !$runningMcp.HasExited -and [IO.File]::ReadAllText($readme) -eq 'old') 'automatic update interrupted MCP'
+        # A package path alone opts in, but a bad digest must fail before stopping the current version.
+        $badShaCode = Invoke-Setup $setup ($baseArgs + @("/YOMORIPACKAGE=`"$InstallerZip`""))
+        Assert ($badShaCode -ne 0 -and !$runningMcp.HasExited -and !(Test-Path -LiteralPath $yomori)) 'invalid Yomori package accepted or interrupted MCP'
         $upgradeCode = Invoke-Setup $launcher $baseArgs
         Assert ($upgradeCode -eq 0 -and $runningMcp.HasExited -and [IO.File]::ReadAllText($readme) -ne 'old' -and [IO.File]::ReadAllText($sample) -eq 'preserve' -and [IO.File]::ReadAllText($piLocal) -eq '{"preserve":true}' -and [IO.File]::ReadAllText($config) -ceq $pi) "locked-exe upgrade failed (exit $upgradeCode)"
+        Assert (!(Test-Path -LiteralPath $yomori)) 'silent upgrade imported Yomori without consent'
     } finally {
         if ($runningMcp -and !$runningMcp.HasExited) {
             try { $runningMcp.Kill() } catch {}
@@ -137,6 +152,10 @@ try {
     [IO.File]::WriteAllText($config,'{}')
     $updated = Invoke-Setup $setup $updateArgs
     Assert ($updated -eq 0 -and [IO.File]::ReadAllText($config) -ceq '{}') 'idle update failed or rewrote MCP config'
+    # Even stale install switches must not request an optional component during a coordinated update.
+    $updated = Invoke-Setup $setup ($updateArgs + @('/INSTALLYOMORI',"/YOMORIPACKAGE=`"$InstallerZip`""))
+    Assert ($updated -eq 0 -and !(Test-Path -LiteralPath $yomori) -and [IO.File]::ReadAllText($config) -ceq '{}') 'update processed optional install arguments'
+    Assert ([IO.File]::ReadAllText($sessionChoice) -ceq '"yomori"' -and [IO.File]::ReadAllText($updateChannel) -ceq '"beta"') 'upgrade changed session or update channel'
     [IO.File]::WriteAllText($config,$pi)
 
     # Default-layout MCP: cancellation preserves the server, a committed drain releases it.
@@ -177,11 +196,12 @@ try {
         $server.Dispose()
     }
 
-    # 5. Verify unpinned Yomori source and bad SHA-256 ZIP are rejected.
-    $badPinCode = Invoke-Setup $setup ($baseArgs + @('/INSTALLYOMORI','/YOMORISOURCE=https://example.invalid/yomori.zip'))
+    # 5. A disabled switch overrides a package path. Explicit opt-in still checks mirror pins.
+    $badSource = '/YOMORISOURCE=https://example.invalid/yomori.zip'
+    $skipCode = Invoke-Setup $setup ($baseArgs + @('/INSTALLYOMORI=0',$badSource,"/YOMORIPACKAGE=`"$InstallerZip`""))
+    Assert ($skipCode -eq 0 -and !(Test-Path -LiteralPath $yomori)) 'disabled Yomori switch triggered import'
+    $badPinCode = Invoke-Setup $setup ($baseArgs + @('/INSTALLYOMORI',$badSource))
     Assert ($badPinCode -ne 0 -and !(Test-Path $yomori)) "unpinned Yomori source accepted (exit $badPinCode)"
-    $badShaCode = Invoke-Setup $setup ($baseArgs + @('/INSTALLYOMORI',"/YOMORIPACKAGE=`"$InstallerZip`""))
-    Assert ($badShaCode -ne 0 -and !(Test-Path $yomori)) "bad Yomori ZIP accepted (exit $badShaCode)"
 
     # 6. Verify optional offline Yomori import or existing Yomori preservation.
     if ($YomoriPackage) {
@@ -192,13 +212,14 @@ try {
     }
     $marker=Join-Path $yomori 'config.json'
     [IO.File]::WriteAllText($marker,'keep')
-    $keepCode = Invoke-Setup $setup ($baseArgs + @('/INSTALLYOMORI'))
+    $keepCode = Invoke-Setup $setup ($baseArgs + @('/INSTALLYOMORI',$badSource))
     Assert ($keepCode -eq 0 -and [IO.File]::ReadAllText($marker) -eq 'keep') "existing Yomori modified (exit $keepCode)"
 
     # 7. Verify native Inno Setup uninstaller removes program files while preserving user data, packs, PI config, and Yomori.
     $uninsCode = Invoke-Setup $uninstaller @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
     Assert ($uninsCode -eq 0 -and ![IO.File]::Exists($exe) -and ![IO.File]::Exists($directMl)) "native uninstaller failed (exit $uninsCode)"
     Assert ([IO.File]::ReadAllText($sample) -eq 'preserve' -and [IO.File]::ReadAllText($piLocal) -eq '{"preserve":true}' -and [IO.File]::ReadAllText($config) -ceq $pi -and [IO.File]::Exists($marker)) 'user data lost after uninstall'
+    Assert ([IO.File]::ReadAllText($sessionChoice) -ceq '"yomori"' -and [IO.File]::ReadAllText($updateChannel) -ceq '"beta"') 'uninstall changed session or update channel'
 
     Write-Output 'installer isolated acceptance OK'
 } finally {

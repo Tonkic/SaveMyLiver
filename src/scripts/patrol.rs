@@ -720,14 +720,17 @@ pub(super) fn submit_start(api: &impl Backend, req: Value) -> Result<Value> {
     let reply = api
         .call("yomori_tasks", req)
         .context("dispatch unconfirmed; check script_run status")?;
-    ensure!(
-        reply["started"] != false
-            && reply["ok"] != false
-            && reply["success"] != false
-            && reply["error"].is_null(),
-        "start rejected; verify queue and release"
-    );
-    Ok(reply)
+    use crate::bridges::yomori::{SubmitReceipt, parse_submit_receipt};
+    match parse_submit_receipt(&reply) {
+        SubmitReceipt::Rejected { .. } => anyhow::bail!("start rejected; verify queue and release"),
+        SubmitReceipt::Submitted { .. } => Ok(reply),
+        // Legacy controllers can acknowledge without a batch ID. Preserve the
+        // response for queue monitoring, but never invent a batch or run ID.
+        SubmitReceipt::Unknown { .. } if reply["started"] == true => Ok(reply),
+        SubmitReceipt::Unknown { .. } => {
+            anyhow::bail!("dispatch unconfirmed; check script_run status")
+        }
+    }
 }
 
 // Called under the channel dispatch lock, after the real two-frame pre_check.

@@ -19,13 +19,7 @@ pub(crate) struct StoredTarget {
     pub approved: std::collections::HashMap<String, String>,
 }
 
-pub(crate) fn validate_exe_name(exe: &str) -> Result<()> {
-    ensure!(
-        exe.to_ascii_lowercase().ends_with(".exe") && !exe.contains(['/', ':', '\\']),
-        "process_exe must be a plain .exe filename"
-    );
-    Ok(())
-}
+pub(crate) use crate::local_paths::validate_exe_name;
 
 pub(crate) fn load_targets(root: &Path) -> Result<Map<String, Value>> {
     let path = root.join("local/targets.json");

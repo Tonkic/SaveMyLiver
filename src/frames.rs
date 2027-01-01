@@ -1,8 +1,9 @@
-//! Window or desktop frame acquisition across Yomori v1 and v2 MCP protocols.
+//! Pinned native child frames and legacy Yomori v1/v2 frame sources.
 #[cfg(windows)]
 use crate::yomori::Backend;
 use crate::yomori::Local;
 mod contract;
+pub(crate) mod native;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 pub(crate) use contract::{Frame, Target, fresh};

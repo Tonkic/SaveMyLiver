@@ -123,7 +123,24 @@ impl Protocol {
             window_close_v2: schema("yomori_window", "action", "close"),
             stop_v2: has("yomori_stop"),
             conditional_queue: has("yomori_conditional_queue"),
-            tasks: has("yomori_tasks"),
+            // This flag gates the legacy task-ID callers, not calendar discovery.
+            tasks: definitions
+                .iter()
+                .filter(|d| d["name"] == "yomori_tasks")
+                .count()
+                == 1
+                && schema("yomori_tasks", "action", "list")
+                && schema("yomori_tasks", "action", "start")
+                && !schema("yomori_tasks", "action", "preview")
+                && ![
+                    "day",
+                    "rule",
+                    "slot_id",
+                    "expected_revision",
+                    "step_indices",
+                ]
+                .iter()
+                .any(|key| has_prop("yomori_tasks", key)),
             run_status: schema("yomori_status", "view", "run"),
             input_request: schema("yomori_status", "view", "input_request"),
             wait_events: schema("yomori_tasks", "action", "wait"),
@@ -913,6 +930,12 @@ impl Backend for Local {
     }
 
     fn call(&self, name: &str, args: Value) -> Result<Value> {
+        if name == "yomori_tasks" && args["action"] == "start" {
+            ensure!(
+                self.protocol()?.tasks,
+                "legacy task submission unavailable; inspect the current task protocol"
+            );
+        }
         let result = self.rpc("tools/call", json!({"name":name,"arguments":args}))?;
         if result.get("isError").is_some_and(|v| v != false) {
             if result["isError"] == true

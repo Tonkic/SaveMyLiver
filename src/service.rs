@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::io::{self, BufRead, Read, Write};
 
 const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP。先用 game_targets 核对副会话和窗口，再用 game_view 确认 d3d11 原生 image。缺工具或图片、未知画面、未决回执时暂停输入并核实，不通过 CLI、文件、浏览器、脚本或直连 Yomori 回退。仅限独立副会话、单输入源；禁用全局键鼠，不绕过反作弊或验证码，不读凭据。获授权才用 game_keyframe 留去隐私图片。\n\
+旧调用和 Yomori 通道、别名不随首页偏好切换。原生代理用 game_targets(scope:native_agent) 发现，再给 native_targets 和窗口工具传原样 session；窗口还须 process_exe。多会话仅查状态和连接计划。脚本显式选 provider，能力不可用时停止，不跨后端重试。\n\
 先查 admin_state。agent_only=true 时仅脚本→当前 Agent 两层交接，不向用户请求审批。中断后由 Agent 核实回执、释放和新画面，按原授权自行恢复或跳过受阻项；未决时仅查状态，STOP 立即停止。\n\
 剧情选项不是未决输入。admin_state 返回 dialogue_choice=goal_or_first 时，当前 Agent 核实脚本释放和选项后自行推进普通对白：优先任务目标，否则选第一条可用对白，选后复核，不等用户。资源交易、不可逆决定和账号验证不属于普通对白。\n\
 观察用 game_observe，等待用 game_wait，低频操作用 game_input，跑图用 game_align / game_navigate。攻略先查 game_guide，不足再联网或用 guide_search；网页仅作参考，操作前核实现场。\n\
@@ -92,8 +93,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_targets",
-        "只读检查 Yomori 通道或窗口。scope:registered 离线看登记；native 查 Windows 原生分身状态；native_windows 通过分身内手动启动的只读代理列窗，可选 process_exe（实验性，不授权输入）。include_yomori_tools:true 附带 Yomori 工具列表。",
-        json!({"scope":{"type":"string","enum":["all","registered","windows","native","native_windows"]},"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"include_yomori_tools":flag}),
+        "只读检查。默认 Yomori；registered 查登记，windows 列窗，include_yomori_tools:true 附工具。native 查原生状态，native_windows 用手动只读代理列窗（可选 process_exe）。native_agent 发现已授权代理，native_targets 须原样传其 session。multi 查多会话。均不授权输入。",
+        json!({"scope":{"type":"string","enum":["all","registered","windows","native","native_windows","native_agent","native_targets","multi"]},"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"include_yomori_tools":flag}),
         &[],
         true,
     );
@@ -106,8 +107,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_connect",
-        "连接或（full 模式下）断开已有副会话。可传 target、channel（名称或 ID）或 channel_id，单通道可省略。锁内复核原通道 ID 和状态，已就绪时复用。",
-        json!({"target":text,"channel":text,"channel_id":text,"disconnect":flag}),
+        "Yomori：连接或（full 模式下）断开已有副会话，可传 target、channel 或 channel_id，单通道可省略。多会话：传 multi 清单的完整 key 作为 session 和 confirm_connect:true，仅复核连接计划，不登录、不连接。",
+        json!({"target":text,"channel":text,"channel_id":text,"disconnect":flag,"confirm_connect":yes}),
         &[],
         false,
     );
@@ -387,6 +388,7 @@ pub fn tools() -> Vec<Value> {
         if name == "game_input" {
             fields["handoff"] = json!({"type":"object","properties":{"batch_id":text,"run_id":text,"task":text,"window_id":text,"window_generation":{"type":"integer","minimum":1},"confirm_released":yes},"additionalProperties":false,"required":["batch_id","run_id","task","window_id","window_generation","confirm_released"]});
         }
+        routing::schema(&name, fields);
         let hint = match name.as_str() {
             "game_observe" => {
                 fields["include_status"] = flag.clone();
@@ -414,8 +416,9 @@ pub fn tools() -> Vec<Value> {
 
 mod keyframe;
 mod recovery;
+mod routing;
 mod usage;
-pub fn dispatch(name: &str, args: Value) -> Result<Value> {
+fn prepare(name: &str, args: &mut Value) -> Result<routing::Route> {
     let spec = tools()
         .into_iter()
         .find(|t| t["name"] == name)
@@ -451,6 +454,16 @@ pub fn dispatch(name: &str, args: Value) -> Result<Value> {
             .all(|k| fields.contains_key(k.as_str().unwrap())),
         "missing arguments"
     );
+    routing::select(name, args)
+}
+
+pub fn dispatch(name: &str, mut args: Value) -> Result<Value> {
+    let route = prepare(name, &mut args)?;
+    // Trial routing and exploration can run a Yomori program before invoke().
+    // A pinned call must never enter those paths, even on adapter failure.
+    if !matches!(route, routing::Route::Legacy) {
+        return usage::measure(name, args, |args| route.execute(name, &args));
+    }
     if name == "activity_metrics" {
         if let Some(scope) = args["history"].as_str() {
             return crate::journal::recall(
@@ -623,22 +636,6 @@ fn invoke(name: &str, args: Value) -> Result<Value> {
         }
         let timeout = args.get("timeout_secs").and_then(Value::as_u64);
         return api.raw_call(tool, tool_args, timeout);
-    }
-    if name == "game_targets" && args["scope"] == "native_windows" {
-        ensure!(
-            args.as_object().is_some_and(|a| a
-                .keys()
-                .all(|k| matches!(k.as_str(), "scope" | "process_exe"))),
-            "native windows accept only process_exe"
-        );
-        return crate::native_session::windows(args["process_exe"].as_str());
-    }
-    if name == "game_targets" && args["scope"] == "native" {
-        ensure!(
-            args.as_object().is_some_and(|a| a.len() == 1),
-            "native scope accepts no channel or connection options"
-        );
-        return crate::native_session::status();
     }
     if name == "game_targets" && args.get("scope").and_then(Value::as_str) == Some("registered") {
         return admin::targets_list();

@@ -21,6 +21,9 @@ mod assistance;
 mod channel_card;
 mod controls;
 mod download;
+mod native_automation;
+mod native_panel;
+pub(crate) use native_panel::open_native_panel;
 mod onboarding;
 mod overview;
 mod resources;
@@ -371,7 +374,9 @@ pub fn open(companion: bool, relaunched: bool) -> Result<()> {
             let mut desktop = Desktop::new();
             theme_mode(&cc.egui_ctx, desktop.dark_mode);
             if companion {
-                desktop.check_yomori(true);
+                if !desktop.session.native() {
+                    desktop.check_yomori(true);
+                }
                 desktop.standalone_pet = true;
                 desktop.pet_enabled = true;
                 Ok(Box::new(pet::Companion::new(&cc.egui_ctx, desktop)?))
@@ -426,6 +431,7 @@ struct Desktop {
     page: usize,
     home: onboarding::Guide,
     session: session_choice::Choice,
+    compat_monitor: bool,
     mine: bool,
     connection: String,
     connection_detail: Option<String>,
@@ -474,6 +480,7 @@ impl Desktop {
             page: 0,
             home: onboarding::Guide::default(),
             session: session_choice::Choice::default(),
+            compat_monitor: false,
             mine: false,
             connection: String::new(),
             connection_detail: None,
@@ -1405,9 +1412,28 @@ impl Desktop {
             self.last = Instant::now();
             self.refresh_runs();
         }
-        self.refresh_overview_if_due();
-
         channel_card::gauge(ui, &self.resources);
+        if self.session.native() && !self.compat_monitor {
+            if let Err(error) = self.session.native_card(ui, false) {
+                self.message = format!("无法读取桌面分身：{error:#}");
+            }
+            caption(ui, "脚本、授权和多会话只读发现已收进设置中的按需面板。");
+            if ui
+                .add(surface::Button::secondary(ui, "展开 Yomori 兼容监控"))
+                .clicked()
+            {
+                self.compat_monitor = true;
+                self.check_yomori(true);
+            }
+            return;
+        }
+        if self.session.native() {
+            caption(
+                ui,
+                "Yomori 兼容监控已展开；保留原通道任务、运行记录和停止入口。",
+            );
+        }
+        self.refresh_overview_if_due();
         self.yomori_card(ui);
         self.setup_run_link(ui);
         ui.add_space(8.);
@@ -1603,6 +1629,18 @@ impl Desktop {
         controls::list_panel(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.;
             section(ui, "辅助脚本", icon::STACK, |ui| self.scripts(ui));
+            if self.session.native() {
+                controls::hairline(ui);
+                section(ui, "原生分身自动化", icon::SHIELD_CHECK, |ui| {
+                    caption(
+                        ui,
+                        "请在主桌面的普通权限 PowerShell 中打开任务面板，不要以管理员身份启动分身代理。",
+                    );
+                    ui.monospace(
+                        r#"& "$env:LOCALAPPDATA\SaveMyLiver\savemyliver.exe" native-panel"#,
+                    );
+                });
+            }
             controls::hairline(ui);
             section(ui, "插件打包", icon::PACKAGE, |ui| {
                 ui.horizontal(|ui| {

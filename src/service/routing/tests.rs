@@ -1,0 +1,372 @@
+use super::Route;
+use crate::service::{dispatch, handle, prepare};
+use anyhow::Result;
+use serde_json::{Value, json};
+
+fn native() -> Value {
+    json!({"backend":"native","session_id":7,"session_generation":"a".repeat(32)})
+}
+
+fn multi() -> Value {
+    json!({"backend":"multi","session_id":"multi-7","session_generation":"b".repeat(64)})
+}
+
+#[test]
+fn list_describes_only_supported_selectors() {
+    let reply = handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap();
+    let tools = reply["result"]["tools"].as_array().unwrap();
+    let properties = |name: &str| {
+        &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"]["properties"]
+    };
+    let scopes = properties("game_targets")["scope"]["enum"]
+        .as_array()
+        .unwrap();
+    for scope in [
+        "native",
+        "native_windows",
+        "native_agent",
+        "native_targets",
+        "multi",
+    ] {
+        assert!(scopes.contains(&json!(scope)));
+    }
+    for name in [
+        "game_targets",
+        "game_connect",
+        "game_view",
+        "game_wait",
+        "game_observe",
+        "game_input",
+        "game_align",
+        "game_navigate",
+        "event_watch",
+        "event_execute",
+        "script_tasks",
+        "script_run",
+        "script_patrol",
+    ] {
+        let fields = properties(name);
+        assert_eq!(fields["session"]["additionalProperties"], false);
+        assert_eq!(
+            fields["session"]["required"],
+            json!(["backend", "session_id", "session_generation"])
+        );
+        assert!(fields.get("port").is_none());
+        if name.starts_with("script_") {
+            assert_eq!(
+                fields["provider"]["enum"],
+                json!(["yomori", "builtin", "automas"])
+            );
+        }
+    }
+    assert!(properties("game_keyframe").get("session").is_none());
+    assert!(properties("script_recover").get("provider").is_none());
+}
+
+#[test]
+fn old_calls_and_explicit_yomori_keep_their_own_entry() -> Result<()> {
+    for (name, mut args) in [
+        ("game_targets", json!({})),
+        ("game_connect", json!({"channel_id":"a"})),
+        ("game_view", json!({"target":"alias"})),
+        ("game_input", json!({"channel":"demo"})),
+        ("script_tasks", json!({"skills":true,"channel_id":"a"})),
+        ("script_run", json!({"action":"help"})),
+        ("script_patrol", json!({"action":"status"})),
+    ] {
+        let original = args.clone();
+        assert!(matches!(prepare(name, &mut args)?, Route::Legacy));
+        args[if name.starts_with("script_") {
+            "provider"
+        } else {
+            "backend"
+        }] = json!("yomori");
+        assert!(matches!(prepare(name, &mut args)?, Route::Legacy));
+        assert_eq!(args, original);
+    }
+    assert_eq!(
+        dispatch("script_run", json!({"provider":"yomori","action":"help"}))?["offline"],
+        true
+    );
+    let mut search = json!({"provider":"wikipedia","query":"test"});
+    assert!(matches!(
+        prepare("guide_search", &mut search)?,
+        Route::Legacy
+    ));
+    assert_eq!(search["provider"], "wikipedia");
+    Ok(())
+}
+
+#[test]
+fn explicit_sessions_never_reach_legacy_dispatch() -> Result<()> {
+    assert!(matches!(
+        prepare("game_targets", &mut json!({"scope":"native_agent"}))?,
+        Route::Agent
+    ));
+    assert!(matches!(
+        prepare(
+            "game_targets",
+            &mut json!({"scope":"native_targets","session":native()})
+        )?,
+        Route::Targets(_)
+    ));
+    assert!(matches!(
+        prepare("game_targets", &mut json!({"scope":"multi"}))?,
+        Route::Multi
+    ));
+    assert!(matches!(
+        prepare(
+            "game_connect",
+            &mut json!({"session":multi(),"confirm_connect":true})
+        )?,
+        Route::Plan(_)
+    ));
+    for name in [
+        "game_view",
+        "game_wait",
+        "game_observe",
+        "game_input",
+        "game_align",
+        "game_navigate",
+        "event_watch",
+        "event_execute",
+    ] {
+        let mut args = json!({"session":native(),"process_exe":"demo.exe"});
+        match name {
+            "game_wait" => args["until"] = json!("stable"),
+            "game_navigate" => args["mode"] = json!("turn_to_heading"),
+            "game_input" => args["action"] = json!({"type":"key","key":"A"}),
+            "event_watch" | "event_execute" => {
+                args["pack"] = json!("demo");
+                args["digest"] = json!("a".repeat(64));
+                if name == "event_execute" {
+                    args["confirm_input"] = json!(true);
+                }
+            }
+            _ => (),
+        }
+        let route = prepare(name, &mut args)?;
+        if matches!(name, "game_view" | "game_wait" | "game_observe") {
+            assert!(matches!(route, Route::Frames));
+        } else {
+            assert!(matches!(route, Route::Window));
+        }
+        args["channel_id"] = json!("a");
+        assert!(prepare(name, &mut args).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_and_mixed_selectors_fail_before_measurement_or_connection() {
+    for pin in [
+        Value::Null,
+        json!("native"),
+        json!({}),
+        multi(),
+        json!({"backend":"native","session_id":7}),
+        json!({"backend":"native","session_id":"7","session_generation":"a".repeat(32)}),
+        json!({"backend":"native","session_id":0,"session_generation":"a".repeat(32)}),
+        json!({"backend":"native","session_id":7,"session_generation":1}),
+        json!({"backend":"native","session_id":7,"session_generation":"g".repeat(32)}),
+        json!({"backend":"native","session_id":7,"session_generation":"a".repeat(32),"port":1}),
+    ] {
+        assert!(
+            prepare(
+                "game_view",
+                &mut json!({"session":pin,"process_exe":"demo.exe"})
+            )
+            .is_err()
+        );
+    }
+    for (name, mut args) in [
+        (
+            "game_targets",
+            json!({"scope":"native_agent","session":native()}),
+        ),
+        ("game_targets", json!({"scope":"native_targets"})),
+        (
+            "game_targets",
+            json!({"scope":"registered","session":native()}),
+        ),
+        ("game_targets", json!({"scope":"native","backend":"yomori"})),
+        (
+            "game_targets",
+            json!({"scope":"multi","include_yomori_tools":false}),
+        ),
+        (
+            "game_targets",
+            json!({"scope":"native_agent","auto_connect":false}),
+        ),
+        (
+            "game_connect",
+            json!({"session":native(),"confirm_connect":true}),
+        ),
+        ("game_connect", json!({"session":multi()})),
+        (
+            "game_connect",
+            json!({"session":multi(),"confirm_connect":true,"disconnect":false}),
+        ),
+        ("game_connect", json!({"confirm_connect":true})),
+        ("game_view", json!({"backend":"native","target":"a"})),
+        (
+            "game_view",
+            json!({"backend":"yomori","session":native(),"process_exe":"demo.exe"}),
+        ),
+        ("game_view", json!({"backend":null})),
+        ("game_view", json!({"session":native()})),
+        (
+            "game_view",
+            json!({"session":native(),"process_exe":"demo.exe","activity_id":"smlx-old"}),
+        ),
+        (
+            "game_input",
+            json!({"session":native(),"process_exe":"demo.exe","force":false}),
+        ),
+        (
+            "event_watch",
+            json!({"pack":"demo","session":native(),"process_exe":"demo.exe","experiment":{}}),
+        ),
+        (
+            "event_execute",
+            json!({"pack":"demo","session":native(),"process_exe":"demo.exe","watch_id":"old"}),
+        ),
+        ("event_handoff", json!({"session":native()})),
+        ("event_record", json!({"region":[],"backend":"native"})),
+        ("script_tasks", json!({"session":native()})),
+        ("script_tasks", json!({"action":"list"})),
+        ("script_run", json!({"provider":"yomori","action":"track"})),
+        ("script_run", json!({"provider":"automas","action":"start"})),
+        (
+            "script_patrol",
+            json!({"provider":"automas","action":"status","channel_id":"a"}),
+        ),
+        (
+            "script_tasks",
+            json!({"provider":"automas","session":native()}),
+        ),
+        ("script_tasks", json!({"provider":"automas","port":1234})),
+        ("script_tasks", json!({"provider":null})),
+        ("script_tasks", json!({"provider":"other"})),
+        (
+            "script_tasks",
+            json!({"provider":"builtin","session":native(),"skills":false}),
+        ),
+        (
+            "script_run",
+            json!({"provider":"builtin","session":native(),"full":true}),
+        ),
+        (
+            "script_run",
+            json!({"provider":"builtin","session":native(),"action":"stop"}),
+        ),
+        (
+            "script_run",
+            json!({"provider":"builtin","session":native(),"task":"one","task_id":"two","task_digest":"a".repeat(64),"confirm_input":true}),
+        ),
+        (
+            "script_run",
+            json!({"provider":"builtin","session":native(),"task":"demo","digest":"a".repeat(64),"confirm_input":true}),
+        ),
+        (
+            "script_run",
+            json!({"provider":"builtin","session":native(),"task":"demo","task_digest":"a".repeat(64)}),
+        ),
+        (
+            "script_run",
+            json!({"provider":"builtin","session":native(),"action":"stop","run_id":"demo"}),
+        ),
+        (
+            "game_connect",
+            json!({"session":{"backend":"multi","session_id":"multi-7","session_generation":1},"confirm_connect":true}),
+        ),
+        (
+            "game_connect",
+            json!({"session":{"backend":"multi","session_id":"multi-07","session_generation":"b".repeat(64)},"confirm_connect":true}),
+        ),
+        (
+            "event_watch",
+            json!({"session":native(),"process_exe":"demo.exe","pack":"smlx-old","digest":"a".repeat(64)}),
+        ),
+        (
+            "event_execute",
+            json!({"session":native(),"process_exe":"demo.exe","pack":"demo","digest":"a".repeat(64)}),
+        ),
+        (
+            "daily_update",
+            json!({"action":"help","provider":"builtin"}),
+        ),
+    ] {
+        assert!(prepare(name, &mut args).is_err(), "{name}: {args}");
+    }
+}
+
+#[test]
+fn providers_keep_the_original_tool_and_normalize_only_supported_options() -> Result<()> {
+    for (name, mut args, action) in [
+        (
+            "script_tasks",
+            json!({"provider":"builtin","session":native()}),
+            "list",
+        ),
+        (
+            "script_run",
+            json!({"provider":"builtin","session":native(),"task":"demo","task_digest":"b".repeat(64),"confirm_input":true}),
+            "start",
+        ),
+        (
+            "script_patrol",
+            json!({"provider":"builtin","session":native(),"action":"status","run_id":"a".repeat(32)}),
+            "status",
+        ),
+        ("script_tasks", json!({"provider":"automas"}), "scripts"),
+        (
+            "script_run",
+            json!({"provider":"automas","action":"status","run_id":"00000000-0000-0000-0000-000000000001"}),
+            "status",
+        ),
+        (
+            "script_patrol",
+            json!({"provider":"automas","action":"snapshot"}),
+            "snapshot",
+        ),
+    ] {
+        let provider = args["provider"].clone();
+        assert!(matches!(prepare(name, &mut args)?, Route::Provider));
+        assert_eq!(args["provider"], provider);
+        assert_eq!(args["action"], action);
+        if action == "start" {
+            let mut alias = json!({"provider":"builtin","session":native(),"action":"start","task_id":"demo","digest":"b".repeat(64),"confirm_input":true});
+            assert!(matches!(prepare(name, &mut alias)?, Route::Provider));
+            assert_eq!(args, alias);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn tools_call_rejects_cross_backend_request_before_trial_or_adapter() {
+    let reply = handle(&json!({"jsonrpc":"2.0","id":17,"method":"tools/call",
+        "params":{"name":"event_watch","arguments":{"session":native(),"process_exe":"demo.exe",
+        "pack":"demo","experiment":{},"channel_id":"a"}}}))
+    .unwrap();
+    let result = &reply["result"];
+    assert_eq!(result["isError"], true);
+    assert!(
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("conflicting native")
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn unavailable_native_capture_does_not_retry_yomori() {
+    let err = dispatch(
+        "game_view",
+        json!({"session":native(),"process_exe":"demo.exe"}),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("unsupported: native D3D11"));
+}

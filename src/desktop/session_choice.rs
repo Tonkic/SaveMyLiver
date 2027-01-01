@@ -1,10 +1,10 @@
 //! Home preference only: switching never connects, disconnects, or routes input.
 use super::*;
+use crate::backend::BackendKind;
 use crate::native_session::{Activation, Direction};
 use anyhow::ensure;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-
 #[derive(Default)]
 struct Snapshot {
     waiting: Option<Receiver<Result<Value>>>,
@@ -133,18 +133,11 @@ const FILE: &str = "desktop_session.json";
 
 impl Mode {
     fn read(root: &Path) -> Result<Self> {
-        let dir = root.join("local");
-        if !dir.try_exists()? {
-            return Ok(Self::default());
-        }
-        ensure!(packs::plain(&dir)?.is_dir(), "分身设置目录无效");
-        let path = dir.join(FILE);
-        if !path.try_exists()? {
-            return Ok(Self::default());
-        }
-        let meta = packs::plain(&path)?;
-        ensure!(meta.is_file() && meta.len() < 64, "分身设置文件无效");
-        Ok(serde_json::from_slice(&fs::read(path)?)?)
+        Ok(match crate::migration::home_backend(root)? {
+            BackendKind::Native => Self::Native,
+            BackendKind::Yomori => Self::Yomori,
+            BackendKind::Multi => anyhow::bail!("桌面首页不支持多会话偏好"),
+        })
     }
 
     fn save(self, root: &Path) -> Result<()> {
@@ -155,7 +148,11 @@ impl Mode {
         if path.try_exists()? {
             ensure!(packs::plain(&path)?.is_file(), "分身设置文件无效");
         }
-        plugins::atomic(&path, &serde_json::to_vec(&self)?)
+        let value = match self {
+            Self::Native => "native",
+            Self::Yomori => "yomori",
+        };
+        plugins::atomic(&path, serde_json::to_string(value)?.as_bytes())
     }
 }
 
@@ -736,6 +733,10 @@ mod tests {
         assert!(choice.native() && !root.path().join("local").exists());
         choice.select(root.path(), Mode::Yomori)?;
         assert_eq!(Mode::read(root.path())?, Mode::Yomori);
+        assert_eq!(
+            fs::read_to_string(root.path().join("local").join(FILE))?,
+            "\"yomori\""
+        );
         choice.select(root.path(), Mode::Native)?;
         assert_eq!(Mode::read(root.path())?, Mode::Native);
         assert!(choice.viewer.is_none());
