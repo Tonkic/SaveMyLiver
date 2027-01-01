@@ -120,22 +120,43 @@ class RoadmapTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     export_static(out, public_path=pub)
 
-    def test_all_current_goals_have_a_primary_layer_and_no_private_ids_leak(self):
+    def test_architecture_is_not_a_partition_of_the_archive(self):
         from architecture import layered_graph
         goals = load_public_snapshot()['goals']
         graph = layered_graph(goals)
-        self.assertEqual(set(graph['placements']), {g['id'] for g in goals})
-        self.assertEqual(set(graph['placements'].values()), {l['id'] for l in graph['layers']})
-        self.assertEqual(layered_graph([{'id': 'run'}])['placements'], {'run': 'business'})
-        self.assertEqual(graph['placements']['events'], 'abstraction')
-        self.assertEqual(graph['placements']['agent'], 'implementation')
+        nodes = {n['id']: n for n in graph['nodes']}
+        edges = {(e['source'], e['target']) for e in graph['edges']}
+        self.assertEqual(len(edges), len(graph['edges']))
+        self.assertTrue(all(nodes[b]['layer'] == 'abstraction' for a, b in edges
+                            if nodes[a]['layer'] == 'business'))
+        for key, node in nodes.items():
+            if node['layer'] == 'abstraction':
+                self.assertTrue(any(b == key and nodes[a]['layer'] == 'business' for a, b in edges), key)
+                self.assertTrue(any(a == key and nodes[b]['layer'] == 'implementation' for a, b in edges), key)
+        self.assertEqual(nodes['connection']['layer'], 'abstraction')
+        self.assertTrue({('connection', 'native'), ('connection', 'freerdp'),
+                         ('connection', 'gpu')} <= edges)
+        self.assertTrue(nodes['freerdp']['candidate'])
+        self.assertIn('架构边界与合并质量', {g['title'] for g in goals})
+        self.assertNotIn('架构边界与合并质量', {n['name'] for n in nodes.values()})
+        for g in goals:
+            if g.get('feature') in ('开发与交付', '开发路线图') or g['id'] == 'roadmap':
+                self.assertNotIn(g['id'], graph['placements'])
+                self.assertFalse(any(n.get('goal') == g['id'] for n in nodes.values()))
+        for goal, node in graph['placements'].items():
+            self.assertEqual(nodes[node]['goal'], goal)
+        partial = layered_graph([{'id':'run'}])
+        self.assertEqual(set(partial['placements']), {'run'})
+        self.assertTrue(all(n.get('goal') in (None, 'run') for n in partial['nodes']))
 
-    def test_ddd_rejects_peers_but_allows_upward_and_non_adjacent_edges(self):
+    def test_ddd_rejects_peers_and_business_bypasses(self):
         from architecture import layered_graph
-        with patch('architecture.ARCHITECTURE_EDGES', [('activity', 'daily')]):
-            with self.assertRaisesRegex(ValueError, '同层'):
-                layered_graph()
-        with patch('architecture.ARCHITECTURE_EDGES', [('storage', 'activity'), ('frame', 'access')]):
+        for edge, message in [(('activity', 'daily'), '同层'), (('daily', 'native'), '抽象'),
+                              (('connection', 'missing'), '不存在')]:
+            with self.subTest(edge=edge), patch('architecture.ARCHITECTURE_EDGES', [edge]):
+                with self.assertRaisesRegex(ValueError, message):
+                    layered_graph()
+        with patch('architecture.ARCHITECTURE_EDGES', [('native', 'activity'), ('connection', 'daily')]):
             self.assertEqual(len(layered_graph()['edges']), 2)
 
     def test_contracts_link_to_real_functions_and_tests(self):

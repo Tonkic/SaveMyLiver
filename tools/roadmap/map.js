@@ -54,13 +54,13 @@ function handleMapAction(act,id) {
     case 'lane': {
       const {layers,nodes,edges}=architecture.layerGraph;
       const layer=layers.find(l=>l.id===id);
-      const members=data.goals.filter(g=>goalLayer(g)?.id===id);
       const roles=nodes.filter(n=>n.layer===id);
+      const members=data.goals.filter(g=>roles.some(n=>n.goal===g.id));
       const links=edges.filter(e=>roles.some(n=>n.id===e.source||n.id===e.target));
       const name=key=>esc(nodes.find(n=>n.id===key).name);
       show(layer.name,`<p>${esc(layer.description)}</p>`+
         section(`开发项 · ${members.length}`,members.map(jump).join('')||none('暂无开发项'))+
-        section('职责',roles.map(n=>`<p><b>${esc(n.name)}</b>　${esc(n.description)}</p>`).join(''))+
+        section('职责',roles.map(roleButton).join(''))+
         section('跨层依赖',links.map(e=>`<p>${name(e.source)} → ${name(e.target)}</p>`).join('')));
       break;
     }
@@ -171,7 +171,7 @@ function renderFeatures(){
         <div class="moduleStrip">${extra.map(id=>btn('module',icon('code',14)+esc(mod(id).name),id,'chip')).join('')}
         ${readonly?'':btn('addItem',icon('plus',14)+' 新增开发项',name,'link')}</div></div>`:''}</article>`;
   }).filter(Boolean).join('');
-  const roBanner=readonly?`<p class="roBanner">${icon('lock',15)}<span>选择开发项查看公开提示词。DAG 箭头表示前置能力，虚线表示提示词关联，不代表调用关系。</span></p>`:'';
+  const roBanner=readonly?`<p class="roBanner">${icon('lock',15)}<span>选择开发项查看公开提示词。工程管理类记录保留在这里，不计入运行时模块。</span></p>`:'';
   const filters=`<div class="filterBar">${filterChoices.map(s=>btn('filterStatus',s,s,statusFilter===s?'pill active':'pill')).join('')}${btn('toggleAll',expandAll?'收起全部':'展开全部','','quiet toggleBtn')}</div>`;
   $('main').innerHTML=`<div class="byFeature"><div class="mapTitle"><div><h1>开发路线图</h1><p>${names.length} 个功能 · ${data.goals.length} 个开发项 · ${data.prompts.length} 条提示词</p></div>
     ${readonly?'<span class="roPill">在线只读</span>':btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>

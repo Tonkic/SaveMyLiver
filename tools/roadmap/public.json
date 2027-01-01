@@ -70,6 +70,30 @@
   ],
   "prompts": [
     {
+      "id": "0e32974f395c4a1eaa43e9d9fedea7b5",
+      "goal": "aa297db62a414aab850a8eb0707c963e",
+      "text": "把开发图改成三层，每层的模块横向排成一行。业务只调用抽象，具体用桌面分身、显存取帧还是其他方式，交给连接模块处理。架构边界和合并质量是工程事项，不是运行时模块。保留原有开发项和提示词。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T01:25:28+08:00",
+      "codeFiles": [
+        "tools/roadmap/app.js",
+        "tools/roadmap/architecture.css",
+        "tools/roadmap/architecture.js",
+        "tools/roadmap/architecture.py",
+        "tools/roadmap/map.js",
+        "tools/roadmap/seed.py",
+        "tools/roadmap/style.css",
+        "tools/roadmap/test_roadmap.py"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "8f65bbedecd64730abe58690588c48f3",
       "goal": "aa297db62a414aab850a8eb0707c963e",
       "text": "现在看 DAG 时还得切到别的页面才知道每个开发项属于哪一层。能不能在同一张图上看到业务层、抽象层和具体接口实现层？保留全部节点、依赖和提示词，开发者文档也用这张图。",

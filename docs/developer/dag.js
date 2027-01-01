@@ -1,74 +1,76 @@
 'use strict';
 
-// DDD sets the horizontal lanes. Only planning prerequisites set the columns.
-function layeredDag(goals, graph, {selected, related = [], metadata} = {}) {
-  const width = 184, height = 56, dx = 236, dy = 68, rail = 142;
-  const positions = new Map(), depth = new Map(), order = [];
-  const pending = new Set(goals);
-  while (pending.size) {
-    const ready = [...pending].filter(g => g.deps.every(id => depth.has(id)));
-    if (!ready.length) throw Error('开发项前置关系无效');
-    for (const g of ready) {
-      depth.set(g.id, order.length);
-      pending.delete(g);
-    }
-    order.push(ready);
+// Both views use horizontal lanes. Only planning edges use goal prerequisites.
+function layeredDag(goals, graph, {selected, roleId, planning=false, related=[], metadata} = {}) {
+  const byGoal = new Map(goals.map(g => [g.id,g]));
+  const home = id => Object.hasOwn(graph.placements,id) ? graph.placements[id] : `goal:${id}`;
+  const current = planning ? home(selected) : roleId || home(selected);
+  const rows = graph.layers.map(layer => ({...layer, items:graph.nodes.filter(n=>
+    n.layer===layer.id && (!planning || (n.goal && home(n.goal)===n.id)))}));
+  const extra = goals.filter(g=>!Object.hasOwn(graph.placements,g.id));
+  const width=128, height=78, pitch=140, rail=144, step=174;
+  const totalWidth=rail+Math.max(...rows.map(row=>row.items.length),planning?extra.length:0)*pitch+12;
+  const totalHeight=(rows.length-1)*step+height+40+(planning && extra.length ? 110 : 0);
+  const pos=new Map(), lanes=[], cards=[], wires=[];
+  const edges=planning ? goals.flatMap(g=>g.deps.map(id=>({source:home(id),target:home(g.id)}))) : graph.edges;
+  const neighbors=new Set();
+  for(const {source,target} of edges){
+    if(source===current)neighbors.add(target);
+    if(target===current)neighbors.add(source);
   }
-  const upstream = new Set([selected]), downstream = new Set([selected]);
-  for (const group of [...order].reverse()) {
-    for (const g of group) if (upstream.has(g.id)) g.deps.forEach(id => upstream.add(id));
+  function rowLayout(layer,index,support=false){
+    const y=support?totalHeight-96:18+index*step;
+    const spacing=(totalWidth-rail-12)/Math.max(1,layer.items.length);
+    const count=layer.items.length;
+    const summary=planning?`${count} 个开发项`:layer.id==='business'?`${count} 个用例`:
+      layer.id==='implementation'?`${count} 个选项`:`${count} 个模块`;
+    const title=`<strong>${esc(layer.name)}</strong><span>${summary}</span>`;
+    const label=metadata&&!support?`<button type="button" class="lane-label" data-act="lane" data-id="${esc(layer.id)}">${title}</button>`:`<div class="lane-label">${title}</div>`;
+    lanes.push(`<div class="${support?'support-rail':'dag-lane'}" data-layer="${esc(layer.id)}" style="top:${y-12}px" title="${esc(layer.description)}">${label}</div>`);
+    layer.items.forEach((n,i)=>{
+      const g=byGoal.get(n.goal), primary=g&&home(g.id)===n.id;
+      const cardWidth=support?Math.min(250,spacing-12):width;
+      const x=rail+i*spacing+(spacing-cardWidth)/2;
+      pos.set(n.id,{x,y,width:cardWidth,height,row:index});
+      const caption=planning&&primary?g.title:n.name;
+      const tooltip=[layer.name,n.description,g?.title].filter(Boolean).join(' · ');
+      const kind=primary?(metadata?'node':'goal'):'role-card';
+      const attrs=`class="dag-card ${kind} ${current===n.id?'selected':neighbors.has(n.id)?'neighbor':''} ${n.candidate?'candidate':''}" data-layer="${esc(layer.id)}" data-role="${esc(n.id)}" data-id="${esc(g?.id)}" title="${esc(tooltip)}" style="left:${x}px;top:${y}px;width:${cardWidth}px;height:${height}px"`;
+      const detail=n.candidate?'<small>候选 · 未接入</small>':metadata&&g?metadata(g):`<small>${esc(planning?g.status:g?.title||'职责说明')}</small>`;
+      const body=`<b>${esc(caption)}</b>${detail}`;
+      cards.push(`<button type="button" ${attrs} data-act="${g?'goal':'role'}">${body}</button>`);
+    });
   }
-  for (const group of order) {
-    for (const g of group) if (g.deps.some(id => downstream.has(id))) downstream.add(g.id);
-  }
+  rows.forEach((row,i)=>rowLayout(row,i));
+  if(planning && extra.length)rowLayout({id:'support',name:'其他开发项',description:'不计入运行时架构的开发记录',
+    items:extra.map(g=>({id:home(g.id),goal:g.id,name:g.title}))},rows.length,true);
 
-  const layers = [...graph.layers, {id:'unassigned', name:'待归层', description:'尚未指定主要职责'}];
-  const byLayer = new Map(layers.map(l => [l.id, []]));
-  for (const g of goals) (byLayer.get(graph.placements[g.id]) || byLayer.get('unassigned')).push(g);
-  const required = new Set(goals.flatMap(g => g.deps));
-  const columns = Math.max(1, order.length);
-  const totalWidth = rail + (columns - 1) * dx + width + 16;
-  let top = 12;
-  const lanes = [], cards = [], wires = [];
-  for (const layer of layers) {
-    const members = byLayer.get(layer.id);
-    if (!members.length && layer.id === 'unassigned') continue;
-    const cells = Array.from({length:columns}, () => []), independent = [];
-    for (const g of members) {
-      if (!g.deps.length && !required.has(g.id)) independent.push(g);
-      else cells[depth.get(g.id)].push(g);
+  function connect(source,target,impact=false){
+    const a=pos.get(source), b=pos.get(target);
+    if(!a||!b)return;
+    const x=a.x+a.width/2, end=b.x+b.width/2;
+    const distance=Math.abs(b.row-a.row), sign=b.row>a.row?1:-1;
+    const y=a.y+(sign>0?a.height:0), dest=b.y+(distance&&sign<0?b.height:0);
+    let d;
+    if(!distance){
+      const lane=Math.max(3,y-24-Math.min(36,Math.abs(x-end)/20));
+      d=`M${x} ${y}V${lane}H${end}V${dest}`;
+    }else if(distance===1){
+      const mid=(y+dest)/2;
+      d=`M${x} ${y}C${x} ${mid+sign*15} ${end} ${mid-sign*15} ${end} ${dest}`;
+    }else{
+      const side=x+end<totalWidth?rail-6:totalWidth-7;
+      d=`M${x} ${y}v${sign*27}H${side}V${dest-sign*27}H${end}V${dest}`;
     }
-    // Free-standing goals have no rank constraint; don't stack them all in column 1.
-    for (const g of independent) cells.reduce((a,b) => a.length <= b.length ? a : b).push(g);
-    const laneHeight = Math.max(1, ...cells.map(c => c.length)) * dy + 14;
-    lanes.push(`<div class="dag-lane" data-layer="${layer.id}" style="top:${top}px;height:${laneHeight}px">
-      <div title="${esc(layer.description)}"><strong>${esc(layer.name)}</strong><span>${members.length} 个开发项</span></div></div>`);
-    cells.forEach((cell, col) => cell.forEach((g, row) => {
-      const x = rail + col * dx, y = top + (laneHeight - cell.length * dy) / 2 + row * dy + 6;
-      positions.set(g.id, {x,y});
-      const attrs = `class="dag-card ${metadata?'node brief':'goal'} ${g.id===selected?'selected':''} ${g.status==='计划中'?'planned':''}" data-layer="${layer.id}" data-id="${esc(g.id)}" title="${esc(layer.name)} · ${esc(g.title)}" style="left:${x}px;top:${y}px;width:${width}px;height:${height}px"`;
-      const body = `<b>${esc(g.title)}</b>${metadata ? metadata(g) : `<small>${esc(g.status)} · ${esc(layer.name)}</small>`}`;
-      cards.push(metadata ? `<button type="button" data-act="goal" ${attrs}>${body}</button>` :
-        `<a href="https://tonkic.github.io/SaveMyLiver/roadmap/?goal=${encodeURIComponent(g.id)}" ${attrs}>${body}</a>`);
-    }));
-    top += laneHeight + 10;
+    const hot=source===current||target===current;
+    const delta=distance?-sign*7:-7;
+    const arrow=impact?'':`<path class="arrow" d="M${end} ${dest}l-4 ${delta}h8Z"/>`;
+    const candidate=!planning&&graph.nodes.some(n=>n.candidate&&(n.id===source||n.id===target));
+    wires.push(`<g class="${impact?'impact':hot?'hot':''} ${candidate?'candidate':''}" data-from="${esc(source)}" data-to="${esc(target)}"><path d="${d}"/>${arrow}</g>`);
   }
-
-  for (const g of goals) for (const id of g.deps) {
-    const a = positions.get(id), b = positions.get(g.id);
-    const x = a.x + width, y = a.y + height / 2, end = b.y + height / 2;
-    const hot = upstream.has(g.id) || downstream.has(id);
-    const d = b.x - x > dx ? `M${x} ${y}h22 V5 H${b.x-22} V${end} H${b.x}` :
-      `M${x} ${y}C${x+32} ${y} ${b.x-32} ${end} ${b.x} ${end}`;
-    wires.push(`<g class="${hot?'hot':''}" data-from="${esc(id)}" data-to="${esc(g.id)}"><path d="${d}"/><path class="arrow" d="M${b.x-7} ${end-4}l7 4-7 4Z"/></g>`);
-  }
-  for (const id of related) {
-    const a = positions.get(selected), b = positions.get(id);
-    if (!a || !b) continue;
-    const start = a.x-11, end = b.x-11;
-    wires.push(`<g class="impact"><title>提示词关联，不是前置关系</title><path d="M${a.x} ${a.y+16} H${start} V5 H${end} V${b.y+16} H${b.x}"/></g>`);
-  }
-  const html = `<div class="layered-dag" style="width:${totalWidth}px;height:${top}px">${lanes.join('')}
-    <svg class="wires" width="${totalWidth}" height="${top}" aria-label="开发项前置关系">${wires.join('')}</svg>${cards.join('')}</div>`;
-  return {width:totalWidth, height:top, pos:positions, html};
+  for(const {source,target} of edges)connect(source,target);
+  if(planning&&selected)for(const id of related)connect(home(selected),home(id),true);
+  const html=`<div class="layered-dag" style="width:${totalWidth}px;height:${totalHeight}px">${lanes.join('')}
+    <svg class="wires" width="${totalWidth}" height="${totalHeight}" aria-label="${planning?'开发前置':'跨层依赖'}">${wires.join('')}</svg>${cards.join('')}</div>`;
+  return {width:totalWidth,height:totalHeight,focus:pos.get(current),html};
 }

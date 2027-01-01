@@ -77,27 +77,10 @@ function dependencyView({modules,edges,cycles=[]}) {
     <p>仅扫描 Git 跟踪的 Rust 文件中的显式引用，可能包含测试和条件编译代码。不是完整调用图，也不是开发项的前置关系。</p>`;
 }
 function layeredView({layerGraph}) {
-  if(!layerGraph?.layers?.length)return none('此快照没有分层架构数据，请重新导出。');
-  const columns=layerGraph.layers.map(layer=>({layer,nodes:layerGraph.nodes.filter(node=>node.layer===layer.id)}));
-  const W=300,H=96,P=22,top=100;
-  const height=Math.max(...columns.map(column=>column.nodes.length))*H+top+P;
-  const width=columns.length*W;
-  const positions=new Map();
-  columns.forEach((column,index)=>column.nodes.forEach((node,row)=>positions.set(node.id,{x:index*W+P,y:top+row*H})));
-  const wires=layerGraph.edges.map(edge=>{
-    const a=positions.get(edge.source),b=positions.get(edge.target);
-    const x=a.x+W-P*2,y=a.y+42,end=b.x,endY=b.y+42,lane=(x+end)/2;
-    return `<path d="M${x},${y} C${lane},${y} ${lane},${endY} ${end},${endY}" marker-end="url(#arrow)"/>`;
-  }).join('');
-  const heads=columns.map((column,index)=>`<div class="layerHead" style="left:${index*W+P}px;width:${W-P*2}px"><b>${esc(column.layer.name)}</b><small>${esc(column.layer.description)}</small></div>`).join('');
-  const cards=columns.flatMap((column,index)=>column.nodes.map(node=>{
-    const p=positions.get(node.id);
-    return `<article class="layerNode" style="left:${p.x}px;top:${p.y}px;width:${W-P*2}px"><h3>${esc(node.name)}</h3><p>${esc(node.description)}</p></article>`;
-  })).join('');
-  return `<h1>分层架构图</h1><p>只保留业务层、抽象层和具体接口实现层。箭头表示跨层依赖；同层调度或调用不进入此图。</p>
-    <div class="layerLegend">${columns.map(column=>`<span><b>${esc(column.layer.name)}</b> ${column.nodes.length} 个节点</span>`).join('')}</div>
-    <div class="layerCanvas" style="width:${width}px;height:${height}px"><svg width="${width}" height="${height}" aria-label="DDD 分层依赖图"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z"/></marker></defs>${wires}</svg>${heads}${cards}</div>
-    <p class="layerNote">实现细节、源码入口和测试由 <code>llmdoc/</code> 维护；此图只说明职责和允许的依赖方向。</p>`;
+  const {layers,nodes}=layerGraph;
+  return `<h1>职责索引</h1><p>业务只依赖抽象。选择模块查看它的上下游和开发记录。</p>`+
+    layers.map(layer=>`<h2>${esc(layer.name)}</h2><div class="contracts">${nodes.filter(n=>n.layer===layer.id).map(n=>
+      `<article>${roleButton(n)}<p>${esc(n.description)}</p></article>`).join('')}</div>`).join('');
 }
 function renderArchitecture() {
   const content=!architecture?none('此快照没有架构数据，请重新导出。'):

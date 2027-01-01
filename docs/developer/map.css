@@ -1,20 +1,8 @@
-#architecture { overflow-wrap: anywhere; }
-#architecture p { color: var(--text); font-size: 15px; margin: 6px 0 12px; }
-#map-help { margin: 18px 0; }
-.layerCanvas { position: relative; overflow: auto; background: linear-gradient(90deg,#faf9ff 0 33.33%,#f8fbff 33.33% 66.66%,#fbfbfa 66.66%); border: 1px solid var(--line); border-radius: 14px; margin: 18px 0; min-width: 900px; }
-.layerCanvas > svg { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
-.layerCanvas > svg path { fill: none; stroke: #b9bed0; stroke-width: 1.6; }
-.layerCanvas > svg marker path { fill: #8c91a5; stroke: none; }
-.layerHead, .layerNode { position: absolute; box-sizing: border-box; }
-.layerHead { top: 14px; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-bottom: 2px solid var(--link); color: var(--ink); }
-.layerHead small { font-size: 12px; line-height: 1.45; color: var(--text); }
-.layerNode { z-index: 1; min-height: 70px; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 12px #3137590d; }
-.layerNode h3 { font-size: 14px; margin: 0 0 4px; color: var(--ink); }
-.layerNode p { font-size: 12px !important; line-height: 1.45; color: var(--text); margin: 0 !important; }
-.layerLegend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--text); }
-.layerLegend b { color: var(--link); margin-right: 4px; }
-#architecture { margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--line) }
-#layer-map, #goal-map { overflow-x: auto }
-#goal-map { margin-top: 12px }
-#goal-count { font-size: 14px; font-weight: 500; white-space: nowrap }
-@media print { #map-help { display: none; } }
+header, main, footer { width:min(1860px,94%) }
+#map-help { margin:18px 0 }
+#goal-map { overflow-x:auto; margin-top:12px; border-block:1px solid var(--line); padding-block:10px }
+#goal-count { font-size:14px; font-weight:500; white-space:nowrap }
+.map-controls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; font-size:14px; margin-top:16px }
+#role-info { min-height:44px; padding-block:14px; font-size:15px }
+@media print { #map-help, .map-controls { display:none } }
+.map-controls[hidden] { display:none }

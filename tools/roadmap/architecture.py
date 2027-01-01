@@ -115,39 +115,35 @@ FLOW = (
 )
 
 
-# Primary responsibility for display only. A goal may span several runtime modules.
-GOAL_LAYERS = {
-    'scripts': 'business', 'nav': 'business', 'run': 'business', 'wait': 'business',
-    'desktop': 'business', 'guides': 'business',
-    'events': 'abstraction', 'frames': 'abstraction', 'monitor': 'abstraction',
-    'agent': 'implementation', 'session': 'implementation', 'packs': 'implementation',
-    'vision': 'implementation', 'ocr': 'implementation', 'roadmap': 'implementation',
-    '7d27d1c81a884556ba1d0c5bbeb6adae': 'business',        # 活动探索
-    'aa297db62a414aab850a8eb0707c963e': 'business',        # 提示词归档与功能视图
-    '6e986e3b6de24954afd819f2f18cb7f8': 'abstraction',     # 架构边界与合并质量
-    'c0332b4f86084bb79af6a2a83dd958c3': 'implementation', # 版本选择与自动更新
-}
-
-
 def layered_graph(goals=()):
     """Keep planning prerequisites separate from calls between DDD responsibilities."""
     layers = [dict(id=key, name=name, description=description)
               for key, name, description in ARCHITECTURE_LAYERS]
-    nodes = [dict(id=key, name=name, description=description, layer=layer)
-             for key, name, description, layer in ARCHITECTURE_NODES]
+    visible = {g['id'] for g in goals}
+    nodes, placements = [], {}
+    for layer, key, name, description, goal in ARCHITECTURE_NODES:
+        node = dict(id=key, name=name, description=description, layer=layer)
+        if key == 'freerdp':
+            node['candidate'] = True
+        if goal in visible:
+            node['goal'] = goal
+            # One anchor per archive goal; other roles share its prompts.
+            placements.setdefault(goal, key)
+        nodes.append(node)
     by_id = {node['id']: node for node in nodes}
     layer_ids = {layer['id'] for layer in layers}
     if len(layer_ids) != len(layers) or len(by_id) != len(nodes):
         raise ValueError('分层架构图存在重复的层或节点')
-    if not set(GOAL_LAYERS.values()) <= layer_ids or any(n['layer'] not in layer_ids for n in nodes):
+    if any(n['layer'] not in layer_ids for n in nodes):
         raise ValueError('分层架构图引用了不存在的层')
-    placements = {g['id']: GOAL_LAYERS[g['id']] for g in goals if g['id'] in GOAL_LAYERS}
     edges = [dict(source=source, target=target) for source, target in ARCHITECTURE_EDGES]
     for edge in edges:
         if edge['source'] not in by_id or edge['target'] not in by_id:
             raise ValueError('分层架构图引用了不存在的节点')
         if by_id[edge['source']]['layer'] == by_id[edge['target']]['layer']:
             raise ValueError('DDD 分层架构图禁止同层调度或调用')
+        if by_id[edge['source']]['layer'] == 'business' and by_id[edge['target']]['layer'] != 'abstraction':
+            raise ValueError('业务层只能依赖抽象层，不能直接绑定具体实现')
     return dict(layers=layers, nodes=nodes, edges=edges, placements=placements)
 
 

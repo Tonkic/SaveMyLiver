@@ -120,7 +120,7 @@ Yomori 在线时可搜索脚本目录，按方案说明比较执行范围。下�
   <img src="docs/assets/architecture.svg" width="100%" alt="护肝酱 (SaveMyLiver) 快慢双系统与副会话隔离架构图" />
 </p>
 
-打开[在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/)，直接在分层 DAG 中查看业务层、抽象层和具体接口实现层的开发项。选择层名查看职责与跨层依赖，选择节点查看前置能力和公开提示词。
+打开[在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/)，从业务用例往下看抽象接口与具体实现。选择 **连接模块** 查看接入方式，切换到 **开发前置** 查看全部开发项及其前置关系。工程维护记录和提示词保留在路线图中，不计入架构模块。
 
 ## 文档索引
 

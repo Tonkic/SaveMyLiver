@@ -1,37 +1,74 @@
-"""Curated SML capability map. Edges express planning, not Rust calls or chronology."""
+"""Target architecture and planning archive. Neither describes a raw Rust call graph."""
 
 ARCHITECTURE_LAYERS = (
-    ('business', '业务层', '表达用户目标、业务规则和停止条件。'),
-    ('abstraction', '抽象层', '提供业务所需的能力边界，不绑定具体运行时。'),
-    ('implementation', '具体接口实现层', '连接 Yomori、Windows、文件和外部协议。'),
+    ('business', '业务层', '决定要做什么、何时停止，只向抽象模块请求能力。'),
+    ('abstraction', '抽象层', '定义能力、约束和结果，隔离具体提供方。'),
+    ('implementation', '具体接口实现层', '接入实际会话、画面、脚本、存储和系统服务。'),
 )
 
+# Node IDs are independent of goal IDs. Links into the archive are many-to-one.
+EXPLORATION = '7d27d1c81a884556ba1d0c5bbeb6adae'
+UPDATE = 'c0332b4f86084bb79af6a2a83dd958c3'
 ARCHITECTURE_NODES = (
-    ('activity', '活动编排', '组织活动步骤、预算和交接边界。', 'business'),
-    ('daily', '每日任务', '表达脚本任务的启动、进展和结束判断。', 'business'),
-    ('monitoring', '运行监控', '根据运行证据决定继续、复核或停止。', 'business'),
-    ('access', '访问决策', '判断目标、权限、队列和输入是否允许继续。', 'business'),
-    ('graph', '活动图与游标', '校验声明式图，维护分支、调用栈和预算。', 'abstraction'),
-    ('policy', '任务策略', '把观察到的状态转换为可审计的业务决定。', 'abstraction'),
-    ('frame', '帧与识别能力', '提供新鲜帧、识别结果和稳定性判断。', 'abstraction'),
-    ('window', '窗口与输入边界', '约束窗口身份、输入租约和释放确认。', 'abstraction'),
-    ('yomori', 'Yomori 接口', '承载副会话、脚本队列和受控输入。', 'implementation'),
-    ('windows', 'Windows 窗口与显存', '提供窗口、显存帧和系统资源的具体接入。', 'implementation'),
-    ('storage', '本机存储', '保存活动包、配置和运行证据。', 'implementation'),
-    ('transport', 'CLI / MCP 适配', '把外部请求转换为应用可处理的调用。', 'implementation'),
+    ('business', 'sessions', '分身管理', '选择分身，核实连接状态和目标窗口。', 'desktop'),
+    ('business', 'daily', '每日任务', '提交已确认的任务，结果不明时停止。', 'scripts'),
+    ('business', 'monitoring', '巡检与恢复', '判断进度、异常和交接时机，不把退出当成成功。', 'monitor'),
+    ('business', 'activity', '活动执行', '根据画面和预算决定下一步，操作后复核。', 'run'),
+    ('business', 'navigation', '视觉导航', '根据目标位置决定转向、移动或停止。', 'nav'),
+    ('business', 'waiting', '条件等待', '等待证据稳定或超时，不发起输入。', 'wait'),
+    ('business', 'exploration', '活动探索', '从已授权的观察整理草稿，复核可复用步骤。', EXPLORATION),
+    ('business', 'catalog', '活动包管理', '选择、校验并安装声明式活动包。', 'packs'),
+    ('business', 'research', '攻略查询', '根据游戏和问题查找资料，不把资料当成授权。', 'guides'),
+    ('business', 'upgrade', '版本更新', '检查版本，在任务空闲并确认安全后切换。', UPDATE),
+
+    ('abstraction', 'connection', '连接模块', '按指定会话建立连接，返回可用能力。桌面分身和通道提供会话，显存取帧提供连接后的画面通路。', 'session'),
+    ('abstraction', 'window', '窗口定位', '确认唯一目标窗口和尺寸，不按同名窗口改投。', 'session'),
+    ('abstraction', 'tasks', '脚本运行', '按任务身份启动、跟踪和停止，保持原提供方。', 'scripts'),
+    ('abstraction', 'receipt', '运行回执', '区分提交、运行、退出和释放，保留未确认状态。', 'monitor'),
+    ('abstraction', 'input', '输入控制', '约束输入权、目标、派发和释放确认。', 'run'),
+    ('abstraction', 'frame', '画面获取', '获取指定窗口的新帧，不因收到图片就授予输入权。', 'frames'),
+    ('abstraction', 'features', '图像匹配', '返回锚点、区域变化和位置判断。', 'vision'),
+    ('abstraction', 'text', '文字识别', '返回统一的文字与位置，调用方无需选择识别引擎。', 'ocr'),
+    ('abstraction', 'graph', '活动编排', '校验步骤、分支和动作预算，返回允许的后继。', 'events'),
+    ('abstraction', 'reader', '活动包读取', '按包名取得图数据，不让业务依赖存储格式。', 'packs'),
+    ('abstraction', 'knowledge', '资料检索', '统一查询本机资料与公开信息，标明来源。', 'guides'),
+    ('abstraction', 'handoff', '更新交接', '核实在途请求已结束、能否独占切换版本。', UPDATE),
+
+    ('implementation', 'native', '桌面分身', '接入 Windows 原生分身和授权窗口。', 'session'),
+    ('implementation', 'freerdp', 'FreeRDP', '候选远程桌面连接方式，当前未接入。', 'session'),
+    ('implementation', 'yomori', 'Yomori 通道', '对接已有通道、任务队列和受控输入。', 'session'),
+    ('implementation', 'builtin', '本机脚本引擎', '在已授权分身中运行核准的脚本，跟踪进程。', 'scripts'),
+    ('implementation', 'api', 'CLI / MCP 回执', '把请求结果写回调用方，完成回执后释放占用。', 'agent'),
+    ('implementation', 'control', '分身控制租约', '按授权窗口完成一次受控派发并核对释放。', 'run'),
+    ('implementation', 'gpu', '显存取帧', '通过 D3D11 获取目标画面。它是画面传输方式，不负责登录。', 'frames'),
+    ('implementation', 'pixels', '像素与模板', '对画面区域执行像素摘要、遮罩与模板匹配。', 'vision'),
+    ('implementation', 'winrt', 'WinRT OCR', '通过系统文字识别服务提取文字行。', 'ocr'),
+    ('implementation', 'onnx', 'ONNX OCR', '使用本机模型识别文字行。', 'ocr'),
+    ('implementation', 'cursor', '活动图游标', '推进节点和子图，逐层扣减预算。', 'events'),
+    ('implementation', 'directory', '活动包目录', '从目录读取原始图数据。', 'packs'),
+    ('implementation', 'bundle', '归档包解析', '从 .smlpack 归档中读取图数据。', 'packs'),
+    ('implementation', 'sources', '本机与网页资料', '读取本机笔记或检索公开网页。', 'guides'),
+    ('implementation', 'worker', '更新进程与锁', '独占切换程序，验证启动并处理回滚。', UPDATE),
 )
 
-# These are architectural dependencies, not a raw Rust import graph. Each edge
-# must cross a DDD layer; same-layer scheduling/calls are intentionally absent.
+# Capability dependencies, not historical prerequisites or observed calls.
 ARCHITECTURE_EDGES = (
-    ('activity', 'graph'), ('activity', 'frame'),
-    ('daily', 'policy'), ('daily', 'window'),
-    ('monitoring', 'policy'),
-    ('access', 'window'), ('access', 'frame'),
-    ('graph', 'storage'),
-    ('policy', 'yomori'), ('policy', 'storage'),
-    ('frame', 'windows'), ('window', 'yomori'), ('window', 'windows'),
-    ('window', 'transport'), ('graph', 'transport'),
+    ('sessions', 'connection'), ('sessions', 'window'),
+    ('daily', 'connection'), ('daily', 'tasks'), ('daily', 'receipt'),
+    ('monitoring', 'tasks'), ('monitoring', 'receipt'), ('monitoring', 'input'),
+    ('activity', 'connection'), ('activity', 'window'), ('activity', 'input'),
+    ('activity', 'frame'), ('activity', 'features'), ('activity', 'graph'),
+    ('navigation', 'input'), ('navigation', 'frame'), ('navigation', 'features'),
+    ('waiting', 'frame'), ('waiting', 'features'), ('waiting', 'text'),
+    ('exploration', 'frame'), ('exploration', 'graph'),
+    ('catalog', 'graph'), ('catalog', 'reader'), ('research', 'knowledge'), ('upgrade', 'handoff'),
+    ('connection', 'native'), ('connection', 'freerdp'), ('connection', 'yomori'), ('connection', 'gpu'),
+    ('window', 'native'), ('window', 'yomori'), ('tasks', 'yomori'), ('tasks', 'builtin'),
+    ('receipt', 'builtin'), ('receipt', 'yomori'), ('receipt', 'api'),
+    ('input', 'control'), ('input', 'yomori'), ('frame', 'gpu'),
+    ('features', 'pixels'), ('text', 'winrt'), ('text', 'onnx'),
+    ('graph', 'cursor'), ('reader', 'directory'), ('reader', 'bundle'),
+    ('knowledge', 'sources'), ('handoff', 'worker'),
 )
 
 MODULES = [

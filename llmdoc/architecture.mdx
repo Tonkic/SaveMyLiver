@@ -14,7 +14,7 @@ code:
 
 # 分层架构与阅读路线
 
-先读 `AGENTS.md` 和 `docs/development.md`。`docs/user/index.html` 面向安装、每日任务和故障处理。`docs/developer/developer.html` 和在线路线图共用分层 DAG，开发项链接到在线公开提示词。前置关系和 DDD 调用边界分开校验。实现细节、源码入口和测试由 `llmdoc/` 维护。
+先读 `AGENTS.md` 和 `docs/development.md`。`docs/user/index.html` 面向使用者。`docs/developer/developer.html` 与在线路线图共享三排目标架构：业务只请求抽象能力，由抽象对接具体提供方。工程事项只参与开发记录，不是运行时模块。此图不是 Rust 实际调用关系，源码、测试与实现细节按下表检索。
 
 **先分清谁在执行。** 已安装的每日脚本归 Yomori 的任务队列管理。护肝酱核对选择、提交和观察，不建第二个队列。活动包则是本地解析的声明式图，由护肝酱决定下一步，Yomori 在独立副会话执行。不要用活动执行器接管日常。离线推演只复用活动图规则，不接触窗口。
 

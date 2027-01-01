@@ -19,18 +19,18 @@
 <main>
   <section id="dag" aria-labelledby="dag-title">
     <h2 id="dag-title">分层开发图 <small id="goal-count"></small></h2>
-    <p>横向分区表示主要职责。箭头从前置能力指向后续开发项，不表示调用。选择开发项，在<a href="https://tonkic.github.io/SaveMyLiver/roadmap/">在线路线图</a>查看对应提示词。</p>
+    <p>业务只依赖抽象接口。选择节点看职责和关联开发项，向右滚动查看同层的其他模块。</p>
     <script type="application/json" id="map-data">{}</script>
     <div id="map-help">
       <p>地图需要 JavaScript 和导出的数据。</p>
       <details><summary>如何离线查看？</summary><p>在仓库根目录运行：</p><p><code>python -B tools/roadmap/export_guide.py --out site/docs</code></p><p>然后打开 <code>site/docs/developer/developer.html</code>。</p></details>
     </div>
+    <div class="map-controls" hidden>
+      <div class="edge-switch" role="group" aria-label="连线含义"><button data-mode="roles" aria-pressed="true">架构依赖</button><button data-mode="plan" aria-pressed="false">开发前置</button></div>
+      <span id="legend"></span>
+    </div>
     <div id="goal-map"></div>
-  </section>
-  <section id="architecture" aria-labelledby="architecture-title">
-    <h2 id="architecture-title">各层职责与调用边界</h2>
-    <p>这里的箭头表示架构依赖，不是开发顺序。同层之间禁止调度或调用，不同层可向上、向下或跨层调用。</p>
-    <div id="layer-map" hidden></div>
+    <div id="role-info" aria-live="polite"></div>
   </section>
 </main>
 <footer><a href="https://tonkic.github.io/SaveMyLiver/roadmap/">在线开发路线图</a></footer>

@@ -26,8 +26,8 @@ function btn(act, label, id='', cls='', title='') {
   return `<button type="button" class="${cls}" data-act="${act}" data-id="${esc(id)}" ${title ? `title="${esc(title)}" aria-label="${esc(title)}"` : ''}>${label}</button>`;
 }
 const closeBtn = btn('close',icon('close'),'','square','关闭');
-const tabs=[['dag','graph','分层 DAG'],['features','branch','按功能分类'],['layered','box','职责与调用'],['contracts','box','业务规则'],['dependencies','code','源码依赖']];
-let architecture;
+const tabs=[['dag','graph','分层开发图'],['features','branch','按功能分类'],['layered','box','职责索引'],['contracts','box','业务规则'],['dependencies','code','源码依赖']];
+let architecture, roleId='', planning=false;
 let data, rev, commits, statuses, branch, pending, readonly=false, repoUrl='', tab='features', selected='nav', toastTimer, resize;
 const goal = id => data.goals.find(g=>g.id===id);
 const mod = id => data.modules.find(m=>m.id===id);
@@ -72,10 +72,10 @@ function details() {
   const g=goal(selected), list=readonly?[]:files(g), ps=records(g.id), cs=related(list);
   const controls=readonly?'':btn('editGoal',`${icon('edit',15)} 编辑`,g.id,'quiet');
   const promptEmpty=readonly?'暂无公开提示词。':'暂无记录，Git 不包含原始提示词。';
-  const layer=goalLayer(g);
-  $('aside').innerHTML=`<div class="asideHead">${esc(layer?.name||'待归层')} · 目标详情 ${controls}${btn('hide',icon('close'),'','square','收起详情')}</div>
+  const role=activeRole(g), layer=architecture.layerGraph.layers.find(l=>l.id===role?.layer);
+  $('aside').innerHTML=`<div class="asideHead">${esc(layer?.name||'开发记录')} ${controls}${btn('hide',icon('close'),'','square','收起详情')}</div>
     <div class="scroll"><div class="hero"><div class="flex">${tile(g.id,24)}<div><div class="meta">${number(g)}　${badge(g.status)}</div><h2>${esc(g.title)}</h2></div></div>
-    <p>${esc(g.note)}</p><div class="relations"><span>前置目标</span>${g.deps.map(id=>jump(goal(id))).join('')||'无'}</div>
+    ${role?roleSummary(role):`<p>${esc(g.note)}</p>`}<div class="relations"><span>前置目标</span>${g.deps.map(id=>jump(goal(id))).join('')||'无'}</div>
     <div class="relations"><span>后续目标</span>${data.goals.filter(n=>n.deps.includes(g.id)).map(jump).join('')||'无'}</div></div>
     ${planRows(plans.filter(p=>p.goal===g.id||p.related.includes(g.id)))}
     ${reviewSection(g)}
@@ -85,16 +85,24 @@ function details() {
     ${readonly?'':section('验收记录',g.evidence?`<p>${esc(g.evidence)}</p>`:none('未记录验收证据'),btn('editGoal','填写',g.id,'link'))}</div>`;
 }
 
-function goalLayer(g) {
-  const graph=architecture.layerGraph;
-  return graph.layers.find(layer=>layer.id===graph.placements[g.id]);
+function activeRole(g){
+  const {nodes,placements}=architecture.layerGraph;
+  return nodes.find(n=>!planning&&n.id===roleId&&n.goal===g.id)||nodes.find(n=>n.id===placements[g.id]);
+}
+function roleSummary(role){
+  const {nodes,edges}=architecture.layerGraph;
+  const incoming=nodes.filter(n=>edges.some(e=>e.source===n.id&&e.target===role.id));
+  const outgoing=nodes.filter(n=>edges.some(e=>e.source===role.id&&e.target===n.id));
+  const links=(name,items)=>items.length?`<div class="relations"><span>${name}</span>${items.map(roleButton).join('')}</div>`:'';
+  return `<p><b>${esc(role.name)}</b> · ${esc(role.description)}</p>`+links('使用方',incoming)+links('依赖',outgoing);
+}
+function roleButton(n){
+  return btn('role',esc(n.name)+(n.candidate?' · 候选':''),n.id,'chip');
 }
 function layout() {
   const related=new Set([...records(selected).flatMap(p=>p.related||[]),...affected(selected).map(p=>p.goal)]);
-  return layeredDag(data.goals,architecture.layerGraph,{selected,related,metadata(g){
-    const count=records(g.id).length;
-    const text=readonly?`${count} 提示词`:`${files(g).length} 文件 · ${count} 条`;
-    return `<span class="flex">${badge(g.status)}<span class="meta">${icon('chat',14)} ${text}</span></span>`;
+  return layeredDag(data.goals,architecture.layerGraph,{selected,roleId:activeRole(goal(selected))?.id,planning,related,metadata(g){
+    return `<span class="metrics"><span>${planning?esc(g.status):'提示词'}</span><span title="所属开发项的提示词">${icon('chat',14)} ${records(g.id).length}</span></span>`;
   }});
 }
 let graph, scale=1, tx=0, ty=0;
@@ -104,13 +112,13 @@ function transform() {
 }
 function fit(focus=false) {
   const w=$('#canvas').clientWidth, h=$('#canvas').clientHeight-60;
-  const minScale=focus ? (w<570 ? .85 : .64) : .08;
+  const minScale=focus ? (w<760 ? .91 : .76) : .08;
   scale=Math.min(1.25,Math.max(minScale,Math.min((w-38)/graph.width,(h-36)/graph.height)));
   tx=(w-scale*graph.width)/2;ty=(h-scale*graph.height)/2;
-  const {x,y}=graph.pos.get(selected);
-  if(focus && (tx<0||ty<0)) {
-    tx=Math.min(12,Math.max(w-graph.width*scale-12,w/2-(x+92)*scale));
-    if(ty<0)ty=Math.min(10,Math.max(h-graph.height*scale-10,h/2-(y+28)*scale));
+  if(focus && graph.focus){
+    const {x,y,width,height}=graph.focus;
+    if(tx<0)tx=Math.min(12,Math.max(w-graph.width*scale-12,w/2-(x+width/2)*scale));
+    if(ty<0)ty=Math.min(10,Math.max(h-graph.height*scale-10,h/2-(y+height/2)*scale));
   }
   transform();
 }
@@ -138,8 +146,9 @@ function statusStats(){
 function board() {
   const stats=statusStats();
   graph=layout();
-  return `<div class="board"><div class="toolbar"><div><h1>分层开发图 <em>${data.goals.length}</em></h1><div class="stats">${stats}</div></div>${readonly?btn('promptsAll',icon('chat')+`公开提示词 ${data.prompts.length}`,'','quiet'):btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
-    <div class="dag-key">${architecture.layerGraph.layers.map(l=>btn('lane',esc(l.name),l.id,'lane-link',`${l.name} · ${l.description}`)).join('')}<span>前置能力 → 后续开发项 · 非调用</span></div>
+  return `<div class="board"><div class="toolbar"><div><h1>分层开发图 <em>${data.goals.length} 个开发项</em></h1><div class="stats">${stats}</div></div>${readonly?btn('promptsAll',icon('chat')+`公开提示词 ${data.prompts.length}`,'','quiet'):btn('editGoal',icon('plus')+' 新建开发项','','primary')}</div>
+    <div class="dag-key"><div class="edge-switch" role="group" aria-label="连线含义"><button data-act="edges" data-id="roles" aria-pressed="${!planning}">架构依赖</button><button data-act="edges" data-id="plan" aria-pressed="${planning}">开发前置</button></div>
+    ${architecture.layerGraph.layers.map(l=>btn('lane',esc(l.name),l.id,'lane-link',`${l.name} · ${l.description}`)).join('')}<span>${planning?'前置开发项 → 后续开发项 · 虚线为提示词关联':'目标架构：业务 → 抽象 → 实现 · 虚线为候选'}</span></div>
     <div id="canvas"><div id="scene">${graph.html}</div><div class="tools">${btn('minus',icon('minus'),'','square','缩小')}<span id="percent"></span>${btn('plus',icon('plus'),'','square','放大')}${btn('fit',icon('fit'),'','square','适应画布')}</div><div class="hint">${icon('hand',15)} 拖动画布 · 滚轮缩放</div></div></div><aside></aside>`;
 }
 function render(next=tab) {
@@ -156,7 +165,7 @@ function render(next=tab) {
     main.className='architectureView';renderArchitecture();
     if(!same)main.scrollTop=0;
   } else {
-    if(!same)main.className='workspace';
+    if(!same)main.className='workspace hidden';
     main.innerHTML=board();details();canvas();
   }
 }
@@ -260,7 +269,8 @@ function editor(title,content,group,id,collect,inboxId) {
       else next[group].push(item);
       await save(next,inboxId);
       if(group==='goals'||group==='prompts'){
-        selected=group==='goals'?item.id:item.goal;
+        selected=group==='goals'?item.id:item.goal;roleId='';
+        if(!architecture.layerGraph.placements[selected])planning=true;
         expanded=featureOf(goal(selected));
       }
       render();
@@ -337,9 +347,12 @@ function editPrompt(id,goalId=selected,attachment=null,incoming=null) {
   };
   picker.onchange();
 }
-function focusGoal(id,fromCard) {
-  modal.close();selected=id;expanded=featureOf(goal(id));
-  if(tab!=='dag')render('dag');
+function focusGoal(id,fromCard=false,role='') {
+  modal.close();selected=id;expanded=featureOf(goal(id));roleId=role;
+  const previous=planning;
+  if(!architecture.layerGraph.placements[id])planning=true;
+  else if(role&&!fromCard)planning=false;
+  if(tab!=='dag'||previous!==planning)render('dag');
   else {
     graph=layout();$('#scene').innerHTML=graph.html;details();
     if(!fromCard)fit(true);
@@ -355,7 +368,18 @@ document.addEventListener('click',async e=>{
     case 'hide': $('main').className='workspace hidden';break;
     case 'close': modal.close();break;
     case 'search': search();break;
-    case 'goal': focusGoal(id,b.classList.contains('node'));break;
+    case 'goal': focusGoal(id,b.classList.contains('dag-card'),b.dataset.role);break;
+    case 'role': {
+      const n=architecture.layerGraph.nodes.find(n=>n.id===(b.dataset.role||id));
+      if(n?.goal)focusGoal(n.goal,false,n.id);
+      else if(n)show(n.name,roleSummary(n));
+      break;
+    }
+    case 'edges': {
+      planning=id==='plan';
+      if(!planning&&!architecture.layerGraph.placements[selected]){selected='session';roleId='connection';}
+      render('dag');break;
+    }
     case 'module': moduleView(mod(id));break;
     case 'file': fileView(id);break;
     case 'reference': fileView(...JSON.parse(id));break;
@@ -411,8 +435,8 @@ async function refreshArchive(){
       const scroll=$('aside .scroll').scrollTop;
       graph=layout();$('#scene').innerHTML=graph.html;details();
       $('aside .scroll').scrollTop=scroll;
+      $('.toolbar em').textContent=`${data.goals.length} 个开发项`;
       $('.stats').innerHTML=statusStats();
-      $('.toolbar em').textContent=data.goals.length;
     }
     notify('已同步本机开发记录');
   } catch(e){notify('同步失败，请检查本机服务');}
@@ -425,14 +449,14 @@ boot.then(s=>{
   plans=s.plans||[];
   readonly=Boolean(s.readonly);
   repoUrl=s.repoUrl||'';
-  if(data.prompts.length){
-    const latestGoal=goal(data.prompts[0].goal);
-    if(latestGoal){selected=latestGoal.id;expanded=featureOf(latestGoal);}
-  }
-  const linked=readonly&&goal(new URLSearchParams(location.search).get('goal'));
-  if(linked)selected=linked.id;
+  const params=new URLSearchParams(location.search);
+  const linked=readonly&&goal(params.get('goal'));
+  selected=linked?linked.id:(goal('session')?'session':data.goals[0].id);
+  roleId=linked?params.get('role'):'connection';
+  planning=!architecture.layerGraph.placements[selected];
+  expanded=featureOf(goal(selected));
   render('dag');
-  if(linked)$('main').classList.add('inspect');
+  if(linked)$('main').className='workspace inspect';
   if(!readonly){
     setInterval(refreshArchive,5000);
     modal.addEventListener('close',refreshArchive);
