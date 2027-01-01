@@ -354,7 +354,7 @@ impl Choice {
             _ if self.active_id().is_some() => ("分身已连接", None),
             Some(Err(_)) => ("无法确认分身状态", None),
             _ if self.viewer.is_some() => ("请在分身窗口确认或等待连接", None),
-            _ if self.phase() == Some("review_required") => ("服务切换待核对", None),
+            _ if self.phase() == Some("review_required") => ("上次切换未完成", None),
             _ if self.phase() == Some("restart_required") => ("配置已保存 · 待重启", None),
             _ if self.phase() == Some("conflict") => ("配置与备份不一致", None),
             _ if self.wrapper_conflict() => ("分身环境冲突", None),
@@ -416,10 +416,27 @@ impl Choice {
             if self.active_id().is_none() {
                 match self.phase() {
                     Some("review_required") => {
-                        caption(
-                            ui,
-                            "请管理员核对远程桌面服务、组件和配置。不要重复提交或直接重启。",
-                        );
+                        ui.add_space(16.);
+                        let Some(Ok(state)) = &self.state else {
+                            return;
+                        };
+                        let (direction, label) = match state["rdp_provider"].as_str() {
+                            Some("termsrv") => (Direction::Native, "重试切换到桌面分身"),
+                            Some("rdp_wrapper") => (Direction::Restore, "重试恢复多开"),
+                            _ => {
+                                ui.label("无法识别当前设置，请刷新。");
+                                return;
+                            }
+                        };
+                        if ui
+                            .add_enabled(
+                                allow_change,
+                                primary(ui, label).sized(ui.available_width()),
+                            )
+                            .clicked()
+                        {
+                            change = Some((direction, Activation::Service));
+                        }
                         return;
                     }
                     Some("restart_required") => {
@@ -463,7 +480,7 @@ impl Choice {
                         )
                         .clicked()
                     {
-                        change = Some(direction);
+                        change = Some((direction, self.activation));
                     }
                 });
                 if expanded {
@@ -487,7 +504,7 @@ impl Choice {
             self.viewer = Some(crate::native_session::launch()?);
             self.invalidate();
         }
-        Ok(change.map(|direction| (direction, self.activation)))
+        Ok(change)
     }
 
     pub(super) fn clear_windows(&mut self) {
@@ -548,7 +565,7 @@ mod tests {
             ("original", "备份并切换到原生环境…"),
             ("backed_up", "恢复原多开配置…"),
             ("restart_required", "配置已保存 · 待重启"),
-            ("review_required", "服务切换待核对"),
+            ("review_required", "重试切换到桌面分身"),
         ] {
             let mut app = Desktop::initial();
             app.page = HOME;
@@ -650,8 +667,79 @@ mod tests {
     }
 
     #[test]
+    fn retry_button_only_returns_one_request_for_an_explicit_click() {
+        for (provider, label, direction) in [
+            ("termsrv", "重试切换到桌面分身", Direction::Native),
+            ("rdp_wrapper", "重试恢复多开", Direction::Restore),
+        ] {
+            let mut choice = Choice {
+                activation: Activation::Reboot,
+                ..Default::default()
+            };
+            choice.accept_status(Ok(json!({"state":"absent","rdp_provider":provider,"environment_phase":"review_required"})));
+            let ctx = egui::Context::default();
+            theme(&ctx);
+            let mut render = |events, enabled| {
+                let mut request = None;
+                let out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(340., 460.),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            request = choice.native_card(ui, enabled).unwrap();
+                        });
+                    },
+                );
+                let pos = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => {
+                            Some(t.pos + t.galley.size() * 0.5)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                (request, pos)
+            };
+            let (request, pos) = render(vec![], true);
+            assert!(request.is_none());
+            let click = |pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]
+            };
+            assert!(render(click(true), true).0.is_none());
+            assert_eq!(
+                render(click(false), true).0,
+                Some((direction, Activation::Service))
+            );
+            assert!(render(vec![], false).0.is_none());
+            assert!(render(click(true), false).0.is_none());
+            assert!(render(click(false), false).0.is_none());
+            assert!(render(vec![], true).0.is_none());
+        }
+    }
+
+    #[test]
     fn environment_results_require_an_explicit_outcome() {
         for (reply, expected) in [
+            (
+                json!({"changed":false,"activation":"service_verified"}),
+                "已生效",
+            ),
             (
                 json!({"changed":true,"activation":"service_verified"}),
                 "已生效",
@@ -671,7 +759,8 @@ mod tests {
             tx.send(Ok(reply)).unwrap();
             app.poll();
             assert!(app.message.contains(expected));
-            assert_eq!(app.detail.is_some(), expected == "未确认");
+            assert_eq!(app.result.is_some(), expected == "未确认");
+            assert!(app.detail.is_none());
             assert!(!app.blocks_close());
         }
     }

@@ -107,10 +107,7 @@ impl Phase {
     }
 
     pub(super) fn allow_open(self) -> Result<()> {
-        ensure!(
-            self != Self::Review,
-            "上次服务切换未确认，请在本机核对服务和配置，不要重复提交"
-        );
+        ensure!(self != Self::Review, "上次切换未完成，请回护肝酱首页重试");
         ensure!(
             self != Self::Restart,
             "环境配置已保存，请先重启 Windows，再检查桌面分身"

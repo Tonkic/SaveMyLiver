@@ -189,7 +189,7 @@ impl Drop for Service {
     }
 }
 
-fn verify_runtime(expect_wrapper: bool, original: &Path, system: &Path) -> Result<bool> {
+fn runtime(original: &Path, system: &Path) -> Result<(bool, bool)> {
     let snapshot = modules::capture()?;
     let raw = snapshot.modules.as_raw_handle();
     let mut entry = MODULEENTRY32W {
@@ -221,11 +221,19 @@ fn verify_runtime(expect_wrapper: bool, original: &Path, system: &Path) -> Resul
     ensure!(
         unsafe { GetLastError() } == ERROR_NO_MORE_FILES
             && services::pid()? == snapshot.pid
-            && native
-            && wrapper == expect_wrapper,
+            && native,
         "远程桌面服务实际加载的组件与预期不一致，请由管理员核对"
     );
-    Ok(snapshot.retried)
+    Ok((wrapper, snapshot.retried))
+}
+
+fn verify_runtime(expect_wrapper: bool, original: &Path, system: &Path) -> Result<bool> {
+    let (wrapper, retried) = runtime(original, system)?;
+    ensure!(
+        wrapper == expect_wrapper,
+        "远程桌面服务实际加载的组件与预期不一致，请由管理员核对"
+    );
+    Ok(retried)
 }
 
 /// Read-only CLI probe. No service control, user-provided targets or writes.
@@ -368,11 +376,34 @@ pub(crate) fn request(action: Direction, mode: Activation) -> Result<Value> {
     );
     let root = crate::update_gate::install_dir().context("环境切换仅限默认目录的安装版")?;
     let _viewer = host::reserve_viewer()?;
-    let sessions = checked_sessions(&root)?;
-    registry::phase()?.allow_open()?;
+    host::console()?;
     let before = registry::read()?;
+    let mut retry = if before.pending && mode == Activation::Service {
+        let receipt = registry::resume(action)?;
+        // Completing an already effective switch does not touch either service
+        // or the saved provider. Don't require an unused rollback component.
+        let activity = crate::update_gate::open(&root, "activity.lock")?;
+        activity.try_lock().context("有任务正在运行，请稍后再试")?;
+        let (wrapper, _) = runtime(
+            &original_dir()?.join("rdpwrap.dll"),
+            &system_dir()?.join("termsrv.dll"),
+        )?;
+        if wrapper == (action == Direction::Restore) {
+            receipt.finish()?;
+            return Ok(json!({"changed":false,"activation":"service_verified"}));
+        }
+        Some(receipt)
+    } else {
+        before.phase().allow_open()?;
+        None
+    };
+    let sessions = checked_sessions(&root)?;
     let files = checked_files(action)?;
-    before.next(action, &files.digest)?;
+    if let Some(receipt) = &mut retry {
+        receipt.prepare_retry(&files.digest)?;
+    } else {
+        before.next(action, &files.digest)?;
+    }
     let controls = (mode == Activation::Service)
         .then(services::Controls::open)
         .transpose()
@@ -401,7 +432,12 @@ pub(crate) fn request(action: Direction, mode: Activation) -> Result<Value> {
         locked.digest == files.digest,
         "确认期间组件发生变化，未切换"
     );
-    let receipt = registry::commit(&before, action, &locked.digest, controls.is_some(), check)?;
+    let receipt = if let Some(receipt) = retry {
+        receipt.verify()?;
+        Some(receipt)
+    } else {
+        registry::commit(&before, action, &locked.digest, controls.is_some(), check)?
+    };
     match (controls, receipt) {
         (Some(c), Some(r)) => {
             c.apply(r, action, &root, &sessions)?;

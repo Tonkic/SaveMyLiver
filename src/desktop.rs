@@ -694,8 +694,8 @@ impl Desktop {
             JobKind::Environment => {
                 self.session.refresh_environment();
                 match result {
-                    Ok(v) if v["changed"] == true && v["activation"] == "service_verified" => {
-                        self.message = "环境已生效，已核实服务和组件".into();
+                    Ok(v) if v["changed"].is_boolean() && v["activation"] == "service_verified" => {
+                        self.message = "切换已生效".into();
                     }
                     Ok(v) if v["changed"] == true && v["activation"] == "restart_required" => {
                         self.message = "配置已保存，请重启 Windows".into();
@@ -703,14 +703,13 @@ impl Desktop {
                     Ok(v) if v["changed"] == false => self.message = "已取消，配置未更改".into(),
                     other => {
                         self.message = match &other {
-                            Err(e) => e.to_string(),
-                            Ok(_) => "环境切换未确认，请查看详情".into(),
+                            Err(_) => "切换没完成，请重试".into(),
+                            Ok(_) => "切换结果未确认，请重试".into(),
                         };
                         self.result = Some(match other {
                             Err(e) => format!("{e:#}"),
-                            Ok(_) => "未取得有效回执，请刷新核对，不要重复提交。".into(),
+                            Ok(_) => "未收到切换结果。请返回首页重试。".into(),
                         });
-                        self.detail = self.result.clone();
                     }
                 }
             }

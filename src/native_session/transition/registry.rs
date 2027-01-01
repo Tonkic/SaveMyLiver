@@ -135,6 +135,28 @@ impl Store {
         Ok((key.profile(true)?, marker.value(OWNER, REG_BINARY)?))
     }
 
+    // A retry may finish the exact pending change. It must never back up the
+    // already switched provider as if it were the original configuration.
+    fn resume(&self, action: Direction) -> Result<Receipt> {
+        let (current, owner) = self.inspect()?;
+        let id = owner
+            .filter(|bytes| matches!(bytes.len(), 16 | 48))
+            .context("切换记录已变化，请刷新后再试")?;
+        let mut saved = current.clone();
+        saved.pending = false;
+        ensure!(
+            current.setting == Some(action)
+                && matches!(saved.phase(), Phase::Original | Phase::BackedUp),
+            "分身设置已变化，未覆盖现有配置"
+        );
+        Ok(Receipt {
+            store: self.clone(),
+            id,
+            original: None,
+            current,
+        })
+    }
+
     fn commit(
         &self,
         before: &Profile,
@@ -144,22 +166,28 @@ impl Store {
         final_check: impl FnOnce() -> Result<()>,
     ) -> Result<Option<Receipt>> {
         let after = before.next(action, digest)?;
-        let owner = immediate.then(|| uuid::Uuid::new_v4().into_bytes());
+        // Keep the approved files bound to the operation even after restoration
+        // removes BACKUP. Older 16-byte operation IDs still support finalization.
+        let owner = immediate.then(|| {
+            [
+                uuid::Uuid::new_v4().as_bytes().as_slice(),
+                digest.as_slice(),
+            ]
+            .concat()
+        });
         self.transaction(|tx| {
-            self.stage(tx, before, &after, owner.as_ref())?;
+            self.stage(tx, before, &after, owner.as_deref())?;
             final_check()
         })?;
-        let (actual, tag) = self
-            .inspect()
-            .context("已提交但无法回读，请由管理员核对，不要重复提交")?;
+        let (actual, tag) = self.inspect().context("暂时读不到切换结果，请刷新后重试")?;
         ensure!(
-            actual == after && tag.as_deref() == owner.as_ref().map(|id| id.as_slice()),
-            "提交后配置不一致，请由管理员核对，不要重复提交"
+            actual == after && tag == owner,
+            "切换期间设置有变化，请刷新后重试"
         );
         Ok(owner.map(|id| Receipt {
             store: self.clone(),
             id,
-            original: before.clone(),
+            original: Some(before.clone()),
             current: after,
         }))
     }
@@ -173,8 +201,7 @@ impl Store {
         let tx = unsafe { OwnedHandle::from_raw_handle(raw) };
         run(tx.as_raw_handle())?;
         if unsafe { CommitTransaction(tx.as_raw_handle()) } == 0 {
-            return Err(io::Error::last_os_error())
-                .context("事务提交未确认，请刷新核对，不要重复提交");
+            return Err(io::Error::last_os_error()).context("未能确认设置已保存，请刷新后重试");
         }
         Ok(())
     }
@@ -202,7 +229,7 @@ impl Store {
         tx: HANDLE,
         before: &Profile,
         after: &Profile,
-        owner: Option<&[u8; 16]>,
+        owner: Option<&[u8]>,
     ) -> Result<()> {
         let key = self.open_tx(tx)?;
         ensure!(
@@ -259,12 +286,32 @@ impl Store {
 
 pub(super) struct Receipt {
     store: Store,
-    id: [u8; 16],
-    original: Profile,
+    id: Vec<u8>,
+    original: Option<Profile>,
     current: Profile,
 }
 
 impl Receipt {
+    // Only called when the opposite provider is still running. Rebuild the
+    // rollback profile without writing the configured target a second time.
+    pub(super) fn prepare_retry(&mut self, digest: &[u8; 32]) -> Result<()> {
+        let mut configured = self.current.clone();
+        configured.pending = false;
+        let previous = match configured.setting {
+            Some(Direction::Native) => Direction::Restore,
+            Some(Direction::Restore) => Direction::Native,
+            None => anyhow::bail!("当前配置无法识别"),
+        };
+        if self.id.len() != 16 || previous == Direction::Native {
+            ensure!(
+                self.id.get(16..) == Some(digest.as_slice()),
+                "原多开文件已变更或缺少校验信息，未重启服务"
+            );
+        }
+        self.original = Some(configured.next(previous, digest)?);
+        Ok(())
+    }
+
     pub(super) fn verify(&self) -> Result<()> {
         let (profile, id) = self.store.inspect()?;
         ensure!(
@@ -298,7 +345,7 @@ impl Receipt {
     }
 
     pub(super) fn revert(&mut self) -> Result<()> {
-        let mut prior = self.original.clone();
+        let mut prior = self.original.clone().context("没有可回滚的本次变更")?;
         prior.pending = true;
         self.store.transaction(|tx| {
             let key = self.checked_key(tx)?;
@@ -329,6 +376,10 @@ pub(super) fn phase() -> Result<Phase> {
     } else {
         profile.phase()
     })
+}
+
+pub(super) fn resume(action: Direction) -> Result<Receipt> {
+    Store::system().resume(action)
 }
 
 pub(super) fn read() -> Result<Profile> {
@@ -385,6 +436,8 @@ fn temporary_user_key_rolls_back_then_round_trips() -> Result<()> {
             .unwrap();
         receipt.verify()?;
         assert!(store.read()?.pending);
+        let interrupted = store.resume(Direction::Native)?;
+        assert!(store.resume(Direction::Restore).is_err());
         key.set(PROVIDER, REG_EXPAND_SZ, &data("external"))?;
         assert!(receipt.revert().is_err());
         assert!(receipt.finish().is_err());
@@ -398,15 +451,36 @@ fn temporary_user_key_rolls_back_then_round_trips() -> Result<()> {
             .unwrap();
         assert!(receipt.finish().is_err());
         active.verify()?;
-        active.finish()?;
+        assert!(interrupted.finish().is_err());
+        let mut resumed = store.resume(Direction::Native)?;
+        assert!(resumed.revert().is_err());
+        assert!(resumed.prepare_retry(&[0; 32]).is_err());
+        resumed.prepare_retry(&digest)?;
+        // Simulate the old manager exiting after the service already changed.
+        let mut marker = null_mut();
+        success(unsafe {
+            RegOpenKeyExW(key.0, wide(PENDING).as_ptr(), 0, KEY_SET_VALUE, &mut marker)
+        })?;
+        let marker = Key(marker);
+        marker.set(OWNER, REG_BINARY, &resumed.id[..16])?;
+        drop(marker);
+        assert!(resumed.finish().is_err());
+        store.resume(Direction::Native)?.finish()?;
+        assert!(store.resume(Direction::Native).is_err());
+        assert_eq!(store.read()?.backup, Some(super::encode(&digest)));
         let current = store.read()?;
         let restored = store
             .commit(&current, Direction::Restore, &digest, true, || Ok(()))?
             .unwrap();
-        restored.finish()?;
+        restored.verify()?;
+        let mut retry = store.resume(Direction::Restore)?;
+        assert!(retry.prepare_retry(&[0; 32]).is_err());
+        retry.prepare_retry(&digest)?;
+        retry.finish()?;
         assert!(store.read()? == before);
         store.commit(&before, Direction::Native, &digest, false, || Ok(()))?;
         assert!(store.read()?.pending);
+        assert!(store.resume(Direction::Native).is_err());
         // A full reboot removes the volatile marker. Simulate that ONLY in HKCU.
         success(unsafe { RegDeleteKeyW(key.0, wide(PENDING).as_ptr()) })?;
         let native = store.read()?;

@@ -203,7 +203,7 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 [服务模块核验](../src/native_session/transition/windows_host/modules.rs)由服务管理器定位 `TermService`，核对系统目录下的 `svchost.exe` 和进程编号，再读取模块快照。仅快照拒绝访问时，管理员可在一次性线程上临时启用自身令牌已有的 `SeDebugPrivilege` 重试。线程还原并退出后再校验模块路径和服务编号，不更改管理器进程令牌。核验失败不把配置当作运行证据。Windows 的 `native-check` 共用该只读路径，不接受参数，不发起切换。
 
-[配置事务](../src/native_session/transition/registry.rs)只接受固定的 `REG_EXPAND_SZ` 原配置和 Windows 原生配置。切出时在服务参数键保存 `SaveMyLiver.Original.v1`（原配置、类型和原 DLL 与 INI 的组合 SHA-256），不保存组件副本。恢复须匹配备份，不把备份内容当作路径，恢复事务同时移除备份。没有事务支持时停止。手动模式只提交并回读，易失子键 `SaveMyLiver.PendingRestart.v1` 随系统重启清除。立即模式在子键内写入本次随机 `Operation`，结果未核实时显示 `review_required`。待重启、待核对或备份冲突时不允许再切换或建立原生连接。
+[配置事务](../src/native_session/transition/registry.rs)只接受固定的 `REG_EXPAND_SZ` 原配置和 Windows 原生配置。切出时在服务参数键保存 `SaveMyLiver.Original.v1`（原配置、类型和原 DLL 与 INI 的组合 SHA-256），不保存组件副本。恢复须匹配备份，不把备份内容当作路径，恢复事务同时移除备份。没有事务支持时停止。手动模式只提交并回读，易失子键 `SaveMyLiver.PendingRestart.v1` 随系统重启清除。立即模式的 `Operation` 保存随机操作号和原组件摘要。若留下 `review_required`，管理器允许用户按保存的方向重试，刷新不派发。实际组件已经匹配时，只在锁内按原操作号、配置和备份完成收尾；未匹配时，经本人确认后复用原切换流程，不重新写入目标或覆盖备份。旧 16 字节操作号仍可收尾；确需重启服务时，须能从备份或操作记录核对原文件。手动重启与备份冲突不走这条路径。
 
 默认由[服务控制器](../src/native_session/transition/windows_host/services.rs)检查服务权限、配置、进程和依赖。只停止原本运行的 `UmRdpService` 和 `TermService`，按相反顺序启动；其他活动依赖不自动处理。不强杀进程，不更改启动类型。主服务停止期间不依赖 WTS 判断能否启动本次停止的服务。恢复后核对会话、依赖、服务进程、`termsrv.dll` 和 `rdpwrap.dll` 的实际加载情况，再按本次凭据移除标记。
 

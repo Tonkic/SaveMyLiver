@@ -27,13 +27,13 @@ pub(super) fn apply(host: &mut impl Cycle) -> Result<()> {
         return match rollback {
             Ok(()) => Err(failure.context("切换失败，已回滚并核实原配置、服务及组件")),
             Err(e) => Err(failure.context(format!(
-                "切换失败，回滚未确认：{e:#}。请在本机核对服务和配置，不要重复提交或直接重启"
+                "切换失败，回滚未确认：{e:#}。请回首页重试，不要直接重启电脑。"
             ))),
         };
     }
     // An uncertain final commit must not trigger a second service restart.
     host.finish()
-        .context("新服务已验证，但待重启标记处理未确认；请刷新并核对配置，不要重复提交")
+        .context("切换已生效，但未能保存结果。请回首页重试。")
 }
 
 #[cfg(test)]

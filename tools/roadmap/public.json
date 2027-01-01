@@ -70,6 +70,28 @@
   ],
   "prompts": [
     {
+      "id": "e99e6ff1e39147269bb4ed9b8e466bfd",
+      "goal": "session",
+      "text": "分身切换失败后，让我直接点一下再试。一次点击只处理一次，不要让上次留下的记录把按钮锁住，也不要让我自己去查系统服务。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T01:31:30+08:00",
+      "codeFiles": [
+        "src/desktop.rs",
+        "src/desktop/session_choice.rs",
+        "src/native_session/transition.rs",
+        "src/native_session/transition/registry.rs",
+        "src/native_session/transition/restart.rs",
+        "src/native_session/transition/windows_host.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "0e32974f395c4a1eaa43e9d9fedea7b5",
       "goal": "aa297db62a414aab850a8eb0707c963e",
       "text": "把开发图改成三层，每层的模块横向排成一行。业务只调用抽象，具体用桌面分身、显存取帧还是其他方式，交给连接模块处理。架构边界和合并质量是工程事项，不是运行时模块。保留原有开发项和提示词。",

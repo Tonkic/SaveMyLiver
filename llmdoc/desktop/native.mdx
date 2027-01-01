@@ -28,7 +28,7 @@ code:
 
 **列窗只读。** `src/native_session.rs` 的 `windows_for` 先核实活动会话。分身内手动确认 `agent.rs` 的限时代理，经 `pipe.rs` 传回精简窗口清单。会话不一致、代理关闭或工作线程退出时，不再展示旧行。不能据此取帧、输入或替代 Yomori。
 
-**环境切换影响整机。** `environment.rs` 检测环境，`transition/` 处理备份、恢复与服务切换。管理员确认后，`transition/windows_host.rs` 加锁重查，再看实际服务验证或等待重启的状态。待核对时不要重复提交；普通标签切换不能触发服务修改。
+**环境切换影响整机。** `environment.rs` 检测环境，`transition/` 处理备份、恢复与服务切换。管理员确认后，`transition/windows_host.rs` 加锁重查，再看实际服务验证或等待重启的状态。首页重试复用 `registry::resume`，实测目标已生效则只执行 `Receipt::finish`，否则 `prepare_retry` 核对原文件、准备回滚，确认后才重启服务。原操作号和配置须保持一致。普通标签切换和刷新不触发重试。
 
 **排查拒绝访问。** 在本机管理员终端运行 `savemyliver.exe native-check`，只核对 `TermService` 实际组件和配置。`transition/windows_host/modules.rs` 限定服务宿主，在快照拒绝访问时仅用临时线程令牌重试。`runtime_verified` 不表示已切换或已登录。回归见 `module_check_retries_only_access_denied_and_never_assumes_success`。
 
