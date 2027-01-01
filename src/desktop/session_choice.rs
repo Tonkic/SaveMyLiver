@@ -440,20 +440,13 @@ impl Choice {
                 }
             }
             ui.add_space(16.);
-            if let Some(label) = action {
-                launch = ui
-                    .add(primary(ui, label).sized(ui.available_width()))
-                    .on_hover_text("分身与主桌面共享账户和文件")
-                    .clicked();
-            }
             if let Some(id) = self.active_id() {
                 self.snapshot.show(ui, id);
             }
             if let Some(direction) = self.transition() {
-                if action.is_some() {
-                    ui.add_space(16.);
-                }
+                let mut expanded = false;
                 section(ui, "环境设置", icon::FADERS_HORIZONTAL, |ui| {
+                    expanded = true;
                     let label = match direction {
                         Direction::Native => {
                             ui.label("切换后，依赖当前配置的多开将不可用。");
@@ -473,11 +466,21 @@ impl Choice {
                         change = Some(direction);
                     }
                 });
+                if expanded {
+                    return;
+                }
+                ui.add_space(16.);
             } else if self.wrapper_conflict() {
                 ui.colored_label(
                     controls::palette(ui).danger,
                     "请先结束已断开的分身，再切换环境。",
                 );
+            }
+            if let Some(label) = action {
+                launch = ui
+                    .add(primary(ui, label).sized(ui.available_width()))
+                    .on_hover_text("分身与主桌面共享账户和文件")
+                    .clicked();
             }
         });
         if launch && self.action().1.is_some() {
@@ -608,6 +611,9 @@ mod tests {
                         },
                         |ctx| app.panel(ctx),
                     );
+                    if !pressed {
+                        assert!(!frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()=="打开桌面分身")));
+                    }
                     expanded = [label, "重启服务", "手动重启电脑"].iter().all(|text| {
                         frame.shapes.iter().any(
                             |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==*text),
