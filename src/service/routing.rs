@@ -158,7 +158,14 @@ pub(super) fn select(name: &str, args: &mut Value) -> Result<Route> {
         || WINDOW.contains(&name)
     {
         let backend = args.as_object_mut().unwrap().remove("backend");
-        let route = game(name, args)?;
+        let route = if name == "game_targets"
+            && only(args, &[])
+            && backend.as_ref().is_none_or(|b| b == "native")
+        {
+            Route::NativeStatus
+        } else {
+            game(name, args)?
+        };
         let expected = match route {
             Route::Legacy => "yomori",
             Route::Multi | Route::Plan(_) => "multi",

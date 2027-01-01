@@ -4,18 +4,18 @@ use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 
 pub(super) fn schema(name: &str, fields: &mut Value) {
-    fields["provider"] = json!({"type":"string","enum":["yomori","builtin","automas"],
-        "description":"省略沿用 Yomori。builtin 须原生 session；启动用 task 和 task_digest，启停须 confirm_input:true；按 run_id 查状态或停止。automas 仅读本机明确配置的服务，不支持启停。"});
+    fields["provider"] = json!({"type":"string","enum":["yomori","builtin"],
+        "description":"省略沿用 Yomori。builtin 须原生 session；启动用 task 和 task_digest，启停须 confirm_input:true；按 run_id 查状态或停止。"});
     if name == "script_tasks" {
-        fields["action"] = json!({"type":"string","enum":["list","status","capabilities","scripts","queues","snapshot","inventory"],
-            "description":"builtin 默认 list；automas 默认 scripts。Yomori 原入口省略；显式 provider:yomori + inventory 查协议清单，须 channel_id，日历另传 day、rule。"});
+        fields["action"] = json!({"type":"string","enum":["list","status","inventory"],
+            "description":"builtin 默认 list。Yomori 原入口省略；显式 provider:yomori + inventory 查协议清单，须 channel_id，日历另传 day、rule。"});
         fields["day"] = json!({"type":"string"});
         fields["rule"] = json!({"type":"string"});
         fields["expected_revision"] = json!({"type":"integer","minimum":0});
         return;
     }
     let actions = fields["action"]["enum"].as_array_mut().unwrap();
-    actions.extend([json!("track"), json!("snapshot")]);
+    actions.push(json!("track"));
     if name == "script_run" {
         fields["task_id"] =
             json!({"type":"string","description":"仅 builtin，task 的兼容字段，不可同时传入"});
@@ -24,6 +24,11 @@ pub(super) fn schema(name: &str, fields: &mut Value) {
 }
 
 pub(super) fn select(name: &str, args: &mut Value) -> Result<Route> {
+    // Only omission may select the legacy default, never an explicit null.
+    ensure!(
+        args.get("provider").is_none_or(Value::is_string),
+        "invalid script provider"
+    );
     match args["provider"].as_str() {
         Some("yomori") if name == "script_tasks" && args["action"] == "inventory" => {
             ensure!(
@@ -65,7 +70,6 @@ pub(super) fn select(name: &str, args: &mut Value) -> Result<Route> {
             return Ok(Route::Legacy);
         }
         Some("builtin") => builtin(name, args)?,
-        Some("automas") => automas(name, args)?,
         Some(_) => bail!("unsupported script provider"),
     }
     Ok(Route::Provider)
@@ -131,28 +135,6 @@ fn builtin(name: &str, args: &mut Value) -> Result<()> {
             crate::queue::id(&args["run_id"])?;
         }
         _ => bail!("unsupported builtin script action"),
-    }
-    Ok(())
-}
-
-fn automas(name: &str, args: &mut Value) -> Result<()> {
-    if name == "script_tasks" && (args.get("action").is_none() || args["action"] == "list") {
-        args["action"] = json!("scripts");
-    }
-    match (name, args["action"].as_str()) {
-        ("script_tasks", Some("capabilities" | "scripts" | "queues")) | (_, Some("snapshot")) => {
-            ensure!(
-                only(args, &["provider", "action"]),
-                "unexpected AUTO-MAS inventory options"
-            );
-        }
-        ("script_run" | "script_patrol", Some("status")) => {
-            ensure!(
-                only(args, &["provider", "action", "run_id"]) && args["run_id"].is_string(),
-                "AUTO-MAS status requires only run_id"
-            );
-        }
-        _ => bail!("unsupported AUTO-MAS action; read-only provider"),
     }
     Ok(())
 }

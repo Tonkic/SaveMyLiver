@@ -72,17 +72,37 @@ fn mixed_selectors_fail_before_metering_or_adapter_dispatch() {
         ),
         (
             "script_tasks",
-            json!({"provider":"automas","action":"snapshot","enabled_only":false}),
-            "unexpected AUTO-MAS inventory options",
+            json!({"provider":"automas"}),
+            "invalid or unknown argument",
         ),
         (
             "script_run",
-            json!({"provider":"automas","action":"wait_events"}),
-            "read-only provider",
+            json!({"provider":"automas","action":"status","channel_id":"demo"}),
+            "invalid or unknown argument",
+        ),
+        (
+            "script_patrol",
+            json!({"provider":null,"action":"status"}),
+            "invalid or unknown argument",
+        ),
+        (
+            "script_tasks",
+            json!({"provider":"automas","session":native}),
+            "invalid or unknown argument",
         ),
         (
             "script_run",
             json!({"action":"snapshot"}),
+            "invalid or unknown argument",
+        ),
+        (
+            "script_tasks",
+            json!({"provider":"builtin","session":multi}),
+            "unexpected session backend",
+        ),
+        (
+            "script_run",
+            json!({"provider":"yomori","action":"status","session":native}),
             "unsupported Yomori script options",
         ),
         (
@@ -102,7 +122,7 @@ fn unavailable_yomori_does_not_switch_default_backends() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
     for args in [
-        &["doctor"][..],
+        &["call", "game_targets", r#"{"scope":"all"}"#][..],
         &["call", "game_targets", r#"{"backend":"yomori"}"#],
         &["call", "script_tasks"],
         &["call", "script_tasks", r#"{"provider":"yomori"}"#],
@@ -111,6 +131,13 @@ fn unavailable_yomori_does_not_switch_default_backends() {
         assert!(err.contains("invalid port"), "{args:?}: {err}");
     }
 
+    #[cfg(not(windows))]
+    {
+        let doctor: Value = serde_json::from_str(&cli(home, &["doctor"], true)).unwrap();
+        assert_eq!(doctor, call(home, "game_targets", json!({})));
+        assert_eq!(doctor["backend"], "native");
+        assert_eq!(doctor["state"], "unsupported");
+    }
     // Legacy offline paths still work with the same unusable controller.
     let targets = json!({"fixture":{"channel_id":"offline"}});
     fs::create_dir_all(home.join("local")).unwrap();
@@ -141,11 +168,8 @@ fn unavailable_yomori_does_not_switch_default_backends() {
 fn cli_advertises_additive_selectors_without_requiring_legacy_callers_to_opt_in() {
     let home = tempfile::tempdir().unwrap();
     let help = cli(home.path(), &["--help"], true);
-    for command in [
-        "yomori-launch",
-        "native-window-agent",
-        "native-automation-agent",
-    ] {
+    assert!(!help.contains("native-panel"));
+    for command in ["yomori-launch", "native-window-agent"] {
         assert!(help.contains(command), "{command} missing: {help}");
     }
     let tools: Vec<Value> = serde_json::from_str(&cli(home.path(), &["tools"], true)).unwrap();
@@ -154,7 +178,7 @@ fn cli_advertises_additive_selectors_without_requiring_legacy_callers_to_opt_in(
         ("game_targets", "channel_id", "backend", "native"),
         ("game_connect", "target", "backend", "multi"),
         ("game_view", "channel", "backend", "native"),
-        ("script_tasks", "game_name", "provider", "automas"),
+        ("script_tasks", "game_name", "provider", "builtin"),
         ("script_run", "task", "provider", "builtin"),
     ] {
         let spec = schema(name);
@@ -166,10 +190,20 @@ fn cli_advertises_additive_selectors_without_requiring_legacy_callers_to_opt_in(
             assert!(choices.contains(&json!(choice)), "{name}: {choice}");
         }
     }
+    for name in ["script_tasks", "script_run", "script_patrol"] {
+        let props = &schema(name)["properties"];
+        assert_eq!(props["provider"]["enum"], json!(["yomori", "builtin"]));
+        assert!(
+            !props["action"]["enum"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("snapshot"))
+        );
+    }
     let actions = schema("script_run")["properties"]["action"]["enum"]
         .as_array()
         .unwrap();
-    for action in ["help", "wait_events", "handoff", "track", "snapshot"] {
+    for action in ["help", "wait_events", "handoff", "track"] {
         assert!(actions.contains(&json!(action)), "missing {action}");
     }
 }

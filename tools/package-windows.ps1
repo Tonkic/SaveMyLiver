@@ -181,7 +181,7 @@ SaveMyLiver $ReleaseTag (Windows x64 Rust)
 ==========================================
 
 本离线包包含两份等价产物（二选一即可）：
-1. $installerName ：Windows 标准安装程序（Inno Setup），支持自定义目录、桌面与开始菜单快捷方式、应用卸载管理及自动测速（Gitee / GitHub）可选安装 Yomori。
+1. $installerName ：Windows 标准安装程序（Inno Setup），支持自定义目录、桌面与开始菜单快捷方式及应用卸载管理；分身授权由已安装的 SaveMyLiver 主程序按需提供。
 2. $bundleName ：免安装绿色便携版，解压后直接运行 savemyliver.exe。
 
 校验方式（PowerShell）：

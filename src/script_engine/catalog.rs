@@ -266,6 +266,17 @@ impl Store {
         Ok(task)
     }
 
+    // The enabled list deliberately omits disabled tasks. Pin the installed
+    // digest at preview time so re-enabling still checks for concurrent edits.
+    pub(crate) fn installed_digest(&self, id: &str) -> Result<Option<String>> {
+        let _lock = self.lock()?;
+        Ok(self
+            .index()?
+            .into_iter()
+            .find(|row| row.task_id == id)
+            .map(|row| row.digest))
+    }
+
     pub(crate) fn disable(&self, id: &str, digest: &str) -> Result<()> {
         let _lock = self.lock()?;
         let mut entries = self.index()?;

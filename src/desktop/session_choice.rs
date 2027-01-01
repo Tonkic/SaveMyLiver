@@ -114,9 +114,9 @@ impl Snapshot {
             }
             Some((_, Err(e))) => {
                 ui.colored_label(controls::palette(ui).danger, format!("{e:#}"));
-                caption(ui, "请在分身内双击同一份护肝酱，确认开启只读代理后重试。");
+                caption(ui, "请在分身里双击护肝酱，选「仅查看窗口」后重试。");
             }
-            None => caption(ui, "在分身内双击护肝酱，确认开启 5 分钟只读代理后查询。"),
+            None => (),
         }
     }
 }
@@ -177,7 +177,7 @@ impl Choice {
         self.mode == Mode::Native
     }
 
-    fn active_id(&self) -> Option<u32> {
+    pub(super) fn active_id(&self) -> Option<u32> {
         let state = self.state.as_ref()?.as_ref().ok()?;
         if state["state"] != "active" || state["enabled"] != true {
             return None;
@@ -222,7 +222,7 @@ impl Choice {
             let width = (ui.available_width() - surface::GAP) * 0.5;
             for (mode, label) in [
                 (Mode::Native, "桌面分身 · 单开"),
-                (Mode::Yomori, "Yomori · 可多开"),
+                (Mode::Yomori, "原有通道"),
             ] {
                 let selected = self.mode == mode;
                 let pal = controls::palette(ui);
@@ -323,7 +323,7 @@ impl Choice {
 
     fn action(&self) -> (&'static str, Option<&'static str>) {
         match self.state.as_ref() {
-            _ if self.active_id().is_some() => ("分身已连接 · 只读检查", None),
+            _ if self.active_id().is_some() => ("分身已连接", None),
             Some(Err(_)) => ("无法确认分身状态", None),
             _ if self.viewer.is_some() => ("请在分身窗口确认或等待连接", None),
             _ if self.phase() == Some("review_required") => ("服务切换待核对", None),
@@ -413,7 +413,7 @@ impl Choice {
                 );
                 caption(
                     ui,
-                    "要保留多开，请选择上方的 Yomori。改用原生环境后，依赖此组件的多开将不可用。",
+                    "如需保留现有多开，请勿切换。切换后依赖此组件的多开将不可用。",
                 );
                 if self.transition() == Some(Direction::Native) {
                     self.activation_choice(ui, allow_change);
@@ -456,10 +456,7 @@ impl Choice {
                     caption(ui, "已保留多开配置。要恢复，请先在分身内保存工作并注销。");
                 }
             }
-            caption(
-                ui,
-                "实验功能，仅手动操作。与主桌面共享账户和文件。日常和活动请用 Yomori。",
-            );
+            caption(ui, "分身与主桌面共享账户和文件。");
         });
         if launch && self.action().1.is_some() {
             self.viewer = Some(crate::native_session::launch()?);
@@ -674,7 +671,7 @@ mod tests {
     }
 
     #[test]
-    fn home_shows_both_modes_and_only_the_selected_actions() {
+    fn home_shows_only_the_selected_actions_without_setup_commands() {
         for (size, dark) in [(vec2(340., 460.), true), (vec2(420., 680.), false)] {
             let ctx = egui::Context::default();
             theme_mode(&ctx, dark);
@@ -712,11 +709,19 @@ mod tests {
                         _ => None,
                     })
                 };
-                let left = label("桌面分身 · 单开").unwrap();
-                let right = label("Yomori · 可多开").unwrap();
-                assert!(
-                    left.right() < right.left() && (left.center().y - right.center().y).abs() < 2.
-                );
+                assert!(label("Yomori · 可多开").is_none());
+                if native {
+                    assert!(label("我的脚本").is_some());
+                    assert!(label("添加脚本").is_some());
+                    for shape in &frame.shapes {
+                        if let egui::Shape::Text(text) = &shape.shape {
+                            for internal in ["Yomori", "PowerShell", "run_id", "代理", "native-"]
+                            {
+                                assert!(!text.galley.text().contains(internal), "{internal}");
+                            }
+                        }
+                    }
+                }
                 assert_eq!(label("打开桌面分身").is_some(), native);
                 assert_eq!(label("一键每日").is_some(), !native);
                 assert_eq!(label("启动 Yomori").is_some(), !native);

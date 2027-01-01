@@ -1,10 +1,9 @@
-//! Daily onboarding owns only local game choices. Yomori owns accounts, tasks and schedules.
+//! Daily setup for existing legacy channels. Only game choices are stored locally.
 use super::*;
 use welcome::{link, primary_action};
 mod art;
 mod daily;
 mod directory;
-mod install;
 mod progress;
 mod quick;
 mod scan;
@@ -28,7 +27,6 @@ enum Step {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
-    Install,
     Discover,
     Preview,
     Apply,
@@ -253,87 +251,74 @@ impl Desktop {
     }
 
     fn environment(&mut self, ui: &mut Ui) {
-        ui.heading("手动配置分身");
-        if link(ui, "复制提示词") {
-            self.home.copy_prompt(ui);
-            self.home.step = Step::Handoff;
-            return;
-        }
-        ui.add_space(4.);
+        ui.heading("选择已有分身");
         if self.checking || self.launching || self.connecting {
             caption(ui, "正在检查分身和控制服务…");
             return;
         }
-        if let Some(state) = &self.connection_state {
-            let channels = rows(&state["channels"]);
-            if channels.is_empty() {
-                ui.strong("创建第一个分身");
-                ui.label("在 Yomori 中新建通道，按提示配置独立 Windows 账户和连接凭据。完成后这里会自动刷新。");
-            } else {
-                if state["control_allowed"] != true {
-                    ui.label("请在 Yomori 的设置中允许本机控制，再继续配置。");
-                }
-                let mut chosen = None;
-                for (i, c) in channels.iter().enumerate() {
-                    let Some(id) = c["id"].as_str().filter(|s| crate::queue::token(s)) else {
-                        continue;
-                    };
-                    let ready = assistance::is_channel_ready(c);
-                    let connect =
-                        c["state"] == "Disconnected" && state["capabilities"]["connect"] == true;
-                    let label = assistance::channel_label(c, i);
-                    let action = if ready {
-                        if self.home.games.is_empty() {
-                            "选择游戏"
-                        } else {
-                            "查找日常方案"
-                        }
-                    } else if connect {
-                        "连接分身"
-                    } else {
-                        "请在 Yomori 中检查连接"
-                    };
-                    controls::card(ui, |ui| {
-                        ui.strong(label);
-                        caption(
-                            ui,
-                            format!("{} · {id}", if ready { "已连接" } else { "待连接" }),
-                        );
-                        if ready || connect {
-                            if primary_action(ui, action) {
-                                chosen = Some((id.to_owned(), ready));
-                            }
-                        } else {
-                            ui.label(action);
-                        }
-                    });
-                }
-                if let Some((id, ready)) = chosen {
-                    if !ready {
-                        self.connect_channel(id);
-                    } else if self.home.games.is_empty() {
-                        self.home.step = Step::Games;
-                    } else {
-                        self.home.channel = id;
-                        self.daily_job(Action::Discover);
-                    }
-                    return;
-                }
+        let state = self.connection_state.as_ref().unwrap_or(&Value::Null);
+        let mut channels = rows(&state["channels"])
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| Some((i, c, crate::queue::id(&c["id"]).ok()?)))
+            .peekable();
+        if self.yomori_offline || channels.peek().is_none() {
+            ui.strong("旧通道不可用");
+            ui.label(
+                "请先返回首页，再到「设置 → 分身方式」选择桌面分身，或在原通道恢复后重新检测。",
+            );
+        } else {
+            if link(ui, "复制提示词") {
+                self.home.copy_prompt(ui);
+                self.home.step = Step::Handoff;
+                return;
             }
-        } else if self.yomori_offline {
-            if crate::yomori::discover_yomori_exe().is_some() {
-                ui.strong("开启本机连接");
-                ui.label("如果 Yomori 已打开，请在「设置 → 开发者」开启本机 MCP 服务，检查控制授权和端口。无需重复启动。");
-                if primary_action(ui, "启动 Yomori") {
-                    self.launch_yomori();
+            ui.add_space(4.);
+            if state["control_allowed"] != true {
+                ui.label("请在 Yomori 的设置中允许本机控制，再继续配置。");
+            }
+            let mut chosen = None;
+            for (i, c, id) in channels {
+                let ready = assistance::is_channel_ready(c);
+                let connect =
+                    c["state"] == "Disconnected" && state["capabilities"]["connect"] == true;
+                let label = assistance::channel_label(c, i);
+                let action = if ready {
+                    if self.home.games.is_empty() {
+                        "选择游戏"
+                    } else {
+                        "查找日常方案"
+                    }
+                } else if connect {
+                    "连接分身"
+                } else {
+                    "请在 Yomori 中检查连接"
+                };
+                controls::card(ui, |ui| {
+                    ui.strong(label);
+                    caption(
+                        ui,
+                        format!("{} · {id}", if ready { "已连接" } else { "待连接" }),
+                    );
+                    if ready || connect {
+                        if primary_action(ui, action) {
+                            chosen = Some((id.to_owned(), ready));
+                        }
+                    } else {
+                        ui.label(action);
+                    }
+                });
+            }
+            if let Some((id, ready)) = chosen {
+                if !ready {
+                    self.connect_channel(id);
+                } else if self.home.games.is_empty() {
+                    self.home.step = Step::Games;
+                } else {
+                    self.home.channel = id;
+                    self.daily_job(Action::Discover);
                 }
-            } else {
-                ui.strong("未在常用位置找到 Yomori");
-                ui.label("从 Gitee 或 GitHub 下载并校验 2.6.5 绿色版。不覆盖已有目录。已装在其他位置？请手动启动并开启本机 MCP 服务。");
-                if primary_action(ui, "下载并安装 Yomori") {
-                    self.daily_job(Action::Install);
-                }
-                ui.hyperlink_to("手动下载安装", "https://gitee.com/AITNR/Yomori/releases");
+                return;
             }
         }
         if link(ui, "重新检测") {
@@ -345,6 +330,49 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_setup_only_offers_existing_channels() {
+        for (state, expected) in [
+            (None, "旧通道不可用"),
+            (Some(json!({"channels":[]})), "旧通道不可用"),
+            (Some(json!({"channels":[{"id":""}]})), "旧通道不可用"),
+            (
+                Some(
+                    json!({"channels":[{"id":"a","state":"Disconnected"}],"capabilities":{"connect":true},"control_allowed":true}),
+                ),
+                "连接分身",
+            ),
+            (
+                Some(
+                    json!({"channels":[{"id":"a","state":"Connected","ready":true,"online":true}],"control_allowed":true}),
+                ),
+                "查找日常方案",
+            ),
+        ] {
+            let mut app = Desktop::initial();
+            app.page = HOME;
+            app.session.example_yomori();
+            app.home.step = Step::Environment;
+            app.home.games = vec!["示例游戏".into()];
+            app.yomori_offline = state.is_none();
+            app.connection_state = state;
+            let ctx = egui::Context::default();
+            theme_mode(&ctx, false);
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.panel(ctx));
+            let has = |label: &str| {
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label))
+            };
+            assert!(has(expected) && has("重新检测"));
+            assert_eq!(has("复制提示词"), expected != "旧通道不可用");
+            assert!(!out.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("下载") || t.galley.text().contains("安装"))
+            }));
+            assert!(app.job.is_none() && app.home.channel.is_empty() && !app.home.checked);
+        }
+    }
 
     #[test]
     fn landing_action_fits_without_scrolling_and_never_starts_work() {

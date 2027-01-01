@@ -21,7 +21,6 @@ pub(crate) enum BackendKind {
 pub(crate) enum ScriptProvider {
     Builtin,
     Yomori,
-    Automas,
 }
 
 /// Preserve the wire type: the generation "7" is not the number 7.
@@ -103,7 +102,20 @@ impl Runtime {
         session.validate()?;
         let mut available = BTreeSet::from([Status]);
         if agent_verified {
-            let ops: BTreeSet<_> = advertised.into_iter().collect();
+            // An agent cannot advertise another backend's script authority.
+            let ops: BTreeSet<_> = advertised
+                .into_iter()
+                .filter(|op| match *op {
+                    TaskList(provider) | Run(provider) | Stop(provider) | Track(provider) => {
+                        matches!(
+                            (session.backend, provider),
+                            (BackendKind::Native, ScriptProvider::Builtin)
+                                | (BackendKind::Yomori, ScriptProvider::Yomori)
+                        )
+                    }
+                    _ => true,
+                })
+                .collect();
             let input = ops.contains(&D3d11) && ops.contains(&WindowInput);
             available.extend(ops.iter().copied().filter(|op| match *op {
                 WindowInput | MoveRelative => input,

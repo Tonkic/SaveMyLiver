@@ -19,11 +19,11 @@ use std::{
 mod activity;
 mod assistance;
 mod channel_card;
+mod child_access;
 mod controls;
 mod download;
 mod native_automation;
-mod native_panel;
-pub(crate) use native_panel::open_native_panel;
+pub(crate) use child_access::choose_child_access;
 mod onboarding;
 mod overview;
 mod resources;
@@ -431,7 +431,7 @@ struct Desktop {
     page: usize,
     home: onboarding::Guide,
     session: session_choice::Choice,
-    compat_monitor: bool,
+    automation: native_automation::Panel,
     mine: bool,
     connection: String,
     connection_detail: Option<String>,
@@ -480,7 +480,7 @@ impl Desktop {
             page: 0,
             home: onboarding::Guide::default(),
             session: session_choice::Choice::default(),
-            compat_monitor: false,
+            automation: native_automation::Panel::default(),
             mine: false,
             connection: String::new(),
             connection_detail: None,
@@ -616,7 +616,7 @@ impl Desktop {
             self.message.clear();
         }
         self.start_kind(JobKind::CheckYomori, true, || {
-            service::dispatch("game_targets", json!({}))
+            service::dispatch("game_targets", json!({"backend":"yomori"}))
         });
     }
     fn launch_yomori(&mut self) {
@@ -640,6 +640,9 @@ impl Desktop {
         });
     }
     pub(super) fn blocks_close(&self) -> bool {
+        if self.automation.writing() {
+            return true;
+        }
         self.job.is_some()
             && !matches!(self.job_kind, JobKind::CheckYomori | JobKind::CommunityFeed)
     }
@@ -1413,25 +1416,15 @@ impl Desktop {
             self.refresh_runs();
         }
         channel_card::gauge(ui, &self.resources);
-        if self.session.native() && !self.compat_monitor {
+        if self.session.native() {
             if let Err(error) = self.session.native_card(ui, false) {
                 self.message = format!("无法读取桌面分身：{error:#}");
             }
-            caption(ui, "脚本、授权和多会话只读发现已收进设置中的按需面板。");
-            if ui
-                .add(surface::Button::secondary(ui, "展开 Yomori 兼容监控"))
-                .clicked()
-            {
-                self.compat_monitor = true;
-                self.check_yomori(true);
+            controls::card(ui, |ui| self.automation.show_run(ui, self.full_access));
+            if !self.daily_running() && self.runs.values().all(|run| run["status"] != "running") {
+                return;
             }
-            return;
-        }
-        if self.session.native() {
-            caption(
-                ui,
-                "Yomori 兼容监控已展开；保留原通道任务、运行记录和停止入口。",
-            );
+            caption(ui, "原有通道");
         }
         self.refresh_overview_if_due();
         self.yomori_card(ui);
@@ -1629,18 +1622,10 @@ impl Desktop {
         controls::list_panel(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.;
             section(ui, "辅助脚本", icon::STACK, |ui| self.scripts(ui));
-            if self.session.native() {
-                controls::hairline(ui);
-                section(ui, "原生分身自动化", icon::SHIELD_CHECK, |ui| {
-                    caption(
-                        ui,
-                        "请在主桌面的普通权限 PowerShell 中打开任务面板，不要以管理员身份启动分身代理。",
-                    );
-                    ui.monospace(
-                        r#"& "$env:LOCALAPPDATA\SaveMyLiver\savemyliver.exe" native-panel"#,
-                    );
-                });
-            }
+            controls::hairline(ui);
+            section(ui, "分身方式", icon::SHIELD_CHECK, |ui| {
+                self.session_preferences(ui)
+            });
             controls::hairline(ui);
             section(ui, "插件打包", icon::PACKAGE, |ui| {
                 ui.horizontal(|ui| {
@@ -2214,25 +2199,32 @@ impl eframe::App for Desktop {
                     }
                 }
             }
-            let blocked =
-                self.blocks_close() || self.confirm.is_some() || self.connecting || self.launching;
+            let blocked = self.blocks_close()
+                || self.automation.busy()
+                || self.confirm.is_some()
+                || self.connecting
+                || self.launching;
             if self.updates.tick(ctx, blocked) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 return;
             }
         }
         self.poll();
-        if self.page != HOME || !self.home.is_welcome() {
+        let native_home = self.page == HOME && self.home.is_welcome() && self.session.native();
+        let native_monitor = self.page == 0 && self.session.native();
+        if native_home || native_monitor {
+            if self.job.is_none() || !matches!(self.job_kind, JobKind::Environment) {
+                self.session.tick(ctx);
+            }
+        } else {
             self.session.leave_home();
         }
+        self.automation
+            .tick(ctx, self.session.active_id(), native_home || native_monitor);
         if self.page == 0 {
             self.resources.tick();
         } else if self.page == HOME {
-            if self.session.native() && self.home.is_welcome() {
-                if !matches!(self.job_kind, JobKind::Environment) {
-                    self.session.tick(ctx);
-                }
-            } else {
+            if !native_home {
                 self.refresh_overview_if_due();
                 self.check_daily_if_due(ctx);
             }

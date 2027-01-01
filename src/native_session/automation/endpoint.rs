@@ -121,6 +121,10 @@ pub(crate) fn offer_automation<H: Handler>(
     build: impl FnOnce(Consent, AutomationGrant) -> Result<H>,
 ) -> Result<()> {
     let expected = local_child()?;
+    ensure!(
+        !unsafe { windows::Win32::UI::Shell::IsUserAnAdmin() }.as_bool(),
+        "请在分身中以普通用户打开护肝酱"
+    );
     let _instance = single_instance()?;
     let root = crate::local_paths::home()?;
     ensure!(!stopped(&root)?, "已暂停分身自动化");

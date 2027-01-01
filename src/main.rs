@@ -125,11 +125,6 @@ fn main() -> Result<()> {
             native_session::serve()?;
         }
         #[cfg(windows)]
-        "native-panel" => {
-            ensure!(args.next().is_none(), "native-panel takes no arguments");
-            desktop::open_native_panel()?;
-        }
-        #[cfg(windows)]
         "native-automation-agent" => {
             ensure!(
                 args.next().is_none(),
@@ -172,7 +167,7 @@ fn main() -> Result<()> {
             let option = args.next();
             if command != "pet" && option.is_none() && native_session::in_child() {
                 let _agent_activity = update_gate::activity("native-window-agent")?;
-                return native_session::offer_agent();
+                return desktop::choose_child_access();
             }
             let retry = option.as_deref() == Some("--uac-relaunch");
             desktop::open(command == "pet", retry)?;
@@ -184,7 +179,7 @@ fn main() -> Result<()> {
         #[cfg(not(windows))]
         "" | "gui" | "pet" => anyhow::bail!("Desktop requires Windows; use --help"),
         "--help" | "-h" => println!(
-            "savemyliver pet | gui | native-check (Windows, read only) | native-session | native-panel (Windows console, standard user) | native-window-agent | native-automation-agent (Windows child only) | install [TARGET|PATH.json] | mcp-config [FORMAT] | setup [PROJECT] [HOST] | yomori-launch [SECS] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
+            "savemyliver pet | gui | native-check (Windows, read only) | native-session | native-window-agent | native-automation-agent (Windows child only) | install [TARGET|PATH.json] | mcp-config [FORMAT] | setup [PROJECT] [HOST] | yomori-launch [SECS] | compatibility [on|off] | access-mode [standard|full] | full-access [on|off] | plugin list | plugin --help | mcp | doctor | demo | tools | call TOOL [JSON or - for stdin] | --version"
         ),
         "tools" => println!("{}", serde_json::to_string_pretty(&service::tools())?),
         "patrol-worker" => {

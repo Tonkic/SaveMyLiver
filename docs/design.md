@@ -2,7 +2,7 @@
 
 ## 一页看懂护肝酱
 
-护肝酱把已知流程写成可检查的活动包。Agent 选择目标，护肝酱决定当前步骤能否执行，Yomori 在独立副会话中执行操作。无法确认结果时，护肝酱停止并交回证据，而不是猜测下一步。
+护肝酱在 Windows 桌面分身中管理已核准的本地任务和画面，旧通道使用独立的兼容路径。Agent 选择目标，护肝酱核对身份和授权。无法确认结果时，护肝酱停止并交回证据，不切换桌面或提供方。
 
 下表按问题列出职责和源码入口，不代表独立的代码层。箭头表示一次请求的处理顺序，不表示源码依赖。
 
@@ -191,7 +191,7 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 ## Windows 原生子会话（实验）
 
-[首页分身选择](../src/desktop/session_choice.rs)只改变首页入口，`local/desktop_session.json` 保存 `"native"`（默认）或 `"yomori"`。保存失败保留原选择。切换时丢弃旧的首页检查结果，不启停任务。桌面分身首页在后台读取 Windows 状态，不执行每日预检。监控页仍可管理 Yomori 通道，MCP 的输入和活动执行路径不随首页选择切换。
+[分身方式](../src/desktop/session_choice.rs)位于设置中，`local/desktop_session.json` 保存 `"native"`（默认）或 `"yomori"`。保存失败保留原选择。切换不启停或改派任务。默认首页的[我的脚本](../src/desktop/native_automation.rs)读取本机清单，用户主动连接后，才把本代核准列表与本机任务按 ID 和摘要匹配。首页和监控页共享运行状态，不以名称判断权限。
 
 管理器启动桌面分身时固定使用程序所在目录，标准输入、输出和错误流均不继承管理器的控制台句柄。窗口进程存在时不重复启动；进程启动成功不代表已连接。真实连接仍需本人确认。
 
@@ -213,13 +213,13 @@ Windows 首次打开 `yomori_frames` 只读流时，仅对请求 ID 匹配、没
 
 每次确认最多调用一次 `Connect`。初始化或复核失败时不调用，调用失败也不改用另一版本重连。同步异常提取控件提供的内部代码和限长描述，不保存到文件；异步失败保留首次断开或致命错误。`Connect` 成功返回后开始计时，由定时器检查 60 秒登录期限，不限制 `Connect` 本身的耗时。控件已连接且 Windows 子会话活动才显示并启用手动桌面。之后会话编号或连接状态变化即停止。关闭时只请求断开，不注销。离线测试在调用 `Connect` 之前停止，连接与断开效果仍需实机验收。
 
-[统一入口](../src/service/routing.rs)先核对后端、提供方和会话，再构造相应客户端。旧通道和别名不读取首页偏好。[后端契约](../src/backend/mod.rs)匹配后端、会话 ID、代次和实测能力。多个匹配项、缺能力、目标变化或未知回执均不改派。独立多会话只发现和核对连接计划。AUTO-MAS 只读，Yomori 日历清单不授予旧队列提交权限。参见[选择分身和脚本来源](session-backends.md)。
+[统一入口](../src/service/routing.rs)先核对后端、提供方和会话，再构造相应客户端。旧通道和别名不读取首页偏好。[后端契约](../src/backend/mod.rs)匹配后端、会话 ID、代次和实测能力。多个匹配项、缺能力、目标变化或未知回执均不改派。独立多会话只发现和核对连接计划。未支持的提供方在连接前拒绝。参见[分身脚本指南](session-backends.md)。
 
-[原生自动化服务](../src/native_host/worker.rs)只由分身内的 `native-automation-agent` 启动。[控制端和代理](../src/session_agent/mod.rs)通过独立命名管道验证双方进程、会话和单次票据。撤销、过期、STOP 或身份变化会终止授权。WGC 窗口捕获在原线程读回并归还 D3D11 帧；普通帧不生成控制令牌。没有可证实释放的输入端时不声明输入能力。[任务引擎](../src/script_engine/engine.rs)在本次按摘要核准后以 Job 管理进程树。退出后还需在分身内独立确认释放并再次查询同一运行，未知状态不能用退出码覆盖。
+[原生自动化](../src/native_host/worker.rs)在分身内分项授权。主控制台客户端可以是管理员，分身执行端必须是普通权限。双方核实相同账户、同一程序、会话与进程身份；管道客户端禁止服务端模拟调用者。WGC 取帧后归还 D3D11 资源，观察帧不授权输入。[任务引擎](../src/script_engine/engine.rs)按本次核准的摘要管理 Job。管理器跟踪原运行，进程树为空后仍需分身内独立确认释放，已知退出码不能覆盖未知回执。
 
 `game_targets(scope:"native")` 在构造 Yomori 客户端前单独返回只读系统状态。不生成通道、不授予输入权，窗口工具、活动包和队列不切换后端。参见[手动打开分身](agent-quickstart.md#手动打开-windows-原生分身)。
 
-[程序入口](../src/main.rs)仅在无参数启动或单独使用 `gui` 时检查是否在活动子会话内。满足代理检查条件时，不请求管理器提权，而是在更新活动锁和本会话单实例保护下询问本人是否允许只读列窗。拒绝不启动；同意后复核会话，沿用 `native-window-agent` 的 5 分钟服务。桌宠和更新试启动不走此分支。
+[程序入口](../src/main.rs)在分身内双击时打开[授权选择](../src/desktop/child_access.rs)，不请求管理器提权。选择「仅查看窗口」后仍需确认 5 分钟只读服务；「启用自动化」进入最多 30 分钟的独立授权流程。取消或关闭选择窗口不授权。两个入口均不代替登录或跨会话启动程序。
 
 首页只有在系统开关已启用且活动编号有效时才提供 **查看窗口**。状态刷新不触发列窗。用户点击时绑定当前编号，后台查询在打开管道前核对该编号，返回前复核。清单保存在内存中，重新查询、收起、离开首页、手动刷新状态、切换方式、失去原会话或状态检查失败时丢弃，迟到的回复不能覆盖新清单。
 
@@ -237,7 +237,7 @@ SML 通过实时探测运行中 Yomori 主控的 `tools/list`，同时兼容**�
 - **输入与安全释放**：v1 继续使用独占租约与控制帧。旧 `action` 使用桌面坐标；`commands` 每个动作绑定原目标和独立请求号，按客户区坐标派发。常驻 MCP 在进程内保留随机调用方标识，不在日志、响应或未决文件中保存它。[回执判断](../src/yomori/receipts.rs)核对请求、投递数、逐项结果和释放。正常收到完整成功回执后继续批次。传输失败且主控支持查询时，用同一调用方只读回查原请求一次。回查即使确认了投递结果和释放，也会结束批次，不重放或自动续发；游戏效果仍需观察。其他不明结果保留记录，按[原通道和摘要](../src/admin/input.rs)复核。输入后按原规则归还并重开显存流。
 - **窗口身份**：列窗时用 `window_id` 和 `window_generation` 复核生命周期，`expires_in_ms` 只证明当前列出的引用有效期，不续期。直接输入保留最初的 `window_ref`。缺少新版字段的主控仍使用原身份规则。身份、前台、唯一性或客户区变化时不改投桌面。
 - **任务实例和交接**：[运行证据](../src/yomori/runs.rs)区分批次、当前实例、选中的历史实例和本地巡检编号。[交接入口](../src/scripts/transfer.rs)在通道锁内复核任务摘要、控制权、实例和状态。受理不授予输入权。只在同进程、同实例、有效交接期内，复核脚本退出、游戏存活、输入释放和前台窗口后才可单步操作。交接不修改日历和资源配置，也不代表领奖成功。
-- **职责边界、脚本交接与主控拉起**：副会话通道、每日脚本安装与任务队列配置全部归口 Yomori 主控；未启动主控时可通过 `yomori_launch` 自动从标准安装路径拉起。SML 专注声明式活动自动化与活动包社区，不维护第二套每日配置或脚本预设；除 `game_targets(include_yomori_tools:true)` / `yomori_call` 透传外，提供 [脚本交接](../src/scripts.rs)（`script_tasks` 只读枚举并隐藏本机路径，`script_run` 仅允许按任务 ID/名称/序号调用 Yomori 中已配置的任务），在移交输入前按 `channel_id` 核查 `STOP`、`input.<channel_id>.pending`（兼容旧版全局 `input.pending`）与通道级独占 `dispatch.<channel_id>.lock`，支持启动前显存双帧 `pre_check`、结束后 `post_check`（核验假完成）、超时自动停止、`stop_script_only`（向支持的主控透传以尽量保留游戏窗口）、画面静默卡死检测（`stall_timeout_secs` / `stop_on_stall` / `stall_threshold`）、可组合多规则只读 D3D11 显存双帧 `stop_watch`（支持 `stop_on_match: false` 仅返回 `stop_watch_alert` 不杀脚本，OCR 支持 `ocr_scale`），在结束/停止时附带 `remaining_windows`，并在 `status` 中附带 `active_windows`、`input_locked`、脱敏 `recent_logs` 及可选 `include_image: true` 一次取图。
+- **旧通道兼容**：只有旧通道的每日脚本和任务队列由 Yomori 管理。原生分身通过内置任务引擎执行本机核准的任务。以下是原有通道的行为：除 `game_targets(include_yomori_tools:true)` / `yomori_call` 透传外，提供 [脚本交接](../src/scripts.rs)（`script_tasks` 只读枚举并隐藏本机路径，`script_run` 仅允许按任务 ID/名称/序号调用 Yomori 中已配置的任务），在移交输入前按 `channel_id` 核查 `STOP`、`input.<channel_id>.pending`（兼容旧版全局 `input.pending`）与通道级独占 `dispatch.<channel_id>.lock`，支持启动前显存双帧 `pre_check`、结束后 `post_check`（核验假完成）、超时自动停止、`stop_script_only`（向支持的主控透传以尽量保留游戏窗口）、画面静默卡死检测（`stall_timeout_secs` / `stop_on_stall` / `stall_threshold`）、可组合多规则只读 D3D11 显存双帧 `stop_watch`（支持 `stop_on_match: false` 仅返回 `stop_watch_alert` 不杀脚本，OCR 支持 `ocr_scale`），在结束/停止时附带 `remaining_windows`，并在 `status` 中附带 `active_windows`、`input_locked`、脱敏 `recent_logs` 及可选 `include_image: true` 一次取图。
 - **启动与运行证据**：普通启动和巡检共用主控拒绝回执判断，巡检单独持久化交接记录。启动回执不证明任务已运行。[队列策略](../src/scripts/queue_policy.rs)按监控阶段解释空闲快照：等待启动时，常规监控和 `STOP` 分支都不能仅凭空闲确认释放。停止前若复核到目标任务运行，仍按停止回执和后续队列状态判断是否已空闲。
 - **停止范围与结果**：`script_run` 未指定通道的 `stop` 只发送一次未指定通道的请求，不推断主控会停止所有通道。[脚本适配器](../src/scripts.rs)的 `request_stop` 和 `status_with_backend` 通过 `reported_state` 复核全局空闲：已上报的通道仍在运行、归属冲突或队列证据不完整时返回 `unknown`，确认通道异常时返回 `abnormal`。两者均不确认空闲，停止请求返回 `stop_requested`。没有通道队列的旧主控仍按全局标志判断。此规则不改变启动预检、指定通道的停止范围或输入授权。
 - **通用 MCP 接入**：[MCP 配置模块](../src/connect.rs) 以标准 stdio `savemyliver mcp` 为核心，通过 `mcp-config` 输出通用 `mcpServers` JSON / Claude / Codex / PI 片段，`install` 仅合并已探测到的宿主或显式指定配置文件，`setup` 默认生成项目级通用 `.mcp.json`。

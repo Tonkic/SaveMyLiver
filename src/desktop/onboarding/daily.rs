@@ -209,7 +209,6 @@ fn start(request: Value, view: &Value) -> Result<Value> {
 
 fn perform(action: Action, channel: &str, request: Value, view: Value) -> Result<Value> {
     match action {
-        Action::Install => install::install(),
         Action::Discover => inspect(channel),
         Action::Preview => preview(request),
         Action::Apply => {
@@ -292,7 +291,6 @@ impl Desktop {
             perform(action, &channel, request, review)
         });
         self.message = match action {
-            Action::Install => "正在下载并校验 Yomori…",
             Action::Apply => "正在应用本次变更…",
             Action::Start => "正在核对并提交任务…",
             _ => "正在核对任务状态…",
@@ -308,7 +306,6 @@ impl Desktop {
                 self.result = Some(format!("{e:#}"));
                 self.message = "需要核对，请查看详情".into();
                 self.home.error = match action {
-                    Action::Install => "未完成安装，请检查下载或已有目录。",
                     Action::Apply | Action::Resolve | Action::Start => {
                         self.home.reset(Step::Environment);
                         "结果待核对。请检查原分身，再查找方案，不要重复提交。"
@@ -328,9 +325,6 @@ impl Desktop {
             }
         };
         match action {
-            Action::Install => {
-                self.message = "已安装 Yomori，请启动并开启本机 MCP 服务".into();
-            }
             Action::Start | Action::Check => {
                 self.home.review = v;
                 self.home.step = Step::Run;

@@ -17,6 +17,7 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 ## 实机前先验证直连，不允许回退
 
+- 无参数 `game_targets` 只查桌面分身状态。旧通道清单须指定 `backend:"yomori"` 或 `scope:"all"`。原生分身经本人授权后用 `scope:"native_agent"` 取得本代 `session`，后续原样绑定。发现失败时不得切换后端。
 1. 只使用当前宿主直接暴露的 SML MCP 工具。核对 `game_targets` 的通道、窗口和尺寸；用 `game_view` 核实 `transport: "d3d11"` 和原生 `image` 内容块。`structuredContent` 只有元数据，工具列表、Skill 可见或进程存活都不能证明图片已送达。
 2. 工具缺失、只收到文字、无显存帧或目标不明时停止操作，说明缺口。修复注册并重新连接后重新核验。禁止改走 CLI、脚本、临时 MCP 客户端或管道，禁止通过 HTML、浏览器、文件回读、桌面截图、外部录屏、直连 Yomori 或原始透传绕过。OCR 是正常直连后的识别工具，不是缺图时的替代授权。
 3. 每轮沿用唯一 `activity_id`，保留耗时、调用及输入速率、资源采样和 Token 覆盖。用户另行授权保存素材时，为 `game_keyframe` 使用独立媒体 ID，不用探索的 `smlx-` ID。在入口、关键识别、操作前后、胜利和领奖时分别留图；先确认 `region` 排除了 UID、聊天和登录信息。只保留本机素材，核对返回的 `saved_keyframe`，不回读图片用于控制。连续动作可留有时间顺序的帧，不能称为实录视频。缺少工具就注明未保存，不外接录屏、不补点。

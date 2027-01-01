@@ -1,6 +1,6 @@
 use super::*;
 use Operation::*;
-use ScriptProvider::{Automas, Builtin, Yomori};
+use ScriptProvider::{Builtin, Yomori};
 use serde_json::json;
 
 fn key(backend: BackendKind) -> SessionKey {
@@ -134,36 +134,53 @@ fn observation_is_not_input_and_input_requires_frames() {
 #[test]
 fn scripts_do_not_borrow_control_or_vision_from_other_providers() {
     let pin = key(BackendKind::Native);
-    let ops = [
-        TaskList(Builtin),
-        Run(Builtin),
-        Track(Builtin),
-        Stop(Yomori),
-        Run(Automas),
-        Stop(Automas),
-        Track(Automas),
-    ];
-    let inventory = [Runtime::new(pin.clone(), true, ops).unwrap()];
-    for op in [
-        TaskList(Builtin),
-        Track(Builtin),
-        Stop(Yomori),
-        Run(Automas),
-        Stop(Automas),
-        Track(Automas),
-    ] {
-        assert!(route(&inventory, &pin, op).is_ok());
+    for missing in [Stop(Builtin), Track(Builtin)] {
+        let ops = [
+            TaskList(Builtin),
+            Run(Builtin),
+            Stop(Builtin),
+            Track(Builtin),
+            Stop(Yomori),
+            Track(Yomori),
+        ];
+        let advertised = ops.into_iter().filter(|op| *op != missing);
+        let inventory = [Runtime::new(pin.clone(), true, advertised).unwrap()];
+        assert!(route(&inventory, &pin, TaskList(Builtin)).is_ok());
+        for op in [missing, Run(Builtin), D3d11, WindowInput] {
+            assert!(route(&inventory, &pin, op).is_err());
+        }
     }
-    for op in [
-        Run(Builtin),
-        Stop(Builtin),
-        Run(Yomori),
-        Track(Yomori),
-        TaskList(Automas),
-        D3d11,
-        WindowInput,
+}
+
+#[test]
+fn script_operations_require_the_bound_backend_even_if_both_are_advertised() {
+    let ops = |provider| {
+        [
+            TaskList(provider),
+            Run(provider),
+            Stop(provider),
+            Track(provider),
+        ]
+    };
+    for (backend, allowed) in [
+        (BackendKind::Native, Some(Builtin)),
+        (BackendKind::Yomori, Some(Yomori)),
+        (BackendKind::Multi, None),
     ] {
-        assert!(route(&inventory, &pin, op).is_err());
+        let pin = key(backend);
+        let advertised = ops(Builtin).into_iter().chain(ops(Yomori));
+        let inventory = [Runtime::new(pin.clone(), true, advertised).unwrap()];
+        for provider in [Builtin, Yomori] {
+            for op in ops(provider) {
+                assert_eq!(
+                    route(&inventory, &pin, op).is_ok(),
+                    allowed == Some(provider)
+                );
+            }
+        }
     }
-    assert_eq!(json!(Run(Automas)), json!({"run":"automas"}));
+    assert_eq!(json!(Run(Builtin)), json!({"run":"builtin"}));
+    for op in ["task_list", "run", "stop", "track"] {
+        assert!(serde_json::from_value::<Operation>(json!({(op):"automas"})).is_err());
+    }
 }

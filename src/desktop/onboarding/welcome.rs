@@ -46,25 +46,12 @@ impl Guide {
 
 impl Desktop {
     pub(super) fn welcome(&mut self, ui: &mut Ui) {
-        match self.session.selector(ui) {
-            Ok(true) => {
-                self.home.quick = Default::default();
-                self.overview = None;
-                if !self.session.native() {
-                    self.check_yomori(true);
-                }
-                ui.ctx().request_repaint();
-            }
-            Err(e) => self.message = format!("分身选择未保存：{e}"),
-            Ok(false) => (),
-        }
-        ui.add_space(surface::HALF_GAP);
         let native = self.session.native();
         let running = self.daily_running();
         let height = ui.available_height();
         ui.vertical_centered(|ui| {
             if native {
-                let size = (height - 360.).clamp(0., 88.);
+                let size = (height - 430.).clamp(0., 76.);
                 if size >= 48. {
                     let avatar = self.brand_avatar(ui.ctx()).id();
                     ui.add(egui::Image::new((avatar, vec2(size, size))));
@@ -84,6 +71,7 @@ impl Desktop {
                 let allow_change = !self.standalone_pet
                     && self.job.is_none()
                     && self.confirm.is_none()
+                    && !self.automation.busy()
                     && !running;
                 match self.session.native_card(ui, allow_change) {
                     Ok(Some((direction, activation))) if allow_change => {
@@ -97,6 +85,12 @@ impl Desktop {
                         self.result = Some(format!("{e:#}"));
                         self.detail = self.result.clone();
                     }
+                }
+                if !self.standalone_pet {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        self.automation
+                            .show(ui, self.session.active_id(), self.full_access);
+                    });
                 }
             } else {
                 // Leave the same room for the launch button before and after detection.
@@ -116,6 +110,29 @@ impl Desktop {
                 }
             }
         });
+    }
+    pub(in crate::desktop) fn session_preferences(&mut self, ui: &mut Ui) {
+        let available = self.home.is_welcome() && self.job.is_none() && !self.automation.busy();
+        ui.add_enabled_ui(available, |ui| match self.session.selector(ui) {
+            Ok(true) => {
+                self.home.quick = Default::default();
+                self.overview = None;
+                if !self.session.native() {
+                    self.check_yomori(true);
+                }
+                ui.ctx().request_repaint();
+            }
+            Err(e) => self.message = format!("分身选择未保存：{e}"),
+            Ok(false) => (),
+        });
+        caption(
+            ui,
+            if available {
+                "原有通道仅用于已配置的旧任务。切换不会改派任务。"
+            } else {
+                "请先返回首页结束当前操作。"
+            },
+        );
     }
 
     pub(super) fn ai_handoff(&mut self, ui: &mut Ui) {

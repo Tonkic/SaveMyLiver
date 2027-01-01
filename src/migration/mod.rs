@@ -1,12 +1,11 @@
-//! Read existing local settings on demand. Neither file selects a live target,
-//! authorizes a task, or causes a connection. Never rewrite one from the other.
+//! Read only the desktop home preference. It never selects a live target.
+#![cfg(any(windows, test))]
+
 use crate::local_paths;
-use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use anyhow::{Result, ensure};
 use std::{
     fs::{File, Metadata},
     io::{self, Read},
-    num::NonZeroU16,
     path::Path,
 };
 
@@ -50,7 +49,6 @@ fn read_local(root: &Path, name: &str, max: u64) -> Result<Option<Vec<u8>>> {
 }
 
 /// Windows home page only. Explicit legacy channels always remain Yomori.
-#[cfg(any(windows, test))]
 pub(crate) fn home_backend(root: &Path) -> Result<crate::backend::BackendKind> {
     use crate::backend::BackendKind;
     let Some(bytes) = read_local(root, "desktop_session.json", 63)? else {
@@ -61,32 +59,6 @@ pub(crate) fn home_backend(root: &Path) -> Result<crate::backend::BackendKind> {
         Ok("yomori") => Ok(BackendKind::Yomori),
         _ => anyhow::bail!("desktop_session.json 仅支持 native 或 yomori"),
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Backends {
-    format: u8,
-    automas_port: NonZeroU16,
-}
-
-/// Only for explicit AUTO-MAS queries. Absence disables the bridge; never
-/// substitute a request port, a Yomori port or another provider on error.
-pub(crate) fn automas_port(root: &Path) -> Result<Option<u16>> {
-    let Some(bytes) = read_local(root, "backends.json", 4096)? else {
-        return Ok(None);
-    };
-    // Serde also accepts positional arrays for structs. Require an object and
-    // deserialize directly so duplicate keys cannot collapse into a map.
-    ensure!(
-        bytes.trim_ascii_start().starts_with(b"{"),
-        "backends.json 必须是对象"
-    );
-    let config: Backends = serde_json::from_slice(&bytes)
-        .ok()
-        .context("backends.json 仅支持 format: 1 和整数 automas_port（1–65535）")?;
-    ensure!(config.format == 1, "不支持的 backends.json 格式版本");
-    Ok(Some(config.automas_port.get()))
 }
 
 #[cfg(test)]

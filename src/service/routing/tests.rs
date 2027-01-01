@@ -53,10 +53,17 @@ fn list_describes_only_supported_selectors() {
         );
         assert!(fields.get("port").is_none());
         if name.starts_with("script_") {
-            assert_eq!(
-                fields["provider"]["enum"],
-                json!(["yomori", "builtin", "automas"])
-            );
+            assert_eq!(fields["provider"]["enum"], json!(["yomori", "builtin"]));
+            let actions = fields["action"]["enum"].as_array().unwrap();
+            if name == "script_tasks" {
+                assert_eq!(
+                    fields["action"]["enum"],
+                    json!(["list", "status", "inventory"])
+                );
+            } else {
+                assert!(actions.contains(&json!("track")));
+                assert!(!actions.contains(&json!("snapshot")));
+            }
         }
     }
     assert!(properties("game_keyframe").get("session").is_none());
@@ -66,7 +73,7 @@ fn list_describes_only_supported_selectors() {
 #[test]
 fn old_calls_and_explicit_yomori_keep_their_own_entry() -> Result<()> {
     for (name, mut args) in [
-        ("game_targets", json!({})),
+        ("game_targets", json!({"scope":"all"})),
         ("game_connect", json!({"channel_id":"a"})),
         ("game_view", json!({"target":"alias"})),
         ("game_input", json!({"channel":"demo"})),
@@ -99,6 +106,19 @@ fn old_calls_and_explicit_yomori_keep_their_own_entry() -> Result<()> {
 
 #[test]
 fn explicit_sessions_never_reach_legacy_dispatch() -> Result<()> {
+    for mut args in [
+        json!({}),
+        json!({"backend":"native"}),
+        json!({"activity_id":"check"}),
+    ] {
+        assert!(matches!(
+            prepare("game_targets", &mut args)?,
+            Route::NativeStatus
+        ));
+    }
+    for mut args in [json!({"backend":"yomori"}), json!({"channel_id":"old"})] {
+        assert!(matches!(prepare("game_targets", &mut args)?, Route::Legacy));
+    }
     assert!(matches!(
         prepare("game_targets", &mut json!({"scope":"native_agent"}))?,
         Route::Agent
@@ -236,18 +256,38 @@ fn malformed_and_mixed_selectors_fail_before_measurement_or_connection() {
         ("script_tasks", json!({"session":native()})),
         ("script_tasks", json!({"action":"list"})),
         ("script_run", json!({"provider":"yomori","action":"track"})),
-        ("script_run", json!({"provider":"automas","action":"start"})),
         (
-            "script_patrol",
-            json!({"provider":"automas","action":"status","channel_id":"a"}),
+            "script_tasks",
+            json!({"action":"inventory","channel_id":"a"}),
         ),
         (
             "script_tasks",
-            json!({"provider":"automas","session":native()}),
+            json!({"provider":"yomori","action":"inventory"}),
         ),
-        ("script_tasks", json!({"provider":"automas","port":1234})),
-        ("script_tasks", json!({"provider":null})),
-        ("script_tasks", json!({"provider":"other"})),
+        (
+            "script_tasks",
+            json!({"provider":"yomori","action":"inventory","channel_id":"a","day":"today"}),
+        ),
+        (
+            "script_tasks",
+            json!({"provider":"yomori","action":"inventory","channel_id":"a","session":native()}),
+        ),
+        (
+            "script_tasks",
+            json!({"provider":"builtin","session":multi()}),
+        ),
+        (
+            "script_tasks",
+            json!({"provider":"builtin","session":native(),"channel_id":"a"}),
+        ),
+        (
+            "script_run",
+            json!({"provider":"yomori","action":"status","session":native()}),
+        ),
+        (
+            "script_patrol",
+            json!({"provider":"builtin","session":native(),"action":"track","run_id":"demo","channel_id":"a"}),
+        ),
         (
             "script_tasks",
             json!({"provider":"builtin","session":native(),"skills":false}),
@@ -302,6 +342,36 @@ fn malformed_and_mixed_selectors_fail_before_measurement_or_connection() {
 }
 
 #[test]
+fn only_an_omitted_provider_may_default_to_legacy() {
+    for provider in [json!("automas"), Value::Null, json!(false), json!("other")] {
+        for (name, mut args) in [
+            ("script_tasks", json!({})),
+            (
+                "script_tasks",
+                json!({"action":"inventory","channel_id":"a"}),
+            ),
+            ("script_run", json!({"action":"help"})),
+            (
+                "script_run",
+                json!({"action":"start","task":"demo","channel_id":"a","confirm_input":true}),
+            ),
+            ("script_patrol", json!({"action":"status","run_id":"demo"})),
+            ("script_tasks", json!({"session":native(),"port":1234})),
+        ] {
+            args["provider"] = provider.clone();
+            let original = args.clone();
+            assert!(prepare(name, &mut args).is_err());
+            // Exercise route selection itself, independently of schema validation.
+            let Err(error) = super::select(name, &mut args) else {
+                panic!("unexpected route: {name} {args}");
+            };
+            assert!(error.to_string().contains("script provider"));
+            assert_eq!(args, original);
+        }
+    }
+}
+
+#[test]
 fn providers_keep_the_original_tool_and_normalize_only_supported_options() -> Result<()> {
     for (name, mut args, action) in [
         (
@@ -319,16 +389,25 @@ fn providers_keep_the_original_tool_and_normalize_only_supported_options() -> Re
             json!({"provider":"builtin","session":native(),"action":"status","run_id":"a".repeat(32)}),
             "status",
         ),
-        ("script_tasks", json!({"provider":"automas"}), "scripts"),
         (
             "script_run",
-            json!({"provider":"automas","action":"status","run_id":"00000000-0000-0000-0000-000000000001"}),
-            "status",
+            json!({"provider":"builtin","session":native(),"action":"stop","run_id":"demo","confirm_input":true}),
+            "stop",
         ),
         (
             "script_patrol",
-            json!({"provider":"automas","action":"snapshot"}),
-            "snapshot",
+            json!({"provider":"builtin","session":native(),"action":"track","run_id":"demo"}),
+            "track",
+        ),
+        (
+            "script_tasks",
+            json!({"provider":"yomori","action":"inventory","channel_id":"a"}),
+            "inventory",
+        ),
+        (
+            "script_tasks",
+            json!({"provider":"yomori","action":"inventory","channel_id":"a","day":"2027-01-01","rule":"daily","expected_revision":4}),
+            "inventory",
         ),
     ] {
         let provider = args["provider"].clone();
@@ -369,4 +448,18 @@ fn unavailable_native_capture_does_not_retry_yomori() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("unsupported: native D3D11"));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn unavailable_builtin_tasks_do_not_retry_yomori() {
+    let err = dispatch(
+        "script_tasks",
+        json!({"provider":"builtin","session":native()}),
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("native script provider is unsupported")
+    );
 }

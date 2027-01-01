@@ -95,9 +95,9 @@ FinishedLabel=安装程序已在您的计算机上完成 [name] 的安装。您�
 ClickFinish=单击“完成”退出安装程序。
 RunEntryExec=运行 %1
 
-ConfirmUninstall=确定要卸载 %1 的程序文件吗？%n（您的活动包、用户资料、AI 宿主配置和 Yomori 将予以保留。）
+ConfirmUninstall=确定要卸载 %1 的程序文件吗？%n（您的活动包、用户资料和 AI 宿主配置将予以保留。）
 UninstallStatusLabel=正在从您的计算机移除 %1，请稍候。
-UninstalledAll=已成功移除 %1（已保留活动包、用户资料、AI 宿主配置和 Yomori）。
+UninstalledAll=已成功移除 %1（已保留活动包、用户资料和 AI 宿主配置）。
 UninstalledMost=%1 卸载完成。%n%n部分文件未能删除（如用户保留数据），可按需手动清理。
 
 SetupAborted=安装未完成。%n%n请先解决上述问题，然后重新运行安装程序。

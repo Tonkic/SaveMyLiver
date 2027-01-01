@@ -247,13 +247,6 @@ mod tests {
                 .to_string()
                 .contains("unexpected")
         );
-        assert!(
-            execute(
-                "script_tasks",
-                &json!({"provider":"automas","action":"scripts","port":1})
-            )
-            .is_err()
-        );
     }
 
     #[test]
@@ -267,12 +260,39 @@ mod tests {
     }
 
     #[test]
-    fn automas_rejects_mutation_before_transport() {
-        let error = execute(
-            "script_run",
-            &json!({"provider": "automas", "action": "start"}),
-        )
-        .expect_err("AUTO-MAS start is not supported");
-        assert!(error.to_string().contains("unsupported"));
+    fn unsupported_provider_never_reaches_a_client() {
+        for (name, args) in [
+            (
+                "script_tasks",
+                json!({"provider":"automas","action":"scripts"}),
+            ),
+            (
+                "script_run",
+                json!({"provider":"automas","action":"start","channel_id":"a"}),
+            ),
+            ("script_patrol", json!({"provider":null,"action":"status"})),
+        ] {
+            let error = execute(name, &args).unwrap_err();
+            assert!(error.to_string().contains("script provider"));
+        }
+    }
+
+    #[test]
+    fn builtin_rejects_other_backends_and_legacy_channel_selectors() {
+        let mut args = json!({"provider":"builtin","action":"list",
+            "session":{"backend":"native","session_id":2,"session_generation":"a".repeat(32)}});
+        for backend in ["yomori", "multi"] {
+            args["session"]["backend"] = json!(backend);
+            let error = execute("script_tasks", &args).unwrap_err();
+            assert!(error.to_string().contains("invalid native session"));
+        }
+        args["session"]["backend"] = json!("native");
+        args["channel_id"] = json!("a");
+        let error = execute("script_tasks", &args).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unexpected script provider field")
+        );
     }
 }

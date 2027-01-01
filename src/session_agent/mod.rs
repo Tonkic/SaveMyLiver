@@ -76,6 +76,12 @@ pub(crate) trait Handler {
     fn shutdown(&mut self, session: &SessionKey) -> Result<()>;
 }
 
+// Only the controller may be elevated. The ordinary child never inherits
+// the controller token; the client opens the pipe with SECURITY_ANONYMOUS.
+fn endpoint_roles(controller: u32, child: u32) -> bool {
+    matches!(controller, 0 | 1) && child == 0
+}
+
 fn check_pair(child: u32, console: u32) -> Result<()> {
     ensure!(
         child != console && [child, console].iter().all(|id| (1..u32::MAX).contains(id)),

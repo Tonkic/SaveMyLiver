@@ -12,7 +12,10 @@ impl Desktop {
         let (tx, rx) = mpsc::channel();
         self.overview = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(service::dispatch("game_targets", json!({})));
+            let _ = tx.send(service::dispatch(
+                "game_targets",
+                json!({"backend":"yomori"}),
+            ));
         });
     }
 
@@ -162,9 +165,9 @@ mod tests {
         let out = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| app.monitor(ui));
         });
-        assert!(!app.compat_monitor && app.overview.is_none() && app.job.is_none());
-        assert!(out.shapes.iter().any(|s| matches!(&s.shape,
-            egui::Shape::Text(t) if t.galley.text().contains("Yomori 兼容监控"))));
+        assert!(app.overview.is_none() && app.job.is_none());
+        assert!(out.shapes.iter().all(|s| !matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.text().contains("Yomori"))));
     }
 
     #[test]
@@ -851,6 +854,15 @@ mod tests {
             false,
             &mut native,
         );
+        native.automation.example();
+        native.full_access = true;
+        capture(
+            "monitor_channels_native_tasks",
+            vec2(420., 680.),
+            false,
+            &mut native,
+        );
+        native.automation = Default::default();
         native.session.example_windows();
         capture(
             "monitor_channels_native_windows",

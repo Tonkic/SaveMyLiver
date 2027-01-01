@@ -10,6 +10,8 @@ code:
     - src/session_agent/**/*.rs
     - src/native_capture/**/*.rs
     - src/desktop/native_automation.rs
+    - src/desktop/native_automation/**/*.rs
+    - src/desktop/child_access.rs
 ---
 
 # Windows 原生分身：单开与任务授权
@@ -18,7 +20,7 @@ code:
 
 `src/desktop/session_choice.rs` 优先读取已保存的选择，无偏好时默认选中桌面分身。启动另走 `native_session::launch` → `host.rs` 的 `open` → `rdp::show`。启用和连接分别确认。共享账户和文件，不是隔离沙盒；关查看器是断开，不是主动注销。原生功能仍按实验边界描述。
 
-**自动化须另行授权。** `native-automation-agent` 在分身内分项确认，`src/native_host/worker.rs` 组合脚本、帧源和控制能力。`game_targets(scope:"native_agent")` 返回本代实测能力，后续请求固定 `session`。原生 WGC/D3D11 只返回已归还的窗口帧，没有可核实释放的原生输入端时不开放直接键鼠。脚本按摘要核准，Job 为空后仍需在分身内确认释放并再次查询原运行。真实分身、图像和脚本尚待实机验收。
+**自动化须另行授权。** `src/desktop/child_access.rs` 在分身内让本人选择只读或自动化，不在主桌面代开。`src/desktop/native_automation.rs` 将本地任务与本次授权按 ID 和摘要匹配，原生主页和监控共用运行状态。`src/session_agent/identity.rs` 要求相同程序、相同账户和普通权限分身，允许管理员控制台作为客户端。`src/native_host/worker.rs` 协调任务与画面；普通观察帧不授权输入。Job 为空后仍需在分身内确认释放。真实 Windows 分身与脚本执行仍待实机验收。
 
 **列窗只读。** `src/native_session.rs` 的 `windows_for` 先核实活动会话。分身内手动确认 `agent.rs` 的限时代理，经 `pipe.rs` 传回精简窗口清单。会话不一致、代理关闭或工作线程退出时，不再展示旧行。不能据此取帧、输入或替代 Yomori。
 

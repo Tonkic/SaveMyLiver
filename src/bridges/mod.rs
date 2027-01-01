@@ -1,3 +1,2 @@
-//! Explicit compatibility adapters. Neither is an implicit fallback for native sessions.
-pub(crate) mod automas;
+//! Yomori compatibility is never a fallback for a pinned native session.
 pub(crate) mod yomori;

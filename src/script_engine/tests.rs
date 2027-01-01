@@ -70,6 +70,13 @@ fn exact_review_upgrade_and_revocation() -> Result<()> {
     );
     assert!(store.disable("demo", &first.digest).is_err());
     store.disable("demo", &next.digest)?;
+    let installed = store.installed_digest("demo")?;
+    assert_eq!(installed.as_ref(), Some(&next.digest));
+    assert!(store.installed_digest("other")?.is_none());
+    fixture(&source, 2)?;
+    store.install(&source, &next.digest, installed.as_deref())?;
+    assert_eq!(store.list()?, vec![next.clone()]);
+    store.disable("demo", &next.digest)?;
     assert!(store.list()?.is_empty());
     assert!(
         store

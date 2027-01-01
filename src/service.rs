@@ -93,7 +93,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_targets",
-        "只读检查。默认 Yomori；registered 查登记，windows 列窗，include_yomori_tools:true 附工具。native 查原生状态，native_windows 用手动只读代理列窗（可选 process_exe）。native_agent 发现已授权代理，native_targets 须原样传其 session。multi 查多会话。均不授权输入。",
+        "只读检查。无参数或 native 查桌面分身；已有通道显式传 backend:yomori 或 scope:all。registered 查登记，windows 列窗，include_yomori_tools:true 附工具。native_windows 用手动只读代理列窗（可选 process_exe）。native_agent 发现已授权代理，native_targets 须原样传其 session。multi 查多会话。均不授权输入。",
         json!({"scope":{"type":"string","enum":["all","registered","windows","native","native_windows","native_agent","native_targets","multi"]},"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"include_yomori_tools":flag}),
         &[],
         true,

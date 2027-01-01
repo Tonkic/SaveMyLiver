@@ -169,12 +169,25 @@ impl Process {
         let (pid, found) = endpoint(pipe, server)?;
         ensure!(found == session, "代理端点会话不匹配");
         let peer = Self::pin(pid, session)?;
+        // The child is always the pipe server; the WTS console is always the
+        // client. Both ends verify the same roles, never an arbitrary pair.
+        let (controller, child) = if server { (&peer, self) } else { (self, &peer) };
         ensure!(
-            self.identity.image == peer.identity.image
-                && self.identity.sid == peer.identity.sid
-                && self.identity.elevated == peer.identity.elevated,
-            "代理程序、账户或权限不一致"
+            self.identity.image == peer.identity.image && self.identity.sid == peer.identity.sid,
+            "分身程序或账户不一致"
         );
+        if self.session != peer.session {
+            ensure!(
+                controller.session == unsafe { WTSGetActiveConsoleSessionId() }
+                    && super::endpoint_roles(controller.identity.elevated, child.identity.elevated),
+                "请在分身内以普通用户打开护肝酱"
+            );
+        } else {
+            ensure!(
+                self.identity.elevated == peer.identity.elevated,
+                "权限不一致"
+            );
+        }
         Ok(peer)
     }
 

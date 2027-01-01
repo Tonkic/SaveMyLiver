@@ -129,25 +129,6 @@ pub(crate) fn execute(name: &str, args: &Value) -> Result<Value> {
             fields(args, &["channel_id", "day", "rule", "expected_revision"])?;
             crate::bridges::yomori::inventory(args)
         }
-        Some("automas") => {
-            let action = args["action"].as_str().context("missing AUTO-MAS action")?;
-            let run = match (name, action) {
-                ("script_tasks", "capabilities" | "scripts" | "queues")
-                | ("script_tasks" | "script_run" | "script_patrol", "snapshot") => {
-                    fields(args, &[])?;
-                    None
-                }
-                ("script_run" | "script_patrol", "status") => {
-                    fields(args, &["run_id"])?;
-                    Some(args["run_id"].as_str().context("missing run_id")?)
-                }
-                _ => bail!("unsupported AUTO-MAS action; read-only provider"),
-            };
-            let root = crate::local_paths::home()?;
-            let port = crate::migration::automas_port(&root)?
-                .context("AUTO-MAS is not explicitly configured")?;
-            crate::bridges::automas::query(port, action, run)
-        }
-        _ => bail!("explicit script provider required"),
+        _ => bail!("unsupported or missing script provider"),
     }
 }

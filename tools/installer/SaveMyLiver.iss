@@ -44,8 +44,6 @@ Name: "zhcn"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式（护肝酱）"; GroupDescription: "快捷方式："
-Name: "nativeautomationicon"; Description: "在开始菜单创建“分身自动化授权”快捷方式（仅在原生分身内手动打开）"; GroupDescription: "快捷方式："; Flags: unchecked
-Name: "yomori"; Description: "下载并安装 Yomori 2.6.5 绿色版（自动测速 Gitee / GitHub，校验 SHA-256）"; GroupDescription: "可选组件（多开或一键每日需要，原生单开无需安装）："; Flags: unchecked checkedonce; Check: ShouldShowYomoriTask
 
 [Files]
 Source: "{#StageDir}\savemyliver.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -62,13 +60,12 @@ Source: "{#StageDir}\.agents\*"; DestDir: "{app}\.agents"; Flags: ignoreversion 
 ; Sample packs and user-editable PI project config are preserved across upgrades and uninstall.
 Source: "{#StageDir}\event_packs\*"; DestDir: "{app}\event_packs"; Flags: onlyifdoesntexist uninsneveruninstall recursesubdirs createallsubdirs
 Source: "{#StageDir}\.pi\mcp.json"; DestDir: "{app}\.pi"; Flags: onlyifdoesntexist uninsneveruninstall
-; Also used for target process and update checks, independently of Yomori import.
+; Used for target process and update checks.
 Source: "yomori-helper.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\护肝酱 SaveMyLiver"; Filename: "{app}\savemyliver.exe"; Parameters: "gui"; WorkingDir: "{app}"; IconFilename: "{app}\savemyliver.exe"; Comment: "护肝酱 · SaveMyLiver 主管理器"; AppUserModelID: "SaveMyLiver.App"
 Name: "{group}\护肝酱 桌宠"; Filename: "{app}\savemyliver.exe"; Parameters: "pet"; WorkingDir: "{app}"; IconFilename: "{app}\savemyliver.exe"; Comment: "护肝酱 · SaveMyLiver 桌面宠物"; AppUserModelID: "SaveMyLiver.App"
-Name: "{group}\护肝酱 分身自动化授权"; Filename: "{app}\savemyliver.exe"; Parameters: "native-automation-agent"; WorkingDir: "{app}"; Comment: "仅在 Windows 原生分身内打开，按提示逐项授权"; Tasks: nativeautomationicon
 Name: "{group}\卸载 护肝酱 SaveMyLiver"; Filename: "{uninstallexe}"; Comment: "卸载 护肝酱 (SaveMyLiver)"
 Name: "{autodesktop}\护肝酱"; Filename: "{app}\savemyliver.exe"; Parameters: "gui"; WorkingDir: "{app}"; IconFilename: "{app}\savemyliver.exe"; Comment: "护肝酱 · SaveMyLiver"; AppUserModelID: "SaveMyLiver.App"; Tasks: desktopicon
 
@@ -80,18 +77,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\savemyl
 Filename: "{app}\savemyliver.exe"; Parameters: "gui"; Description: "立即启动护肝酱主管理器"; Flags: nowait postinstall skipifsilent
 
 [Code]
-const
-  YOMORI_VERSION = '2.6.5';
-  YOMORI_SHA256 = '9ddff66f2d38a7d544a40f6b5955eef31fcb406a41265ec235aa8e5842875d4d';
-  YOMORI_GITEE_URL = 'https://gitee.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip';
-  YOMORI_GITHUB_URL = 'https://github.com/AITNR/Yomori/releases/download/v2.6.5/Yomori-winui3-2.6.5-x64.zip';
-
 var
-  DownloadPage: TDownloadWizardPage;
-  VerifiedYomoriZip: string;
-  YomoriStageError: string;
   McpInstallFailed: Boolean;
-
 function IsSkipReg: Boolean;
 begin
   Result := ExpandConstant('{param:SKIPREG|0}') = '1';
@@ -102,67 +89,7 @@ begin
   Result := ExpandConstant('{param:SMLUPDATE|0}') = '1';
 end;
 
-function SilentYomoriRequested: Boolean;
-var
-  I: Integer;
-  Arg: string;
-begin
-  Result := Trim(ExpandConstant('{param:YOMORIPACKAGE|}')) <> '';
-  for I := 1 to ParamCount do
-  begin
-    Arg := UpperCase(ParamStr(I));
-    if (Arg = '/INSTALLYOMORI') or (Arg = '/INSTALLYOMORI=1') then
-      Result := True
-    else if Pos('/INSTALLYOMORI=', Arg) = 1 then
-    begin
-      { An explicit opt-out or invalid value overrides even a package path. }
-      Result := False;
-      Exit;
-    end;
-  end;
-end;
 
-function GetYomoriDestDir: string;
-var
-  CustomDir: string;
-begin
-  CustomDir := Trim(ExpandConstant('{param:YOMORIDIR|}'));
-  if CustomDir <> '' then
-    Result := RemoveBackslashUnlessRoot(CustomDir)
-  else
-    Result := ExpandConstant('{localappdata}\Yomori');
-end;
-
-function ShouldShowYomoriTask: Boolean;
-begin
-  Result := not IsSmlUpdate and not WizardSilent and not DirExists(GetYomoriDestDir);
-end;
-
-function ShouldInstallYomori: Boolean;
-begin
-  if IsSmlUpdate then
-    Result := False
-  else if WizardSilent then
-    Result := SilentYomoriRequested
-  else
-    Result := ShouldShowYomoriTask and WizardIsTaskSelected('yomori');
-end;
-
-function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
-begin
-  if ProgressMax <> 0 then
-    Log(Format('Yomori download progress: %d / %d', [Progress, ProgressMax]));
-  Result := True;
-end;
-
-procedure InitializeWizard;
-begin
-  DownloadPage := CreateDownloadPage(
-    '正在下载 Yomori ' + YOMORI_VERSION + ' 绿色版',
-    '正在从更快的官方镜像线路下载并核验 SHA-256，请稍候...',
-    @OnDownloadProgress
-  );
-end;
 
 function PowerShellExe: string;
 begin
@@ -177,179 +104,7 @@ begin
   Result := Exec(PowerShellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
 end;
 
-function ValidateMirrorSourceArg(var PrimaryUrl, SecondaryUrl: string; var NeedsProbe: Boolean): Boolean;
-var
-  SourceArg: string;
-begin
-  Result := True;
-  NeedsProbe := False;
-  SourceArg := Trim(ExpandConstant('{param:YOMORISOURCE|}'));
-  if (SourceArg = '') or (LowerCase(SourceArg) = 'auto') then
-  begin
-    PrimaryUrl := YOMORI_GITEE_URL;
-    SecondaryUrl := YOMORI_GITHUB_URL;
-    NeedsProbe := True;
-    Exit;
-  end;
 
-  if (LowerCase(SourceArg) = 'gitee') or (SourceArg = YOMORI_GITEE_URL) then
-  begin
-    PrimaryUrl := YOMORI_GITEE_URL;
-    SecondaryUrl := YOMORI_GITHUB_URL;
-    Exit;
-  end;
-
-  if (LowerCase(SourceArg) = 'github') or (SourceArg = YOMORI_GITHUB_URL) then
-  begin
-    PrimaryUrl := YOMORI_GITHUB_URL;
-    SecondaryUrl := YOMORI_GITEE_URL;
-    Exit;
-  end;
-
-  YomoriStageError := 'Yomori pin mismatch: ' + SourceArg;
-  Result := False;
-end;
-
-procedure ProbeMirrorOrder(var PrimaryUrl, SecondaryUrl: string);
-var
-  HelperPath, OutPath: string;
-  ExitCode: Integer;
-  Lines: TArrayOfString;
-begin
-  HelperPath := ExpandConstant('{tmp}\yomori-helper.ps1');
-  OutPath := ExpandConstant('{tmp}\yomori-mirrors.txt');
-  ExtractTemporaryFile('yomori-helper.ps1');
-  if RunHiddenPowerShell(HelperPath, '-Action Probe -OutFile "' + OutPath + '"', ExitCode) and (ExitCode = 0) then
-  begin
-    if LoadStringsFromFile(OutPath, Lines) and (GetArrayLength(Lines) >= 2) then
-    begin
-      if (Lines[0] = YOMORI_GITEE_URL) or (Lines[0] = YOMORI_GITHUB_URL) then
-        PrimaryUrl := Lines[0];
-      if (Lines[1] = YOMORI_GITEE_URL) or (Lines[1] = YOMORI_GITHUB_URL) then
-        SecondaryUrl := Lines[1];
-    end;
-  end;
-end;
-
-function MirrorDisplayName(const Url: string): string;
-begin
-  if Url = YOMORI_GITEE_URL then
-    Result := 'Gitee 国内镜像'
-  else
-    Result := 'GitHub 官方源';
-end;
-
-function TryDownloadMirror(const Url: string; var ErrMsg: string): Boolean;
-begin
-  Result := False;
-  DownloadPage.Clear;
-  DownloadPage.Add(Url, 'Yomori-2.6.5.zip', YOMORI_SHA256);
-  DownloadPage.SetText('正在从 ' + MirrorDisplayName(Url) + ' 下载 Yomori ' + YOMORI_VERSION + '...', Url);
-  try
-    DownloadPage.Download;
-    Result := True;
-  except
-    ErrMsg := GetExceptionMessage;
-  end;
-end;
-
-function PrepareYomoriArchive: Boolean;
-var
-  PkgArg, PrimaryUrl, SecondaryUrl, Err1, Err2, DestDir: string;
-  NeedsProbe: Boolean;
-begin
-  Result := True;
-  VerifiedYomoriZip := '';
-  YomoriStageError := '';
-
-  if not ShouldInstallYomori then
-    Exit;
-
-  DestDir := GetYomoriDestDir;
-  if DirExists(DestDir) then
-  begin
-    Log('Existing Yomori directory left unchanged: ' + DestDir);
-    Exit;
-  end;
-
-  if not ValidateMirrorSourceArg(PrimaryUrl, SecondaryUrl, NeedsProbe) then
-  begin
-    Result := False;
-    Exit;
-  end;
-
-  PkgArg := Trim(ExpandConstant('{param:YOMORIPACKAGE|}'));
-  if PkgArg <> '' then
-  begin
-    if not FileExists(PkgArg) then
-    begin
-      YomoriStageError := 'Yomori package not found: ' + PkgArg;
-      Result := False;
-      Exit;
-    end;
-    if LowerCase(GetSHA256OfFile(PkgArg)) <> YOMORI_SHA256 then
-    begin
-      YomoriStageError := 'Yomori SHA-256 mismatch';
-      Result := False;
-      Exit;
-    end;
-    VerifiedYomoriZip := PkgArg;
-    Exit;
-  end;
-
-  DownloadPage.Show;
-  try
-    if NeedsProbe then
-    begin
-      DownloadPage.SetText('正在自动测速选择 Gitee / GitHub 更快线路...', '');
-      ProbeMirrorOrder(PrimaryUrl, SecondaryUrl);
-    end;
-    if TryDownloadMirror(PrimaryUrl, Err1) then
-    begin
-      VerifiedYomoriZip := ExpandConstant('{tmp}\Yomori-2.6.5.zip');
-      Exit;
-    end;
-    Log('Primary mirror failed (' + PrimaryUrl + '): ' + Err1);
-    if TryDownloadMirror(SecondaryUrl, Err2) then
-    begin
-      VerifiedYomoriZip := ExpandConstant('{tmp}\Yomori-2.6.5.zip');
-      Exit;
-    end;
-    Log('Secondary mirror failed (' + SecondaryUrl + '): ' + Err2);
-    YomoriStageError := 'Yomori download failed: ' + Err1 + '; ' + Err2;
-    if not WizardSilent then
-    begin
-      if SuppressibleMsgBox(
-        '下载 Yomori ' + YOMORI_VERSION + ' 失败（已自动尝试 Gitee 与 GitHub 线路）：'#13#10 +
-        Err1 + #13#10 + Err2 + #13#10#13#10 +
-        '是否跳过 Yomori，继续安装护肝酱？',
-        mbConfirmation, MB_YESNO, IDNO
-      ) = IDYES then
-      begin
-        YomoriStageError := '';
-        Result := True;
-        Exit;
-      end;
-    end;
-    Result := False;
-  finally
-    DownloadPage.Hide;
-  end;
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-begin
-  Result := True;
-  if (CurPageID = wpReady) and not WizardSilent then
-  begin
-    if not PrepareYomoriArchive then
-    begin
-      if YomoriStageError <> '' then
-        MsgBox(YomoriStageError, mbError, MB_OK);
-      Result := False;
-    end;
-  end;
-end;
 
 function StopRunningTargetExe: String;
 var
@@ -418,17 +173,6 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  if WizardSilent then
-  begin
-    if not PrepareYomoriArchive then
-    begin
-      if YomoriStageError <> '' then
-        Result := YomoriStageError
-      else
-        Result := 'Yomori preparation failed';
-      Exit;
-    end;
-  end;
   Result := StopRunningTargetExe;
 end;
 
@@ -469,25 +213,12 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  HelperPath, DestDir: string;
   ExitCode: Integer;
 begin
   if CurStep = ssPostInstall then
   begin
     CleanupLegacyCustomInstallerArtifacts;
 
-    if VerifiedYomoriZip <> '' then
-    begin
-      HelperPath := ExpandConstant('{tmp}\yomori-helper.ps1');
-      DestDir := GetYomoriDestDir;
-      ExtractTemporaryFile('yomori-helper.ps1');
-      if (not RunHiddenPowerShell(HelperPath, '-Action Extract -ZipPath "' + VerifiedYomoriZip + '" -DestDir "' + DestDir + '"', ExitCode)) or (ExitCode <> 0) then
-      begin
-        if not WizardSilent then
-          MsgBox('解压 Yomori ' + YOMORI_VERSION + ' 失败，请检查目标目录权限或磁盘空间。', mbError, MB_OK);
-        RaiseException('Yomori extraction failed');
-      end;
-    end;
 
     McpInstallFailed := False;
     if IsSmlUpdate then

@@ -31,21 +31,21 @@
     <article id="single-session">
       <p class="notice">分身与主桌面共享账户和文件。</p>
       <ol class="route">
-        <li>打开护肝酱，在首页选<strong>「桌面分身 · 单开」</strong>。</li>
+        <li>打开护肝酱，首页默认显示<strong>桌面分身</strong>。</li>
         <li>点<strong>「打开桌面分身」</strong>，按提示确认创建。</li>
         <li>新窗口显示 Windows 桌面，就连好了。</li>
       </ol>
-      <details><summary>怎么让 AI 跑任务？</summary><p>在支持自动化的版本中，进入分身开启自动化代理，核对并授权任务。「查看窗口」只能列窗。</p></details>
+      <details><summary>怎么运行本机脚本？</summary><p>在首页「我的脚本」添加可信脚本。在分身里双击护肝酱，选择「启用自动化」并核准脚本。返回首页，点「连接已授权的分身」，选择脚本并确认运行。</p></details>
     </article>
     <article id="multiple-sessions">
       <p class="notice">安装包未通过检查就别运行。请逐个核对分身和任务，亲自登录并确认授权。</p>
       <ol class="route">
-        <li>在安装向导的「选择附加任务」中<strong>勾选 Yomori</strong>。</li>
-        <li>在 Yomori 创建通道，回首页选<strong>「Yomori · 可多开」</strong>。</li>
+        <li>已配置多个旧通道时，打开<strong>设置 → 分身方式</strong>。</li>
+        <li>选择<strong>原有通道</strong>，回首页核对任务。</li>
         <li>告诉 AI 每个分身要跑什么，核对目标再启动。</li>
       </ol>
       <details><summary>怎么连接通道？</summary><p>在 Yomori「设置 → 开发者」开启 MCP。回护肝酱首页，点「… → 手动配置 → 连接分身」。</p></details>
-      <details><summary>安装时漏选了？</summary><p>打开首页「… → 手动配置 → 下载并安装 Yomori」，无需重装护肝酱。</p></details>
+      <details><summary>没有原有通道？</summary><p>直接使用桌面分身。独立多会话目前只支持查看和核对连接计划，不会代替你登录。</p></details>
     </article>
     <a class="more" href="https://github.com/Tonkic/SaveMyLiver/blob/main/INSTALL.md">完整安装说明</a>
   </section>
@@ -59,7 +59,7 @@
     <article class="setup" id="first">
       <p class="notice">发送默认提示词会授权 AI 安装第三方脚本，并为每款游戏试跑一次，可能消耗资源。完全访问允许本机 AI 免审批操作。</p>
       <ol class="route">
-        <li><b>选择游戏</b><p>入口在首页的「Yomori · 可多开」下。</p></li>
+        <li><b>选择游戏</b><p>选择「原有通道」后，在首页选择游戏。</p></li>
         <li><b>复制提示词</b><p>复制不会执行。确认完全访问权限后，再发给已接入的 AI。</p></li>
         <li><b>启用任务</b><p>亲自登录、核对预算，在 Yomori 启用任务。试跑后回游戏确认结果。</p></li>
       </ol>
@@ -100,7 +100,7 @@
   </section>
   <section id="help" aria-labelledby="faq">
     <h2 id="faq">卡在哪里？</h2>
-    <details><summary>没有「一键每日」</summary><p>这个按钮在「Yomori · 可多开」下，也能只跑一个分身。原生单开需在分身内另行授权 AI 任务。</p></details>
+    <details><summary>没有「一键每日」</summary><p>这个入口用于已经配置好的旧通道。桌面分身请在首页「我的脚本」运行已授权的脚本。</p></details>
     <details><summary>「一键每日」是灰色的</summary><p>检查分身连接、预设绑定和任务开关，再点首页圆箭头。这里只支持已启用的旧版脚本任务，不支持新版日历任务。</p></details>
     <details><summary>AI 找不到工具</summary><p>在护肝酱「设置 → 高级」注册 AI 客户端，再重启客户端。</p></details>
     <details><summary>已连接，但 AI 看不到画面</summary><p>先停下。单开检查分身内的画面授权；多开检查 Yomori 显存直连，保持预览可见。确认 AI 收到 D3D11 原生图片再继续，不用主桌面截图代替。</p></details>

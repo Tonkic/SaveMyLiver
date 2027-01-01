@@ -9,6 +9,16 @@ const SCRIPTS: Consent = Consent {
     input: false,
 };
 
+#[test]
+fn only_a_non_elevated_child_may_serve_the_console() {
+    for manager in [0, 1] {
+        assert!(endpoint_roles(manager, 0));
+        assert!(!endpoint_roles(manager, 1));
+        assert!(!endpoint_roles(manager, 2));
+    }
+    assert!(!endpoint_roles(2, 0));
+}
+
 fn start() -> Agent {
     Agent::start(9, 1, SCRIPTS).unwrap()
 }

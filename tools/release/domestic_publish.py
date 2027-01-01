@@ -266,7 +266,7 @@ def publish_gitee_assets(plan, folder, write=False):
         body = (
             f"SaveMyLiver {tag} (Windows x64 Rust)\n\n"
             f"### 下载说明（二选一）\n"
-            f"- `SaveMyLiver-Setup.exe`：Windows x64 一键安装程序，支持升级回滚与可选 Yomori 导入。\n"
+            f"- `SaveMyLiver-Setup.exe`：Windows x64 独立安装程序，支持升级回滚，不附带第三方主控。\n"
             f"- `SaveMyLiver-windows-x64-portable.zip`：免安装绿色便携版，解压即用。\n\n"
             f"### SHA-256 校验值\n"
             f"```text\n{sums}\n```\n\n"
