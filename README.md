@@ -11,6 +11,8 @@
 
 <p align="center">
   <a href="https://gitee.com/savemyliver/SaveMyLiver/releases">国内下载 (Gitee)</a> ·
+  <a href="https://tonkic.github.io/SaveMyLiver/docs/guide/">用户图解</a> ·
+  <a href="https://tonkic.github.io/SaveMyLiver/docs/guide/developer.html">开发者图解</a> ·
   <a href="https://tonkic.github.io/SaveMyLiver/roadmap/">在线开发路线图</a> ·
   <a href="https://tonkic.github.io/SaveMyLiver/">社区活动目录</a> ·
   <a href="INSTALL.md">安装指南</a> ·
@@ -45,7 +47,7 @@
 
 ### 配置第一个每日任务
 
-**想先看图？** 在源码目录双击 `docs/guide/index.html`，选择「首次配置」或「已配好，直接启动」。图解可离线阅读，不会启动任务。请保留 `docs/assets/` 中的图标和头像。
+**想先看图？** 在[一键每日图解](https://tonkic.github.io/SaveMyLiver/docs/guide/#steps)选择「首次配置」或「已配好，直接启动」。阅读图解不会启动任务。
 
 在首页选择 **Yomori · 可多开**，即可看到 **一键每日** 和 **复制提示词**。只有绑定到已安装预设、已启用且检查通过的 Yomori 旧版脚本任务，才能从首页[检查并启动每日](INSTALL.md#检查并启动每日)。启动需要完全访问权限，不需要 Agent。**确认启动会向分身发送真实输入，可能消耗游戏资源。** 尚未配置时按以下步骤操作。
 
@@ -120,7 +122,7 @@ Yomori 在线时可搜索脚本目录，按方案说明比较执行范围。下�
 
 ## 文档索引
 
-**离线图解**：从源码目录打开 `docs/guide/index.html` 看用户操作，或打开 `docs/guide/developer.html` 看开发流程、源码入口和回归检查。两页可互相切换。面向 AI 的 `llmdoc/` 按模块检索，使用方法见[开发指南](docs/development.md)。
+**离线图解**：从源码目录打开 `docs/guide/index.html` 看用户操作，或打开 `docs/guide/developer.html` 看开发流程与源码导航。要离线查看交互架构地图，请先[导出图解](docs/roadmap.md#导出离线图解)。面向 AI 的 `llmdoc/` 按模块检索，使用方法见[开发指南](docs/development.md)。
 
 个人安装、配置或使用无需提交或提 PR。项目代码开发须交付到 GitHub：负责人 `Tonkic` 提交并推送到 `main`，其他贡献者通过 PR 交付。
 

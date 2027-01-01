@@ -53,11 +53,13 @@ code{font: .93em/1.6 Consolas,monospace;color:#384389;overflow-wrap:anywhere}
 }
 @media print{header,footer,.selector label{display:none}#flow article{display:block!important;margin-top:16px}article,details{break-inside:avoid}}
 </style>
+<link rel="stylesheet" href="map.css">
+<script defer src="map.js"></script>
 </head>
 <body id="top">
 <header>
   <a class="brand" href="#top"><img width="42" height="42" src="../assets/savemyliver-icon.png" alt="">护肝酱</a>
-  <nav aria-label="开发者指南"><a href="#flow">流程图</a><a href="#modules">源码导航</a><a href="#check">提交前</a><a href="index.html">用户指南 →</a></nav>
+  <nav aria-label="开发者指南"><a href="#flow">流程图</a><a href="#modules">源码导航</a><a href="#check">提交前</a><a href="#relations">架构地图</a><a href="index.html">用户指南 →</a></nav>
 </header>
 <main>
   <div class="hero">
@@ -86,6 +88,31 @@ code{font: .93em/1.6 Consolas,monospace;color:#384389;overflow-wrap:anywhere}
       <ol><li><b>准备样例</b>活动图与模拟识别结果</li><li><b>解析依赖</b>检查子包、摘要和尺寸</li><li><b>推进游标</b>按分支扣减各层预算</li><li><b>检查轨迹</b>比对节点顺序与停止点</li></ol>
       <p class="stop"><b>停在哪？</b> 样例缺帧时不从游戏补帧。推演通过只能说明给定输入下的路径，不能代替实机验收。</p>
     </article>
+  </section>
+  <section id="relations" aria-labelledby="map-title">
+    <h2 id="map-title">架构地图</h2>
+    <script type="application/json" id="map-data">{}</script>
+    <p id="map-help">交互地图需要 JavaScript 和路线图快照。可看<a href="https://tonkic.github.io/SaveMyLiver/docs/guide/developer.html#relations">在线地图 ↗</a>，或在仓库根目录运行 <code>python -B tools/roadmap/export_guide.py --out site/docs</code> 后，打开 <code>site/docs/guide/developer.html</code>。下方源码导航始终可离线阅读。</p>
+    <div id="explorer" hidden>
+      <p id="map-count"></p>
+      <div class="map-panel">
+        <h3>一次活动怎么走？</h3>
+        <div id="stages" role="group" aria-label="活动阅读顺序"></div>
+        <label for="contract">业务问题</label>
+        <select id="contract"></select>
+        <div id="decision" aria-live="polite"></div>
+      </div>
+      <div class="map-panel">
+        <div class="map-head"><h3>模块之间怎么引用？</h3><button id="previous" type="button" disabled>返回上一模块</button></div>
+        <p>箭头表示源码引用，不是执行顺序。点模块名继续追踪，点行号查看引用位置。</p>
+        <div class="neighbors">
+          <div><h3>谁引用它</h3><div id="incoming"></div></div>
+          <div class="current"><label for="module">当前模块</label><select id="module"></select><small id="degree" aria-live="polite"></small></div>
+          <div><h3>它引用谁</h3><div id="outgoing"></div></div>
+        </div>
+        <p class="legend">↔ 双向引用。扫描包括部分测试和条件代码，可能遗漏宏与别名。源码与测试链接需联网，测试入口不代表通过。</p>
+      </div>
+    </div>
   </section>
   <section id="modules" aria-labelledby="where">
     <h2 id="where">要改什么？</h2>

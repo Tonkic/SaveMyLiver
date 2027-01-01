@@ -23,8 +23,8 @@
 
 ## 先选阅读方式
 
-- **用户**：打开[一键每日图解](guide/index.html)，按首次配置或已有任务选择步骤。
-- **开发者**：打开[开发者图解](guide/developer.html)，切换每日、活动、离线推演，展开要改的模块，看入口、停止条件和回归检查。两页可在源码目录直接用浏览器打开。静态发布时保留 `guide/` 和 `assets/` 的相对位置，复用原图标和头像。
+- **用户**：打开[用户图解](guide/index.html)，按安装、每日任务、活动包、运行活动或故障现象查找步骤。
+- **开发者**：打开[开发者图解](guide/developer.html)，对比每日、活动和离线推演，展开源码导航。完整[架构地图](https://tonkic.github.io/SaveMyLiver/docs/guide/developer.html#relations)可沿业务步骤查看规则、停止条件、实现和测试，再点模块名追踪引用。两份基础图解能直接用浏览器打开，交互地图需要[导出快照](roadmap.md#导出离线图解)和 JavaScript。
 - **编码 Agent**：从[项目总览](../llmdoc/architecture.mdx)按需查 `runtime/`、`daily/`、`events/`、`desktop/`、`engineering/`。没有 Node.js 时直接读 `.mdx` 文本。索引不是运行依赖，也不替代源码、测试和 [AGENTS.md](../AGENTS.md) 的授权规则。
 
 ## 用 llmdoc 检索和检查覆盖

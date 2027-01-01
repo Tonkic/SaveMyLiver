@@ -70,6 +70,31 @@
   ],
   "prompts": [
     {
+      "id": "adc096e8f27e4f10bafd44abab2e6d5d",
+      "goal": "6e986e3b6de24954afd819f2f18cb7f8",
+      "text": "给护肝酱做一个用户和开发者都能看的文档站。用户可以看图学安装、跑每日、用活动包和排查问题。开发者可以点流程看停止条件、源码、测试和模块引用，直接复用路线图的数据。保留原头像和图标，也能离线看。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-01",
+      "capturedAt": "2027-01-01T08:14:38+08:00",
+      "codeFiles": [
+        ".github/workflows/community-catalog.yml",
+        "tools/build_community_catalog.py",
+        "tools/roadmap/export_guide.py",
+        "tools/roadmap/seed.py",
+        "tools/roadmap/test_guide.py",
+        "tools/test_mail_pack_intake.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "aa297db62a414aab850a8eb0707c963e"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "4d85b3bd150e41308b94799435306f3d",
       "goal": "session",
       "text": "切换到桌面分身时提示无法核对进程状态、拒绝访问，请修好这个问题，让我能先检查运行环境而不用重启服务。首次使用默认选桌面分身，Yomori 按需安装，已有选择要保留。",

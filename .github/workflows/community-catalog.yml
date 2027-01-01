@@ -6,6 +6,10 @@ on:
     paths:
       - "event_packs/**"
       - "catalog/games.json"
+      - "docs/guide/**"
+      - "docs/assets/savemyliver-*.png"
+      - "src/**/*.rs"
+      - "tools/check_architecture.py"
       - "tools/roadmap/**"
       - "tools/community_versions.json"
       - "tools/build_community_catalog.py"
@@ -91,7 +95,15 @@ jobs:
                   text=True,
               )
               files = [line.strip() for line in files_raw.splitlines() if line.strip()]
-              if any(f.startswith("event_packs/") or f in {"tools/community_versions.json", "catalog/games.json"} for f in files):
+              def affects_site(path):
+                  return (path.startswith(("event_packs/", "tools/roadmap/", "docs/guide/"))
+                          or (path.startswith("src/") and path.endswith(".rs"))
+                          or (path.startswith("docs/assets/savemyliver-") and path.endswith(".png"))
+                          or path in {"tools/community_versions.json", "catalog/games.json",
+                                      "tools/check_architecture.py", "tools/build_community_catalog.py",
+                                      ".github/workflows/community-catalog.yml"})
+
+              if any(affects_site(f) for f in files):
                   print("true")
                   raise SystemExit(0)
           print("false")

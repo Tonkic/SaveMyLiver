@@ -19,6 +19,12 @@
 
 页面复用 `tools/check_architecture.py`，扫描 Git 跟踪的 `src` 下的 Rust 文件。结果可能包含测试或条件编译代码，也可能漏掉宏和别名。刷新本机页面可重新扫描；线上显示导出时的结果。旧快照没有流程或环路时，请重新导出。
 
+## 导出离线图解
+
+在 Git 仓库根目录运行 `python -B tools/roadmap/export_guide.py --out site/docs`。保留导出目录里的 `guide/` 与 `assets/`，打开 `site/docs/guide/index.html` 或 `site/docs/guide/developer.html`。基础指南无需 JavaScript；开启后可在开发者页查看完整交互地图。导出只需要 Python 和 Git，不启动游戏、服务器或本机工作台。
+
+地图复用路线图的业务规则、活动阅读顺序和源码引用，不复制提示词和提交历史。点击步骤后选择业务问题，再点模块名追踪引用。源码与测试链接指向导出时的 Git 提交，需联网且该提交已推送。已跟踪的 `src/` 有未提交变化时，先在干净的提交上导出，避免行号错位。不要提交导出目录。
+
 ## 在线浏览（GitHub Pages 只读版）
 
 公开只读版本随 `main` 分支自动构建发布到[在线开发路线图](https://tonkic.github.io/SaveMyLiver/roadmap/)。除上述视图外，还可查看已通过安全校验的开发提示词、各模块源码列表及最近 200 条主线提交，并前往 GitHub 查看提交差异。

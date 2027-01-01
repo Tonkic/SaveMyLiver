@@ -8,11 +8,12 @@ code:
     - docs/design.md
     - docs/development.md
     - docs/guide/developer.html
+    - docs/guide/index.html
 ---
 
 # 护肝酱的两条执行路径
 
-先读 `AGENTS.md` 和 `docs/development.md`。这是面向源码的检索入口，不替代仓库约定。人看流程图从 `docs/guide/developer.html` 开始；用户要启动每日则看 `docs/guide/index.html`、`INSTALL.md`。
+先读 `AGENTS.md` 和 `docs/development.md`。这是面向源码的检索入口，不替代仓库约定。`docs/guide/index.html` 按安装、每日、活动包、活动执行和排障导航。`docs/guide/developer.html` 说明执行路径、源码与测试。交互架构图由 `tools/roadmap/export_guide.py` 导出，不在网页重抄依赖。按页面内实际改动再查对应业务主题。
 
 **先分清谁在执行。** 已安装的每日脚本归 Yomori 的任务队列管理。护肝酱核对选择、提交和观察，不建第二个队列。活动包则是本地解析的声明式图，由护肝酱决定下一步，Yomori 在独立副会话执行。不要用活动执行器接管日常。离线推演只复用活动图规则，不接触窗口。
 
