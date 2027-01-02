@@ -4,7 +4,7 @@ use crate::{
     targets,
     yomori::{Backend, Local},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
 mod readiness;
