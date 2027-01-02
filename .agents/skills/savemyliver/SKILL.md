@@ -17,7 +17,9 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 ## 实机前先验证直连，不允许回退
 
-- 本人可先在脚本页「登记程序」核对已有助手的路径和固定参数，再在连接桌面分身时选「是」打开授权窗口。只连接、已登记或临时任务已派发都不是授权。不得代填审批或直接修改清单。程序变更需重新登记核准，外部配置、账号、消耗和实际领奖须另核对。
+- 用户委托配置已有助手时，AI 主动查本机安装和原有启动参数，能核实就自行配置、回读，不要求用户手填。仅配置不需连接分身。不得代答授权、直接改清单或猜测账号和消耗。连接时选「是」可请求打开分身授权窗口。登记不是运行许可。
+- Windows 完全访问：先查 `script_tasks()`、`script_author(action:"help")`。用 `config_preview` 传 `program:{exe:本地绝对路径,args:简单参数数组,sha256:文件小写SHA256}`。有本地文件权限时优先将该对象写为用户目录 `local/program-proposals/<draft_id>.json`（UTF-8 无 BOM，最多 8192 字节，`draft_id` 为原始字节的小写 SHA-256），仅传 `draft_id`，不上传文件或附带凭据。来源和程序需独立核实，不能只信文件名。
+- `change:none` 不写。核对新增或变更与委托范围后，`config_stage` 原样传同一来源和预览的 `expected_base`、`digest`、`confirm_update:true`。逐个写，`script_tasks()` 回读 ID 与摘要；结果不明先回读，不重发。只清理由本轮创建且哈希未变的提案。脚本包的 `task_id` + `changes` 仍只生成副本，不能混用。
 - 无参数 `game_targets` 只查桌面分身状态。旧通道清单须指定 `backend:"yomori"` 或 `scope:"all"`。原生分身经本人授权后用 `scope:"native_agent"` 取得本代 `session`，后续原样绑定。发现失败时不得切换后端。
 1. 只使用当前宿主直接暴露的 SML MCP 工具。核对 `game_targets` 的通道、窗口和尺寸；用 `game_view` 核实 `transport: "d3d11"` 和原生 `image` 内容块。`structuredContent` 只有元数据，工具列表、Skill 可见或进程存活都不能证明图片已送达。
 2. 工具缺失、只收到文字、无显存帧或目标不明时停止操作，说明缺口。修复注册并重新连接后重新核验。禁止改走 CLI、脚本、临时 MCP 客户端或管道，禁止通过 HTML、浏览器、文件回读、桌面截图、外部录屏、直连 Yomori 或原始透传绕过。OCR 是正常直连后的识别工具，不是缺图时的替代授权。

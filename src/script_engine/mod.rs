@@ -1,7 +1,7 @@
 //! Built-in, single-session task runner. Compile with cfg(any(windows, test)).
 //! Local review is separate from installation, IPC identity and control leases.
-//! Only the local GUI may inspect/install. Never accept an approved task list,
-//! path, command, environment, process ID, release or exit status from the wire.
+//! Registration via GUI or full-access configuration never approves execution.
+//! The execution protocol accepts no path, command, environment, PID or release claim.
 use crate::backend::{BackendKind, Id, SessionKey};
 use anyhow::{Result, ensure};
 use serde::Serialize;

@@ -13,7 +13,7 @@ const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP�
 新活动先查包、攻略、exploration list/status 和已授权辅助。明确授权后才 exploration start；同轮沿用返回的 activity_id，敏感画面停止，end_round 后查 summary，保留失败经验。记录不是输入许可。\n\
 已知片段尽早 exploration draft/stage；第二次优先复用实验版，先 event_run、event_watch，再按摘要显式确认单次试跑。每轮 compare，失败或成功都可局部派生，录像和脚本分别交付。\n\
 中断用 ai_takeover：kind=script 查原批次，kind=patrol 查已有巡检，kind=event 仅按返回的断点检查并交还。原窗口、效果和释放不明时只查状态；交还不重启。\n\
-需要自行编写或调整 Rust 快系统脚本时，用 script_author 的 preview、stage、read、replay。仅创作声明式图，安装需单独授权，安装不是运行许可。每日配置走 daily_update 的计划与确认流程，不直接改第三方文件。\n\
+用户委托配置已有助手时，主动核对本机安装、原参数和 SHA-256，用 script_author 的 config_preview/config_stage 登记并用 script_tasks 回读，不要求用户手填，不代确认分身权限。先查 help。脚本包配置只生成副本；声明式图用 preview、stage、read、replay，安装需单独授权。旧通道用 daily_update，不直接改第三方文件。\n\
 exploration promote 仅整理已验证范围，另获安装许可才用 plugin_manage install_experiment；绝不自动上传。\n\
 桌面分身用 script_tasks(provider:builtin,session) 查本代核准项，script_run 的 queue 只提交已确认的完整清单，按原 batch_id 查询或停止。旧通道每轮主动查一次 script_tasks(skills:true,game_name,channel_id)。优先复用已授权且审阅过的对应任务；预设或名称不是授权。旧通道交接前查 script_patrol status，再用 script_patrol 或 script_run；不逐帧硬打，不用日常代替战斗，核实释放后再接管。旧配置用 daily_update，从 status 开始。";
 
@@ -350,8 +350,11 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "script_author",
-        "创作 Rust 快系统声明式脚本。help 查流程。preview/stage 传 pack、version、expected_base 和 graphs 或 settings。Windows 本机脚本配置用 config_preview/config_stage，仅生成待审副本。保存、安装和本机配置需 full，不启动游戏。",
+        "脚本创作和本机配置。help 查流程。Windows full：config_preview/config_stage 传 program 或本机提案 draft_id 登记已有助手；传 task_id 和 changes 只生成脚本包副本。配置不启动游戏、不授权输入。",
         json!({"action":{"type":"string","enum":["help","preview","stage","read","replay","install","config_preview","config_stage"]},
+            "program":{"type":"object","additionalProperties":false,"required":["exe","args","sha256"],"properties":{
+                "exe":{"type":"string","maxLength":259},"args":{"type":"array","maxItems":32,"items":{"type":"string","maxLength":128,"pattern":"^[-A-Za-z0-9_.=]+$"}},
+                "sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}},
             "task_id":text,"confirm_update":yes,"changes":{"type":"object","minProperties":1,"maxProperties":32,
                 "additionalProperties":{"oneOf":[flag,{"type":"integer","minimum":0,"maximum":4294967295_u64}]}},
             "pack":text,"version":text,"expected_base":text,"draft_id":text,"digest":text,"confirm_install":yes,

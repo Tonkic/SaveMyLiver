@@ -305,6 +305,10 @@ impl Panel {
             self.weekday = None;
             self.calendar_message.clear();
         }
+        // The local AI can update the catalog while the scripts page is closed.
+        if !visible {
+            self.loaded = false;
+        }
         if visible && !self.loaded && !self.busy() {
             self.load(ctx);
         }

@@ -8,13 +8,22 @@
 
 ## 脚本创作
 
-让 AI 先写一份脚本，不安装、不操作窗口。`script_author` 和活动修复使用相同的声明式图、子模块摘要和 Rust 执行器。它不接受 Rust 源码、命令或程序路径。现有故障需要绑定运行证据时，仍用 `event_repair`。
+让 AI 先写一份脚本，不安装、不操作窗口。`script_author` 和活动修复使用相同的声明式图、子模块摘要和 Rust 执行器。声明式图不接受 Rust 源码、命令或程序路径。现有故障需要绑定运行证据时，仍用 `event_repair`。
 
 1. **预览。** 新建时传 `action: "preview"`、`pack`、`version`、`expected_base: "absent"` 和 `graphs`。`graphs` 按包名包含可视根图和全部子图。修改时先 `read` 并传 `pack`，再用返回的 `digest` 作为 `expected_base`，提高版本号，提交完整图或只传 `settings`。例如 `{"budget":8,"transition_ms":{"open":1500}}` 调整根图预算和已有节点的过渡时限。也可以改 `entry`。
 2. **保存和推演。** 将预览动作改为 `stage`，其余参数不变。用 `read` 和 `draft_id` 核对本机副本。再用 `replay`、`draft_id` 和 `frames` 推演。每帧使用独立编号和识别结果，如 `{"id":"f1","hits":["open"]}`；终点用两帧确认。模拟通过不等于实机验证。
 3. **单独确认安装。** 经授权后用 `install`，传 `draft_id`、新图的 `digest`、`frames` 和 `confirm_install: true`。工具重新推演，检查原版未变化再安装。保存和安装都需要 `full`。安装后先 `event_watch`，另获输入授权才执行。
 
 **Windows 本机任务配置。** 在 `full` 下用 `config_preview`，传已启用任务的 `task_id`、原任务摘要 `expected_base` 和 `changes`，例如 `{"runs":2}`。只允许 1–32 个已知顶层开关或非负整数，不新增键、不改字符串或程序。确认后用 `config_stage` 重交同一变更，加预览的 `digest` 和 `confirm_update: true`。在用户数据目录的 `local/builtin-v1/config-drafts/<新摘要>` 核对副本，通过脚本页审阅安装并重新授权。原任务不会自动切换。旧通道的每日配置仍用 `daily_update`，从 `status` 开始。
+
+## 让 AI 登记已有助手
+
+委托有本机访问权限的 AI 配置时，不需要手填路径或启动参数。Windows 下需 `full`。AI 应先核实助手来源、实际安装位置和原启动参数，不能仅凭文件名决定用途。不要填写密码、令牌或账号。
+
+1. 通过 `script_author` 的 `config_preview` 提交 `program` 对象，包含 `exe`（本地 EXE 绝对路径）、`args`（[固定参数](session-backends.md#登记程序的限制)数组，无参数传 `[]`）、`sha256`（程序文件的小写 SHA-256）。不接受命令行、环境变量或工作目录覆盖。
+2. 不想在工具参数中暴露路径时，AI 可将同一对象写入护肝酱用户目录的 `local/program-proposals/<draft_id>.json`，只提交 `draft_id`。文件为无 BOM 的 UTF-8 JSON，最多 8192 字节，文件名取原始字节的小写 SHA-256。两种来源不能混用。
+3. `change` 为 `none` 时不写。核对 `add` 或 `update` 与委托一致后，使用 `config_stage` 重交同一来源，附预览返回的 `expected_base`、`digest` 和 `confirm_update:true`。登记会更新本机清单，不启动程序。已停用项不自动恢复。
+4. 用无参数 `script_tasks` 核对任务 ID 和摘要。回执不明先查清单，不重复提交。核对后可清理本次创建且摘要未变的提案。要运行任务，仍须在分身里核准。
 
 ## 复核探索候选
 

@@ -420,3 +420,105 @@ fn disabling_a_program_invalidates_preview_and_consent() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn delegated_registration_is_pinned_private_and_not_consent() -> Result<()> {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    let tmp = tempfile::tempdir()?;
+    let store = Store::at(tmp.path())?;
+    let dir = tmp.path().join("private folder");
+    fixture(&dir, 1)?;
+    let exe = dir.join("runner.exe");
+    let hash = format!("{:x}", Sha256::digest(fs::read(&exe)?));
+    let mut req = json!({"program":{"exe":exe,"args":["--private"],"sha256":hash}});
+    let preview = store.configure_program(&req, None, || Ok(()))?;
+    assert_eq!(preview["change"], "add");
+    assert!(store.list()?.is_empty());
+    assert!(!preview.to_string().contains("private"));
+    let digest = preview["digest"].as_str().unwrap();
+    let pin = Some(("absent", digest));
+    let pending = store.root.join("native-1.pending");
+    fs::write(&pending, b"held")?;
+    assert!(store.configure_program(&req, pin, || Ok(())).is_err());
+    fs::remove_file(pending)?;
+    let checked = Cell::new(false);
+    assert!(
+        store
+            .configure_program(&req, pin, || {
+                anyhow::ensure!(!checked.replace(true), "revoked");
+                Ok(())
+            })
+            .is_err()
+    );
+    assert!(store.list()?.is_empty());
+    let saved = store.configure_program(&req, pin, || Ok(()))?;
+    assert_eq!(saved["registered"], true);
+    assert_eq!(saved["input_authorized"], false);
+    assert_eq!(saved["started"], false);
+    assert_eq!(
+        store.configure_program(&req, None, || Ok(()))?["change"],
+        "none"
+    );
+    assert!(store.configure_program(&req, pin, || Ok(())).is_err());
+    let approved = store.list()?;
+    req["program"]["args"] = json!(["--new"]);
+    let next = store.configure_program(&req, None, || Ok(()))?;
+    assert_eq!(next["change"], "update");
+    let updated = next["digest"].as_str().unwrap();
+    store.configure_program(&req, Some((digest, updated)), || Ok(()))?;
+    let id = &approved[0].task_id;
+    assert!(store.reviewed(id, updated, &approved).is_err());
+    store.disable(id, updated)?;
+    assert!(store.configure_program(&req, None, || Ok(())).is_err());
+    Ok(())
+}
+
+#[test]
+fn local_program_proposal_is_content_addressed_and_strict() -> Result<()> {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    let tmp = tempfile::tempdir()?;
+    let store = Store::at(tmp.path())?;
+    let src = tmp.path().join("source");
+    fixture(&src, 1)?;
+    let exe = src.join("runner.exe");
+    let mut p =
+        json!({"exe":exe,"args":[],"sha256":format!("{:x}",Sha256::digest(fs::read(&exe)?))});
+    let bytes = serde_json::to_vec(&p)?;
+    let hash = format!("{:x}", Sha256::digest(&bytes));
+    let dir = tmp.path().join("local/program-proposals");
+    fs::create_dir(&dir)?;
+    let path = dir.join(format!("{hash}.json"));
+    fs::write(&path, &bytes)?;
+    let preview = |v: &serde_json::Value| store.configure_program(v, None, || Ok(()));
+    let request = json!({"draft_id":hash});
+    assert_eq!(preview(&request)?, preview(&json!({"program":p}))?);
+    fs::write(path, b"{}")?;
+    assert!(preview(&request).is_err());
+    assert!(preview(&json!({"draft_id":"../other"})).is_err());
+    for (k, v) in [
+        ("args", json!(["two tokens"])),
+        ("sha256", json!("0".repeat(64))),
+        ("command", json!("bad")),
+    ] {
+        let mut bad = p.clone();
+        bad[k] = v;
+        assert!(preview(&json!({"program":bad})).is_err());
+    }
+    p["args"] = json!(["-s"]);
+    let req = json!({"program":p});
+    let card = preview(&req)?;
+    fs::write(exe, b"replaced")?;
+    assert!(
+        store
+            .configure_program(
+                &req,
+                Some(("absent", card["digest"].as_str().unwrap())),
+                || Ok(())
+            )
+            .is_err()
+    );
+    assert!(store.list()?.is_empty());
+    Ok(())
+}

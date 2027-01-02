@@ -9,6 +9,7 @@ code:
   paths:
     - src/service/author.rs
     - src/script_engine/catalog.rs
+    - src/script_engine/catalog/program/proposal.rs
     - src/script_engine/tests.rs
 ---
 
@@ -17,6 +18,8 @@ code:
 `service::author` 定义 `Scripts`，提供方绑定在 `service::adapters`。`Draft::build` 区分新包和基于已安装摘要的更新，根图配置只支持入口、预算和指定节点的过渡时限。完整图须带齐依赖。复用 `Bundle::program`、`modules::simulate` 和 `plugins::install_reviewed`，不编译模型输出，不引入脚本解释器。`event_repair` 仍绑定故障运行，不能用一般草稿替代修复证据。
 
 `draft_id` 绑定版本、原摘要与完整图，`digest` 标识执行内容。保存到 `local/script-drafts` 不改变启用版本。安装需要 full、单独确认、重新推演到已知停止点和事务内复核原版，不能借安装取得输入权。
+
+`config_preview` / `config_stage` 的 `program` 与 `draft_id` 二选一，和包内 `changes` 分开。`Scripts::program` 将请求交给 `Store::configure_program`，按文件哈希、原摘要及新摘要复核，在锁内检查未决运行和权限。只登记，不返回完整路径或参数，不启用已停用程序。回归见 `delegated_registration_is_pinned_private_and_not_consent` 和 `local_program_proposal_is_content_addressed_and_strict`。
 
 Windows `Store::config_variant` 锁定启用目录并回读原摘要，仅修改已有同类型开关和非负整数。预览不写任务；确认后递增版本，原样保留程序，在 `config-drafts` 生成独立副本。GUI 另行安装、重新核准。旧通道配置走 `daily_update`。
 

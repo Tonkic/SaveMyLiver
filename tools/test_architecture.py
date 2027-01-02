@@ -35,6 +35,13 @@ class ArchitectureTests(unittest.TestCase):
         self.assertFalse(list(policy_violations(owner,
             'use crate::{backend::SessionKey, script_engine::{Report, State}, session_agent::BatchStatus};')))
 
+    def test_program_registration_stays_behind_the_authoring_port(self):
+        owner = 'service/author.rs'
+        self.assertFalse(list(policy_violations(owner, 'port.program(a, reviewed)')))
+        for bad in ('crate::script_engine::Store::open()', 'store.register_program(&p)',
+                    'Command::new(exe)', 'crate::session_agent::Request::Run'):
+            self.assertTrue(list(policy_violations(owner, bad)))
+
     def test_shared_data_types_do_not_grant_control(self):
         for code in ('crate::frames::with_source(api, t, true, area, run);',
                      'use crate::frames::{Frame, Source as Capture};', 's.next_with_lease(id, n);'):

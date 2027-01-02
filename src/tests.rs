@@ -643,6 +643,22 @@ fn authoring_is_not_an_input_or_arbitrary_file_api() -> Result<()> {
     let help = service::dispatch("script_author", json!({"action":"help"}))?;
     assert_eq!(help["offline"], true);
     assert_eq!(help["input_authorized"], false);
+    assert!(help["program"].as_str().unwrap().contains("config_preview"));
+    let author = service::tools()
+        .into_iter()
+        .find(|t| t["name"] == "script_author")
+        .unwrap();
+    let shape = &author["inputSchema"]["properties"]["program"];
+    assert_eq!(shape["additionalProperties"], false);
+    assert_eq!(shape["required"], json!(["exe", "args", "sha256"]));
+    for request in [
+        json!({"action":"config_preview","draft_id":"a".repeat(64),"program":{}}),
+        json!({"action":"config_preview","program":{},"changes":{"enabled":true}}),
+        json!({"action":"config_stage","draft_id":"x","confirm_update":true}),
+        json!({"action":"config_stage","program":{},"expected_base":"absent","digest":"a".repeat(64)}),
+    ] {
+        assert!(service::dispatch("script_author", request).is_err());
+    }
     for extra in ["path", "command", "runner", "confirm_input", "session"] {
         let mut args = json!({"action":"help"});
         args[extra] = json!(true);

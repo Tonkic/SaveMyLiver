@@ -20,6 +20,7 @@ pub(super) trait Scripts {
     fn replay(&self, bundle: &Bundle, frames: &Value) -> Result<Value>;
     fn install(&self, bundle: Bundle, base: &str) -> Result<Value>;
     fn config(&self, a: &Value, reviewed: Option<&str>) -> Result<Value>;
+    fn program(&self, a: &Value, reviewed: Option<(&str, &str)>) -> Result<Value>;
 }
 
 #[derive(Deserialize, Serialize)]
@@ -161,6 +162,7 @@ pub(super) fn run(port: &impl Scripts, a: &Value) -> Result<Value> {
             "edit":"read(pack) then preview/stage with newer version, expected_base=digest and either complete graphs or settings={budget,entry,transition_ms:{node:ms}}",
             "review":"read(draft_id); replay(draft_id, frames); install(draft_id, digest, frames, confirm_install:true) only with separate authorization",
             "builtin":"Windows full: config_preview(task_id,expected_base,changes) then config_stage with identical fields plus digest and confirm_update:true. Only existing boolean or unsigned integer options. GUI review required.",
+            "program":"Windows full: config_preview with program={exe:absolute local path,args:[simple tokens],sha256:lowercase file hash} OR draft_id=SHA256 of that UTF-8 JSON in local/program-proposals/<draft_id>.json. With delegated configuration, config_stage repeats that source plus expected_base, digest from preview and confirm_update:true. Skip change=none. Read back script_tasks. Never runs or grants consent.",
             "next":"event_watch then separately authorized event_execute; daily scripts use daily_update, never event_execute"}),
         );
     }
@@ -169,6 +171,32 @@ pub(super) fn run(port: &impl Scripts, a: &Value) -> Result<Value> {
         "stage" | "install" | "config_preview" | "config_stage"
     ))?;
     match action {
+        "config_preview" | "config_stage"
+            if a.get("program").is_some() || a.get("draft_id").is_some() =>
+        {
+            let source = if a.get("program").is_some() {
+                "program"
+            } else {
+                "draft_id"
+            };
+            if source == "draft_id" {
+                ensure!(queue::digest(&a[source]), "invalid program proposal id");
+            }
+            let reviewed = if action == "config_stage" {
+                fields(a, &[source, "expected_base", "digest", "confirm_update"])?;
+                ensure!(
+                    a["confirm_update"] == true
+                        && queue::digest(&a["digest"])
+                        && (a["expected_base"] == "absent" || queue::digest(&a["expected_base"])),
+                    "review program and confirm registration"
+                );
+                Some((queue::id(&a["expected_base"])?, queue::id(&a["digest"])?))
+            } else {
+                fields(a, &[source])?;
+                None
+            };
+            port.program(a, reviewed)
+        }
         "config_preview" | "config_stage" => {
             let reviewed = if action == "config_stage" {
                 fields(

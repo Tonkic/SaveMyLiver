@@ -70,6 +70,37 @@
   ],
   "prompts": [
     {
+      "id": "cdaf26dab10943b0a0ef43ea70dcb339",
+      "goal": "scripts",
+      "text": "电脑里已经装好的助手，能不能让 AI 自己找到并沿用原来的启动参数？帮我把它们登记好，也让其他人能直接委托自己的 AI 配置。能自动核实的事情就别再让用户手填，保留必要的运行授权。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T19:19:34+08:00",
+      "codeFiles": [
+        "src/desktop/native_automation.rs",
+        "src/script_engine/catalog/program.rs",
+        "src/script_engine/catalog/program/proposal.rs",
+        "src/script_engine/mod.rs",
+        "src/script_engine/tests.rs",
+        "src/service.rs",
+        "src/service/adapters.rs",
+        "src/service/author.rs",
+        "src/tests.rs",
+        "tools/check_architecture.py",
+        "tools/roadmap/seed.py",
+        "tools/test_architecture.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "session"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "f417b2d797674051a0fe27ac1aaae779",
       "goal": "scripts",
       "text": "打开桌面分身时，希望能顺便弹出授权窗口，不必每次再手动打开一次管理器。让我直接用电脑上已有的助手和固定参数跑每日，不用重新打包。保留本人核准和停止功能，做完后用原生分身实测每日并核对领奖。",

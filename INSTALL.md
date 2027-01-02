@@ -4,7 +4,7 @@
 
 ## 使用 Windows x64 安装包（推荐）
 
-首次启动时选择 **桌面分身** 或 **多开**。单开请在首页[打开桌面分身](docs/agent-quickstart.md#手动打开-windows-原生分身)。多开请先[核对系统支持](docs/session-backends.md#查看多个会话)。添加本地脚本请选 **脚本 → 添加脚本**，按[授权和运行说明](docs/session-backends.md)操作。
+首次启动时选择 **桌面分身** 或 **多开**。单开请在首页[打开桌面分身](docs/agent-quickstart.md#手动打开-windows-原生分身)。多开请先[核对系统支持](docs/session-backends.md#查看多个会话)。可以[让 AI 配置已安装的助手](docs/session-backends.md#让-ai-配置已安装的助手)。手动安装脚本包请选 **脚本 → 添加脚本**，按[授权和运行说明](docs/session-backends.md)操作。
 
 安装和更新只部署护肝酱，不下载、捆绑或导入 Yomori 和 AUTO-MAS。旧参数 `/INSTALLYOMORI`、`/YOMORIPACKAGE` 和 `/YOMORISOURCE` 不再生效。已有外部程序和配置不变。要继续使用已配置的旧队列，选择 **设置 → 分身方式 → 使用原有通道**。
 

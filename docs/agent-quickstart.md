@@ -139,7 +139,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `script_tasks` | 无参数只列本机已安装并启用的脚本。桌面分身用 `provider:"builtin"` 和原 `session` 查核准项。旧通道用 `provider:"yomori"` 或 `channel_id` [发现脚本能力](#主动发现本机脚本能力) | 无 |
 | `script_patrol` | 桌面分身使用[本机队列巡检](session-backends.md#保存和载入每周计划) `queue_watch` 只读等待换项或交接。旧通道按[巡检与恢复](#脚本巡检与恢复)处理 | 修改需 `full` 和 `confirm_input:true` |
 | `ai_takeover` | [AI 接管](#ai-接管)。检查原运行，按提供方交还 | 不自行启动或重试；交还需核实结果、释放和输入授权 |
-| `script_author` | [脚本创作](plugins.md#脚本创作)。编写图、调整配置、离线推演 | 保存、安装和本机配置需 `full`。安装和运行分别授权 |
+| `script_author` | [登记已有助手](plugins.md#让-ai-登记已有助手)、[脚本创作](plugins.md#脚本创作)、调整配置、离线推演 | 保存、安装和本机配置需 `full`。安装和运行分别授权 |
 | `script_run` | 桌面分身可单独运行脚本，或用 `queue`、`queue_status`、`queue_stop` 管理本机队列。旧通道另支持 `pre_check`、`resource_guard`、`post_check`、`stop_watch`、静默检测、窗口摘要和进度查询。 | 按需 |
 | `script_recover` | 按[本机配方只补领奖](#只领奖恢复)，不重启整套日常。 | `full` 和 `confirm_input:true` |
 | `guide_search` | 只读联网搜索游戏攻略/配队/装备/解谜（传 `query`，默认免 Key DuckDuckGo Lite/Wikipedia，支持宿主环境变量注入 `BOCHA_API_KEY`/`TAVILY_API_KEY`/`BRAVE_API_KEY`/`SML_SEARCH_URL`），或传 `url` 提取单个公开网页纯文本（防内网 SSRF、不绕过验证码，仅供不可信参考） | 无 |

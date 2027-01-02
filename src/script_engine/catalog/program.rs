@@ -1,4 +1,5 @@
-//! A local reference is not an imported package. Never accept it over IPC.
+//! Local references are configured offline, never sent to the session agent.
+mod proposal;
 use super::*;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -186,8 +187,22 @@ impl Store {
     }
 
     pub(crate) fn register_program(&self, review: &ProgramReview) -> Result<()> {
+        self.commit_program(review, || Ok(()))
+    }
+
+    fn commit_program(
+        &self,
+        review: &ProgramReview,
+        authorize: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let _lock = self.lock()?;
         self.ready()?;
+        for row in fs::read_dir(&self.root)? {
+            ensure!(
+                !row?.file_name().to_string_lossy().ends_with(".pending"),
+                "本机任务仍在运行或等待释放"
+            );
+        }
         let task = &review.task;
         let mut entries = self.index()?;
         let old = entries.iter().find(|e| e.task_id == task.task_id);
@@ -213,6 +228,7 @@ impl Store {
             enabled: true,
             program: Some(review.program.clone()),
         });
+        authorize()?;
         self.ready()?;
         self.publish(&entries)
     }

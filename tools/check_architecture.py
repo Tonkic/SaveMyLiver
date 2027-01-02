@@ -160,6 +160,7 @@ def policy_violations(owner, text):
         'window/native/preview.rs': r'\b(?:ControlFrame|Input|agent_request|dispatch_once)\b',
         'window/native/guided.rs': r'\b(?:Request|ControlFrame|agent_request|dispatch_once|MoveRelative)\b',
         'window/native/direction.rs': r'\b(?:Request|ControlFrame|agent_request|dispatch_once|MoveRelative)\b',
+        'service/author.rs': r'\b(?:Engine|agent_request|register_program|commit_program|Command|CreateProcessW)\b',
         'modules/execution.rs': r'\b(?:Instant|SystemTime|thread|sleep)\b',
         'native_host/batch.rs': r'\b(?:Engine|Store|Request|Handler|agent_request|AgentScripts|Command|thread|sleep)\b',
     }

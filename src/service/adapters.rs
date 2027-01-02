@@ -90,6 +90,18 @@ impl author::Scripts for Runtime {
         self.drafts(true)?;
         plugins::install_reviewed(bundle, base)
     }
+    fn program(&self, a: &Value, reviewed: Option<(&str, &str)>) -> Result<Value> {
+        #[cfg(not(windows))]
+        {
+            let _ = (a, reviewed);
+            anyhow::bail!("local program registration requires Windows")
+        }
+        #[cfg(windows)]
+        {
+            let store = crate::script_engine::Store::open()?;
+            store.configure_program(a, reviewed, access::require_full_access)
+        }
+    }
     fn config(&self, a: &Value, reviewed: Option<&str>) -> Result<Value> {
         let id = queue::id(&a["task_id"])?;
         let base = queue::id(&a["expected_base"])?;
