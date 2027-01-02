@@ -12,6 +12,7 @@ code:
     - src/scripts/providers/*.rs
     - src/script_engine/mod.rs
     - src/script_engine/engine.rs
+    - src/script_engine/catalog/program.rs
     - src/script_engine/calendar.rs
     - src/script_engine/files.rs
     - src/script_engine/windows.rs
@@ -26,6 +27,8 @@ code:
 # 脚本巡检不拥有输入
 
 先分清提供方。原生分身由 `scripts/providers/client.rs` 将单个已审阅清单交给分身内的主控，`queue_status` 只读该代的批次状态，`queue_stop` 不等于释放。核对 `scripts/providers.rs` 的 `start_task` 与 `native_host/batch.rs` 的状态推进。下面的交接和巡检是旧通道路径，不接管本机队列。
+
+本机程序与脚本包共用任务清单。`script_engine/catalog/program.rs` 只接受本地界面登记，按完整路径、简单参数、版本和程序文件核对摘要。`Store::reviewed` 在启动前重新校验并保留句柄，`windows.rs` 显式指定 EXE 和工作目录。程序引用不锁定外部依赖或个人配置。回归看 `program_reapproval_checks_change_stop_and_catalog_binding`。
 
 本机周计划由 `script_engine/calendar.rs` 在脚本库锁内按星期保存 ID 和摘要。`script_tasks` 的 `day` 在本代已核准清单中逐项复核，失配时拒绝整份清单，不保存权限。`script_patrol` 的 `queue_watch` 通过 `scripts/providers/watch.rs` 等待原批次换项、释放复核或终态；不发停止、恢复或重提请求。
 

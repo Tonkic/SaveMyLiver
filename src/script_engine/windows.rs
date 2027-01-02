@@ -1,4 +1,4 @@
-//! No shell, inherited environment, redirected logs, credentials, breakaway or
+//! No shell, unfiltered environment, redirected logs, credentials, breakaway or
 //! PID-based termination. Associate the job at creation, before any child code.
 use super::{Process, SessionKey, validate_child};
 use anyhow::{Result, ensure};
@@ -9,7 +9,6 @@ use std::{
         ffi::OsStrExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
-    path::Path,
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -168,22 +167,35 @@ pub(super) struct Job {
 }
 
 impl Job {
-    pub(super) fn suspended(dir: &Path, pins: Vec<File>, site: &Site) -> Result<Self> {
-        let exe = dir.join("runner.exe");
+    pub(super) fn suspended(launch: super::catalog::Launch, site: &Site) -> Result<Self> {
+        let super::catalog::Launch {
+            exe,
+            args,
+            linked,
+            pins,
+        } = launch;
+        let dir = exe
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("缺少工作目录"))?;
         let mut app: Vec<_> = exe.as_os_str().encode_wide().collect();
         ensure!(
             !app.contains(&0) && !app.contains(&34) && app.len() < 260,
             "无效程序路径"
         );
-        // Explicit application path; argv[0] is the only argument.
-        let mut command: Vec<_> = [34]
+        // No shell. Arguments are prevalidated individual ASCII tokens, not command text.
+        let mut command: Vec<u16> = [34]
             .into_iter()
             .chain(app.iter().copied())
-            .chain([34, 0])
+            .chain([34])
             .collect();
+        for arg in args {
+            command.push(32);
+            command.extend(arg.encode_utf16());
+        }
+        command.push(0);
         app.push(0);
         let cwd: Vec<_> = dir.as_os_str().encode_wide().chain([0]).collect();
-        let env = [0u16; 2];
+        let env = environment(linked)?;
         let job = own(unsafe { CreateJobObjectW(null(), null()) })?;
         let raw = job.as_raw_handle();
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -310,4 +322,48 @@ impl Process for Job {
         );
         Ok(Some(code))
     }
+}
+
+fn environment(linked: bool) -> Result<Vec<u16>> {
+    if !linked {
+        return Ok(vec![0, 0]);
+    }
+    // Only ordinary child-session locations. Never inherit the controller's
+    // environment, proxy variables, tokens or interpreter injection settings.
+    let mut block = Vec::new();
+    for key in [
+        "ALLUSERSPROFILE",
+        "APPDATA",
+        "COMMONPROGRAMFILES",
+        "COMSPEC",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "NUMBER_OF_PROCESSORS",
+        "OS",
+        "PATH",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PROGRAMW6432",
+        "PUBLIC",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "WINDIR",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            block.extend(key.encode_utf16());
+            block.push(61);
+            block.extend(value.encode_wide());
+            block.push(0);
+        }
+    }
+    ensure!(!block.is_empty() && block.len() < 32767, "分身环境不可用");
+    block.push(0);
+    Ok(block)
 }

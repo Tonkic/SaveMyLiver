@@ -70,6 +70,45 @@
   ],
   "prompts": [
     {
+      "id": "f417b2d797674051a0fe27ac1aaae779",
+      "goal": "scripts",
+      "text": "打开桌面分身时，希望能顺便弹出授权窗口，不必每次再手动打开一次管理器。让我直接用电脑上已有的助手和固定参数跑每日，不用重新打包。保留本人核准和停止功能，做完后用原生分身实测每日并核对领奖。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T18:21:03+08:00",
+      "codeFiles": [
+        "Cargo.toml",
+        "src/desktop/landing.rs",
+        "src/desktop/native_automation.rs",
+        "src/desktop/native_automation/program.rs",
+        "src/desktop/native_automation/view.rs",
+        "src/native_host/worker.rs",
+        "src/native_session/automation.rs",
+        "src/native_session/automation/endpoint.rs",
+        "src/native_session/automation/launch.rs",
+        "src/native_session/host.rs",
+        "src/native_session/rdp.rs",
+        "src/script_engine/catalog.rs",
+        "src/script_engine/catalog/program.rs",
+        "src/script_engine/engine.rs",
+        "src/script_engine/mod.rs",
+        "src/script_engine/tests.rs",
+        "src/script_engine/windows.rs",
+        "tools/check_architecture.py",
+        "tools/roadmap/seed.py",
+        "tools/test_architecture.py"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "session"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "f8ea62db988b4b998d9dd77d7f6a99ee",
       "goal": "run",
       "text": "继续补齐护肝酱自己的分身能力，让我不安装旧主控也能按活动步骤操作、看着小地图转向和接近路标，还能按星期保存脚本顺序、查看队列进度。操作前要能确认，目标变了或结果不明就停，不要换窗口、借用其他账户的授权或重复操作。",

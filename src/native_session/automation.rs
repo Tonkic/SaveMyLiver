@@ -10,13 +10,15 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 mod endpoint;
 mod grant;
+#[cfg(windows)]
+mod launch;
 pub(crate) use grant::AutomationGrant;
 #[cfg(windows)]
 mod notice;
 #[cfg(windows)]
 mod targets;
 #[cfg(windows)]
-pub(crate) use endpoint::{agent_request, discover_runtime, offer_automation};
+pub(crate) use endpoint::{agent_request, discover_runtime, offer_automation, offer_on_connection};
 #[cfg(test)]
 mod tests;
 

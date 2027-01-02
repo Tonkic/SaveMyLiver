@@ -132,7 +132,7 @@ impl Engine {
         let store = &auth.store;
         let _catalog = store.lock()?;
         store.ready()?;
-        let pins = store.reviewed(id, digest, &self.approved)?;
+        let launch = store.reviewed(id, digest, &self.approved)?;
         ensure!(
             crate::system_resources::Guard::default().check()["guard_ok"] == true,
             "内存不足或未能采样"
@@ -140,7 +140,7 @@ impl Engine {
         recheck()?;
         auth.continuing(id, digest)?;
         let mut reservation = store.reserve(pin, id, digest)?;
-        let job = match Job::suspended(&store.object(digest), pins, &auth.site) {
+        let job = match Job::suspended(launch, &auth.site) {
             Ok(job) => job,
             Err(error) => {
                 // Never reached ResumeThread. A failed cleanup still fences the slot.

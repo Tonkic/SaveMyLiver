@@ -15,6 +15,16 @@ class ArchitectureTests(unittest.TestCase):
         for code in ('crate::scripts::run();', 'super::client::execute();', 'use crate::yomori;'):
             self.assertTrue(list(policy_violations('scripts/providers/watch.rs', code)))
 
+    def test_consent_launcher_and_local_catalog_do_not_dispatch_each_other(self):
+        for owner, allowed, denied in (
+            ('native_session', 'update_gate', 'script_engine'),
+            ('script_engine', 'queue', 'native_session'),
+        ):
+            self.assertFalse(list(violations({(owner, allowed): 'allowed'})))
+            for target in (denied, 'scripts', 'window', 'yomori', 'native_host'):
+                with self.subTest(owner=owner, target=target):
+                    self.assertTrue(list(violations({(owner, target): 'denied'})))
+
     def test_native_batch_only_reads_reports_and_pins(self):
         owner = 'native_host/batch.rs'
         for bad in ('use crate::yomori::Local;', 'crate::window::run();', 'use super::worker;',

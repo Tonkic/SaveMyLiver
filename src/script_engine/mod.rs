@@ -14,7 +14,7 @@ pub(crate) mod calendar;
 mod catalog;
 mod files;
 #[cfg(windows)]
-pub(crate) use catalog::Task;
+pub(crate) use catalog::{ProgramReview, Task};
 pub(crate) use catalog::{Store, inspect};
 #[cfg(windows)]
 mod engine;

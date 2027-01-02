@@ -14,9 +14,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 fn approve() -> Result<Vec<Task>> {
     let mut approved = Vec::new();
-    for card in Store::open()?.list()? {
+    let store = Store::open()?;
+    for card in store.list()? {
+        let details = store.approval_details(&card)?;
         let text = HSTRING::from(format!(
-            "仅在本次分身授权期间允许运行此任务吗？\n\n任务：{}（版本 {}）\n完整摘要：{}\n\n只批准已核对来源、程序和配置的任务。任务可操作游戏，并非沙箱。选择“否”跳过，“取消”放弃本次授权。",
+            "仅在本次分身授权期间允许运行此任务吗？\n\n任务：{}（版本 {}）\n完整摘要：{}\n{details}\n\n只批准已核对来源、程序和配置的任务。任务可操作游戏，并非沙箱。选择“否”跳过，“取消”放弃本次授权。",
             card.task_id, card.version, card.digest
         ));
         match unsafe {

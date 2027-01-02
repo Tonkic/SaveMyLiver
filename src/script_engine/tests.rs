@@ -93,7 +93,10 @@ fn exact_review_upgrade_and_revocation() -> Result<()> {
             .reviewed("demo", "", std::slice::from_ref(&first))
             .is_err()
     );
-    store.reviewed("demo", &first.digest, std::slice::from_ref(&first))?;
+    let package = store.reviewed("demo", &first.digest, std::slice::from_ref(&first))?;
+    assert!(!package.linked && package.args.is_empty());
+    assert_eq!(package.exe, store.object(&first.digest).join("runner.exe"));
+    drop(package);
     fixture(&source, 2)?;
     let next = inspect(&source)?;
     assert_ne!(first.digest, next.digest);
@@ -296,5 +299,124 @@ fn malformed_catalog_and_pending_evidence_fail_closed() -> Result<()> {
         assert!(store.reserve(&pin(), "demo", &"e".repeat(64)).is_err());
         assert_eq!(fs::read_to_string(&pending)?, content);
     }
+    Ok(())
+}
+
+#[test]
+fn linked_program_is_not_copied_or_authorized_by_its_name() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let source = tmp.path().join("program files");
+    fixture(&source, 1)?;
+    let exe = source.join("helper app.exe");
+    fs::rename(source.join("runner.exe"), &exe)?;
+    let store = Store::at(tmp.path())?;
+    let first = store.preview_program(&exe, "-t 1 -e")?;
+    assert!(store.list()?.is_empty());
+    let different = store.preview_program(&exe, "-t 2 -e")?;
+    assert_ne!(first.task.digest, different.task.digest);
+    assert!(store.preview_program(&exe, "-t 1 & exit").is_err());
+    assert!(store.preview_program(&exe, "main\nnext").is_err());
+    let task = first.task.clone();
+    store.register_program(&first)?;
+    assert!(!store.object(&task.digest).exists());
+    assert!(store.register_program(&different).is_err());
+    assert!(store.reviewed(&task.task_id, &task.digest, &[]).is_err());
+    let approved = store.list()?;
+    assert_eq!(approved, std::slice::from_ref(&task));
+    let wire = serde_json::to_string(&approved)?;
+    assert!(!wire.contains("program files") && !wire.contains("-t 1"));
+    let bound = store.reviewed(&task.task_id, &task.digest, &approved)?;
+    assert_eq!(bound.exe, exe);
+    assert_eq!(bound.args, ["-t", "1", "-e"]);
+    assert!(bound.linked && !bound.pins.is_empty());
+    drop(bound);
+    fs::write(&exe, b"not the reviewed program")?;
+    assert!(
+        store
+            .reviewed(&task.task_id, &task.digest, &approved)
+            .is_err()
+    );
+    store.disable(&task.task_id, &task.digest)?;
+    assert!(store.list()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn program_parameters_never_become_a_shell_command() {
+    for bad in [
+        "/c dir",
+        "--name=\"a b\"",
+        "@file",
+        "--path %TEMP%",
+        "a|b",
+        "x\0y",
+        "-e > log",
+    ] {
+        assert!(catalog::arguments(bad).is_err());
+    }
+    assert_eq!(catalog::arguments(" -o  -c ").unwrap(), ["-o", "-c"]);
+    assert!(catalog::arguments("").unwrap().is_empty());
+}
+
+#[test]
+fn program_reapproval_checks_change_stop_and_catalog_binding() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let src = tmp.path().join("assistant");
+    fixture(&src, 1)?;
+    let exe = src.join("runner.exe");
+    let store = Store::at(tmp.path())?;
+    let first = store.preview_program(&exe, "main")?;
+    fs::write(tmp.path().join("STOP"), b"stop")?;
+    assert!(store.register_program(&first).is_err());
+    fs::remove_file(tmp.path().join("STOP"))?;
+    store.register_program(&first)?;
+    let approved = store.list()?;
+    let changed = store.preview_program(&exe, "-o -c")?;
+    assert_eq!(changed.task.task_id, first.task.task_id);
+    assert_eq!(changed.task.version, 2);
+    store.register_program(&changed)?;
+    let task = &changed.task;
+    assert!(
+        store
+            .reviewed(&task.task_id, &first.task.digest, &approved)
+            .is_err()
+    );
+    assert!(
+        store
+            .reviewed(&task.task_id, &task.digest, &approved)
+            .is_err()
+    );
+    let new = store.list()?;
+    let path = store.root.join("catalog.json");
+    let mut index: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    index[0]["program"]["args"] = serde_json::json!(["other"]);
+    fs::write(path, serde_json::to_vec(&index)?)?;
+    assert!(store.list().is_err());
+    assert!(store.reviewed(&task.task_id, &task.digest, &new).is_err());
+    Ok(())
+}
+
+#[test]
+fn disabling_a_program_invalidates_preview_and_consent() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("helper");
+    fixture(&dir, 1)?;
+    let store = Store::at(tmp.path())?;
+    let preview = || store.preview_program(&dir.join("runner.exe"), "main");
+    store.register_program(&preview()?)?;
+    let approved = store.list()?;
+    let stale = preview()?;
+    let task = &stale.task;
+    store.disable(&task.task_id, &task.digest)?;
+    assert!(store.register_program(&stale).is_err());
+    assert!(store.list()?.is_empty());
+    let fresh = preview()?;
+    assert_ne!(fresh.task.digest, task.digest);
+    store.register_program(&fresh)?;
+    assert!(
+        store
+            .reviewed(&task.task_id, &fresh.task.digest, &approved)
+            .is_err()
+    );
     Ok(())
 }

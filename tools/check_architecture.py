@@ -208,6 +208,8 @@ def violations(edges, existing=EXISTING):
                 or (a == 'local_state' and b not in {'local_paths', 'dispatch'})
                 or (a == 'targets' and b not in {'frames', 'local_paths', 'queue'})
                 or (a == 'ocr_onnx' and b not in {'ocr_text', 'local_paths'})
+                or (a == 'script_engine' and b not in {'backend', 'local_paths', 'queue', 'system_resources'})
+                or (a == 'native_session' and b not in {'backend', 'dispatch', 'local_paths', 'session_agent', 'update_gate'})
                 or (a == 'window_delivery' and b != 'input_control')
                 or (b == 'window_delivery' and a != 'native_host')
                 or a in LEAVES):

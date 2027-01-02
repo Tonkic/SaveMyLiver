@@ -76,6 +76,15 @@ fn recheck_controller(expected: &Identity, root: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn offer_on_connection(id: u32) -> Result<()> {
+    let root = crate::update_gate::install_dir()?;
+    let expected = controller(&root)?;
+    ensure!(expected.child == id, "连接目标已变化");
+    let exe = root.join("savemyliver.exe");
+    let check = || recheck_controller(&expected, &root);
+    super::launch::request(id, &exe, check)
+}
+
 /// Explicit discovery only. Never probe the listener from a status refresh.
 pub(crate) fn discover_runtime() -> Result<Runtime> {
     let root = crate::local_paths::home()?;

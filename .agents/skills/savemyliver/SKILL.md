@@ -17,6 +17,7 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 
 ## 实机前先验证直连，不允许回退
 
+- 本人可先在脚本页「登记程序」核对已有助手的路径和固定参数，再在连接桌面分身时选「是」打开授权窗口。只连接、已登记或临时任务已派发都不是授权。不得代填审批或直接修改清单。程序变更需重新登记核准，外部配置、账号、消耗和实际领奖须另核对。
 - 无参数 `game_targets` 只查桌面分身状态。旧通道清单须指定 `backend:"yomori"` 或 `scope:"all"`。原生分身经本人授权后用 `scope:"native_agent"` 取得本代 `session`，后续原样绑定。发现失败时不得切换后端。
 1. 只使用当前宿主直接暴露的 SML MCP 工具。核对 `game_targets` 的通道、窗口和尺寸；用 `game_view` 核实 `transport: "d3d11"` 和原生 `image` 内容块。`structuredContent` 只有元数据，工具列表、Skill 可见或进程存活都不能证明图片已送达。
 2. 工具缺失、只收到文字、无显存帧或目标不明时停止操作，说明缺口。修复注册并重新连接后重新核验。禁止改走 CLI、脚本、临时 MCP 客户端或管道，禁止通过 HTML、浏览器、文件回读、桌面截图、外部录屏、直连 Yomori 或原始透传绕过。OCR 是正常直连后的识别工具，不是缺图时的替代授权。

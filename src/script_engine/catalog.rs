@@ -8,6 +8,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod program;
+use program::Program;
+#[cfg(windows)]
+pub(crate) use program::ProgramReview;
+#[cfg(test)]
+pub(super) use program::arguments;
+
+pub(super) struct Launch {
+    pub exe: PathBuf,
+    pub args: Vec<String>,
+    pub linked: bool,
+    pub pins: Vec<File>,
+}
+
 const MEMBERS: [(&str, u64); 3] = [
     ("task.json", 4096),
     ("config.json", 256 * 1024),
@@ -98,20 +112,7 @@ fn parse_package(bytes: Vec<Vec<u8>>, pins: Vec<File>) -> Result<Package> {
     );
     // Format screen only. Trust comes from an independently reviewed digest,
     // never from a PE header, a filename, or a self-declared publisher.
-    let exe = &bytes[2];
-    ensure!(
-        exe.len() >= 64 && exe.starts_with(b"MZ"),
-        "仅接受独立的 x64 程序"
-    );
-    let offset = u32::from_le_bytes(exe[60..64].try_into()?) as usize;
-    let pe = exe.get(offset..).context("无效程序头")?;
-    ensure!(
-        offset >= 64
-            && pe.len() >= 24
-            && pe.starts_with(b"PE\0\0\x64\x86")
-            && u16::from_le_bytes([pe[22], pe[23]]) & 0x2002 == 2,
-        "不支持的程序类型"
-    );
+    check_image(&bytes[2])?;
     let mut sum = Sha256::new();
     sum.update(b"sml-builtin-v1\0");
     let hashes: Vec<_> = bytes.iter().map(Sha256::digest).collect();
@@ -141,6 +142,8 @@ struct Entry {
     digest: String,
     version: u64,
     enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    program: Option<Program>,
 }
 impl Entry {
     fn matches(&self, task: &Task) -> bool {
@@ -200,7 +203,7 @@ impl Store {
         if files::absent(&path)? {
             return Ok(Vec::new());
         }
-        let (_, bytes) = files::read(&path, 64 * 1024)?;
+        let (_, bytes) = files::read(&path, 256 * 1024)?;
         let entries: Vec<Entry> =
             serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("本地任务索引损坏"))?;
         let mut seen = BTreeSet::new();
@@ -218,6 +221,10 @@ impl Store {
     fn publish(&self, entries: &[Entry]) -> Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
         serde_json::to_writer(&mut file, entries)?;
+        ensure!(
+            file.as_file().metadata()?.len() <= 256 * 1024,
+            "本机任务清单过大"
+        );
         file.as_file().sync_all()?;
         file.persist(self.root.join("catalog.json"))
             .map_err(|e| e.error)?;
@@ -313,6 +320,10 @@ impl Store {
         let mut entries = self.index()?;
         let existing = entries.iter().find(|e| e.task_id == task.task_id);
         ensure!(
+            existing.is_none_or(|e| e.program.is_none()),
+            "该标识已用于本机程序"
+        );
+        ensure!(
             existing.map(|e| e.digest.as_str()) == previous
                 && existing.is_none_or(|e| task.version > e.version
                     || (task.digest == e.digest && task.version == e.version)),
@@ -339,6 +350,7 @@ impl Store {
             digest: task.digest.clone(),
             version: task.version,
             enabled: true,
+            program: None,
         });
         self.publish(&entries)?;
         Ok(task)
@@ -372,7 +384,10 @@ impl Store {
             .into_iter()
             .filter(|e| e.enabled)
             .map(|e| {
-                let task = inspect(&self.object(&e.digest))?;
+                let task = match &e.program {
+                    Some(p) => p.card(e.version)?,
+                    None => inspect(&self.object(&e.digest))?,
+                };
                 ensure!(e.matches(&task), "已安装任务内容变化");
                 Ok(task)
             })
@@ -390,14 +405,44 @@ impl Store {
     }
 
     // Production callers hold catalog.lock until the suspended child resumes.
-    pub(super) fn reviewed(&self, id: &str, digest: &str, approved: &[Task]) -> Result<Vec<File>> {
-        self.enabled(id, digest)?;
+    pub(super) fn reviewed(&self, id: &str, digest: &str, approved: &[Task]) -> Result<Launch> {
+        let entry = self
+            .index()?
+            .into_iter()
+            .find(|e| e.task_id == id && e.digest == digest && e.enabled)
+            .context("任务未启用或版本已变")?;
         let task = approved
             .iter()
             .find(|t| t.task_id == id && t.digest == digest)
             .context("分身未核准该任务")?;
+        if let Some(p) = entry.program {
+            ensure!(p.card(entry.version)? == *task, "本机程序登记已变化");
+            return p.bind();
+        }
         let package = load(&self.object(digest))?;
         ensure!(&package.task == task, "审阅内容已变化");
-        Ok(package.pins)
+        Ok(Launch {
+            exe: self.object(digest).join("runner.exe"),
+            args: Vec::new(),
+            linked: false,
+            pins: package.pins,
+        })
     }
+}
+
+fn check_image(exe: &[u8]) -> Result<()> {
+    ensure!(
+        exe.len() >= 64 && exe.starts_with(b"MZ"),
+        "仅接受独立的 x64 程序"
+    );
+    let offset = u32::from_le_bytes(exe[60..64].try_into()?) as usize;
+    let pe = exe.get(offset..).context("无效程序头")?;
+    ensure!(
+        offset >= 64
+            && pe.len() >= 24
+            && pe.starts_with(b"PE\0\0\x64\x86")
+            && u16::from_le_bytes([pe[22], pe[23]]) & 0x2002 == 2,
+        "不支持的程序类型"
+    );
+    Ok(())
 }

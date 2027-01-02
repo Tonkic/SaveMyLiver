@@ -14,6 +14,13 @@ impl Panel {
                         self.load(ui.ctx());
                     }
                 }
+                if ui
+                    .add_enabled(!self.busy(), surface::Button::secondary(ui, "登记程序"))
+                    .on_hover_text("选择已安装的助手 EXE，保留原工作目录")
+                    .clicked()
+                {
+                    self.pick_program();
+                }
                 if (!self.tasks.is_empty() || !self.message.is_empty())
                     && ui
                         .add_enabled(!self.busy(), surface::Button::secondary(ui, "添加脚本"))
@@ -33,7 +40,9 @@ impl Panel {
             self.show_run(ui, full);
             return;
         }
-        if self.preview.is_some() {
+        if self.program.is_some() {
+            self.show_program(ui);
+        } else if self.preview.is_some() {
             self.show_preview(ui);
         } else if self.review.is_some() {
             self.show_review(ui, full);
@@ -92,7 +101,7 @@ impl Panel {
                     self.job.is_none(),
                     primary(ui, "连接分身").sized(ui.available_width()),
                 )
-                .on_hover_text("在分身中双击护肝酱，选择“启用自动化”并确认授权")
+                .on_hover_text("先在分身中确认自动化授权，再核对本次可用的脚本")
                 .clicked()
             {
                 self.connect(ui.ctx(), id);

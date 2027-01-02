@@ -208,11 +208,21 @@ fn open() -> Result<()> {
             .context("启用失败，请检查管理员权限和 Windows 策略")?;
         ensure!(enabled()?, "无法确认 Windows 子会话功能已启用");
     }
-    if !confirm(&format!(
-        "是否{action}？\n\n分身与主桌面共享账户和文件，不是沙盒。请勿同时用其他工具连接。仅供手动使用，关闭窗口将断开连接，不会主动注销。"
-    )) {
-        return Ok(());
-    }
+    let prompt = HSTRING::from(format!(
+        "是否{action}？\n\n分身与主桌面共享账户和文件，不是沙盒。关闭窗口会断开，不会注销。\n\n是：连接并通过 Windows 一次性任务打开分身授权窗口。权限仍由你在分身内确认。\n否：仅连接，不启动自动化。\n取消：不连接。"
+    ));
+    let automation = match unsafe {
+        MessageBoxW(
+            None,
+            &prompt,
+            w!("护肝酱 · 连接桌面分身"),
+            MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON3,
+        )
+    } {
+        IDYES => true,
+        IDNO => false,
+        _ => return Ok(()),
+    };
     rdp::show(
         || {
             console()?;
@@ -223,6 +233,7 @@ fn open() -> Result<()> {
             console()?;
             target.verify(child()?)
         },
+        automation,
     )
 }
 

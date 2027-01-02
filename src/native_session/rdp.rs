@@ -372,6 +372,7 @@ fn pump(
     client: &Client,
     events: &Subscription,
     verify: impl Fn() -> Result<Option<u32>>,
+    automation: bool,
 ) -> Result<()> {
     let start = Instant::now();
     let mut session = None;
@@ -411,12 +412,29 @@ fn pump(
                 };
                 session = Some(id);
                 unsafe {
-                    SetWindowTextW(parent, w!("护肝酱 · Windows 原生分身（手动）").0);
+                    SetWindowTextW(parent, w!("护肝酱 · Windows 原生分身").0);
                     ensure!(
                         SetWindowRgn(child, null_mut(), 1) != 0,
                         "无法显示已确认的分身"
                     );
                     EnableWindow(child, 1);
+                }
+                if automation {
+                    // Only this first, verified transition may request an offer.
+                    // Failure leaves the manual viewer available; never retry a launch.
+                    if let Err(err) = super::automation::offer_on_connection(id) {
+                        let message = windows::core::HSTRING::from(format!(
+                            "未确认分身授权窗口已打开：{err}。请查看分身，如未打开可在分身内双击护肝酱。"
+                        ));
+                        unsafe {
+                            MessageBoxW(
+                                parent,
+                                message.as_ptr(),
+                                w!("护肝酱 · 桌面分身").0,
+                                MB_ICONWARNING | MB_OK,
+                            );
+                        }
+                    }
                 }
             }
         } else {
@@ -431,6 +449,7 @@ fn pump(
 pub(super) fn show(
     check: impl FnOnce() -> Result<()>,
     verify: impl Fn() -> Result<Option<u32>>,
+    automation: bool,
 ) -> Result<()> {
     unsafe {
         OleInitialize(None)?;
@@ -456,7 +475,7 @@ pub(super) fn show(
                 .unwrap_or_default();
             return Err(error.context(format!("RDP {version} 未能发起子会话连接{reason}")));
         }
-        let result = pump(window.0, child, &client, &events, verify)
+        let result = pump(window.0, child, &client, &events, verify, automation)
             .with_context(|| format!("RDP {version} 子会话已停止"));
         let disconnect = client.invoke("Disconnect", DISPATCH_METHOD, None);
         result?;
@@ -477,6 +496,7 @@ fn configure_local_control_without_connecting() {
     let error = show(
         || anyhow::bail!("offline stop before Connect"),
         || panic!("offline test reached the connected viewer"),
+        true,
     )
     .unwrap_err();
     assert_eq!(

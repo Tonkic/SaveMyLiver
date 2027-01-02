@@ -1,7 +1,7 @@
 //! Shared scripts/monitor state. Rendering alone never opens an agent connection.
 use super::{Ui, controls, egui, mpsc, primary, surface};
 use crate::{
-    script_engine::{Store, Task, inspect},
+    script_engine::{ProgramReview, Store, Task, inspect},
     scripts::providers::execute,
 };
 use anyhow::{Result, ensure};
@@ -17,6 +17,7 @@ pub(super) struct Panel {
     loaded: bool,
     connection: Option<Connection>,
     preview: Option<Preview>,
+    program: Option<ProgramDraft>,
     review: Option<Review>,
     run: Option<Run>,
     selection: Option<Vec<Task>>,
@@ -40,6 +41,12 @@ impl Connection {
             .iter()
             .any(|row| row["task_id"] == task.task_id && row["digest"] == task.digest)
     }
+}
+
+struct ProgramDraft {
+    exe: PathBuf,
+    args: String,
+    review: Option<ProgramReview>,
 }
 
 struct Preview {
@@ -131,6 +138,7 @@ enum Work {
     List,
     Connect,
     Inspect,
+    InspectProgram,
     Change,
     Start,
     Track,
@@ -144,6 +152,7 @@ enum Reply {
     List(Vec<Task>),
     Connected(Connection, Vec<Task>),
     Preview(Preview),
+    Program(ProgramReview),
     Started(Run),
     Status(Value),
 }
@@ -192,6 +201,7 @@ impl Panel {
             || self.review.is_some()
             || self.selection.is_some()
             || self.preview.is_some()
+            || self.program.is_some()
             || self.running()
             || self.locked
     }
@@ -215,9 +225,10 @@ impl Panel {
             }
             Work::Connect => {
                 self.connection = None;
-                "尚未连接。请在分身里双击护肝酱，选「启用自动化」并确认授权。"
+                "尚未连接。请在分身里确认授权。如未弹出授权窗口，可双击护肝酱，选「启用自动化」。"
             }
             Work::Inspect => "无法读取脚本包。请选择包含任务、配置和程序的完整目录。",
+            Work::InspectProgram => "无法核对程序。请选择本地 x64 助手 EXE，检查文件和固定参数。",
             Work::Change => "更改未确认。请刷新清单，核对脚本版本和来源。",
             Work::List => "无法读取本机脚本，请稍后刷新。",
         }
@@ -239,6 +250,7 @@ impl Panel {
                 self.selection = None;
                 if matches!(kind, Work::Change) {
                     self.preview = None;
+                    self.program = None;
                     self.connection = None;
                     self.message = "清单已更新。新增或升级的脚本需在分身中重新授权。".into();
                 }
@@ -251,6 +263,11 @@ impl Panel {
                 self.connection = Some(connection);
             }
             Ok(Reply::Preview(preview)) => self.preview = Some(preview),
+            Ok(Reply::Program(review)) => {
+                if let Some(draft) = &mut self.program {
+                    draft.review = Some(review);
+                }
+            }
             Ok(Reply::Started(run)) => self.run = Some(run),
             Ok(Reply::Status(value)) => {
                 if !self
@@ -403,6 +420,7 @@ impl Panel {
     }
 }
 
+mod program;
 #[cfg(test)]
 mod tests;
 mod view;
