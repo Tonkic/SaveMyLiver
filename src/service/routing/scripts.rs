@@ -19,8 +19,7 @@ pub(super) fn schema(name: &str, fields: &mut Value) {
     if name == "script_patrol" {
         actions.push(json!("queue_watch"));
         fields["batch_id"] = json!({"type":"string","description":"本机 queue_watch 只读等待本代批次换项、等待释放或结束，超时不停止。"});
-    }
-    if name == "script_run" {
+    } else if name == "script_run" {
         actions.extend([json!("queue"), json!("queue_status"), json!("queue_stop")]);
         fields["items"] = json!({"type":"array","minItems":1,"maxItems":16,
             "description":"仅 builtin queue。按确认顺序原样传回本次分身核准的任务 ID 和完整摘要。",
