@@ -28,8 +28,16 @@ impl<'a> Selection<'a> {
                 "action" => name == "game_input",
                 "pack" | "digest" | "adaptive_contrast" =>
                     matches!(name, "event_watch" | "event_execute"),
-                "confirm_input" => matches!(name, "game_input" | "event_execute"),
-                "timeout_secs" => name == "event_execute",
+                "confirm_input" => matches!(
+                    name,
+                    "game_input" | "event_execute" | "game_navigate" | "game_align"
+                ),
+                "review_steps" => matches!(name, "event_execute" | "game_navigate" | "game_align"),
+                "timeout_secs" => matches!(name, "event_execute" | "game_navigate" | "game_align"),
+                "mode" | "minimap" | "target_heading_deg" | "angle_deadzone_deg"
+                | "arrive_radius_px" | "step_hold_ms" => name == "game_navigate",
+                "max_iterations" => matches!(name, "game_navigate" | "game_align"),
+                "color_blob" | "deadzone" => name == "game_align",
                 _ => false,
             }),
             "unsupported native arguments; do not mix channels, aliases, controls or connection options"
@@ -115,7 +123,7 @@ pub(super) fn select(rows: Vec<TargetInfo>, exe: &str) -> Result<Target> {
     Ok(row.target)
 }
 
-fn key_code(raw: &str) -> Result<u8> {
+pub(super) fn key_code(raw: &str) -> Result<u8> {
     let key = raw.to_ascii_uppercase();
     Ok(match key.as_str() {
         "BACKSPACE" => 8,
@@ -236,14 +244,27 @@ pub(super) fn approve(
         "exact digest and local approval required"
     );
     if live {
-        ensure!(
-            program
-                .graphs
-                .values()
-                .flat_map(|g| &g.nodes)
-                .all(|n| n.skill.is_none() || n.skill.as_deref() == Some("wait")),
-            "unsupported: native event input has no verified release provider; use event_watch for a read-only preview"
-        );
+        for n in program.graphs.values().flat_map(|g| &g.nodes) {
+            if n.call.is_some() || matches!(n.skill.as_deref(), None | Some("wait")) {
+                continue;
+            }
+            ensure!(
+                args["review_steps"] == true
+                    && !n.preposition
+                    && !n.atomic_click
+                    && n.sequence.is_empty(),
+                "unsupported native graph: simple actions require review_steps:true and child approval; no sequences or preposition"
+            );
+            let action = match (n.skill.as_deref(), n.click, n.key.as_deref()) {
+                (Some("click" | "click_handoff"), Some([x, y]), None) => Action::Click { x, y },
+                (Some("key_handoff"), None, Some(key)) => Action::Key {
+                    vk: key_code(key)?,
+                    hold_ms: 60,
+                },
+                _ => bail!("unsupported native graph action"),
+            };
+            check_action(&action, size)?;
+        }
     }
     Ok(())
 }

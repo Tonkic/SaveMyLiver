@@ -8,6 +8,7 @@ use anyhow::{Result, ensure};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 mod batch;
+mod step;
 #[cfg(windows)]
 mod worker;
 #[cfg(windows)]
@@ -18,7 +19,14 @@ mod tests;
 fn check_owner(request: &Request, scripts: bool, controls: bool) -> Result<(), Failure> {
     match request {
         Request::Run { .. } | Request::Queue { .. } if scripts || controls => Err(Failure::Busy),
-        Request::ControlFrame { .. } | Request::Input { .. } if scripts => Err(Failure::Busy),
+        Request::ControlFrame { .. }
+        | Request::Input { .. }
+        | Request::ReviewStep { .. }
+        | Request::ApplyStep { .. }
+            if scripts =>
+        {
+            Err(Failure::Busy)
+        }
         _ => Ok(()),
     }
 }

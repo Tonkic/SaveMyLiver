@@ -26,6 +26,8 @@ code:
 
 **自动化须另行授权。** `src/desktop/child_access.rs` 在分身内让本人选择只读或自动化，不在主桌面代开。`src/desktop/native_automation.rs` 将本地任务与本次授权按 ID 和摘要匹配，脚本和监控共用运行状态。`src/session_agent/identity.rs` 要求相同程序、相同账户和普通权限分身，允许管理员控制台作为客户端。`src/native_host/worker.rs` 协调任务与画面；普通观察帧不授权输入。Job 为空后仍需在分身内确认释放。真实 Windows 分身与脚本执行仍待实机验收。
 
+`native_host/step.rs` 的单步确认绑定分身代次、窗口、动作和限时随机编号。`native_host/worker.rs` 只接受分身内部答复，`StepStatus` 不会发输入。`ApplyStep` 消耗确认后还要通过 `Controls` 的一次性控制帧、目标和回执检查。不可向跨账户会话转交确认。
+
 **本机队列。** `script_run` 的 `provider:builtin` 使用 `queue`、`queue_status`、`queue_stop`。`src/service/routing/scripts.rs` 排除旧通道字段；`src/scripts/providers/client.rs` 绑定本代分身。`src/session_agent/protocol.rs` 校验批次回执，启动回执未确认时封锁代次。`src/session_agent/transport.rs` 在管道空闲或请求间隔驱动已受理批次，状态查询本身不启动任务。
 
 `src/native_host/batch.rs` 按同一代次、任务、摘要和运行号核实引擎报告。`Worker::idle` 仅在进程树正常退出且分身本人确认释放后，持锁复核下一项。停止优先于正常退出。`blocked` 表示下一项未启动，不重试。`src/desktop/native_automation/view.rs` 按勾选顺序显示待确认清单。回归看 `release_once_before_next_and_no_restart_after_last` 和 `queue_panel_tracks_the_exact_session_order_and_digest`。

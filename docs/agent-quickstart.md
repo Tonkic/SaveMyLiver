@@ -137,19 +137,19 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `yomori_call` | `full` 模式：极薄透传调用本机 Yomori 任意 MCP 工具（如 `yomori_tasks`、`yomori_scripts`）并返回完整响应 | 按需 |
 | `daily_update` | [搭建或更新每日任务](#搭建或更新每日任务)。从 `status` 开始；用 `help` 离线查动作和参数 | 写入需 `full`、摘要和明确确认 |
 | `script_tasks` | 无参数只列本机已安装并启用的脚本。桌面分身用 `provider:"builtin"` 和原 `session` 查核准项。旧通道用 `provider:"yomori"` 或 `channel_id` [发现脚本能力](#主动发现本机脚本能力) | 无 |
-| `script_patrol` | [按通道巡检与恢复](#脚本巡检与恢复)。等待异常或结束，跨会话查看阻塞和已复核的恢复经验 | 修改需 `full` 和 `confirm_input: true` |
+| `script_patrol` | 桌面分身使用[本机队列巡检](session-backends.md#保存和载入每周计划) `queue_watch` 只读等待换项或交接。旧通道按[巡检与恢复](#脚本巡检与恢复)处理 | 修改需 `full` 和 `confirm_input:true` |
 | `ai_takeover` | [AI 接管](#ai-接管)。检查原运行，按提供方交还 | 不自行启动或重试；交还需核实结果、释放和输入授权 |
 | `script_author` | [脚本创作](plugins.md#脚本创作)。编写图、调整配置、离线推演 | 保存、安装和本机配置需 `full`。安装和运行分别授权 |
 | `script_run` | 桌面分身可单独运行脚本，或用 `queue`、`queue_status`、`queue_stop` 管理本机队列。旧通道另支持 `pre_check`、`resource_guard`、`post_check`、`stop_watch`、静默检测、窗口摘要和进度查询。 | 按需 |
 | `script_recover` | 按[本机配方只补领奖](#只领奖恢复)，不重启整套日常。 | `full` 和 `confirm_input:true` |
 | `guide_search` | 只读联网搜索游戏攻略/配队/装备/解谜（传 `query`，默认免 Key DuckDuckGo Lite/Wikipedia，支持宿主环境变量注入 `BOCHA_API_KEY`/`TAVILY_API_KEY`/`BRAVE_API_KEY`/`SML_SEARCH_URL`），或传 `url` 提取单个公开网页纯文本（防内网 SSRF、不绕过验证码，仅供不可信参考） | 无 |
 | `game_input` | `full` 模式。桌面分身按 `native_actions` 传[单个已确认的动作](session-backends.md#通过-mcp-选择目标)：`invoke_button`、`click` 或 `key`。旧通道兼容新旧 Yomori 协议，支持单步或批量 `click`（可传 `pre_hover_ms`）、`move`、`move_relative`、`drag`、`wheel`、`key`、`chord`（2–4 键）、`type`、`wait`、`raw`。旧通道 v2 自动置前后等待焦点稳定（`activate_settle_ms` 默认 60 毫秒），`include_image:true` 可返回结果画面 | 按需 |
-| `game_align` | `full` 模式（需 Yomori 3.2.20+）：用 `color_blob` 或 `template` 定位目标，再通过 `move_relative` 对准 `reference_point`（默认客户区中心，双帧确认）。传 `calibrate: true` 测算推荐 `gain` 和 `invert`；传 `include_image: true` 附带结果画面（支持 JPEG 和 `max_width`）。 | 按需 |
-| `game_navigate` | `full` 模式（需 Yomori 3.2.20+）：通用 3D 闭环导航，支持 `turn_to_heading`（小地图朝向转向及 `calibrate: true` 每度灵敏度标定，默认开启 `exclude_target_mask: true`）、`minimap_approach`（小地图环形掩码 `target_min_radius`/`target_max_radius` 路标跟踪、边缘贴边帧变化判据 `rim_radius_px`/`min_scene_change`、障碍卡死检测与可选 `unstuck_keys` 侧移脱困）和 `beacon_approach`（屏幕 3D/HUD 信标居中与前进，结合场景帧变化量 `min_scene_change` 避免恒定尺寸 HUD 信标误报卡死）；支持可选视觉 `stop_on` 停止条件与 `include_image: true`（支持 JPEG/`max_width`） | 按需 |
+| `game_align` | `full` 模式。桌面分身按唯一色块[逐步确认方向键](session-backends.md#在分身里逐步确认活动和导航)。旧通道用 `color_blob` 或 `template`、`move_relative` 对准目标，支持标定和结果图 | 按需 |
+| `game_navigate` | `full` 模式。桌面分身支持小地图 `turn_to_heading`、`minimap_approach`，每步确认。旧通道另支持相对移动、标定、脱困、`beacon_approach`、`stop_on` 和结果图 | 按需 |
 | `plugin_manage` | `community_list` 只读。`full` 支持 `community_install`、`save`、`promote`（修复候选）、`install_experiment`（另经确认的探索候选）、`rollback` 和 `uninstall` | 无 |
 | `admin_state` | 查看或设置访问模式（`mode: "standard" \| "full"`）及 `STOP`/`pending` 标记；`full` 模式可传 `clear` 或 `set_stop` 清理或设置 | 无 |
 | `event_watch` | 只读演练。普通包在 `full` 下可省略 `digest`。`experiment` 必须固定版本和图摘要，不能混用 `candidate` | 无 |
-| `event_execute` | `standard` 需本机批准摘要与 `confirm_input:true`，不能直接试跑实验版或未启用的修复候选。实验试跑和动作序列即使在 `full` 下也必须传摘要和明确确认，不能关闭循环保护 | 无 |
+| `event_execute` | 桌面分身有输入时须 `full`、原会话、摘要、`confirm_input:true` 和 `review_steps:true`，本人逐步确认。旧通道 `standard` 需批准摘要与确认，实验和动作序列必须显式传摘要和确认，不能关闭循环保护 | 无 |
 
 图片通过 MCP `content` 的 `image` 项直接传递。除指定历史帧外，交接图是新采的当前画面。宿主可能保存对话图片，优先选小范围裁剪。新工具未显示时请重新加载 MCP 服务。
 

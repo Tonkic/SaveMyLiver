@@ -109,6 +109,9 @@ POLICIES = {
     'window/observe.rs': {'geometry', 'anchors', 'frames', 'recognition', 'analysis'},
     'window/geometry.rs': {'recognition'},
     'window/native/preview.rs': {'event', 'modules', 'session_agent'},
+    'window/native/guided.rs': {'entry', 'event', 'modules', 'session_agent'},
+    'window/native/direction.rs': {'guided', 'recognition', 'session_agent'},
+    'scripts/providers/watch.rs': set(),
     'channel/selection.rs': set(),
     'channel/readiness.rs': {'frames', 'queue'},
     'binding.rs': {'channel', 'frames', 'targets'},
@@ -155,6 +158,8 @@ def policy_violations(owner, text):
     restricted = {
         'window/observe.rs': r'\b(?:with_source(?:_opts)?|next_with_lease|reopen_after_input|Source)\b',
         'window/native/preview.rs': r'\b(?:ControlFrame|Input|agent_request|dispatch_once)\b',
+        'window/native/guided.rs': r'\b(?:Request|ControlFrame|agent_request|dispatch_once|MoveRelative)\b',
+        'window/native/direction.rs': r'\b(?:Request|ControlFrame|agent_request|dispatch_once|MoveRelative)\b',
         'modules/execution.rs': r'\b(?:Instant|SystemTime|thread|sleep)\b',
         'native_host/batch.rs': r'\b(?:Engine|Store|Request|Handler|agent_request|AgentScripts|Command|thread|sleep)\b',
     }

@@ -459,3 +459,48 @@ fn queue_receipt_is_bound_to_the_reviewed_head_and_live_batch() {
     status.batch_id = "e".repeat(32);
     assert!(!stop.accepts(&Reply::Batch(status)));
 }
+
+#[test]
+fn review_is_not_a_control_token_or_a_delivery_receipt() {
+    let target = Target {
+        pid: 7,
+        hwnd: 9,
+        size: [32, 32],
+    };
+    let action = Action::Key {
+        vk: b'W',
+        hold_ms: 100,
+    };
+    let ask = Request::ReviewStep {
+        target: target.clone(),
+        action: action.clone(),
+    };
+    let id = "a".repeat(32);
+    assert!(ask.validate().is_ok() && ask.mutates());
+    assert!(!ask.accepts(&Reply::WindowPair));
+    assert!(!ask.accepts(&Reply::StepReview {
+        id: id.clone(),
+        ready: true
+    }));
+    let read = Request::StepStatus { id: id.clone() };
+    assert!(!read.mutates());
+    assert!(!read.accepts(&Reply::StepReview {
+        id: "b".repeat(32),
+        ready: true
+    }));
+    let invalid = Request::ApplyStep {
+        id,
+        target: target.clone(),
+        action,
+        control_token: "12".into(),
+    };
+    assert!(invalid.validate().is_err());
+    assert!(
+        Request::ReviewStep {
+            target,
+            action: Action::MoveRelative { dx: 1, dy: 2 }
+        }
+        .validate()
+        .is_err()
+    );
+}

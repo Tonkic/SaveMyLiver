@@ -20,6 +20,8 @@ pub(super) struct Panel {
     review: Option<Review>,
     run: Option<Run>,
     selection: Option<Vec<Task>>,
+    weekday: Option<usize>,
+    calendar_message: String,
     job: Option<Job>,
     message: String,
     locked: bool,
@@ -244,6 +246,8 @@ impl Panel {
             Ok(Reply::Connected(connection, tasks)) => {
                 self.tasks = tasks;
                 self.selection = None;
+                self.weekday = None;
+                self.calendar_message.clear();
                 self.connection = Some(connection);
             }
             Ok(Reply::Preview(preview)) => self.preview = Some(preview),
@@ -281,6 +285,8 @@ impl Panel {
             self.connection = None;
             self.review = None;
             self.selection = None;
+            self.weekday = None;
+            self.calendar_message.clear();
         }
         if visible && !self.loaded && !self.busy() {
             self.load(ctx);

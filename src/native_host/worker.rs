@@ -1,11 +1,11 @@
-use super::{Review, check_owner};
+use super::{Review, check_owner, step::Step};
 use crate::{
     backend::{Operation, SessionKey},
     frames::native::AgentFrames,
     native_session,
     script_engine::{Store, Task},
     scripts::providers::AgentScripts,
-    session_agent::{Call, Failure, Handler, Release, Reply, Request, RunState},
+    session_agent::{Action, Call, Failure, Handler, Release, Reply, Request, RunState, Target},
     window::native::Controls,
 };
 use anyhow::{Result, ensure};
@@ -33,6 +33,48 @@ fn approve() -> Result<Vec<Task>> {
         }
     }
     Ok(approved)
+}
+
+fn ask_step(pin: &SessionKey, target: Target, action: Action) -> Result<Step, Failure> {
+    let description = match action {
+        Action::Click { x, y } => format!("左键点击客户区 ({x}, {y})"),
+        Action::Key { vk, hold_ms } => {
+            let key = match vk {
+                8 => "Backspace".into(),
+                9 => "Tab".into(),
+                13 => "Enter".into(),
+                27 => "Esc".into(),
+                32 => "Space".into(),
+                37 => "←".into(),
+                38 => "↑".into(),
+                39 => "→".into(),
+                40 => "↓".into(),
+                _ => char::from(vk).to_string(),
+            };
+            format!("按 {key} 键 {hold_ms} 毫秒")
+        }
+        _ => return Err(Failure::Invalid),
+    };
+    let text = format!(
+        "本次只允许以下一步吗？\n\n原前台窗口：进程 {}，窗口 {}，{} × {}\n操作：{}\n\n可能消耗游戏资源。确认后将重新核对画面。请在 45 秒内回答；不确定请选择“否”。",
+        target.pid, target.hwnd, target.size[0], target.size[1], description
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("native-step-review".into())
+        .spawn(move || {
+            let answer = unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    HSTRING::from(text).as_ptr(),
+                    w!("护肝酱 · 确认单步操作").0,
+                    MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2,
+                )
+            };
+            let _ = tx.send(answer == IDYES);
+        })
+        .map_err(|_| Failure::Unavailable)?;
+    Ok(Step::new(pin, target, action, rx))
 }
 
 fn ask_release(pin: &SessionKey, run: &str) -> Result<Review> {
@@ -81,6 +123,7 @@ pub(crate) fn offer() -> Result<()> {
             scripts: AgentScripts::new(consent, grant, approved),
             review: None,
             batch: None,
+            step: None,
             fenced: false,
         })
     })
@@ -92,6 +135,7 @@ struct Worker {
     scripts: AgentScripts,
     review: Option<Review>,
     batch: Option<super::batch::Batch>,
+    step: Option<Step>,
     fenced: bool,
 }
 
@@ -185,10 +229,73 @@ impl Handler for Worker {
 
     fn handle(&mut self, call: &Call<'_>, request: Request) -> Result<Reply, Failure> {
         let scripts_busy = self.scripts.busy();
-        check_owner(&request, scripts_busy, self.controls.busy())?;
+        if self.step.as_ref().is_some_and(Step::expired) {
+            self.step = None;
+        }
+        check_owner(
+            &request,
+            scripts_busy,
+            self.controls.busy() || self.step.is_some(),
+        )?;
+        let request = match request {
+            Request::ReviewStep { target, action } => {
+                if self.step.is_some() || self.controls.busy() {
+                    return Err(Failure::Busy);
+                }
+                crate::local_paths::access::require_full_access().map_err(|_| Failure::Denied)?;
+                self.frames.verify(
+                    call,
+                    &Request::ControlFrame {
+                        target: target.clone(),
+                    },
+                )?;
+                let step = ask_step(call.session, target, action)?;
+                let id = step.id.clone();
+                self.step = Some(step);
+                return Ok(Reply::StepReview { id, ready: false });
+            }
+            Request::StepStatus { id } => {
+                let mut step = self.step.take().ok_or(Failure::Stale)?;
+                let ready = step.ready(call.session, &id)?;
+                self.step = Some(step);
+                return Ok(Reply::StepReview { id, ready });
+            }
+            Request::ApplyStep {
+                id,
+                target,
+                control_token,
+                action,
+            } => {
+                self.step.take().ok_or(Failure::Stale)?.consume(
+                    call.session,
+                    &id,
+                    &target,
+                    &action,
+                )?;
+                Request::Input {
+                    target,
+                    control_token,
+                    action,
+                }
+            }
+            Request::ControlFrame { ref target }
+                if self
+                    .step
+                    .as_ref()
+                    .is_some_and(|s| !s.permits_frame(call.session, target)) =>
+            {
+                return Err(Failure::Denied);
+            }
+            Request::Input { .. } if self.step.is_some() => return Err(Failure::Busy),
+            other => other,
+        };
         call.recheck().map_err(|_| Failure::Stale)?;
         match request {
-            Request::Discover | Request::TargetList => Err(Failure::Invalid),
+            Request::Discover
+            | Request::TargetList
+            | Request::ReviewStep { .. }
+            | Request::StepStatus { .. }
+            | Request::ApplyStep { .. } => Err(Failure::Invalid),
             Request::Frame { .. } => self.frames.handle(call, &request),
             Request::ControlFrame { .. } | Request::Input { .. } => {
                 if Store::pending(call.session).unwrap_or(true) {
@@ -278,6 +385,7 @@ impl Handler for Worker {
     fn shutdown(&mut self, pin: &SessionKey) -> Result<()> {
         self.fenced = true;
         self.review = None;
+        self.step = None;
         // Attempt all three cleanups even if an earlier one fails.
         let scripts = self.scripts.shutdown(pin);
         let controls = self.controls.shutdown();

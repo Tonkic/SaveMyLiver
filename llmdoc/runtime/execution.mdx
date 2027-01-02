@@ -25,7 +25,9 @@ code:
 
 `src/window.rs` 的 `route` 分流观察、直接输入、导航和活动。`window/runtime.rs` 的 `Bound` 持锁装配帧源、输入会话和监控。`runtime/programs.rs` 分开处理普通包、候选和实验，备选包仅供只读演练。目标、尺寸、最新帧和控制权必须指向同一副会话。`full` 也不能切到主桌面。
 
-`modules::execution::drive` 决定是否推进。`runtime/observation.rs` 核对过渡和双帧，`runtime/dispatch.rs` 一次只消费一个确认结果。`input.rs` 管理租约、回执和未决标记。`native/preview.rs` 只请求普通帧，实际运行只允许等待和终点，不能借用直接输入授权。
+`modules::execution::drive` 决定是否推进。`runtime/observation.rs` 核对过渡和双帧，`runtime/dispatch.rs` 一次只消费一个确认结果。`input.rs` 管理租约、回执和未决标记。`native/preview.rs` 始终只请求普通帧，未选择逐步确认时执行只允许等待和终点。
+
+`native/guided.rs` 的 `Port` 和 `native/direction.rs` 不接触 IPC。`native/runtime.rs` 的 `Reviewed` 在分身内逐次确认后，重新读取普通帧和控制帧，核对连续序号、画面和动作，再消费一次性编号。只用窗口消息，不提供相对鼠标。原生导航只支持色块居中、小地图转向和路标短步接近。失败看 `native_step_interrupted`、`dispatched_actions` 和未决标记，不得自动补发。
 
 | 路径 | 要保护的边界 |
 | --- | --- |

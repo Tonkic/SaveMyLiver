@@ -608,3 +608,43 @@ fn unbound_trial_lookup_cannot_become_a_dispatch() -> Result<()> {
     assert!(prepare("event_execute", &mut args).is_err());
     Ok(())
 }
+
+#[test]
+fn step_review_calendar_and_patrol_never_fall_through_to_legacy() -> Result<()> {
+    for name in ["game_navigate", "game_align", "event_execute"] {
+        let mut args = json!({"session":native(),"process_exe":"demo.exe","review_steps":true,"confirm_input":true});
+        if name == "game_navigate" {
+            args["mode"] = json!("minimap_approach");
+        }
+        if name == "event_execute" {
+            args["pack"] = json!("demo");
+            args["digest"] = json!("a".repeat(64));
+        }
+        assert!(matches!(prepare(name, &mut args)?, Route::Window));
+        let mut old = args.clone();
+        old.as_object_mut().unwrap().remove("session");
+        old["channel_id"] = json!("old");
+        assert!(prepare(name, &mut old).is_err());
+        args.as_object_mut().unwrap().remove("confirm_input");
+        assert!(prepare(name, &mut args).is_err());
+    }
+    let mut a = json!({"provider":"builtin","session":native(),"day":"today"});
+    assert!(matches!(prepare("script_tasks", &mut a)?, Route::Provider));
+    a["day"] = json!("../other");
+    assert!(prepare("script_tasks", &mut a).is_err());
+    let mut watch = json!({"provider":"builtin","session":native(),"action":"queue_watch","batch_id":"b".repeat(32),"timeout_secs":15});
+    assert!(matches!(
+        prepare("script_patrol", &mut watch)?,
+        Route::Provider
+    ));
+    watch["confirm_input"] = json!(true);
+    assert!(prepare("script_patrol", &mut watch).is_err());
+    assert!(
+        prepare(
+            "script_patrol",
+            &mut json!({"provider":"yomori","action":"queue_watch","batch_id":"b".repeat(32)})
+        )
+        .is_err()
+    );
+    Ok(())
+}

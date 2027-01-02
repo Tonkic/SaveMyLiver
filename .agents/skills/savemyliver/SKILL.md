@@ -99,7 +99,9 @@ description: Use SaveMyLiver (护肝酱) MCP tools to observe, search guides for
 - **单主包 + 模块复用**：一个限时活动只维护 **1 个主活动包**（填写 `activity_name`），同一游戏同一辅助功能优先维护一个脚本。多关或多种起始界面可用同一图的 `entry` 数组声明 2–8 个可区分的点击入口，各自沿 `next` 继续。跨流程复用的子模块省略 `activity_name`，通过 `call` 调用。已有分关旧包用 `event_organize` 传空字符串收起。
 
 ## 4. 安全底线
-- 桌面分身：先用 `game_targets(scope:"native_agent")` 查 `native_actions`，用原 `session` 查 `native_targets`。核实本人授权、完全访问、唯一前台目标和实收 D3D11 原生图片后，`game_input` 只传原 `session`、`process_exe`、`confirm_input:true` 和清单内单个 `action`。标准按钮用 `{type:"invoke_button",name,x,y}`，名称完整匹配。另获「点击与按键」授权才可用 `{type:"click",x,y}` 或 `{type:"key",key:"W",hold_ms:300}`，坐标用原客户区像素，单键 1–2000 毫秒，默认 60。禁止批量、组合键、活动图输入和自动切换窗口。
+- 桌面分身：先用 `game_targets(scope:"native_agent")` 查 `native_actions`，用原 `session` 查 `native_targets`。核实本人授权、完全访问、唯一前台目标和实收 D3D11 原生图片后，`game_input` 只传原 `session`、`process_exe`、`confirm_input:true` 和清单内单个 `action`。标准按钮用 `{type:"invoke_button",name,x,y}`，名称完整匹配。另获「点击与按键」授权才可用 `{type:"click",x,y}` 或 `{type:"key",key:"W",hold_ms:300}`，坐标用原客户区像素，单键 1–2000 毫秒，默认 60。禁止批量、组合键和自动切换窗口。
+- 只在本人明确要求并能在分身内逐步确认时，原生 `event_execute`、`game_align`、`game_navigate` 才能用 `review_steps:true`、`confirm_input:true`。活动先按同一摘要演练，只支持普通点击、点击交接和受限单键交接。原生色块对准及小地图转向用方向键，接近用 W。不得代答分身弹窗，不把单步许可当作整包授权；疑似已派发或未决时不重试。只在目标支持该按键方案时使用。
+- 原生周计划用 `script_tasks(provider:builtin,session,day:today)` 只读查询，载入不授权。用 `script_patrol(provider:builtin,session,action:queue_watch,batch_id)` 等待原批次换项、待释放或结束，超时不重启或停止。
 - `invoked` 和 `message_pair_confirmed` 不证明游戏响应。操作后重新观察，投递或释放不明就停，不重发。旧通道仍经 Yomori 独立副会话执行，不跨后端、不回退主桌面或全局键鼠。不能代为确认登录、权限、支付或消耗不明的操作。
 - 绝不绕过反作弊或 CAPTCHA 验证码，绝不读取账户凭据。
 - 遇未知画面、未决回执或 `STOP` 标记立即停止并向用户报告。

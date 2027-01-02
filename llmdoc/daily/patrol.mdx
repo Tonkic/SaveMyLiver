@@ -12,6 +12,7 @@ code:
     - src/scripts/providers/*.rs
     - src/script_engine/mod.rs
     - src/script_engine/engine.rs
+    - src/script_engine/calendar.rs
     - src/script_engine/files.rs
     - src/script_engine/windows.rs
     - src/scripts/assist.rs
@@ -25,6 +26,8 @@ code:
 # 脚本巡检不拥有输入
 
 先分清提供方。原生分身由 `scripts/providers/client.rs` 将单个已审阅清单交给分身内的主控，`queue_status` 只读该代的批次状态，`queue_stop` 不等于释放。核对 `scripts/providers.rs` 的 `start_task` 与 `native_host/batch.rs` 的状态推进。下面的交接和巡检是旧通道路径，不接管本机队列。
+
+本机周计划由 `script_engine/calendar.rs` 在脚本库锁内按星期保存 ID 和摘要。`script_tasks` 的 `day` 在本代已核准清单中逐项复核，失配时拒绝整份清单，不保存权限。`script_patrol` 的 `queue_watch` 通过 `scripts/providers/watch.rs` 等待原批次换项、释放复核或终态；不发停止、恢复或重提请求。
 
 **先认运行实例。** `src/scripts.rs` 处理已审阅任务。`assist.rs` 校验独立辅助范围；只要独立战斗就不要启动整套每日。`transfer.rs` 的 `route` 配合 `src/yomori/runs.rs` 绑定主控批次与运行身份，不从队列徽标重建批次。交接失败不重提任务。
 

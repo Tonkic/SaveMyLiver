@@ -1,6 +1,8 @@
 //! Windows controller. All IPC uses the caller's original authenticated pin.
 use super::{
+    direction,
     entry::{Selection, absent, approve, direct_action, dispatch_once, select},
+    guided::{self, Port},
     preview::observe,
 };
 use crate::{
@@ -132,6 +134,14 @@ impl Selection<'_> {
 // capture agrees with the entire observed client, not just its dimensions.
 fn confirm_pixels(previous: &RgbImage, encoded: &str) -> Result<()> {
     ensure!(
+        decode(previous, encoded)? == *previous,
+        "native screen changed; no input"
+    );
+    Ok(())
+}
+
+fn decode(previous: &RgbImage, encoded: &str) -> Result<RgbImage> {
+    ensure!(
         encoded.len() <= 16 * 1024 * 1024 - 4096,
         "large native control image"
     );
@@ -142,18 +152,22 @@ fn confirm_pixels(previous: &RgbImage, encoded: &str) -> Result<()> {
     limits.max_image_height = Some(previous.height());
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
+    let image::DynamicImage::ImageRgb8(pixels) = reader.decode()? else {
+        bail!("expected RGB control image")
+    };
     ensure!(
-        reader.decode()?.as_rgb8() == Some(previous),
-        "native screen changed; no input"
+        pixels.dimensions() == previous.dimensions(),
+        "native control resized"
     );
-    Ok(())
+    Ok(pixels)
 }
 
 pub(crate) fn execute(name: &str, args: &Value) -> Result<Value> {
     match name {
-        "game_align" | "game_navigate" => {
-            bail!("unsupported: native move_relative has no verified window-scoped release")
-        }
+        "game_align" | "game_navigate" => ensure!(
+            args["review_steps"] == true && args["confirm_input"] == true,
+            "native navigation requires explicit step review"
+        ),
         "game_input" | "event_watch" | "event_execute" => (),
         _ => bail!("unsupported native window operation"),
     }
@@ -169,7 +183,23 @@ pub(crate) fn execute(name: &str, args: &Value) -> Result<Value> {
         name == "event_watch" || full,
         "full access required for native control"
     );
-    let mut out = if name == "game_input" {
+    let mut out = if matches!(name, "game_navigate" | "game_align") {
+        let target = selected.current()?;
+        let limit = args
+            .get("timeout_secs")
+            .map_or(Some(60), Value::as_u64)
+            .filter(|v| (1..=if name == "game_align" { 60 } else { 120 }).contains(v))
+            .context("invalid timeout")?;
+        let until = Instant::now() + Duration::from_secs(limit);
+        let check = || {
+            selected.check(&root)?;
+            ensure!(Instant::now() < until, "navigation expired");
+            Ok(())
+        };
+        let mut io = Reviewed::new(&selected, &marker, &target, &check, None);
+        let result = direction::run(name, args, &mut io);
+        io.finish(result)?
+    } else if name == "game_input" {
         // Reject untyped or nested selectors before even enumerating windows.
         let action = direct_action(args, [8192; 2])?;
         let target = selected.current()?;
@@ -204,24 +234,34 @@ pub(crate) fn execute(name: &str, args: &Value) -> Result<Value> {
             ensure!(Instant::now() < deadline, "native event expired");
             Ok(())
         };
-        let mut n = 0;
-        let result = observe(
-            &program,
-            live,
-            check,
-            |req| {
-                let sample = monitor.timed("capture", || selected.read(req))?;
-                n += 1;
-                monitor.frame_image(n, &sample.1)?;
-                Ok(sample)
-            },
-            &target,
-        )
-        .and_then(|value| {
-            ensure!(selected.current()? == target, "native event target changed");
-            check()?;
-            Ok(value)
-        });
+        let result = if live && args["review_steps"] == true {
+            let mut io = Reviewed::new(&selected, &marker, &target, &check, Some(&mut monitor));
+            let result = guided::execute(&program, size, &mut io);
+            io.finish(result).map(|mut out| {
+                out["pack"] = json!(program.name);
+                out["digest"] = json!(program.digest);
+                out
+            })
+        } else {
+            let mut n = 0;
+            observe(
+                &program,
+                live,
+                check,
+                |req| {
+                    let sample = monitor.timed("capture", || selected.read(req))?;
+                    n += 1;
+                    monitor.frame_image(n, &sample.1)?;
+                    Ok(sample)
+                },
+                &target,
+            )
+            .and_then(|value| {
+                ensure!(selected.current()? == target, "native event target changed");
+                check()?;
+                Ok(value)
+            })
+        };
         let recorded = monitor.finish(&result);
         monitor.archive(&root);
         let _ = std::fs::remove_file(cancel);
@@ -234,4 +274,196 @@ pub(crate) fn execute(name: &str, args: &Value) -> Result<Value> {
     out["process_exe"] = json!(selected.exe);
     out["transport"] = json!("d3d11");
     Ok(out)
+}
+
+struct Reviewed<'a> {
+    selected: &'a Selection<'a>,
+    marker: &'a Path,
+    target: &'a Target,
+    check: &'a dyn Fn() -> Result<()>,
+    monitor: Option<&'a mut crate::monitor::Run>,
+    seq: u64,
+    frames: u32,
+    sent: u32,
+    start: Instant,
+}
+impl<'a> Reviewed<'a> {
+    fn new(
+        selected: &'a Selection<'a>,
+        marker: &'a Path,
+        target: &'a Target,
+        check: &'a dyn Fn() -> Result<()>,
+        monitor: Option<&'a mut crate::monitor::Run>,
+    ) -> Self {
+        Self {
+            selected,
+            marker,
+            target,
+            check,
+            monitor,
+            seq: 0,
+            frames: 0,
+            sent: 0,
+            start: Instant::now(),
+        }
+    }
+    fn verify(&self) -> Result<()> {
+        (self.check)()?;
+        ensure!(
+            self.selected.current()? == *self.target,
+            "native window changed"
+        );
+        crate::local_paths::access::require_full_access()?;
+        (self.check)()
+    }
+    fn accept(&mut self, seq: u64, pixels: &RgbImage) -> Result<()> {
+        ensure!(
+            seq > self.seq && pixels.dimensions() == self.target.size.into(),
+            "stale or resized native frame"
+        );
+        self.seq = seq;
+        self.frames += 1;
+        if let Some(m) = &mut self.monitor {
+            m.frame_image(self.frames, pixels)?;
+        }
+        (self.check)()
+    }
+    fn review(&mut self, action: &Action) -> Result<String> {
+        self.verify()?;
+        let pin = &self.selected.pin;
+        let Reply::StepReview { id, ready: false } = agent_request(
+            pin,
+            Request::ReviewStep {
+                target: self.target.clone(),
+                action: action.clone(),
+            },
+        )?
+        else {
+            bail!("missing child review")
+        };
+        let until = Instant::now() + Duration::from_secs(45);
+        loop {
+            (self.check)()?;
+            ensure!(Instant::now() < until, "step review expired");
+            match agent_request(pin, Request::StepStatus { id: id.clone() })? {
+                Reply::StepReview { ready: true, .. } => {
+                    self.verify()?;
+                    return Ok(id);
+                }
+                Reply::StepReview { ready: false, .. } => {
+                    if let Some(m) = &mut self.monitor {
+                        m.review_heartbeat()?;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                _ => bail!("invalid step review"),
+            }
+        }
+    }
+    fn finish(&self, result: Result<Value>) -> Result<Value> {
+        let checked = result.and_then(|value| {
+            self.verify()?;
+            Ok(value)
+        });
+        let mut out = match checked {
+            Ok(value) => value,
+            Err(e) if self.sent > 0 && !self.marker.try_exists()? => {
+                json!({"reason":"native_step_interrupted","handoff":true,"detail":e.to_string().chars().take(200).collect::<String>(),"progress_confirmed":false})
+            }
+            Err(e) => {
+                return Err(e.context(format!(
+                    "{} confirmed message pairs; do not replay",
+                    self.sent
+                )));
+            }
+        };
+        out["mode"] = json!("live");
+        out["input_dispatched"] = json!(self.sent > 0);
+        out["dispatched_actions"] = json!(self.sent);
+        out["frames"] = json!(self.frames);
+        out["elapsed_us"] = json!(self.start.elapsed().as_micros());
+        out["rewards_verified"] = json!(false);
+        out["physical_input"] = json!(false);
+        Ok(out)
+    }
+}
+impl Port for Reviewed<'_> {
+    fn frame(&mut self) -> Result<RgbImage> {
+        self.verify()?;
+        let (seq, img) = self.selected.read(Request::Frame {
+            target: self.target.clone(),
+        })?;
+        self.accept(seq, &img)?;
+        Ok(img)
+    }
+    fn send(
+        &mut self,
+        action: Action,
+        validate: impl FnOnce(&RgbImage, &RgbImage) -> Result<()>,
+    ) -> Result<()> {
+        super::control::check_action(&action, self.target.size)?;
+        let id = self.review(&action)?;
+        let ordinary = self.frame()?;
+        let target = self.target.clone();
+        let selected = self.selected;
+        let pin = &selected.pin;
+        let (seq, token, encoded) = match agent_request(
+            pin,
+            Request::ControlFrame {
+                target: target.clone(),
+            },
+        ) {
+            Ok(Reply::ControlFrame {
+                target: found,
+                sequence,
+                control_token,
+                png_base64,
+            }) if found == target => (sequence, control_token, png_base64),
+            Err(Failure::Unknown) | Ok(_) => {
+                crate::dispatch::record_pending(
+                    self.marker,
+                    json!({"format":2,"kind":"native_control","channel_id":self.selected.lane}),
+                )?;
+                bail!("native control frame unknown; no input attempted")
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let control = decode(&ordinary, &encoded)?;
+        self.accept(seq, &control)?;
+        validate(&ordinary, &control)?;
+        self.verify()?;
+        dispatch_once(self.marker, &self.selected.lane, false, || {
+            agent_request(
+                pin,
+                Request::ApplyStep {
+                    id,
+                    target,
+                    action,
+                    control_token: token,
+                },
+            )
+        })?;
+        self.sent += 1;
+        Ok(())
+    }
+    fn repeated(&mut self, label: &str, skill: Option<&str>) -> bool {
+        self.monitor
+            .as_mut()
+            .is_some_and(|m| m.should_stop_for_loop(label, skill))
+    }
+    fn record(&mut self, label: &str, skill: &str) -> Result<()> {
+        if let Some(m) = &mut self.monitor {
+            m.node(label.into());
+            if let Err(e) = m.action(Some(skill), self.frames, None) {
+                if skill != "wait" {
+                    crate::dispatch::record_pending(
+                        self.marker,
+                        json!({"format":2,"kind":"post_dispatch","channel_id":self.selected.lane}),
+                    )?;
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
 }

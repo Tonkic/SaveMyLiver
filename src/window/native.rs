@@ -3,7 +3,11 @@
 #[cfg(any(windows, test))]
 mod control;
 #[cfg(any(windows, test))]
+mod direction;
+#[cfg(any(windows, test))]
 mod entry;
+#[cfg(any(windows, test))]
+mod guided;
 #[cfg(any(windows, test))]
 mod preview;
 #[cfg(windows)]

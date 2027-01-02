@@ -141,6 +141,91 @@ impl Panel {
                     self.selection = None;
                     return;
                 }
+                let day = self
+                    .weekday
+                    .get_or_insert_with(crate::script_engine::calendar::today);
+                ui.add_space(surface::GAP);
+                ui.collapsing("每周计划", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, name) in ["一", "二", "三", "四", "五", "六", "日"]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            if ui.selectable_value(day, i, name).changed() {
+                                self.calendar_message.clear();
+                            }
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if controls::outlined_pill(ui, "载入当天", false, true).clicked() {
+                            let result = Store::open()
+                                .and_then(|store| store.day(*day, &link.approved))
+                                .and_then(|items| {
+                                    items
+                                        .iter()
+                                        .map(|item| {
+                                            self.tasks
+                                                .iter()
+                                                .find(|t| {
+                                                    t.task_id == item["task_id"]
+                                                        && t.digest == item["digest"]
+                                                })
+                                                .cloned()
+                                                .ok_or_else(|| anyhow::anyhow!("任务已变化"))
+                                        })
+                                        .collect::<Result<Vec<_>>>()
+                                });
+                            self.calendar_message = match result {
+                                Ok(items) if items.is_empty() => {
+                                    chosen.clear();
+                                    "当天没有计划"
+                                }
+                                Ok(items) => {
+                                    *chosen = items;
+                                    "已载入，请核对顺序"
+                                }
+                                Err(_) => {
+                                    chosen.clear();
+                                    "无法载入，请核对脚本版本和分身授权"
+                                }
+                            }
+                            .into();
+                        }
+                        let save = controls::outlined_pill(
+                            ui,
+                            "保存当天",
+                            false,
+                            full && !chosen.is_empty(),
+                        )
+                        .clicked();
+                        let clear = controls::outlined_pill(ui, "清空当天", false, full).clicked();
+                        if save || clear {
+                            let mut items = Vec::new();
+                            if save {
+                                items.extend(
+                                    chosen
+                                        .iter()
+                                        .map(|t| json!({"task_id":t.task_id,"digest":t.digest})),
+                                );
+                            }
+                            self.calendar_message =
+                                match crate::local_paths::access::require_full_access().and_then(
+                                    |()| Store::open()?.save_day(*day, &Value::Array(items)),
+                                ) {
+                                    Ok(()) if clear => {
+                                        chosen.clear();
+                                        "已清空当天计划"
+                                    }
+                                    Ok(()) => "已保存，未启动脚本",
+                                    Err(_) => "未能保存，请复核清单和权限",
+                                }
+                                .into();
+                        }
+                    });
+                    if !self.calendar_message.is_empty() {
+                        ui.label(&self.calendar_message);
+                    }
+                });
                 ui.add_space(surface::GAP);
                 controls::list_panel(ui, |ui| {
                     for task in self.tasks.iter().filter(|t| link.permits(t)) {

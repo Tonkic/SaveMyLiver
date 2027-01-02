@@ -71,7 +71,7 @@ fn control_token_valid(value: &str) -> bool {
         && value.parse::<u64>().is_err()
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Action {
     InvokeButton { x: u32, y: u32, name: String },
@@ -105,6 +105,19 @@ pub(crate) enum Request {
         run_id: String,
     },
     TargetList,
+    ReviewStep {
+        target: Target,
+        action: Action,
+    },
+    StepStatus {
+        id: String,
+    },
+    ApplyStep {
+        id: String,
+        target: Target,
+        action: Action,
+        control_token: String,
+    },
     Frame {
         target: Target,
     },
@@ -176,6 +189,10 @@ pub(crate) enum Reply {
     /// Both messages returned, the original window answered a barrier and
     /// the target GUI thread retained no capture. Not a game-state receipt.
     WindowPair,
+    StepReview {
+        id: String,
+        ready: bool,
+    },
     Input {
         release: Release,
     },
@@ -201,6 +218,9 @@ impl Request {
             Self::Track { .. } | Self::QueueStatus { .. } => Operation::Track(Builtin),
             Self::Stop { .. } | Self::QueueStop { .. } => Operation::Stop(Builtin),
             Self::TargetList => Operation::WindowList,
+            Self::ReviewStep { .. } | Self::StepStatus { .. } | Self::ApplyStep { .. } => {
+                Operation::WindowMessages
+            }
             Self::Frame { .. } => Operation::D3d11,
             Self::Input {
                 action: Action::MoveRelative { .. },
@@ -228,6 +248,8 @@ impl Request {
                 | Self::Stop { .. }
                 | Self::Track { .. }
                 | Self::ControlFrame { .. }
+                | Self::ReviewStep { .. }
+                | Self::ApplyStep { .. }
                 | Self::Input { .. }
         )
     }
@@ -249,6 +271,26 @@ impl Request {
             }
             Self::Track { run_id } | Self::Stop { run_id } => crate::queue::token(run_id),
             Self::Frame { target } | Self::ControlFrame { target } => target.valid(),
+            Self::StepStatus { id } => super::valid_id(id),
+            Self::ReviewStep { target, action } | Self::ApplyStep { target, action, .. } => {
+                let valid = match action {
+                    Action::Click { x, y } => {
+                        crate::input_control::Stroke::click(*x, *y, target.size).is_some()
+                    }
+                    Action::Key { vk, hold_ms } => {
+                        crate::input_control::Stroke::key(*vk, *hold_ms).is_some()
+                    }
+                    _ => false,
+                };
+                valid
+                    && target.valid()
+                    && match self {
+                        Self::ApplyStep {
+                            id, control_token, ..
+                        } => super::valid_id(id) && control_token_valid(control_token),
+                        _ => true,
+                    }
+            }
             Self::Input {
                 target,
                 control_token,
@@ -316,6 +358,11 @@ impl Request {
             (Self::Track { run_id } | Self::Stop { run_id }, Reply::Run { run_id: found, .. }) => {
                 run_id == found
             }
+            (Self::ReviewStep { .. }, Reply::StepReview { id, ready: false }) => {
+                super::valid_id(id)
+            }
+            (Self::StepStatus { id }, Reply::StepReview { id: found, .. }) => found == id,
+            (Self::ApplyStep { .. }, Reply::WindowPair) => true,
             (Self::TargetList, Reply::Targets(rows)) => targets_valid(rows),
             (
                 Self::ControlFrame { target },

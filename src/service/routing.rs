@@ -67,6 +67,12 @@ pub(super) fn schema(name: &str, fields: &mut Value) {
     } else {
         return;
     }
+    if matches!(name, "game_navigate" | "game_align" | "event_execute") {
+        fields["review_steps"] = json!({"type":"boolean","const":true,"description":"仅桌面分身。活动输入或定向按键导航需逐步在分身内确认，每次重新核对画面。"});
+        if name != "event_execute" {
+            fields["confirm_input"] = json!({"type":"boolean","const":true});
+        }
+    }
     if name == "game_input" {
         fields["confirm_input"] =
             json!({"type":"boolean","const":true,"description":"桌面分身必须明确确认本次操作。"});
@@ -122,6 +128,17 @@ pub(super) fn select(name: &str, args: &mut Value) -> Result<Route> {
         || WINDOW.contains(&name)
     {
         let backend = args.as_object_mut().unwrap().remove("backend");
+        if args.get("review_steps").is_some()
+            || (matches!(name, "game_navigate" | "game_align")
+                && args.get("confirm_input").is_some())
+        {
+            ensure!(
+                args.get("session").is_some()
+                    && args["confirm_input"] == true
+                    && args["review_steps"] == true,
+                "reviewed steps require native session and explicit confirmation"
+            );
+        }
         let route = if name == "game_targets"
             && only(args, &["include_yomori_tools"])
             && args["include_yomori_tools"] != true

@@ -6,6 +6,15 @@ from tools.check_architecture import policy_violations, references, scan, violat
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_reviewed_decisions_cannot_send_or_fallback_directly(self):
+        for owner in ('window/native/guided.rs', 'window/native/direction.rs'):
+            for code in ('crate::yomori::Local::new();', 'use crate::session_agent::Request;',
+                         'Action::MoveRelative { dx, dy }', 'super::runtime::execute();',
+                         'crate::window_delivery::prepare();', 'dispatch_once();'):
+                self.assertTrue(list(policy_violations(owner, code)), (owner, code))
+        for code in ('crate::scripts::run();', 'super::client::execute();', 'use crate::yomori;'):
+            self.assertTrue(list(policy_violations('scripts/providers/watch.rs', code)))
+
     def test_native_batch_only_reads_reports_and_pins(self):
         owner = 'native_host/batch.rs'
         for bad in ('use crate::yomori::Local;', 'crate::window::run();', 'use super::worker;',

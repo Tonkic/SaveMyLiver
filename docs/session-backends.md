@@ -21,6 +21,16 @@
 
 失败、授权过期、断开或结果不明时不要重提整批。关闭管理器或停止查询不是取消队列。队列不导入原有通道、账号或日历，不跨分身，不在代理重启后自动续跑。脚本退出和释放都不证明游戏目标达成。实际执行仍需在目标 Windows 环境验收。
 
+## 保存和载入每周计划
+
+在 **脚本 → 本机队列** 勾选任务后，展开 **每周计划**。选择星期，再选 **保存当天**。保存会替换该星期的清单，不启动脚本。**清空当天** 只删除该星期的计划，不删除脚本。
+
+选择 **载入当天** 后，检查编号和顺序，再选 **核对队列**。周计划只保存任务 ID 和摘要，不保存授权。任一项停用、换版或没有本次授权时，不会载入不完整的清单。请重新连接分身并核准脚本。没有定时启动或跨账户执行。
+
+通过 MCP 查询时，给 `script_tasks` 传 `provider:"builtin"`、原 `session` 和 `day:"today"`，或使用 `mon`、`tue`、`wed`、`thu`、`fri`、`sat`、`sun`。`today` 使用本机日期，`weekday` 为周一至周日的 1–7。查询结果不是启动许可。
+
+用 `script_patrol` 的 `action:"queue_watch"`、`provider:"builtin"`、原 `session` 和 `batch_id` 等待进度。`timeout_secs` 为 1–120 秒，默认 15 秒。`watch_reason` 区分换项 `advanced`、待核实释放 `review_release`、正在停止 `stopping`、终态 `terminal` 和超时 `timeout`。超时不会停止或重跑脚本；终态仍要检查 `state` 和 `release`。这不是游戏内卡死或奖励检测。
+
 ## 只看窗口或取消授权
 
 - 只想核对程序和窗口大小：在分身里双击护肝酱，选择 **仅查看窗口** 并确认，回主桌面选择[查看窗口](agent-quickstart.md#列出分身窗口实验)。此权限最多 5 分钟，不能截图或启动脚本。
@@ -62,6 +72,16 @@
 - `game_targets` 传 `scope:"multi"` 查看其他 Windows 会话。`supported_states` 是可识别状态，`sessions` 是实际发现的会话。将一行的 `key` 作为 `game_connect` 的 `session`，另传 `confirm_connect:true`，只获取连接计划，不会建立连接。
 - `script_tasks` 传 `provider:"yomori"`、`action:"inventory"` 和 `channel_id` 查看旧通道协议清单。日历模式另传 `day`、`rule`，可用 `expected_revision` 限定修订号。日历查询只读，不能当作旧任务提交。
 
+## 在分身里逐步确认活动和导航
+
+先启用 **完全访问**，在分身内授权 **画面** 和 **点击与按键**。保持目标在分身前台。以下实验功能只适合支持定向窗口消息的程序，不模拟全局鼠标。请求都需要原 `session`、`process_exe`、`confirm_input:true` 和 `review_steps:true`。
+
+- `event_execute`：先用 `event_watch` 演练，再指定相同的 `pack` 和完整 `digest`。允许等待、子图、普通左键点击、点击后交接和受支持的单键交接。含预定位、原子点击、组合动作、序列或不支持的键时，首次输入前拒绝整包。只读演练不传 `review_steps`。
+- `game_align`：传 `color_blob`，以窗口中心为准，按偏差较大的轴短按方向键。`deadzone` 默认 5 像素。
+- `game_navigate`：传 `minimap`。`turn_to_heading` 使用 `target_heading_deg`（0 至小于 360）或 `minimap.target_blob`，二选一。`minimap_approach` 使用唯一的路标色块。左右键转向，每次 60 毫秒；朝向误差在 `angle_deadzone_deg`（默认 6 度）内时短按 `W`，`step_hold_ms` 为 50–500 毫秒，默认 120。`arrive_radius_px` 默认为小地图上的 8 像素，不是游戏世界距离。对准与导航的 `max_iterations` 默认 4，最多 12。
+
+每次操作前在分身内核对目标和动作，45 秒内答复。若焦点未回到原窗口、画面已变化或授权到期，操作会停止。操作后的消息回执不证明游戏响应。若返回 `native_step_interrupted`，请查看 `dispatched_actions` 并核对现场，不能直接重跑。不要代为确认登录、交易或资源消耗。
+
 ## 脚本包格式
 
 目录只包含 `task.json`（例如 `{"task_id":"demo","name":"示例","version":1}`）、`config.json`（JSON 对象，最多 256 KiB）和 `runner.exe`（独立 Windows x64 程序，最多 64 MiB）。
@@ -70,4 +90,4 @@
 
 ## 限制
 
-原生授权、窗口捕获、定向操作、脚本执行和多会话登录仍需在目标 Windows 环境实测。普通观察帧不是控制许可。分身不支持批量操作、组合键、拖动、视角对准、导航或活动图输入。失败时不改用主桌面、全局键鼠或其他后端。
+原生授权、窗口捕获、定向操作、脚本执行和多会话登录仍需在目标 Windows 环境实测。普通观察帧不是控制许可。原生分身不支持批量直接输入、拖动、相对鼠标、屏幕信标接近或无人值守的活动输入。多账户会话只供查看或手动登录，不能共用原生分身授权。失败时不改用主桌面、全局键鼠或其他后端。

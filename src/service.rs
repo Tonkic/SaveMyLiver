@@ -66,7 +66,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "script_patrol",
-        "按通道巡检。status 查交接，wait 超时不停脚本。用 channel_id 和任务 ID task 做 check 预检；start 启动，attach 只挂接。修改需 full+confirm_input，恢复还须原 run_id、确认释放和 pre_check.require 双帧复核。",
+        "桌面分身传 provider:builtin、原 session、batch_id 和 queue_watch，只读等待换项、释放或终态。旧通道用 status 查交接，wait 超时不停脚本；check 预检，start 启动，attach 挂接。修改需 full+confirm_input，恢复还须核实原实例和释放。",
         json!({"action":{"type":"string","enum":["check","status","wait","experience","start","attach","block","reconnect","resolve","resume"]},"channel_id":text,"task":text,"run_id":text,"confirm_input":yes,"confirm_released":yes,"confirm_resolved":yes,"verified_success":yes,"pre_check":{"type":"object"},"timeout_secs":{"type":"integer","minimum":1,"maximum":3600}}),
         &["action"],
         false,
@@ -123,7 +123,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_align",
-        "仅 full 模式可用：通用视觉伺服视角对准工具（需 Yomori 3.2.20+ move_relative）。在实时显存/截图帧中用 color_blob（RGB/HSV 连通域）或 template（多尺度边缘模板）定位目标质心，通过比例阻尼闭环将目标对准 reference_point（默认窗口中心）并双帧确认；传 calibrate:true 可自动测算相机灵敏度 gain 与轴向反转。目标丢失、歧义、超时或连续无响应立即停止。",
+        "仅 full。桌面分身须 confirm_input:true 和 review_steps:true，按唯一 color_blob 相对窗口中心的偏差逐步确认方向键。旧通道用 move_relative，支持色块、模板、比例阻尼与 calibrate 标定。目标丢失、歧义、超时或无响应时停止。",
         json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"color_blob":{"type":"object"},"template":{"type":"object"},"base_size":{"type":"array","items":{"type":"integer","minimum":8},"minItems":2,"maxItems":2},"reference_point":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"axis":{"type":"string","enum":["xy","x_only","y_only"]},"deadzone":{"type":"number","minimum":1.0,"maximum":500.0},"deadzone_y":{"type":"number","minimum":1.0,"maximum":500.0},"gain":{"type":"number","minimum":0.01,"maximum":20.0},"gain_x":{"type":"number","minimum":0.01,"maximum":20.0},"gain_y":{"type":"number","minimum":0.01,"maximum":20.0},"invert_x":flag,"invert_y":flag,"max_step_delta":{"type":"integer","minimum":1,"maximum":4000},"steps":{"type":"integer","minimum":1,"maximum":100},"step_delay_ms":{"type":"integer","minimum":0,"maximum":200},"button":{"type":"string","enum":["left","right","middle"]},"max_iterations":{"type":"integer","minimum":1,"maximum":60},"timeout_secs":{"type":"integer","minimum":1,"maximum":60},"settle_ms":{"type":"integer","minimum":0,"maximum":500},"calibrate":flag,"calibrate_pulse":{"type":"integer","minimum":10,"maximum":1000},"include_image":flag,"full_resolution":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840},"auto_connect":flag,"allow_busy_queue":flag,"force":flag}),
         &[],
         false,
@@ -184,7 +184,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_navigate",
-        "仅 full 模式可用：通用 3D 闭环导航工具（需 Yomori 3.2.20+ move_relative 与 key hold_ms）。支持三种纯数据驱动模式：turn_to_heading（按小地图朝向角转向指定罗盘角或路标方位，默认自动排除路标像素环带干扰 exclude_target_mask，传 calibrate:true 可自动标定 deg_gain）、minimap_approach（小地图对准路标并按距离比例前进，含障碍卡死检测、可选 unstuck_keys 侧移脱困与双帧到达确认）、beacon_approach（屏幕信标居中并前进，arrive_min_area 使用色块实际像素数或缩放后模板框面积，含障碍卡死检测）。均支持视觉 stop_on。信标到达和 stop_on 各自需要连续两帧命中。目标/朝向丢失、无响应、卡死或 STOP 立即停止。",
+        "仅 full。桌面分身传 confirm_input:true、review_steps:true，按小地图逐步确认左右键转向或 W 短步接近，支持 turn_to_heading、minimap_approach，最多 12 步。旧通道用 move_relative，另支持 beacon_approach、标定、脱困和视觉 stop_on。到达需双帧复核，丢失、异常或 STOP 停止。",
         nav_props,
         &["mode"],
         false,
@@ -261,7 +261,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "event_execute",
-        "执行活动包。普通包 standard 需本机批准摘要和 confirm_input:true，full 可免。实验试跑和含 sequence 的图都需显式 digest、confirm_input:true 和 D3D11 控制租约，不能关闭循环保护。整包序列预检在本次图输入循环前执行，不说明同轮其他调用的结果。实验试跑另需 full、本轮 activity_id、experiment、有效 watch_id 和 trial_id；不得传 allow_busy_queue 或 ignore_loop。中断不重放。",
+        "执行活动包。桌面分身须 full、原 session、process_exe、digest 和 confirm_input:true；简单点击、单键另需 review_steps:true 并在分身逐步确认，不支持序列。旧通道普通包 standard 须批准摘要和确认，full 可免。实验或 sequence 需明确摘要、确认和 D3D11 租约。实验另需 full、本轮 activity_id、experiment、有效 watch_id 和 trial_id。不重放。",
         json!({"target":text,"channel":text,"channel_id":text,"process_exe":text,"auto_connect":flag,"pack":text,"digest":text,"candidate":text,"confirm_input":yes,"cache_frames":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":600},"ignore_loop":flag,"allow_busy_queue":flag}),
         &["pack"],
         false,

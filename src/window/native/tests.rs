@@ -308,6 +308,15 @@ fn watch_requires_distinct_matching_frames_and_never_requests_control() -> Resul
             .to_string()
             .contains("unsupported")
     );
+    let mut reviewed = live.clone();
+    reviewed["review_steps"] = json!(true);
+    approve(&p, &reviewed, target().size, true, true)?;
+    assert!(approve(&p, &reviewed, target().size, false, true).is_err());
+    let mut raw = p.raw.clone();
+    raw["nodes"][0]["preposition"] = json!(true);
+    let unsupported = crate::modules::Program::from_reader("sample", |_| Ok(raw.clone()))?;
+    reviewed["digest"] = json!(unsupported.digest);
+    assert!(approve(&unsupported, &reviewed, target().size, true, true).is_err());
     for (second, changed, success) in [
         (10, false, false),
         (9, false, false),

@@ -33,7 +33,22 @@ fn builtin(name: &str, args: &Value) -> Result<Value> {
         .as_str()
         .context("explicit builtin action required")?;
     match (name, action) {
-        ("script_tasks", "list" | "status") => fields(args, &["session"])?,
+        ("script_tasks", "list" | "status") => fields(args, &["session", "day"])?,
+        ("script_patrol", "queue_watch") => {
+            fields(args, &["session", "batch_id", "timeout_secs"])?;
+            crate::queue::batch_id(&args["batch_id"])?;
+            let timeout = args
+                .get("timeout_secs")
+                .map_or(Some(15), Value::as_u64)
+                .filter(|s| (1..=120).contains(s))
+                .context("invalid native patrol timeout")?;
+            #[cfg(windows)]
+            return super::watch::wait(timeout, || {
+                native_request(&pin, "script_run", "queue_status", args)
+            });
+            #[cfg(not(windows))]
+            let _ = timeout;
+        }
         ("script_run", "queue") => {
             fields(args, &["session", "items", "confirm_input"])?;
             crate::queue::reviewed_items(&args["items"])?;
@@ -142,7 +157,24 @@ fn native_request(pin: &SessionKey, name: &str, action: &str, args: &Value) -> R
     let live = native_session::discover_runtime()?;
     route(std::slice::from_ref(&live), pin, op)?;
     match native_session::agent_request(pin, request)? {
-        Reply::Tasks(tasks) => Ok(json!({"session":pin,"tasks":tasks})),
+        Reply::Tasks(tasks) => {
+            if let Some(day) = args.get("day") {
+                let index = match day.as_str() {
+                    Some("today") => crate::script_engine::calendar::today(),
+                    Some(name) => ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+                        .iter()
+                        .position(|s| *s == name)
+                        .context("invalid weekday")?,
+                    None => bail!("invalid weekday"),
+                };
+                let rows = serde_json::to_value(tasks)?;
+                let items = crate::script_engine::Store::open()?
+                    .day(index, rows.as_array().context("missing approved tasks")?)?;
+                Ok(json!({"session":pin,"weekday":index+1,"tasks":items,"input_authorized":false}))
+            } else {
+                Ok(json!({"session":pin,"tasks":tasks}))
+            }
+        }
         Reply::Batch(batch) => {
             let mut result = serde_json::to_value(&batch)?;
             result["session"] = json!(pin);

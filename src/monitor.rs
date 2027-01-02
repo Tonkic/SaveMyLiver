@@ -189,6 +189,14 @@ impl Run {
     pub fn node(&mut self, label: String) {
         self.data["node"] = json!(label);
     }
+    #[cfg(windows)]
+    pub(crate) fn review_heartbeat(&mut self) -> Result<()> {
+        if self.last.elapsed() >= Duration::from_secs(3) {
+            self.publish()?;
+        }
+        Ok(())
+    }
+
     pub fn action(&mut self, skill: Option<&str>, n: u32, receipt: Option<&Value>) -> Result<()> {
         let entry = json!({"node":self.data["node"],"skill":skill,"frame":n,"elapsed_ms":self.start.elapsed().as_millis()});
         let steps = self.data["actions"]

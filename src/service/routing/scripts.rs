@@ -9,13 +9,17 @@ pub(super) fn schema(name: &str, fields: &mut Value) {
     if name == "script_tasks" {
         fields["action"] = json!({"type":"string","enum":["list","status","inventory"],
             "description":"builtin 默认 list。Yomori 原入口省略；显式 provider:yomori + inventory 查协议清单，须 channel_id，日历另传 day、rule。"});
-        fields["day"] = json!({"type":"string"});
+        fields["day"] = json!({"type":"string","description":"builtin list 可选 today 或 mon 至 sun，仅读取已核准的本机周计划；旧通道日历另传 rule。"});
         fields["rule"] = json!({"type":"string"});
         fields["expected_revision"] = json!({"type":"integer","minimum":0});
         return;
     }
     let actions = fields["action"]["enum"].as_array_mut().unwrap();
     actions.push(json!("track"));
+    if name == "script_patrol" {
+        actions.push(json!("queue_watch"));
+        fields["batch_id"] = json!({"type":"string","description":"本机 queue_watch 只读等待本代批次换项、等待释放或结束，超时不停止。"});
+    }
     if name == "script_run" {
         actions.extend([json!("queue"), json!("queue_status"), json!("queue_stop")]);
         fields["items"] = json!({"type":"array","minItems":1,"maxItems":16,
@@ -84,7 +88,14 @@ pub(super) fn select(name: &str, args: &mut Value) -> Result<Route> {
                     && (name != "script_tasks" || args.get("action").is_none())
                     && !matches!(
                         args["action"].as_str(),
-                        Some("track" | "snapshot" | "queue" | "queue_status" | "queue_stop")
+                        Some(
+                            "track"
+                                | "snapshot"
+                                | "queue"
+                                | "queue_status"
+                                | "queue_stop"
+                                | "queue_watch"
+                        )
                     ),
                 "unsupported Yomori script options"
             );
@@ -107,6 +118,28 @@ fn builtin(name: &str, args: &mut Value) -> Result<()> {
         });
     }
     match (name, args["action"].as_str()) {
+        ("script_tasks", Some("list")) if args.get("day").is_some() => {
+            ensure!(
+                only(args, &["provider", "session", "action", "day"])
+                    && matches!(
+                        args["day"].as_str(),
+                        Some("today" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")
+                    ),
+                "invalid native weekday"
+            );
+        }
+        ("script_patrol", Some("queue_watch")) => {
+            ensure!(
+                only(
+                    args,
+                    &["provider", "session", "action", "batch_id", "timeout_secs"]
+                ) && args
+                    .get("timeout_secs")
+                    .is_none_or(|t| t.as_u64().is_some_and(|s| (1..=120).contains(&s))),
+                "invalid native patrol"
+            );
+            crate::queue::batch_id(&args["batch_id"])?;
+        }
         ("script_tasks", Some("list" | "status")) => {
             ensure!(
                 only(args, &["provider", "session", "action"]),

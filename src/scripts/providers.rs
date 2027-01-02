@@ -5,6 +5,8 @@
 //! unknown; only an explicit settle call may clear the local run ownership.
 
 mod client;
+#[cfg(any(windows, test))]
+mod watch;
 pub(crate) use client::execute;
 
 #[cfg(windows)]

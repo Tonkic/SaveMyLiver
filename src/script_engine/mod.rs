@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
 };
 
+pub(crate) mod calendar;
 mod catalog;
 mod files;
 #[cfg(windows)]

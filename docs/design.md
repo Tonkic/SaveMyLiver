@@ -94,7 +94,9 @@
 | [窗口入口](../src/window.rs)和[运行上下文](../src/window/runtime.rs) | 分派请求，为活动绑定目标、锁、帧源和输入会话 | 不把持锁或观察当作输入授权，不改投其他后端 |
 | [活动编排](../src/modules/execution.rs) | 通过观察和派发接口核对后继、预算和试跑入口，决定推进、停止或交接 | 不连接控制器，不读像素，不管理租约 |
 | [只读观察](../src/window/observe.rs)和[条件等待](../src/window/wait.rs) | 分析画面或连续检查条件。多个静态区域共用一对新帧 | 不申请输入权，不以等待时间代替识别 |
-| [活动观察](../src/window/runtime/observation.rs)、[派发](../src/window/runtime/dispatch.rs)和[输入会话](../src/window/input.rs) | 双帧确认目标，按协议执行动作、记录回执并释放。分身[活动预览](../src/window/native/preview.rs)只读帧，执行时只支持等待和终点 | 不借用直接输入许可，不重放结果不明的动作 |
+| [活动观察](../src/window/runtime/observation.rs)、[派发](../src/window/runtime/dispatch.rs)和[输入会话](../src/window/input.rs) | 双帧确认目标，按协议执行动作、记录回执并释放。分身[活动预览](../src/window/native/preview.rs)只读帧 | 不借用直接输入许可，不重放结果不明的动作 |
+| [原生活动](../src/window/native/guided.rs)与[按键导航](../src/window/native/direction.rs) | 通过受限接口请求一次操作。[分身确认](../src/native_host/step.rs)绑定本代窗口和动作，答复后重新双帧检查 | 不将确认替代控制帧，不模拟相对鼠标，不接受跨账户授权 |
+| [周计划](../src/script_engine/calendar.rs)与[本机巡检](../src/scripts/providers/watch.rs) | 按星期保存有序任务和摘要，按原批次观察换项与释放状态 | 不保存授权，不自动启动、停止或恢复游戏 |
 | [异常交接](../src/window/handoff.rs)和[断点](../src/window/checkpoint.rs) | 清理后核对未决标记和停止条件。符合条件时允许原进程按原预算续跑一次 | 不从头重启，不把画面变化当作领取成功 |
 | [每日更新](../src/scripts/daily_update.rs) 和 [差异判断](../src/scripts/daily_update/plan.rs) | 按通道和项目核对旧版脚本任务；从空库存下载、升级托管入口或调整绑定。每次只让 Yomori 应用一项已确认的差异 | 不运行脚本、不自动启用新任务、不编辑日历或保存第二套队列。配置摘要不是输入许可。 |
 | [脚本页检查](../src/desktop/onboarding/quick.rs) 与[每日启动](../src/scripts/daily_start.rs) | 后台核对旧版任务、预设和通道。本人确认后持锁复核摘要和顺序，按单通道和明确任务 ID 一次提交给 Yomori。回执不明保留未决标记 | 不按名称或序号派发，不替用户启用、连接或改日历，不把提交当成游戏成功。复核期间不要从其他入口编辑队列。 |
@@ -105,7 +107,7 @@
 | [派发协调](../src/dispatch.rs)、[目标登记](../src/targets.rs)和[本机管理](../src/admin.rs) | 管理独占锁和标记，读写本机别名，管理插件 | 不从登记、持锁或清除标记推断窗口身份或输入释放 |
 | [Yomori 回环客户端](../src/yomori.rs) | HTTP JSON-RPC、新旧双协议能力探测、主控拉起、帧请求与 `yomori_call` 透传 | 不判定业务成功，不替代 Yomori 管理每日任务 |
 
-Agent 负责理解目标、规划流程、观察画面和修复活动。实机只用宿主直接提供的 SML MCP 工具，图片通过 MCP `content` 中的 `image` 块交付，不经文件或第三方工具中转。工具缺失或显存图像不可用时停止，不直连 Yomori。每日任务与脚本队列由 Yomori 原生承载，Agent 经 SML 交接。SML 执行器负责确定性的活动图匹配与租约回收，新增游戏不应修改 Rust 匹配分支，活动包保持纯数据声明，不携带可执行代码。`standard` 模式下活动摘要与实机执行需本机显式审阅授权；`full` 模式不解除副会话隔离、单输入源、租约释放和反作弊/凭据边界。
+Agent 负责理解目标、规划流程、观察画面和修复活动。实机只用宿主直接提供的 SML MCP 工具，图片通过 MCP `content` 中的 `image` 块交付，不经文件或第三方工具中转。工具缺失或显存图像不可用时停止，不直连 Yomori。本机队列由桌面分身执行，旧通道的条件队列仍由 Yomori 承载。活动包保持纯数据声明，不携带可执行代码。`standard` 模式下活动摘要与实机执行需本机显式审阅授权；`full` 模式不解除副会话隔离、单输入源、租约释放和反作弊/凭据边界。
 
 [关键帧留档](../src/service/keyframe.rs)是单独的显式保存操作。它不改变普通观察、进程内识别缓存或计量记录的保存规则，也不授予输入权限。
 
