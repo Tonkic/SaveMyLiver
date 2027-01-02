@@ -15,7 +15,7 @@
 
 ## 活动停止
 
-**序列中断时不要整段重放。** 如果 MCP 返回 `isError:true`，且 `content` 中的错误文字以 `SML_SEQUENCE_PREFLIGHT:` 开头，表示[整包序列预检](../src/window/sequence.rs)在本次 `event_execute` 进入[输入循环](../src/window.rs)前拒绝执行。例如 `SML_SEQUENCE_PREFLIGHT: relative motion lacks a frame-bound lease receipt`。此时本次调用没有派发图动作，不能据此判断同轮其他调用。
+**序列中断时不要整段重放。** 如果 MCP 返回 `isError:true`，且 `content` 中的错误文字以 `SML_SEQUENCE_PREFLIGHT:` 开头，表示[整包序列预检](../src/window/sequence.rs)在本次 `event_execute` 进入[活动执行循环](../src/modules/execution.rs)前拒绝执行。例如 `SML_SEQUENCE_PREFLIGHT: relative motion lacks a frame-bound lease receipt`。此时本次调用没有派发图动作，不能据此判断同轮其他调用。
 
 没有这个前缀或无法辨认失败阶段时，先核对同次运行和未决标记，确认逐键、鼠标和租约释放，再看新画面。即使没有完整的 `sequence` 样本，也可能已经派发部分动作。`release_ack` 不是游戏命中或业务成功证明。参见[动作序列和视觉触发](exploration.md#使用受限动作序列)。
 

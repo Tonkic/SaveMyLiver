@@ -3,6 +3,25 @@ use super::Program;
 use anyhow::{Result, ensure};
 use serde_json::Value;
 
+pub(crate) fn configure_overlays(mut program: Program, enabled: bool) -> Program {
+    if enabled && let Some(root) = program.graphs.get_mut(&program.name) {
+        for n in &mut root.nodes {
+            if n.template.is_none()
+                && !n.white_text
+                && n.mask.is_none()
+                && n.anchors
+                    .iter()
+                    .any(|a| a.template.is_none() && !a.white_text && a.mask.is_none())
+            {
+                for anchor in &mut n.anchors {
+                    anchor.adaptive_contrast = anchor.template.is_some();
+                }
+            }
+        }
+    }
+    program
+}
+
 pub(crate) fn max_budget(full: bool) -> usize {
     if full { 512 } else { 32 }
 }

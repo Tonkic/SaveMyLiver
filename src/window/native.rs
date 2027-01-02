@@ -4,6 +4,8 @@
 mod control;
 #[cfg(any(windows, test))]
 mod entry;
+#[cfg(any(windows, test))]
+mod preview;
 #[cfg(windows)]
 mod runtime;
 #[cfg(test)]

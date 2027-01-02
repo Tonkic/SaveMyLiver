@@ -14,6 +14,10 @@ code:
     - src/ocr_onnx.rs
     - src/ocr_text.rs
     - src/window/align.rs
+    - src/window/observe.rs
+    - src/window/screens.rs
+    - src/window/geometry.rs
+    - src/window/motion.rs
     - src/steering.rs
     - src/window/tracking.rs
     - src/window/navigate.rs
@@ -31,6 +35,8 @@ code:
 
 `steering::correction` 只计算位移。对准与导航共用 `window/tracking.rs` 的匹配和相对位移适配器，不互调。观察和等待通过 `OcrEngineMode::language` 决定默认语言，不直接探测引擎文件。
 
-`window::motion_access` 在锁内复核目标。`commands` 列窗可产生新引用，`check_pinned_window` 只用新快照核验唯一窗口、通道、身份和客户区，不返回新引用。激活后复核前台，操作仍绑定原引用。取帧或重开失败时 `MotionLog` 保留已派发动作，不补发。
+`window/observe.rs` 的 `analyze` 通过 `Screens` 和 `Stream` 读取画面。`window/screens.rs` 装配只读帧源，`geometry.rs` 处理坐标。多区域分析共用一对帧；OCR 与图像一起返回时，编码已读帧，不另取画面。
+
+`window/lifecycle.rs` 的 `motion_access` 在锁内复核目标。`commands` 列窗可产生新引用，`check_pinned_window` 只用新快照核验唯一窗口、通道、身份和客户区，不返回新引用。激活后复核前台，操作仍绑定原引用。取帧或重开失败时 `window/motion.rs` 的 `MotionLog` 保留已派发动作，不补发。
 
 回归：`analysis_returns_auto_mask_and_method_scores`、`beacon_needs_two_consecutive_hits_of_the_same_condition` 及 `src/window/recognition_tests.rs` 的合成用例。

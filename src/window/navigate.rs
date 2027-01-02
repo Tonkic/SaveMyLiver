@@ -10,13 +10,30 @@ use super::tracking::{
     Detection, Matcher, RelativeDispatchOpts, dispatch_relative_v2, parse_positive_f64,
     parse_reference_point,
 };
-use super::*;
+use super::{
+    commands::{self, normalize_key_v2},
+    geometry,
+    lifecycle::motion_access,
+    motion::{MotionLog, motion_capture, motion_image},
+};
 use crate::recognition::{
     MAX_COLOR_BLOB_PIXELS, MinimapHeadingSpec, estimate_minimap_heading, normalize_angle_360,
     shortest_angle_diff, union_rect,
 };
 use crate::steering::{AxisMode, ServoConfig, ServoController, correction};
+use crate::{
+    frames::{self, Target},
+    yomori::{Backend, Local},
+};
 use anyhow::bail;
+use anyhow::{Context, Result, ensure};
+use image::RgbImage;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NavMode {
@@ -1223,7 +1240,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             .context("minimap spec required for turn_to_heading and minimap_approach")?;
         let mut spec: MinimapHeadingSpec = serde_json::from_value(raw.clone())?;
         if let Some(base) = args.get("base_size") {
-            scale_minimap_spec(&mut spec, base, t.size)?;
+            geometry::scale_minimap_spec(&mut spec, base, t.size)?;
         }
         let validated = spec.validate(t.size)?;
         if mode == NavMode::MinimapApproach {

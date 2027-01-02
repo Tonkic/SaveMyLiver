@@ -3,16 +3,14 @@ use super::control::check_action;
 use crate::{
     backend::{BackendKind, Id, SessionKey},
     dispatch,
-    modules::{Cursor, Program, scene},
-    session_agent::{Action, Failure, Reply, Request, Target, TargetInfo},
+    modules::Program,
+    session_agent::{Action, Failure, Reply, Target, TargetInfo},
 };
 use anyhow::{Context, Result, bail, ensure};
-use image::RgbImage;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 pub(super) struct Selection<'a> {
@@ -248,105 +246,4 @@ pub(super) fn approve(
         );
     }
     Ok(())
-}
-
-/// The only frame request reachable from a watch or a wait-only graph is Frame.
-/// Reuse the dependency cursor and node matcher, including ambiguity checks.
-pub(super) fn observe(
-    program: &Program,
-    live: bool,
-    check: impl Fn() -> Result<()>,
-    mut read: impl FnMut(Request) -> Result<(u64, RgbImage)>,
-    target: &Target,
-) -> Result<Value> {
-    let start = Instant::now();
-    let [width, height] = target.size;
-    let area = [0, 0, width, height];
-    let mut cursor = Cursor::new(program)?;
-    let mut previous = None;
-    let mut transition = None;
-    let mut frames = 0u32;
-    let mut seq = 0;
-    let mut trace = Vec::new();
-    let mut next = |deadline: Option<Instant>| -> Result<RgbImage> {
-        let ready = || -> Result<()> {
-            check()?;
-            ensure!(
-                deadline.is_none_or(|d| Instant::now() < d),
-                "transition timeout; handoff"
-            );
-            Ok(())
-        };
-        ready()?;
-        let (stamp, img) = read(Request::Frame {
-            target: target.clone(),
-        })?;
-        ready()?;
-        ensure!(
-            stamp > seq && img.dimensions() == (width, height),
-            "stale or resized native frame"
-        );
-        seq = stamp;
-        Ok(img)
-    };
-    loop {
-        let graph = cursor.graph();
-        let a = next(transition)?;
-        frames += 1;
-        if scene::previous_only(graph, previous, &a, area)? {
-            continue;
-        }
-        let node = scene::hit(graph, &a, area)?;
-        ensure!(cursor.accepts(&node.id), "unexpected state; handoff");
-        drop(a);
-        let b = next(transition)?;
-        frames += 1;
-        scene::confirm(graph, previous, node, &b, area)?;
-        check()?;
-        ensure!(
-            transition.is_none_or(|d| Instant::now() < d),
-            "transition timeout; handoff"
-        );
-        let label = cursor.label(node);
-        cursor.visit(node);
-        let reason = if node.skill.is_none() {
-            if !cursor.finish()? {
-                previous = None;
-                transition = None;
-                continue;
-            }
-            "confirmed"
-        } else {
-            ensure!(cursor.permits(node), "budget exhausted");
-            match node.skill.as_deref() {
-                Some("wait") => {
-                    cursor.advance(node)?;
-                    trace.push(label);
-                    previous = Some(node);
-                    transition = Some(
-                        Instant::now() + Duration::from_millis(node.transition_ms.unwrap_or(15000)),
-                    );
-                    continue;
-                }
-                Some("click" | "click_handoff") if !live => "before_click",
-                Some("key_handoff") if !live => "before_key",
-                Some("sequence") if !live => "before_sequence",
-                _ => bail!("unsupported native event action"),
-            }
-        };
-        let mut out = json!({"mode":if live {"live"} else {"watch"}, "transport":"d3d11",
-            "reason":reason,"node":label,"trace":trace,"frames":frames,"elapsed_us":start.elapsed().as_micros(),
-            "pack":program.name,"digest":program.digest,"input_authorized":false,"input_dispatched":false,"rewards_verified":false});
-        match reason {
-            "before_click" => {
-                out["click"] = json!(node.click);
-                out["atomic_click"] = json!(node.atomic_click);
-                out["preposition"] = json!(node.preposition);
-            }
-            "before_key" => out["key"] = json!(node.key),
-            "before_sequence" => out["cost"] = json!(node.cost()),
-            _ => out["graph_terminal"] = json!(node.id),
-        }
-        return Ok(out);
-    }
 }

@@ -1,7 +1,10 @@
-use super::*;
 use crate::anchors::fingerprint;
+use crate::modules::scene::{hit, matches_node};
 use crate::{event::validate, modules::Program};
+use anyhow::Result;
 use image::Rgb;
+use image::RgbImage;
+use serde_json::{Value, json};
 
 fn graph() -> Value {
     let digest = "a".repeat(64);

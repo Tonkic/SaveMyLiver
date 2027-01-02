@@ -1,6 +1,25 @@
 //! Bounded actions under the caller's channel lock, control stream and lease.
-use super::*;
-use crate::event::{Node, sequence::Command};
+use super::{
+    input::{Input, send},
+    trigger,
+};
+use crate::{
+    event::{
+        Graph, Node,
+        sequence::{Command, Gate},
+    },
+    frames,
+    modules::scene::hit,
+    yomori::Backend,
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+#[cfg(test)]
+use {
+    super::input::with_input,
+    std::time::{SystemTime, UNIX_EPOCH},
+};
 
 pub(super) fn preflight(p: &crate::modules::Program, lease: bool, confirmed: bool) -> Result<()> {
     for a in p
@@ -69,6 +88,50 @@ pub(super) struct Sequence<'a> {
     pub frames: &'a mut u32,
 }
 impl Sequence<'_> {
+    fn gate(
+        &mut self,
+        input: &mut Input<impl Backend>,
+        source: &mut frames::Source,
+        gate: &Gate,
+        end: Instant,
+        check: &impl Fn() -> Result<()>,
+    ) -> Result<Value> {
+        let deadline = end.min(Instant::now() + Duration::from_millis(gate.timeout_ms));
+        let area = crate::recognition::union_rect(self.area, gate.region);
+        source.set_area(area)?;
+        let mut detector = trigger::Detector::default();
+        let [x, y, w, h] = gate.region;
+        loop {
+            check()?;
+            ensure!(Instant::now() < deadline, "visual deadline");
+            let f = input.frame(source)?;
+            *self.frames += 1;
+            ensure!(
+                hit(self.graph, &f.pixels, area)?.id == self.node.id,
+                "lost static guard"
+            );
+            let crop =
+                image::imageops::crop_imm(&f.pixels, x - area[0], y - area[1], w, h).to_image();
+            let found = detector.observe(
+                gate,
+                &crop,
+                f.meta["sourceSeq"]
+                    .as_u64()
+                    .context("missing source sequence")?,
+                trigger::age(&f.meta)?,
+            )?;
+            check()?;
+            ensure!(
+                Instant::now() < deadline && trigger::age(&f.meta)? <= gate.max_age_ms,
+                "late visual result"
+            );
+            if found {
+                source.set_area(self.area)?;
+                return Ok(f.meta);
+            }
+        }
+    }
+
     fn confirm(
         &mut self,
         input: &mut Input<impl Backend>,

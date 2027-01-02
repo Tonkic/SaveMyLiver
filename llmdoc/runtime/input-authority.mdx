@@ -23,6 +23,6 @@ code:
 
 ## 改目标重查
 
-从 `src/window.rs` 的 `checked_window_ref` 追到 `src/window_identity.rs` 的 `WindowIdentity::same_window`。身份字段必须一致。前置检查要求引用相同；后置检查还要核实前台状态，引用变化后须有有效绑定或未变的非零进程或窗口标识。类名相同不足以改投。即使引用未变，代次变化也要拒绝。回归入口：`reference_rotation_needs_an_unchanged_nonzero_identifier`、`public_identity_needs_both_fields_and_never_crosses_generations`。
+从 `src/window/lifecycle.rs` 的 `checked_window_ref` 追到 `src/window_identity.rs` 的 `WindowIdentity::same_window`。身份字段必须一致。前置检查要求引用相同；后置检查还要核实前台状态，引用变化后须有有效绑定或未变的非零进程或窗口标识。类名相同不足以改投。即使引用未变，代次变化也要拒绝。回归入口：`reference_rotation_needs_an_unchanged_nonzero_identifier`、`public_identity_needs_both_fields_and_never_crosses_generations`。
 
 操作已派发但结果不明时保留证据，不补点。恢复依据见 `docs/evidence-memory.md` 的「队列状态与未决标记恢复」。这些是源码阅读线索，不是实机验收记录。

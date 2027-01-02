@@ -1,58 +1,24 @@
 //! Full-access direct window input executed exclusively through Yomori's isolated session backend.
-use super::*;
-use anyhow::bail;
-
-#[derive(Debug, Clone)]
-pub(crate) enum DirectAction {
-    Click {
-        point: [u32; 2],
-        button: String,
-        hold_ms: u64,
-        pre_hover_ms: u64,
-        preposition: bool,
-        atomic: bool,
-        double: bool,
+use super::{
+    commands::{self, DirectAction, normalize_key_v2},
+    handoff::capture_handoff,
+    input::{Input, click_receipt, send, with_input},
+    lifecycle::{
+        after_input, check_activation, check_pinned_window, checked_window_ref, direct_access,
     },
-    Move {
-        point: [u32; 2],
-    },
-    MoveRelative {
-        dx: i32,
-        dy: i32,
-        steps: Option<u32>,
-        step_delay_ms: Option<u64>,
-        button: Option<String>,
-    },
-    Drag {
-        from: [u32; 2],
-        to: [u32; 2],
-        button: String,
-        hold_ms: u64,
-        steps: u32,
-    },
-    Wheel {
-        point: [u32; 2],
-        delta: i64,
-    },
-    Key {
-        key: String,
-        hold_ms: u64,
-    },
-    Chord {
-        keys: Vec<String>,
-        hold_ms: u64,
-    },
-    Type {
-        text: String,
-    },
-    Wait {
-        ms: u64,
-    },
-    Raw {
-        action: String,
-        params: serde_json::Map<String, Value>,
-    },
-}
+};
+use crate::{
+    dispatch::direct_guard,
+    frames::{self, Target},
+    yomori::{Backend, Local},
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 fn parse_coord(item: &Value, field: &str, label: &str) -> Result<u32> {
     let raw = item[field]
@@ -86,7 +52,7 @@ fn parse_hold(raw: Option<u64>) -> Result<u64> {
     Ok(ms)
 }
 
-pub(crate) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAction>> {
+pub(super) fn parse_actions(args: &Value, size: [u32; 2]) -> Result<Vec<DirectAction>> {
     let items: Vec<&Value> = match (args.get("action"), args.get("actions")) {
         (Some(single), None) => {
             ensure!(single.is_object(), "action must be an object");
@@ -412,7 +378,7 @@ fn press_button(
     Ok(())
 }
 
-pub(crate) fn run_actions<B: Backend, F>(
+fn run_actions<B: Backend, F>(
     api: &B,
     guard: &Path,
     stop: &Path,
@@ -644,7 +610,7 @@ fn direct_capture_target(api: &Local, t: &Target, commands: bool) -> Result<Targ
     after_input(api, t)
 }
 
-pub(crate) fn run_actions_v2<B: Backend>(
+fn run_actions_v2<B: Backend>(
     api: &B,
     guard: &Path,
     stop: &Path,
@@ -1166,8 +1132,11 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
 
 #[cfg(test)]
 mod tests {
+    use super::super::lifecycle::rebound_ref;
     use super::*;
+    use crate::{binding::identity, frames::Transport};
     use std::cell::RefCell;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     struct MockBackend {
         calls: RefCell<Vec<Value>>,

@@ -1,8 +1,22 @@
 //! Read-only VRAM-driven wait primitive (`game_wait`): waits for scene readiness, stability,
 //! visual change, anchor/pack match, color blob, or OCR text with dual-frame confirmation.
-use super::*;
+use super::geometry;
 use crate::recognition::{ColorBlobSpec, find_color_blob, ocr_contains_in_frame, union_rect};
+use crate::{
+    anchors::{anchor, validate_mask},
+    frames::{self, Target},
+    modules::scene::matches_node,
+    queue,
+    yomori::Local,
+};
 use anyhow::bail;
+use anyhow::{Context, Result, ensure};
+use image::RgbImage;
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WaitMode {
@@ -278,7 +292,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
     }
 
     let explicit_region = if args.get("region").is_some_and(|v| !v.is_null()) {
-        let r = recording::map_region(args, t.size)?;
+        let r = geometry::map_region(args, t.size)?;
         ensure!(
             r[2] > 0
                 && r[3] > 0
@@ -388,7 +402,7 @@ pub(super) fn execute(root: &Path, api: &Local, t: &Target, args: &Value) -> Res
             } else if let Some(sr) = spec.search_region
                 && let Some(base) = args.get("base_size")
             {
-                spec.search_region = Some(recording::map_region(
+                spec.search_region = Some(geometry::map_region(
                     &json!({"region": sr, "base_size": base}),
                     t.size,
                 )?);
@@ -610,6 +624,7 @@ fn wait_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frames::Transport;
     use image::Rgb;
 
     #[test]

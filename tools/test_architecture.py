@@ -6,6 +6,28 @@ from tools.check_architecture import policy_violations, references, scan, violat
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_shared_data_types_do_not_grant_control(self):
+        for code in ('crate::frames::with_source(api, t, true, area, run);',
+                     'use crate::frames::{Frame, Source as Capture};', 's.next_with_lease(id, n);'):
+            self.assertTrue(list(policy_violations('window/observe.rs', code)))
+        for operation in ('ControlFrame', 'Input'):
+            self.assertTrue(list(policy_violations('window/native/preview.rs', f'Request::{operation} {{}}')))
+        self.assertFalse(list(policy_violations('window/native/preview.rs', 'Request::Frame { target }')))
+        self.assertTrue(list(policy_violations('modules/execution.rs', 'std::time::Instant::now();')))
+
+    def test_activity_loop_and_read_only_modes_do_not_select_providers(self):
+        for path in ('modules/execution.rs', 'window/observe.rs', 'window/geometry.rs',
+                     'window/native/preview.rs'):
+            for code in ('use crate::yomori::Local;', 'super::input::with_input();',
+                         'use super::{direct, runtime};', 'crate::window::run();',
+                         'use crate::plugins;', 'std::fs::read(path);'):
+                with self.subTest(path=path, code=code):
+                    self.assertTrue(list(policy_violations(path, code)))
+        for code in ('use crate::frames::Source;', 'crate::monitor::Run::begin();',
+                     'use crate::recognition;', 'use crate::dispatch;'):
+            self.assertTrue(list(policy_violations('modules/execution.rs', code)))
+        self.assertFalse(list(policy_violations('modules/execution.rs', 'use super::Cursor; use crate::event::Node;')))
+
     def test_rules_cannot_construct_providers_or_dispatch_sibling_business(self):
         for owner, bad in [
             ('service/catalog.rs', 'use super::{ports::PackReader, adapters::Runtime};'),

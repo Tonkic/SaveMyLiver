@@ -7,6 +7,7 @@ code:
     - src/frames/native.rs
     - src/frames/native/**/*.rs
     - src/frames/contract.rs
+    - src/window/lifecycle.rs
     - src/gpu.rs
     - src/vision.rs
 ---
@@ -15,6 +16,6 @@ code:
 
 - `src/frames/contract.rs` 定义目标、帧和新鲜度。`src/frames.rs` 检查流和帧身份，调用 `src/gpu.rs` 读纹理，再向主控归还并核对回执。释放本地纹理同步对象不代表主控确认归还。不能只凭源序号授权操作。
 - `src/vision.rs` 处理图片输出与 MCP 封装。PNG 或 JPEG 是交付编码，不说明采集用了哪种传输。要求显存链路时，打开或读取失败就停，不降级截图。首次只读打开的特定拒绝回执和控制流失败不是同一类，不能把重试扩展到输入或重开。
-- 输入后 `src/window.rs` 的 `restart_capture` 编排旧流退役、原窗口复核和重开。`retire_stream` 要核实同一流的关闭确认；执行器负责重新确认窗口，帧源只重开原目标。`accept_reopen` 核对通道、代次、尺寸、显卡、格式和控制模式。任一步失败都不复用旧流或重放手势。
+- 输入后 `src/window/lifecycle.rs` 的 `restart_capture` 编排旧流退役、原窗口复核和重开。`retire_stream` 要核实同一流的关闭确认；执行器负责重新确认窗口，帧源只重开原目标。`accept_reopen` 核对通道、代次、尺寸、显卡、格式和控制模式。任一步失败都不复用旧流或重放手势。
 
-回归：`src/tests.rs` 的 `gpu_slot_and_release_identity` 与 `src/window.rs` 的 `post_input_lifecycle_stops_at_first_failure`。帧协议测试不能证明宿主已把图片交给模型。
+回归：`src/tests.rs` 的 `gpu_slot_and_release_identity` 与 `src/window/lifecycle.rs` 的 `post_input_lifecycle_stops_at_first_failure`。帧协议测试不能证明宿主已把图片交给模型。

@@ -1,9 +1,109 @@
 //! Translate one already-authorized action per request. Never retry a gesture or
 //! carry a window's coordinates over to a desktop target.
-use super::*;
-use crate::yomori::receipts::{self, Delivery};
-use anyhow::bail;
+use crate::yomori::{
+    Backend,
+    receipts::{self, Delivery},
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::path::Path;
 use uuid::Uuid;
+
+#[derive(Debug, Clone)]
+pub(super) enum DirectAction {
+    Click {
+        point: [u32; 2],
+        button: String,
+        hold_ms: u64,
+        pre_hover_ms: u64,
+        preposition: bool,
+        atomic: bool,
+        double: bool,
+    },
+    Move {
+        point: [u32; 2],
+    },
+    MoveRelative {
+        dx: i32,
+        dy: i32,
+        steps: Option<u32>,
+        step_delay_ms: Option<u64>,
+        button: Option<String>,
+    },
+    Drag {
+        from: [u32; 2],
+        to: [u32; 2],
+        button: String,
+        hold_ms: u64,
+        steps: u32,
+    },
+    Wheel {
+        point: [u32; 2],
+        delta: i64,
+    },
+    Key {
+        key: String,
+        hold_ms: u64,
+    },
+    Chord {
+        keys: Vec<String>,
+        hold_ms: u64,
+    },
+    Type {
+        text: String,
+    },
+    Wait {
+        ms: u64,
+    },
+    Raw {
+        action: String,
+        params: serde_json::Map<String, Value>,
+    },
+}
+
+fn stateless_receipt(reply: Value) -> Result<Value> {
+    if crate::exploration_evidence::active() {
+        crate::exploration_evidence::receipt("stateless", &reply);
+        crate::exploration_evidence::check()
+            .context("delivery or release unconfirmed; check input status")?;
+    }
+    Ok(reply)
+}
+
+pub(crate) fn normalize_key_v2(raw: &str) -> String {
+    let mut parts = vec![];
+    for part in raw.split('+') {
+        let trimmed = part.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let mapped = match lower.as_str() {
+            "esc" | "escape" => "Esc".to_owned(),
+            "enter" | "return" => "Enter".to_owned(),
+            "space" => "Space".to_owned(),
+            "tab" => "Tab".to_owned(),
+            "backspace" => "Backspace".to_owned(),
+            "up" => "Up".to_owned(),
+            "down" => "Down".to_owned(),
+            "left" => "Left".to_owned(),
+            "right" => "Right".to_owned(),
+            "ctrl" | "control" => "Ctrl".to_owned(),
+            "alt" => "Alt".to_owned(),
+            "shift" => "Shift".to_owned(),
+            "win" | "meta" | "super" => "Win".to_owned(),
+            s if s.starts_with('f')
+                && s.len() >= 2
+                && s[1..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                s.to_ascii_uppercase()
+            }
+            s if s.len() == 1 && s.bytes().all(|b| b.is_ascii_alphabetic()) => {
+                s.to_ascii_uppercase()
+            }
+            _ => trimmed.to_owned(),
+        };
+        parts.push(mapped);
+    }
+    parts.join("+")
+}
 
 #[derive(Debug)]
 struct Settled(&'static str, Value);
@@ -138,8 +238,8 @@ fn text_ok(text: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
 }
 
-pub(super) fn preflight(actions: &[direct::DirectAction]) -> Result<()> {
-    use direct::DirectAction::*;
+pub(super) fn preflight(actions: &[DirectAction]) -> Result<()> {
+    use DirectAction::*;
     for action in actions {
         match action {
             Raw { .. } => bail!("commands protocol requires typed actions, not raw"),
@@ -240,6 +340,7 @@ fn translate(p: &Value, origin: [u32; 2]) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::direct;
     use super::*;
     use std::cell::Cell;
     const REF: &str = "0123456789abcdef0123456789abcd+/";

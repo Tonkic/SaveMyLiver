@@ -1,16 +1,32 @@
 //! The source validates control identity and frame return before this detector runs.
-use super::*;
+use crate::anchors::anchor;
 use crate::event::sequence::{Gate, Test};
 use crate::recognition::{self, OcrEngineMode};
+use anyhow::{Context, Result, ensure};
+use image::RgbImage;
+use serde_json::Value;
+#[cfg(test)]
+use {
+    super::{input::with_input, sequence},
+    crate::yomori::Backend,
+    serde_json::json,
+    std::time::{SystemTime, UNIX_EPOCH},
+};
 #[derive(Default)]
-struct Detector {
+pub(super) struct Detector {
     seq: u64,
     baseline: Option<String>,
     previous: Option<f64>,
     streak: usize,
 }
 impl Detector {
-    fn observe(&mut self, gate: &Gate, image: &RgbImage, seq: u64, age: u64) -> Result<bool> {
+    pub(super) fn observe(
+        &mut self,
+        gate: &Gate,
+        image: &RgbImage,
+        seq: u64,
+        age: u64,
+    ) -> Result<bool> {
         ensure!(seq > self.seq && age <= gate.max_age_ms, "stale gate frame");
         self.seq = seq;
         let local = [0, 0, image.width(), image.height()];
@@ -81,51 +97,6 @@ pub(super) fn age(meta: &Value) -> Result<u64> {
             .context("missing capture time")?,
     )
     .context("capture clock changed")
-}
-impl sequence::Sequence<'_> {
-    pub(super) fn gate(
-        &mut self,
-        input: &mut Input<impl Backend>,
-        source: &mut frames::Source,
-        gate: &Gate,
-        end: Instant,
-        check: &impl Fn() -> Result<()>,
-    ) -> Result<Value> {
-        let deadline = end.min(Instant::now() + Duration::from_millis(gate.timeout_ms));
-        let area = recognition::union_rect(self.area, gate.region);
-        source.set_area(area)?;
-        let mut detector = Detector::default();
-        let [x, y, w, h] = gate.region;
-        loop {
-            check()?;
-            ensure!(Instant::now() < deadline, "visual deadline");
-            let f = input.frame(source)?;
-            *self.frames += 1;
-            ensure!(
-                hit(self.graph, &f.pixels, area)?.id == self.node.id,
-                "lost static guard"
-            );
-            let crop =
-                image::imageops::crop_imm(&f.pixels, x - area[0], y - area[1], w, h).to_image();
-            let found = detector.observe(
-                gate,
-                &crop,
-                f.meta["sourceSeq"]
-                    .as_u64()
-                    .context("missing source sequence")?,
-                age(&f.meta)?,
-            )?;
-            check()?;
-            ensure!(
-                Instant::now() < deadline && age(&f.meta)? <= gate.max_age_ms,
-                "late visual result"
-            );
-            if found {
-                source.set_area(self.area)?;
-                return Ok(f.meta);
-            }
-        }
-    }
 }
 #[test]
 fn synthetic_crossings_are_directional_fresh_and_single_shot() -> Result<()> {

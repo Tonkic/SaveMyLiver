@@ -1,4 +1,4 @@
-use super::{control::*, entry::*};
+use super::{control::*, entry::*, preview::observe};
 use crate::{
     backend::{Id, SessionKey},
     session_agent::{Action, Failure, Release, Reply, Request, Target, TargetInfo},

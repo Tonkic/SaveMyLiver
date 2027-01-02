@@ -8,6 +8,10 @@ relations:
 code:
   paths:
     - src/window.rs
+    - src/window/runtime.rs
+    - src/window/runtime/*.rs
+    - src/window/input.rs
+    - src/window/handoff.rs
     - src/window/direct.rs
     - src/window/native.rs
     - src/window/native/**/*.rs
@@ -19,7 +23,9 @@ code:
 
 # 窗口执行：先确认，再派发，再复核
 
-`src/window.rs` 的 `run` 分流观察、直接输入、导航和活动执行。目标、尺寸、最新帧和控制权必须指向同一副会话。`checked_window_ref` 复查窗口；`full` 也不能切到主桌面。窗口同时只能有一个输入方。
+`src/window.rs` 的 `route` 分流观察、直接输入、导航和活动。`window/runtime.rs` 的 `Bound` 持锁装配帧源、输入会话和监控。`runtime/programs.rs` 分开处理普通包、候选和实验，备选包仅供只读演练。目标、尺寸、最新帧和控制权必须指向同一副会话。`full` 也不能切到主桌面。
+
+`modules::execution::drive` 决定是否推进。`runtime/observation.rs` 核对过渡和双帧，`runtime/dispatch.rs` 一次只消费一个确认结果。`input.rs` 管理租约、回执和未决标记。`native/preview.rs` 只请求普通帧，实际运行只允许等待和终点，不能借用直接输入授权。
 
 | 路径 | 要保护的边界 |
 | --- | --- |
@@ -27,8 +33,8 @@ code:
 | `window/native/runtime.rs`、`window/native/control/buttons.rs` | `invoke_button` 需要画面和标准按钮授权。按分身代次、前台窗口、两张新帧、客户区像素和完整控件名绑定，使用 UIA Invoke。仅接受 `ButtonInvoked`。 |
 | `input_control.rs`、`window_delivery.rs`、`native_host/worker.rs` | `click` 和 `key` 另需点击与按键授权。宿主注入定向投递器；只用一次许可，尝试按下后仅向原窗口清理一次。`WindowPair` 只证明消息对完成，不能证明游戏响应。未知结果不重放，活动图不继承授权。 |
 | `window/direct.rs`、`commands.rs` | 直接输入先核授权，再翻译已准许的动作；协议适配不能改投桌面或重试手势 |
-| `window/trigger.rs`、`sequence.rs` | 触发检测依赖已核实的帧，不能替代静态入口。动作共享调用者的通道锁、控制流、租约和预算；图格式见 `src/event/sequence.rs` |
+| `window/trigger.rs`、`sequence.rs` | `Detector` 只判断视觉条件，`Sequence::gate` 取帧并复核时效和静态守卫。动作共用通道锁、控制流、租约和预算；格式见 `src/event/sequence.rs` |
 
 **定位失败。** 遇到 `post_input_capture_failed` 先核对 `input_dispatched`。已派发就保留未知结果，重新确认释放与当前画面，不补点。要区分未派发、已发未确认、释放未确认，不能统一当作可重试错误。
 
-回归看 `src/window.rs` 的 `post_input_lifecycle_stops_at_first_failure` 和 `src/window_identity.rs` 的引用轮换测试。分支和子包预算另查活动图主题。
+`window/handoff.rs` 的 `Completion::finish` 在输入和帧流清理后检查能否交接。回归看 `failed_preposition_restart_does_not_claim_a_click` 和 `modules/execution/tests.rs` 的 `dispatch_is_recorded_before_restart_and_never_retried`。窗口复核另查 `window/lifecycle.rs`。

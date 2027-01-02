@@ -16,12 +16,13 @@
 | 脚本和窗口共用的目标定位 | [通道选择](../src/channel/selection.rs) → [只读定位](../src/binding.rs) `observe` 与[窗口探测](../src/binding/probe.rs)；[就绪判断](../src/channel/readiness.rs)另查队列 | 已绑定的通道消失不能改投同名通道。用[只读替身](../src/binding/tests.rs)验证定位不连接；脚本不能经辅助模块调用窗口执行器。 |
 | 一键每日 | [规则](../src/daily.rs) `launch` → [任务提供方](../src/scripts/daily_start.rs) → [共用提交](../src/scripts/submission.rs) | 锁内复核原顺序和摘要，未决回执不重提。不要从每日入口调用活动或接管业务。 |
 | 活动判断与导航 | [授权限制](../src/modules/activity.rs)、[同帧匹配](../src/modules/scene.rs)、[转向计算](../src/steering.rs)和[跟踪适配器](../src/window/tracking.rs) | 策略不打开窗口。前后帧不能拼凑锚点，检测到歧义不移动。 |
-| 活动包与执行 | [目录](../src/packs.rs)或[归档](../src/bundle.rs)提供图数据 → [模块解析器](../src/modules.rs)和[单图校验](../src/event.rs) → [执行游标](../src/modules/cursor.rs)，供[离线回放](../src/modules/simulation.rs)与[窗口执行](../src/window.rs)使用 | 解析器自己计算摘要，拒绝冲突的依赖。同一子图重复调用仍受上层预算限制。已派发但结果未知时保留证据，不补点。 |
+| 活动包与执行 | [目录](../src/packs.rs)或[归档](../src/bundle.rs)提供图数据 → [模块解析器](../src/modules.rs)和[单图校验](../src/event.rs) → [执行游标](../src/modules/cursor.rs)，供[离线回放](../src/modules/simulation.rs)与[活动编排](../src/modules/execution.rs) `drive` 使用 | 子图共享上层预算。用[替身测试](../src/modules/execution/tests.rs)检查演练停止点、派发顺序和断点续跑。编排不选择后端。 |
 | [探索记录](exploration.md) | [编排](../src/exploration.rs)、[受限事件](../src/exploration_evidence.rs)、[合成测试](../src/exploration/tests.rs) | 记录许可不传递到输入。未订阅不额外取帧，写入不得阻挡释放。 |
 | 操作示教 | [记录契约](../src/demonstration.rs) → [本机存储](../src/demonstration/store.rs)、[证据转换](../src/demonstration/draft.rs)和[合成用例](../src/demonstration/tests.rs) | 不接管输入，不从诊断日志反推操作；无法核对的步骤阻断整条草稿。 |
-| 窗口输入与交接 | [登记检查](../src/targets.rs) → [派发锁](../src/dispatch.rs) → [输入权规则](../src/queue/state.rs) `permits` → [窗口执行](../src/window.rs) `checked_window_ref`、[身份规则](../src/window_identity.rs) `same_window` | 拿锁后再核对状态。窗口输入不能借用巡检预检，引用变化不能只凭类名重新绑定，释放不明不重试。 |
+| 窗口输入与交接 | [窗口入口](../src/window.rs) → [运行上下文](../src/window/runtime.rs) `Bound::lock` → [目标复核](../src/window/lifecycle.rs) `checked_window_ref`、[身份规则](../src/window_identity.rs) `same_window` → [输入会话](../src/window/input.rs)和[交接收尾](../src/window/handoff.rs) | 拿[派发锁](../src/dispatch.rs)后按[输入权规则](../src/queue/state.rs)复核。不能借用巡检预检，不能只凭类名重新绑定。释放不明不重试。 |
 | 分身定向输入 | [一次性许可](../src/window/native/control.rs) → [输入契约](../src/input_control.rs) `deliver`；[分身宿主](../src/native_host/worker.rs)装配 [Windows 投递器](../src/window_delivery.rs) | 标准按钮与点击、按键分开授权。尝试按下后只向原窗口清理一次。回执不明不重放，不根据消息送达推断游戏进度。 |
-| 观察、识别与导航 | [帧契约](../src/frames/contract.rs)、[帧源](../src/frames.rs) `retire_stream`、`accept_reopen`、[窗口执行](../src/window.rs) `restart_capture`、[识别](../src/recognition.rs)、[导航](../src/window/navigate.rs) | 观察不授权输入。帧源不选窗口。用 `RetiredCapture` 替身检查关闭、复核、重开顺序；任一步失败都要停止，不重放输入。 |
+| 观察、识别与导航 | [只读分析](../src/window/observe.rs)和[帧提供方](../src/window/screens.rs)、[活动双帧复核](../src/window/runtime/observation.rs)、[识别](../src/recognition.rs)、[导航](../src/window/navigate.rs) | 观察不授权输入。多个区域共用一对帧，图像输出不得为同一次 OCR 另取一帧。 |
+| 输入后恢复帧流 | [动作派发](../src/window/runtime/dispatch.rs)、[窗口生命周期](../src/window/lifecycle.rs) `restart_capture`、[帧源](../src/frames.rs) `retire_stream`、`accept_reopen` | 用 `RetiredCapture` 替身检查关闭、复核、重开顺序。帧源不选窗口，重开失败也要保留派发证据，不重放输入。 |
 | 锚点与 OCR | [像素锚点](../src/anchors.rs) `validate_mask`、`anchor`， [文字行](../src/ocr_text.rs) `OcrLine::new`， [引擎选择](../src/recognition.rs) `recognize_ocr_with_engine` | 保留旧摘要、遮罩边界和文字坐标。离线分析不调用窗口执行器，ONNX 引擎不依赖上层识别代码。 |
 | AI 接管 | [接管规则](../src/service/takeover.rs) `Handoff` → [提供方](../src/service/adapters.rs) | 用原批次或[活动断点](../src/window/checkpoint.rs)。不重放输入，不猜测第三方程序进度。 |
 | 脚本创作 | [创作规则](../src/service/author.rs) `Scripts` → [提供方](../src/service/adapters.rs) | 复用图校验和离线推演；本机配置只生成待审副本，不授予输入权。 |
@@ -51,10 +52,13 @@ npx.cmd @tokenroll/llmdoc@3.9.0 show runtime/input-authority.mdx
 要检查新增文件是否漏掉，用 PowerShell 在仓库根目录运行以下命令。`unmappedFiles` 应为空；否则按真实职责补充主题和检索用例。路径命中只说明能找到阅读入口，不代表逐函数审阅、测试通过或已有游戏攻略。
 
 ```powershell
-$paths = @(git ls-files -- src tests tools build.rs .github/workflows event_packs examples catalog)
-$report = npx.cmd @tokenroll/llmdoc@3.9.0 context --files $paths --json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $null -eq $report.unmappedFiles) { throw '无法检查文档覆盖' }
-if ($report.unmappedFiles.Count) { $report.unmappedFiles; throw '存在未映射文件' }
+$paths = @(git ls-files -c -o --exclude-standard -- src tests tools build.rs .github/workflows event_packs examples catalog)
+for ($i = 0; $i -lt $paths.Count; $i += 80) {
+    $batch = $paths[$i..([Math]::Min($i + 79, $paths.Count - 1))]
+    $report = npx.cmd @tokenroll/llmdoc@3.9.0 context --files $batch --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $null -eq $report.unmappedFiles) { throw '无法检查文档覆盖' }
+    if ($report.unmappedFiles.Count) { $report.unmappedFiles; throw '存在未映射文件' }
+}
 ```
 
 ## 做一次小改动

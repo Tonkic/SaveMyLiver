@@ -104,6 +104,10 @@ LEAVES = {'anchors', 'ocr_text', 'window_identity', 'queue', 'dispatch', 'local_
 # Production rules may only read these types/helpers or the local port declarations.
 # Target names are intentionally independent of the diagram's display groups.
 POLICIES = {
+    'modules/execution.rs': {'Cursor', 'event'},
+    'window/observe.rs': {'geometry', 'anchors', 'frames', 'recognition', 'analysis'},
+    'window/geometry.rs': {'recognition'},
+    'window/native/preview.rs': {'event', 'modules', 'session_agent'},
     'channel/selection.rs': set(),
     'channel/readiness.rs': {'frames', 'queue'},
     'binding.rs': {'channel', 'frames', 'targets'},
@@ -146,6 +150,15 @@ def policy_violations(owner, text):
             yield f'src/{owner}:{line}: navigation must use shared capabilities'
         return
     allowed = POLICIES[owner]
+    # These adapters share data types with a more powerful API, not its operations.
+    restricted = {
+        'window/observe.rs': r'\b(?:with_source(?:_opts)?|next_with_lease|reopen_after_input|Source)\b',
+        'window/native/preview.rs': r'\b(?:ControlFrame|Input|agent_request|dispatch_once)\b',
+        'modules/execution.rs': r'\b(?:Instant|SystemTime|thread|sleep)\b',
+    }
+    if owner in restricted and (match := re.search(restricted[owner], code)):
+        line = code.count('\n', 0, match.start()) + 1
+        yield f'src/{owner}:{line}: forbidden capability {match[0]}'
     # Normalize relative paths so that grouped imports and aliases use the same parser.
     normalized = re.sub(r'\b(?:super\s*::\s*)+', 'crate::', code)
     for target, line in references(normalized):

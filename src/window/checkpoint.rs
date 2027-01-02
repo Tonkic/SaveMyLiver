@@ -100,7 +100,7 @@ impl Saved {
     }
 
     pub(super) fn frame(&self, meta: &Value, transport: &str) -> Result<()> {
-        super::fresh(meta)?;
+        crate::frames::fresh(meta)?;
         ensure!(
             transport == "d3d11" && meta["sessionGeneration"] == self.generation,
             "activity capture generation changed"
@@ -236,7 +236,7 @@ pub(crate) fn inspect(a: &Value) -> Result<Value> {
             && !crate::dispatch::patrol_path(&root, channel).try_exists()?,
         "stopped or unresolved patrol"
     );
-    let _guard = super::dispatch_guard_for(&root, Some(channel))?;
+    let _guard = crate::dispatch::dispatch_guard_for(&root, Some(channel))?;
     crate::dispatch::require_update_settled(&root)?;
     item.reviewed = true;
     Ok(
@@ -257,7 +257,7 @@ fn consume(map: &mut HashMap<String, Saved>, a: &Value) -> Result<Saved> {
     map.remove(id).context("checkpoint consumed")
 }
 
-pub(crate) fn resume(a: &Value) -> Result<Value> {
+pub(super) fn reviewed_request(a: &Value) -> Result<(Value, Saved)> {
     ensure!(
         a["confirm_released"] == true
             && a["confirm_resolved"] == true
@@ -275,7 +275,7 @@ pub(crate) fn resume(a: &Value) -> Result<Value> {
     };
     let request = json!({"target":saved.target.alias,"channel_id":saved.target.channel_id,"process_exe":saved.target.process_exe,
         "auto_connect":false,"pack":saved.pack,"digest":saved.digest,"confirm_input":true});
-    super::run_inner("event_execute", &request, None, Some(saved))
+    Ok((request, saved))
 }
 
 #[cfg(test)]
@@ -314,7 +314,7 @@ mod tests {
             adapter_luid: None,
             size: [64, 64],
             client_origin: [0, 0],
-            transport: super::super::Transport::D3d11,
+            transport: crate::frames::Transport::D3d11,
             approved: Default::default(),
             window_ref: Some("w".into()),
             window_identity: None,

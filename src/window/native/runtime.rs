@@ -1,5 +1,8 @@
 //! Windows controller. All IPC uses the caller's original authenticated pin.
-use super::entry::{Selection, absent, approve, direct_action, dispatch_once, observe, select};
+use super::{
+    entry::{Selection, absent, approve, direct_action, dispatch_once, select},
+    preview::observe,
+};
 use crate::{
     frames::native::{frame, targets},
     native_session::agent_request,
@@ -119,7 +122,7 @@ impl Selection<'_> {
             verify()
         });
         if let Err(error) = post {
-            crate::window::capture_handoff(&mut out, error);
+            crate::window::handoff::capture_handoff(&mut out, error);
         }
         Ok(out)
     }
@@ -184,8 +187,10 @@ pub(crate) fn execute(name: &str, args: &Value) -> Result<Value> {
             .get("adaptive_contrast")
             .map_or(Some(false), Value::as_bool)
             .context("invalid adaptive_contrast")?;
-        let program =
-            crate::window::configure_overlays(crate::plugins::get(key)?.program()?, adaptive);
+        let program = crate::modules::activity::configure_overlays(
+            crate::plugins::get(key)?.program()?,
+            adaptive,
+        );
         let size = program.graphs[key].size.context("visual pack required")?;
         approve(&program, args, size, full, live)?;
         let target = selected.current()?;

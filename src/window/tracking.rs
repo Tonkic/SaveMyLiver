@@ -1,8 +1,16 @@
 //! Shared visual targeting and relative motion adapters for both closed loops.
-use super::*;
+use super::{commands, geometry};
 use crate::recognition::{ColorBlobSpec, Template, find_color_blob};
+use crate::{
+    frames::Target,
+    yomori::{Backend, Local},
+};
 use anyhow::bail;
+use anyhow::{Context, Result, ensure};
+use image::RgbImage;
 use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{fs, path::Path, time::Duration};
 
 #[derive(Debug, Clone)]
 pub(crate) enum Detection {
@@ -56,7 +64,7 @@ impl Matcher {
                         "base_size requires color_blob.search_region or reference_point"
                     );
                     if let Some(sr) = spec.search_region {
-                        spec.search_region = Some(recording::map_region(
+                        spec.search_region = Some(geometry::map_region(
                             &json!({"region":sr,"base_size":base}),
                             frame_size,
                         )?);

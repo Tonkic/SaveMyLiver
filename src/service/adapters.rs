@@ -24,7 +24,7 @@ impl crate::exploration::Source for Runtime {
 }
 impl crate::exploration::Trial for Runtime {
     fn execute(&self, name: &str, args: &Value, program: modules::Program) -> Result<Value> {
-        crate::window::run_program(name, args, Some(program))
+        crate::window::run_program(name, args, program)
     }
 }
 
@@ -39,7 +39,7 @@ impl takeover::Handoff for Runtime {
         checkpoint::inspect(binding)
     }
     fn resume(&self, binding: &Value) -> Result<Value> {
-        checkpoint::resume(binding)
+        crate::window::resume(binding)
     }
 }
 
