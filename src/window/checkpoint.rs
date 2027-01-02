@@ -1,10 +1,10 @@
 //! A short-lived continuation belongs to this MCP process, not to caller-supplied JSON.
-use super::{Target, WindowIdentity};
 use crate::{
     event::Node,
     modules::{Cursor, Program},
     monitor, queue,
 };
+use crate::{frames::Target, window_identity::WindowIdentity};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{

@@ -59,7 +59,7 @@ impl Inventory for ControllerInventory {
         api.targets_overview()
     }
     fn windows(&self, args: &Value) -> Result<Value> {
-        window::list_windows(self.api()?, args, access::is_full_access()?)
+        crate::binding::list_windows(self.api()?, args, access::is_full_access()?)
     }
     fn registered(&self) -> Result<Value> {
         admin::targets_list()
@@ -71,8 +71,8 @@ impl Inventory for ControllerInventory {
 impl HandoffEvidence for Runtime {
     fn resolve_alias(&self, args: &Value) -> Result<String> {
         let root = local_paths::home()?;
-        let full = access::is_full_access_in(&root)?;
-        Ok(window::resolve_target(&root, &Local::new()?, args, full)?.alias)
+        access::access_mode_in(&root)?;
+        Ok(crate::binding::observe(&root, &Local::new()?, args, None)?.alias)
     }
     fn latest(&self, alias: &str) -> Result<Value> {
         repair::latest(alias)

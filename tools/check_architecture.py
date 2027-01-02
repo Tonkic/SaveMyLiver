@@ -97,13 +97,17 @@ def describe_path(path, edges):
 # Do not grandfather indirect routes through a new adapter.
 MODEL_BOUNDARY = {'packs', 'bundle', 'plugins', 'window', 'yomori', 'dispatch', 'targets',
                   'admin', 'channel', 'scripts', 'repair', 'service', 'desktop', 'frames', 'gpu', 'exploration'}
-NO_WINDOW = {'admin', 'channel', 'repair', 'targets', 'frames', 'vision', 'analysis'}
+NO_WINDOW = {'admin', 'channel', 'binding', 'scripts', 'repair', 'targets', 'frames', 'vision', 'analysis'}
 LEAVES = {'anchors', 'ocr_text', 'window_identity', 'queue', 'dispatch', 'local_paths',
           'exploration_evidence', 'input_control', 'daily', 'steering'}
 
 # Production rules may only read these types/helpers or the local port declarations.
 # Target names are intentionally independent of the diagram's display groups.
 POLICIES = {
+    'channel/selection.rs': set(),
+    'channel/readiness.rs': {'frames', 'queue'},
+    'binding.rs': {'channel', 'frames', 'targets'},
+    'binding/probe.rs': {'Inventory', 'frames', 'window_identity'},
     'daily.rs': set(), 'steering.rs': set(),
     'modules/activity.rs': {'Program'},
     'modules/scene.rs': {'event', 'anchors', 'recognition'},

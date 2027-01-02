@@ -2,13 +2,14 @@
 //! SML never stores script paths, presets, or a second daily queue; it coordinates
 //! single-input-owner handoff, bounded timeout, STOP abort, and read-only VRAM stop_watch.
 use crate::{
+    binding,
+    channel::{channel_ready, selection},
     dispatch,
     event::{Graph, Node},
-    frames,
+    frames::{self, Target},
     local_paths::access,
     packs,
     queue::{self, Access, QueueState, channel_queue, queue_state},
-    window::{self, Target},
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -285,30 +286,35 @@ fn sample_stall_frame(api: &Local, target: &Target) -> Result<Option<image::RgbI
     Ok(thumb)
 }
 
+fn stall_target(
+    root: &Path,
+    source: &impl binding::Inventory,
+    ch: &str,
+    args: &Value,
+    timeout: Option<Duration>,
+    watch: Option<&PreparedWatch>,
+) -> Option<Target> {
+    timeout?;
+    if let Some(watch) = watch {
+        return Some(watch.target.clone());
+    }
+    let query = json!({"process_exe":args["process_exe"]});
+    binding::observe(root, source, &query, Some(ch)).ok()
+}
+
 fn attach_optional_image(
     root: &Path,
     api: &Local,
     channel_id: Option<&str>,
     args: &Value,
-    full: bool,
     out: &mut Value,
 ) {
     if args["include_image"] != true {
         return;
     }
-    let mut target_args = json!({"auto_connect": false});
-    if let Some(ch) = channel_id {
-        target_args["channel_id"] = json!(ch);
-    } else if let Some(ch) = args.get("channel") {
-        target_args["channel"] = ch.clone();
-    } else if let Some(ch) = args.get("channel_id") {
-        target_args["channel_id"] = ch.clone();
-    }
-    if let Some(exe) = args.get("process_exe") {
-        target_args["process_exe"] = exe.clone();
-    }
+    let target_args = json!({"channel":args.get("channel").or_else(|| args.get("channel_id")), "process_exe":args["process_exe"]});
     let shot_args = crate::vision::forward_image_args(args);
-    match window::resolve_target(root, api, &target_args, full)
+    match binding::observe(root, api, &target_args, channel_id)
         .and_then(|t| crate::vision::capture(api, &t, &shot_args))
     {
         Ok(shot) => {
@@ -400,7 +406,7 @@ fn wait_channel(status: &Value, args: &Value) -> Result<String> {
                 .is_some_and(|rows| rows.len() == 1),
             "cannot identify queue channel; specify channel_id"
         );
-        window::resolve_channel_from_status(status, None)?.0
+        selection::select(status, None)?.0
     };
     ensure!(
         queue::token(&id)
@@ -473,9 +479,7 @@ fn resolve_optional_channel(status: &Value, args: &Value) -> Result<Option<Strin
         .or_else(|| args.get("channel_id"))
         .and_then(Value::as_str);
     match requested {
-        Some(req) => Ok(Some(
-            window::resolve_channel_from_status(status, Some(req))?.0,
-        )),
+        Some(req) => Ok(Some(selection::select(status, Some(req))?.0)),
         None => Ok(None),
     }
 }
@@ -742,10 +746,9 @@ fn anchors_area(items: &[AnchorWatch]) -> Result<[u32; 4]> {
 
 fn prepare_watch(
     root: &Path,
-    api: &Local,
+    api: &impl binding::Inventory,
     channel_id: &str,
     raw: &Value,
-    full: bool,
 ) -> Result<PreparedWatch> {
     let obj = raw
         .as_object()
@@ -783,18 +786,7 @@ fn prepare_watch(
             .context("stop_watch.stop_script_only must be boolean")?,
     };
 
-    let mut target_args = json!({"channel_id": channel_id, "auto_connect": false});
-    if let Some(t) = obj.get("target") {
-        target_args["target"] = t.clone();
-    }
-    if let Some(exe) = obj.get("process_exe") {
-        target_args["process_exe"] = exe.clone();
-    }
-    let target = window::resolve_target(root, api, &target_args, full)?;
-    ensure!(
-        target.channel_id == channel_id,
-        "stop_watch target belongs to a different channel"
-    );
+    let target = binding::observe(root, api, raw, Some(channel_id))?;
 
     let has_pack = obj.contains_key("pack");
     let has_packs = obj.contains_key("packs");
@@ -993,10 +985,9 @@ fn prepare_watch(
 
 fn prepare_pre_check(
     root: &Path,
-    api: &Local,
+    api: &impl binding::Inventory,
     channel_id: &str,
     raw: &Value,
-    full: bool,
 ) -> Result<PreparedPreCheck> {
     let obj = raw.as_object().context("pre_check must be a JSON object")?;
     ensure!(
@@ -1005,11 +996,11 @@ fn prepare_pre_check(
         "pre_check only supports reject_if and require"
     );
     let reject_if = match obj.get("reject_if") {
-        Some(v) if !v.is_null() => Some(prepare_watch(root, api, channel_id, v, full)?),
+        Some(v) if !v.is_null() => Some(prepare_watch(root, api, channel_id, v)?),
         _ => None,
     };
     let require = match obj.get("require") {
-        Some(v) if !v.is_null() => Some(prepare_watch(root, api, channel_id, v, full)?),
+        Some(v) if !v.is_null() => Some(prepare_watch(root, api, channel_id, v)?),
         _ => None,
     };
     ensure!(
@@ -1575,7 +1566,7 @@ pub fn run(args: &Value) -> Result<Value> {
         "status" => {
             let mut out = status_with_backend(&api, &root, args, proto.window_v2)?;
             let ch = out["channel_id"].as_str().map(str::to_owned);
-            attach_optional_image(&root, &api, ch.as_deref(), args, full, &mut out);
+            attach_optional_image(&root, &api, ch.as_deref(), args, &mut out);
             Ok(out)
         }
         "stop" => {
@@ -1597,7 +1588,7 @@ pub fn run(args: &Value) -> Result<Value> {
             {
                 out["remaining_windows"] = json!(windows);
             }
-            attach_optional_image(&root, &api, channel_id.as_deref(), args, full, &mut out);
+            attach_optional_image(&root, &api, channel_id.as_deref(), args, &mut out);
             Ok(out)
         }
         "wait" => {
@@ -1619,7 +1610,7 @@ pub fn run(args: &Value) -> Result<Value> {
                 if let Some(windows) = summarize_channel_windows(&api, proto.window_v2, Some(ch)) {
                     out["remaining_windows"] = json!(windows);
                 }
-                attach_optional_image(&root, &api, Some(ch), args, full, &mut out);
+                attach_optional_image(&root, &api, Some(ch), args, &mut out);
                 out
             };
             let mut tasks = TaskScope::default();
@@ -1635,30 +1626,18 @@ pub fn run(args: &Value) -> Result<Value> {
                 })));
             }
             let watch = if let Some(raw_watch) = args.get("stop_watch") {
-                Some(prepare_watch(&root, &api, ch, raw_watch, full)?)
+                Some(prepare_watch(&root, &api, ch, raw_watch)?)
             } else {
                 None
             };
             let post_check = if let Some(raw_post) = args.get("post_check")
                 && !raw_post.is_null()
             {
-                Some(prepare_pre_check(&root, &api, ch, raw_post, full)?)
+                Some(prepare_pre_check(&root, &api, ch, raw_post)?)
             } else {
                 None
             };
-            let stall_target = if stall_timeout.is_some() {
-                if let Some(w) = &watch {
-                    Some(w.target.clone())
-                } else {
-                    let mut ta = json!({"channel_id": ch, "auto_connect": false});
-                    if let Some(exe) = args.get("process_exe") {
-                        ta["process_exe"] = exe.clone();
-                    }
-                    window::resolve_target(&root, &api, &ta, full).ok()
-                }
-            } else {
-                None
-            };
+            let stall_target = stall_target(&root, &api, ch, args, stall_timeout, watch.as_ref());
             let stop_on_watch_match = watch.as_ref().is_none_or(|w| w.spec.stop_on_match);
             let watch_stop_script_only = watch.as_ref().is_some_and(|w| w.spec.stop_script_only);
             let mut out = monitor_queue(
@@ -1725,18 +1704,18 @@ pub fn run(args: &Value) -> Result<Value> {
                 },
                 |ch| {
                     let prepared_watch = match &watch_raw {
-                        Some(raw) => Some(prepare_watch(&root, &api, ch, raw, full)?),
+                        Some(raw) => Some(prepare_watch(&root, &api, ch, raw)?),
                         None => None,
                     };
                     let prepared_post = match &post_check_raw {
                         Some(raw) if !raw.is_null() => {
-                            Some(prepare_pre_check(&root, &api, ch, raw, full)?)
+                            Some(prepare_pre_check(&root, &api, ch, raw)?)
                         }
                         _ => None,
                     };
                     let pre = match &pre_check_raw {
                         Some(raw) if !raw.is_null() => {
-                            Some(prepare_pre_check(&root, &api, ch, raw, full)?)
+                            Some(prepare_pre_check(&root, &api, ch, raw)?)
                         }
                         _ => None,
                     };
@@ -1799,19 +1778,14 @@ pub fn run(args: &Value) -> Result<Value> {
                     "start_reply": start_reply
                 }));
             }
-            let stall_target = if stall_timeout.is_some() {
-                if let Some(w) = &prepared_watch {
-                    Some(w.target.clone())
-                } else {
-                    let mut ta = json!({"channel_id": channel_id, "auto_connect": false});
-                    if let Some(exe) = args.get("process_exe") {
-                        ta["process_exe"] = exe.clone();
-                    }
-                    window::resolve_target(&root, &api, &ta, full).ok()
-                }
-            } else {
-                None
-            };
+            let stall_target = stall_target(
+                &root,
+                &api,
+                &channel_id,
+                args,
+                stall_timeout,
+                prepared_watch.as_ref(),
+            );
             let stop_on_watch_match = prepared_watch.as_ref().is_none_or(|w| w.spec.stop_on_match);
             let watch_stop_script_only = prepared_watch
                 .as_ref()
@@ -1867,7 +1841,7 @@ pub fn run(args: &Value) -> Result<Value> {
             {
                 out["remaining_windows"] = json!(windows);
             }
-            attach_optional_image(&root, &api, Some(&channel_id), args, full, &mut out);
+            attach_optional_image(&root, &api, Some(&channel_id), args, &mut out);
             Ok(out)
         }
         other => bail!("unsupported action '{other}'"),
@@ -1882,11 +1856,9 @@ fn status_with_backend<B: Backend>(
 ) -> Result<Value> {
     let status = api.call("yomori_status", json!({"log_lines": 5}))?;
     let channel_id = resolve_optional_channel(&status, args)?;
-    let effective_ch = channel_id.clone().or_else(|| {
-        window::resolve_channel_from_status(&status, None)
-            .ok()
-            .map(|(id, _)| id)
-    });
+    let effective_ch = channel_id
+        .clone()
+        .or_else(|| selection::select(&status, None).ok().map(|(id, _)| id));
     let stop_exists = root.join("STOP").try_exists()?;
     let input_pending = match channel_id.as_deref() {
         Some(ch) => {
@@ -1992,7 +1964,7 @@ where
     };
 
     prepare_channel(&channel_id)?;
-    window::channel_ready(api, &channel_id, access)?;
+    channel_ready(api, &channel_id, access)?;
 
     // Validate stop_watch & evaluate pre_check BEFORE dispatching start so invalid specs
     // or blocked screens (e.g., modal popups) never launch scripts.
@@ -2042,6 +2014,49 @@ where
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn watch_and_stall_sampling_only_use_the_selected_inventory() -> Result<()> {
+        struct Snapshot(std::cell::Cell<usize>);
+        impl binding::Inventory for Snapshot {
+            fn status(&self) -> Result<Value> {
+                self.0.set(self.0.get() + 1);
+                Ok(json!({"channels":[{"id":"lane","name":"missing"}]}))
+            }
+            fn registration(
+                &self,
+                _: &Path,
+                _: &str,
+            ) -> Result<Option<crate::targets::StoredTarget>> {
+                panic!("not a registered alias")
+            }
+            fn supports_windows(&self) -> Result<bool> {
+                Ok(false)
+            }
+            fn list(&self, _: &str, _: Option<&str>) -> Result<Value> {
+                panic!("no enumeration")
+            }
+        }
+        let api = Snapshot(std::cell::Cell::new(0));
+        let root = Path::new(".");
+        let args = json!({"require":{"region":[0,0,16,16],"sha256":"a".repeat(64)}});
+        assert!(stall_target(root, &api, "lane", &args, None, None).is_none());
+        assert_eq!(api.0.get(), 0);
+        let check = prepare_pre_check(root, &api, "lane", &args)?;
+        let sample = stall_target(
+            root,
+            &api,
+            "lane",
+            &args,
+            Some(Duration::from_secs(10)),
+            check.require.as_ref(),
+        )
+        .unwrap();
+        assert_eq!(sample.channel_id, "lane");
+        assert_eq!(api.0.get(), 1);
+        assert!(prepare_pre_check(root, &api, "missing", &args).is_err());
+        Ok(())
+    }
 
     struct MockYomori {
         status_seq: RefCell<Vec<Value>>,

@@ -1,23 +1,21 @@
 //! Window identity and input ownership belong to the pinned backend, never to a pack.
 use crate::anchors::{anchor, validate_mask};
-use crate::frames::{self, Transport};
-pub(crate) use crate::frames::{Frame, Target, fresh};
+use crate::frames::{self, Frame, Target, Transport, fresh};
 use crate::modules::{
     activity,
     scene::{self, hit, matches_node},
 };
 use crate::{
+    binding::{self, identity},
+    channel::{channel_ready, channel_snapshot},
     dispatch::{direct_guard, dispatch_guard_for, dispatch_lock_for, input_pending_path},
     event::Graph,
     packs, queue,
     queue::Access,
-    targets::{self, StoredTarget, validate_exe_name},
-    window_identity::WindowIdentity,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, ensure};
 use image::RgbImage;
-use serde::Deserialize;
 use serde_json::{Value, json};
 #[cfg(test)]
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -108,44 +106,6 @@ fn check_activation(reply: &Value) -> Result<()> {
                 .iter()
                 .all(|key| reply.get(*key).is_none_or(|v| v == true)),
         "window activation unconfirmed"
-    );
-    Ok(())
-}
-
-pub(crate) fn channel_ready(api: &impl Backend, ch: &str, access: Access) -> Result<()> {
-    channel_snapshot(api, ch, access).map(|_| ())
-}
-
-fn channel_snapshot(api: &impl Backend, ch: &str, access: Access) -> Result<Value> {
-    let status = api.call("yomori_status", json!({"log_lines":0}))?;
-    check_channel(&status, ch, access)?;
-    Ok(status)
-}
-
-fn check_channel(status: &Value, ch: &str, access: Access) -> Result<()> {
-    frames::check_gpu_channel(status, ch)?;
-    if access == Access::Observe {
-        return Ok(());
-    }
-    let global = &status["queue"];
-    let other_owner = global["channelId"]
-        .as_str()
-        .filter(|id| !id.is_empty() && *id != ch);
-    if let Some(owner) = other_owner {
-        let rows = status["channels"].as_array().context("missing channels")?;
-        ensure!(
-            queue::token(owner) && rows.iter().filter(|r| r["id"] == owner).count() == 1,
-            "unknown queue owner"
-        );
-    }
-    ensure!(
-        access.permits(
-            status["controlAllowed"] == true,
-            queue::queue_state(global),
-            queue::channel_queue(status, ch),
-            other_owner.is_some()
-        ),
-        "queue busy or control unavailable"
     );
     Ok(())
 }
@@ -677,117 +637,6 @@ pub fn click(api: &impl Backend, m: &Value, point: [u32; 2], guard: &Path) -> Re
         input.press(m, point)
     })
 }
-fn sanitize_alias(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(96)
-        .collect();
-    if cleaned.is_empty() {
-        "default".into()
-    } else {
-        cleaned
-    }
-}
-
-pub(crate) fn resolve_channel_from_status(
-    status: &Value,
-    requested: Option<&str>,
-) -> Result<(String, [u32; 2])> {
-    let rows = status["channels"]
-        .as_array()
-        .context("missing Yomori channels")?;
-    ensure!(!rows.is_empty(), "no configured Yomori channels");
-    let extract = |row: &Value| -> Result<(String, [u32; 2])> {
-        let id = row["id"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .context("channel missing id")?
-            .to_owned();
-        let w = row["width"].as_u64().unwrap_or(1920).clamp(8, 8192) as u32;
-        let h = row["height"].as_u64().unwrap_or(1080).clamp(8, 8192) as u32;
-        Ok((id, [w, h]))
-    };
-    if let Some(req) = requested {
-        ensure!(!req.is_empty(), "channel must not be empty");
-        if let Some(row) = rows.iter().find(|r| r["id"].as_str() == Some(req)) {
-            return extract(row);
-        }
-        let matches: Vec<_> = rows
-            .iter()
-            .filter(|r| {
-                r["name"]
-                    .as_str()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(req))
-                    || r["user"]
-                        .as_str()
-                        .is_some_and(|u| u.eq_ignore_ascii_case(req))
-            })
-            .collect();
-        ensure!(
-            matches.len() == 1,
-            if matches.is_empty() {
-                "channel not found"
-            } else {
-                "ambiguous channel name; specify channel_id"
-            }
-        );
-        return extract(matches[0]);
-    }
-    let ready: Vec<_> = rows
-        .iter()
-        .filter(|r| r["state"] == "Connected" && r["agentOnline"] == true && r["mcpReady"] == true)
-        .collect();
-    if ready.len() == 1 {
-        return extract(ready[0]);
-    }
-    if rows.len() == 1 {
-        return extract(&rows[0]);
-    }
-    anyhow::bail!("multiple channels configured; specify channel, channel_id, or target")
-}
-
-fn parse_bounds(v: &Value) -> Option<([u32; 2], [u32; 2])> {
-    let arr = v.as_array()?;
-    if arr.len() != 4 {
-        return None;
-    }
-    let l = arr[0].as_i64()?;
-    let t = arr[1].as_i64()?;
-    let r = arr[2].as_i64()?;
-    let b = arr[3].as_i64()?;
-    let w = r.checked_sub(l)?;
-    let h = b.checked_sub(t)?;
-    if (8..=8192).contains(&w) && (8..=8192).contains(&h) {
-        Some(([l.max(0) as u32, t.max(0) as u32], [w as u32, h as u32]))
-    } else {
-        None
-    }
-}
-
-fn identity(row: &Value) -> Result<WindowIdentity> {
-    let id = WindowIdentity::deserialize(row)?;
-    if ["window_id", "window_generation", "expires_in_ms"]
-        .iter()
-        .any(|k| row.get(*k).is_some())
-    {
-        ensure!(
-            id.has_binding()
-                && row["expires_in_ms"]
-                    .as_u64()
-                    .is_some_and(|n| (1..=30_000).contains(&n)),
-            "incomplete or expired window identity"
-        );
-    }
-    Ok(id)
-}
-
 fn verify_input_target(api: &Local, t: &Target, proto: &crate::yomori::Protocol) -> Result<()> {
     if let Some(exe) = t.process_exe.as_deref() {
         ensure!(
@@ -987,209 +836,10 @@ fn event_capture_failure(
     out
 }
 
-type WindowProbe = ([u32; 2], [u32; 2], Option<String>, WindowIdentity);
-
-fn probe_window_bounds(
-    api: &Local,
-    proto: &crate::yomori::Protocol,
-    channel_id: &str,
-    process_exe: &str,
-) -> Option<WindowProbe> {
-    struct Candidate {
-        foreground: bool,
-        area: u64,
-        origin: [u32; 2],
-        size: [u32; 2],
-        window_ref: Option<String>,
-        identity: WindowIdentity,
-    }
-    if !proto.window_v2 {
-        return None;
-    }
-    let list = api.windows(channel_id, Some(process_exe)).ok()?;
-    let windows = list["windows"].as_array()?;
-    let mut best: Option<Candidate> = None;
-    for w in windows {
-        if w["visible"] != true
-            || !w["process_exe"]
-                .as_str()
-                .is_some_and(|s| s.eq_ignore_ascii_case(process_exe))
-        {
-            continue;
-        }
-        let Some((origin, size)) =
-            parse_bounds(&w["client_bounds"]).or_else(|| parse_bounds(&w["bounds"]))
-        else {
-            continue;
-        };
-        let foreground = w["foreground"] == true;
-        let area = u64::from(size[0]) * u64::from(size[1]);
-        let window_ref = w["window_ref"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned);
-        let better = match &best {
-            None => true,
-            Some(prev) => {
-                (foreground && !prev.foreground)
-                    || (foreground == prev.foreground && area > prev.area)
-            }
-        };
-        if better {
-            best = Some(Candidate {
-                foreground,
-                area,
-                origin,
-                size,
-                window_ref,
-                identity: identity(w).ok()?,
-            });
-        }
-    }
-    best.map(|c| (c.origin, c.size, c.window_ref, c.identity))
-}
-
-fn stored_to_target(
-    alias: &str,
-    stored: StoredTarget,
-    api: &Local,
-    exe_override: Option<&str>,
-) -> Result<Target> {
-    let status = api.call("yomori_status", json!({"log_lines":0}))?;
-    crate::channel::bound_channel(&status, &stored.channel_id)?;
-    let process_exe = exe_override.map(str::to_owned).or(stored.process_exe);
-    let mut size = stored.size;
-    let mut client_origin = [0, 0];
-    let mut window_ref = None;
-    let mut window_identity = None;
-    if let (Some(exe), Ok(proto)) = (process_exe.as_deref(), api.protocol())
-        && let Some((origin, wsize, wref, id)) =
-            probe_window_bounds(api, &proto, &stored.channel_id, exe)
-    {
-        client_origin = origin;
-        if size.is_none() {
-            size = Some(wsize);
-        }
-        window_ref = wref;
-        window_identity = Some(id);
-    }
-    let final_size = match size {
-        Some(size) => size,
-        None => resolve_channel_from_status(&status, Some(&stored.channel_id))?.1,
-    };
-    Ok(Target {
-        alias: alias.to_owned(),
-        channel_id: stored.channel_id,
-        process_exe,
-        adapter_luid: stored.adapter_luid,
-        size: final_size,
-        client_origin,
-        transport: stored.transport,
-        approved: stored.approved,
-        window_ref,
-        window_identity,
-    })
-}
-
-pub(crate) fn resolve_target(root: &Path, api: &Local, args: &Value, full: bool) -> Result<Target> {
-    let auto_connect = args
-        .get("auto_connect")
-        .and_then(Value::as_bool)
-        .unwrap_or(full);
-    let exe_arg = args.get("process_exe").and_then(Value::as_str);
-    if let Some(exe) = exe_arg {
-        validate_exe_name(exe)?;
-    }
-
-    if let Some(raw_target) = args.get("target").and_then(Value::as_str)
-        && let Some(stored) = targets::registered(root, api.port, raw_target)?
-    {
-        if auto_connect {
-            crate::channel::prepare_mode(api, &stored.channel_id, full)?;
-        }
-        return stored_to_target(raw_target, stored, api, exe_arg);
-    }
-
-    let mut requested_channel = args
-        .get("channel")
-        .or_else(|| args.get("channel_id"))
-        .and_then(Value::as_str);
-    let mut process_exe = exe_arg.map(str::to_owned);
-    let raw_target = args.get("target").and_then(Value::as_str);
-    if let Some(t) = raw_target {
-        if t.to_ascii_lowercase().ends_with(".exe") && process_exe.is_none() {
-            validate_exe_name(t)?;
-            process_exe = Some(t.to_owned());
-        } else if requested_channel.is_none() {
-            requested_channel = Some(t);
-        }
-    }
-
-    let status = api.call("yomori_status", json!({"log_lines":0}))?;
-    let (channel_id, desktop_size) = resolve_channel_from_status(&status, requested_channel)?;
-    if auto_connect {
-        let _ = crate::channel::prepare_mode(api, &channel_id, full);
-    }
-
-    let proto = api.protocol()?;
-    let (client_origin, size, window_ref, window_identity) = process_exe
-        .as_deref()
-        .and_then(|exe| probe_window_bounds(api, &proto, &channel_id, exe))
-        .map(|(origin, size, wref, id)| (origin, size, wref, Some(id)))
-        .unwrap_or(([0, 0], desktop_size, None, None));
-
-    let alias_seed = raw_target
-        .map(str::to_owned)
-        .or_else(|| {
-            process_exe
-                .as_deref()
-                .map(|exe| format!("{channel_id}_{exe}"))
-        })
-        .unwrap_or_else(|| channel_id.clone());
-
-    Ok(Target {
-        alias: sanitize_alias(&alias_seed),
-        channel_id,
-        process_exe,
-        adapter_luid: None,
-        size,
-        client_origin,
-        transport: Transport::Auto,
-        approved: Default::default(),
-        window_ref,
-        window_identity,
-    })
-}
-
-pub fn list_windows(api: &Local, args: &Value, full: bool) -> Result<Value> {
-    let status = api.call("yomori_status", json!({"log_lines":0}))?;
-    let requested = args
-        .get("channel")
-        .or_else(|| args.get("channel_id"))
-        .and_then(Value::as_str);
-    let (channel_id, desktop_size) = resolve_channel_from_status(&status, requested)?;
-    let auto_connect = args
-        .get("auto_connect")
-        .and_then(Value::as_bool)
-        .unwrap_or(full);
-    if auto_connect {
-        let _ = crate::channel::prepare_mode(api, &channel_id, full);
-    }
-    let exe = args.get("process_exe").and_then(Value::as_str);
-    if let Some(e) = exe {
-        validate_exe_name(e)?;
-    }
-    let mut reply = api.windows(&channel_id, exe)?;
-    reply["desktop_size"] = json!(desktop_size);
-    Ok(reply)
-}
-
 pub(crate) fn exploration_target(args: &Value) -> Result<(Target, Value)> {
     let root = packs::home()?;
     let api = Local::new()?;
-    let mut request = args.clone();
-    request["auto_connect"] = json!(false);
-    let mut t = resolve_target(&root, &api, &request, false)?;
+    let mut t = binding::observe(&root, &api, args, None)?;
     ensure!(
         t.process_exe.is_some() && t.window_ref.is_some() && t.window_identity.is_some(),
         "bound game window required"
@@ -1256,7 +906,7 @@ fn run_inner(
         queue::id(&args["channel_id"])?;
     }
     let api = Local::new()?;
-    let t = resolve_target(&root, &api, args, full)?;
+    let t = binding::resolve_target(&root, &api, args, full)?;
     if crate::exploration_evidence::active() {
         crate::exploration_evidence::verify(
             &t.channel_id,
@@ -2512,47 +2162,6 @@ fn run_inner(
         progress.offer(&mut output, &t, api.port, deadline);
     }
     Ok(output)
-}
-
-#[test]
-fn channel_input_never_guesses_ownership_from_a_task_name() {
-    let access = Access::Input {
-        allow_parallel: true,
-    };
-    let mut status = json!({"controlAllowed":true,"channels":[{"id":"one","state":"Connected","agentOnline":true,
-        "mcpReady":true,"clientMode":"direct_gpu"},{"id":"two"}]});
-    assert!(check_channel(&status, "one", Access::Observe).is_ok());
-    assert!(check_channel(&status, "one", access).is_err());
-    status["queue"] = json!({"isRunning":false,"hasAbnormal":false});
-    assert!(check_channel(&status, "one", access).is_ok());
-    status["queue"] =
-        json!({"isRunning":true,"hasAbnormal":false,"currentTask":"demo","channelId":"two"});
-    assert!(check_channel(&status, "one", access).is_err());
-    status["channels"][0]["queue"] = json!({"isRunning":false,"hasAbnormal":false});
-    assert!(check_channel(&status, "one", access).is_ok());
-    for id in ["one", "two"] {
-        let mut duplicate = status.clone();
-        duplicate["channels"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"id":id}));
-        assert!(check_channel(&duplicate, "one", access).is_err());
-    }
-    for owner in [
-        json!("one"),
-        json!("missing"),
-        json!(""),
-        Value::Null,
-        json!(1),
-    ] {
-        status["queue"]["channelId"] = owner;
-        assert!(check_channel(&status, "one", access).is_err());
-    }
-    status["queue"]["channelId"] = json!("two");
-    status["channels"][0]["queue"]["isRunning"] = json!(true);
-    assert!(check_channel(&status, "one", access).is_err());
-    status["controlAllowed"] = json!(false);
-    assert!(check_channel(&status, "one", Access::Observe).is_ok());
 }
 
 #[test]

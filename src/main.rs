@@ -2,6 +2,7 @@ mod admin;
 mod analysis;
 mod anchors;
 mod backend;
+mod binding;
 mod bridges;
 mod bundle;
 mod channel;

@@ -252,7 +252,7 @@ impl<B: Backend> daily::Tasks for Provider<'_, B> {
 
 impl<B: Backend> daily::Connection for Provider<'_, B> {
     fn require_ready(&self, ch: &str) -> Result<()> {
-        window::channel_ready(
+        channel_ready(
             self.api,
             ch,
             Access::Input {

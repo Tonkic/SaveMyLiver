@@ -767,24 +767,21 @@ fn admin_resolves_channel_name_to_id_and_rejects_ambiguous() -> Result<()> {
         ]
     });
     assert_eq!(
-        admin::resolve_channel_id_from_status(&status, "1acafc0f")?.as_deref(),
+        channel::selection::registration(&status, "1acafc0f")?.as_deref(),
         Some("1acafc0f")
     );
     assert_eq!(
-        admin::resolve_channel_id_from_status(&status, "gamer2")?.as_deref(),
+        channel::selection::registration(&status, "gamer2")?.as_deref(),
         Some("1acafc0f")
     );
-    assert_eq!(
-        admin::resolve_channel_id_from_status(&status, "unknown")?,
-        None
-    );
+    assert_eq!(channel::selection::registration(&status, "unknown")?, None);
     let dup = json!({
         "channels": [
             {"id": "a", "name": "Same"},
             {"id": "b", "name": "same"}
         ]
     });
-    assert!(admin::resolve_channel_id_from_status(&dup, "Same").is_err());
+    assert!(channel::selection::registration(&dup, "Same").is_err());
     Ok(())
 }
 

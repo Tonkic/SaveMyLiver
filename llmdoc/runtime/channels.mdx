@@ -7,6 +7,9 @@ relations:
 code:
   paths:
     - src/channel.rs
+    - src/channel/*.rs
+    - src/binding.rs
+    - src/binding/*.rs
     - src/bridges/**/*.rs
     - src/service/sessions.rs
     - src/targets.rs
@@ -19,6 +22,10 @@ code:
 ---
 
 # Yomori 通道连接与派发互斥
+
+`channel/selection.rs` 的 `select` 为旧通道查询和任务选择解析 ID、名称或用户；`choose` 处理连接选择，多通道不能默认选唯一在线项。绑定后只调用 `bound_channel` 复核原 ID。`channel/readiness.rs` 的 `check_channel` 区分观察、巡检预检和输入。
+
+`binding::observe` 只依赖 `Inventory`。`binding::resolve_target` 和 `list_windows` 才可按请求使用 `Connection`。`binding/controller.rs` 实现本机协议，`binding/probe.rs` 解析窗口尺寸与身份，不申请控制权。回归查 `observation_cannot_connect_or_follow_a_reused_name`。
 
 1. `src/targets.rs` 读本机登记，`src/yomori.rs` 获取当前主控的实时信息并适配协议。别名只帮助选择。`game_connect` 进入 `src/channel.rs` 的 `connect_in`，用首次快照选 ID；持通道锁后重读，仍核对原 ID。通道消失不能按同名改投。主控连接和 MCP 服务是不同设置。
 2. `src/dispatch.rs` 的 `direct_guard` 在锁内核对通道和全局未决标记。重连可供检查，不能借 `force` 解除历史未决。`src/queue.rs` 解析状态，`queue/state.rs` 根据访问类型作决定。锁防竞争，不证明队列空闲、窗口相同或有权输入。

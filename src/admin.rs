@@ -35,37 +35,6 @@ pub(crate) fn targets_list_in(root: &Path) -> Result<Value> {
     }))
 }
 
-pub(crate) fn resolve_channel_id_from_status(
-    status: &Value,
-    requested: &str,
-) -> Result<Option<String>> {
-    let Some(rows) = status["channels"].as_array() else {
-        return Ok(None);
-    };
-    if let Some(row) = rows.iter().find(|r| r["id"].as_str() == Some(requested)) {
-        return Ok(row["id"].as_str().map(str::to_owned));
-    }
-    let matches: Vec<_> = rows
-        .iter()
-        .filter(|r| {
-            r["name"]
-                .as_str()
-                .is_some_and(|n| n.eq_ignore_ascii_case(requested))
-                || r["user"]
-                    .as_str()
-                    .is_some_and(|u| u.eq_ignore_ascii_case(requested))
-        })
-        .collect();
-    if matches.len() == 1 {
-        return Ok(matches[0]["id"].as_str().map(str::to_owned));
-    }
-    ensure!(
-        matches.is_empty(),
-        "ambiguous channel name; specify channel_id"
-    );
-    Ok(None)
-}
-
 pub fn target_manage(args: &Value) -> Result<Value> {
     let action = args["action"].as_str().context("action required")?;
     match action {
@@ -86,7 +55,7 @@ pub fn target_save(args: &Value) -> Result<Value> {
             .or_else(|| args.get("channel"))
             .and_then(Value::as_str)
         && let Ok(status) = api.call("yomori_status", json!({"log_lines":0}))
-        && let Some(id) = resolve_channel_id_from_status(&status, raw)?
+        && let Some(id) = crate::channel::selection::registration(&status, raw)?
     {
         resolved["channel_id"] = json!(id);
     }

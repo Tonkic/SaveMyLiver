@@ -33,6 +33,26 @@ let example = "crate::window::run()";
         self.assertTrue(list(policy_violations('service/catalog.rs', code + '\nuse std::net;')))
         self.assertFalse(list(policy_violations('window/navigate.rs', 'use super::tracking::Matcher;')))
 
+    def test_script_observation_cannot_reach_execution_even_through_a_helper(self):
+        edges = {('scripts', 'binding'): 'caller:1', ('binding', 'channel'): 'bind:2',
+                 ('channel', 'frames'): 'check:3', ('window', 'binding'): 'use:4'}
+        self.assertFalse(list(violations(edges)))
+        edges['binding', 'adapter'] = 'hop:5'
+        edges['adapter', 'window'] = 'back:6'
+        errors = '\n'.join(violations(edges))
+        self.assertIn('scripts -> binding -> adapter -> window', errors)
+        self.assertIn('binding -> adapter -> window', errors)
+        self.assertIn('hop:5', errors)
+        self.assertIn('back:6', errors)
+
+    def test_selection_and_probing_do_not_open_a_controller(self):
+        for owner in ('binding.rs', 'binding/probe.rs', 'channel/selection.rs', 'channel/readiness.rs'):
+            for bad in ('use crate::yomori::Local;', 'use std::{fs, path::Path};',
+                        'use crate::window::run;', 'super::controller::prepare();'):
+                with self.subTest(owner=owner, bad=bad):
+                    self.assertTrue(list(policy_violations(owner, bad)))
+        self.assertFalse(list(policy_violations('binding/probe.rs', 'use super::Inventory;')))
+
     def test_no_reintroduction_of_runtime_back_edges(self):
         for edge in [('exploration', 'window'), ('exploration', 'plugins'), ('scripts', 'repair'),
                      ('monitor', 'repair'), ('daily', 'scripts'), ('steering', 'window'),

@@ -13,6 +13,7 @@
 | --- | --- | --- |
 | CLI、MCP、工具参数 | [入口](../src/main.rs) → [分派](../src/service.rs) `dispatch`、`invoke` | 校验失败不派发；回执未写完不能切换版本。 |
 | 分身、活动包、交接证据和攻略 | [能力声明](../src/service/ports.rs) → [查询提供方](../src/service/adapters/queries.rs)；[路由选择](../src/service/routing.rs)与[后端装配](../src/service/adapters/routes.rs)分开 | 离线查询不启动控制器，显式路由失败不改派。 |
+| 脚本和窗口共用的目标定位 | [通道选择](../src/channel/selection.rs) → [只读定位](../src/binding.rs) `observe` 与[窗口探测](../src/binding/probe.rs)；[就绪判断](../src/channel/readiness.rs)另查队列 | 已绑定的通道消失不能改投同名通道。用[只读替身](../src/binding/tests.rs)验证定位不连接；脚本不能经辅助模块调用窗口执行器。 |
 | 一键每日 | [规则](../src/daily.rs) `launch` → [任务提供方](../src/scripts/daily_start.rs) → [共用提交](../src/scripts/submission.rs) | 锁内复核原顺序和摘要，未决回执不重提。不要从每日入口调用活动或接管业务。 |
 | 活动判断与导航 | [授权限制](../src/modules/activity.rs)、[同帧匹配](../src/modules/scene.rs)、[转向计算](../src/steering.rs)和[跟踪适配器](../src/window/tracking.rs) | 策略不打开窗口。前后帧不能拼凑锚点，检测到歧义不移动。 |
 | 活动包与执行 | [目录](../src/packs.rs)或[归档](../src/bundle.rs)提供图数据 → [模块解析器](../src/modules.rs)和[单图校验](../src/event.rs) → [执行游标](../src/modules/cursor.rs)，供[离线回放](../src/modules/simulation.rs)与[窗口执行](../src/window.rs)使用 | 解析器自己计算摘要，拒绝冲突的依赖。同一子图重复调用仍受上层预算限制。已派发但结果未知时保留证据，不补点。 |

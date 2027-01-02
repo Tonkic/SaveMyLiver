@@ -1,12 +1,12 @@
 //! Explicit, local-only activity stills. Never replay inputs or load a saved frame for control.
-use crate::{frames, packs, queue, vision, window, yomori::Local};
+use crate::{binding, channel, frames, packs, queue, vision, yomori::Local};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::Path};
 
-fn check_window(list: &Value, t: &window::Target) -> Result<()> {
+fn check_window(list: &Value, t: &frames::Target) -> Result<()> {
     let exe = t.process_exe.as_deref().context("game window required")?;
     let [x, y] = t.client_origin;
     let [w, h] = t.size;
@@ -43,9 +43,9 @@ pub(super) fn capture(id: &str, args: &Value) -> Result<Value> {
     let root = packs::home()?;
     let api = Local::new()?;
     // Do not connect, change access mode, or acquire an input lease for a still.
-    let mut t = window::resolve_target(&root, &api, args, false)?;
+    let mut t = binding::observe(&root, &api, args, None)?;
     ensure!(t.size != [w, h], "choose a crop that excludes private UI");
-    window::channel_ready(&api, &t.channel_id, queue::Access::Observe)?;
+    channel::channel_ready(&api, &t.channel_id, queue::Access::Observe)?;
     t.transport = frames::Transport::D3d11;
     let verify = || check_window(&api.windows(&t.channel_id, t.process_exe.as_deref())?, &t);
     verify()?;
@@ -58,7 +58,7 @@ pub(super) fn capture(id: &str, args: &Value) -> Result<Value> {
     })?;
     verify()?;
     let frame = captured.context("missing keyframe")?;
-    window::fresh(&frame.meta)?;
+    frames::fresh(&frame.meta)?;
     ensure!(frame.pixels.dimensions() == (w, h), "capture size changed");
     let ms = frame.meta["capturedAtMs"]
         .as_u64()
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn refuse_window_change_or_multiple_visible_matches() {
-        let t = window::Target {
+        let t = frames::Target {
             alias: "demo".into(),
             channel_id: "test".into(),
             process_exe: Some("game.exe".into()),

@@ -2,6 +2,7 @@
 use super::*;
 use crate::recognition::{ColorBlobSpec, Template, find_color_blob};
 use anyhow::bail;
+use serde::Deserialize;
 
 #[derive(Debug, Clone)]
 pub(crate) enum Detection {

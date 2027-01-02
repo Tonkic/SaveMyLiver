@@ -241,7 +241,7 @@ pub(super) fn run(root: &Path, api: &Local, a: &Value) -> Result<Value> {
         );
     }
     check_task(api, a, ch)?;
-    window::channel_ready(
+    channel_ready(
         api,
         ch,
         Access::Input {

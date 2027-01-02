@@ -44,8 +44,8 @@ fn all(img: &image::RgbImage, area: [u32; 4], items: &[AnchorWatch]) -> Result<b
 }
 
 fn matches(root: &Path, api: &Local, ch: &str, rule: &Value) -> Result<bool> {
-    let args = json!({"channel_id":ch,"process_exe":rule["process_exe"],"auto_connect":false});
-    let mut t = window::resolve_target(root, api, &args, true)?;
+    let args = json!({"process_exe":rule["process_exe"]});
+    let mut t = binding::observe(root, api, &args, Some(ch))?;
     ensure!(
         t.channel_id == ch
             && t.window_ref.is_some()

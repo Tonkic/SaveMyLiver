@@ -3,11 +3,11 @@
 mod policy;
 use super::{ResolvedTask, channel_input_locked, queue_policy::Lane};
 use crate::{
+    channel::channel_ready,
     dispatch,
     local_paths::access,
     packs, plugins,
     queue::{self, Access, QueueState, channel_queue, queue_state},
-    window,
     yomori::{Backend, Local},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -839,7 +839,7 @@ pub(crate) fn run(args: &Value, start: impl FnOnce(&Value) -> Result<Value>) -> 
         dispatch::require_daily_settled(&root)?;
         let status = snapshot(&api, ch, task)?;
         check_lane(&status, ch)?;
-        window::channel_ready(&api, ch, Access::PatrolPreflight)?;
+        channel_ready(&api, ch, Access::PatrolPreflight)?;
         let input = input_pending(&root, ch)?;
         let pending = load(&root, ch)?.is_some() || input;
         let resource = super::claims::preflight(&root, ch, &[task], None)?;

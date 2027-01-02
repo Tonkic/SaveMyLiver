@@ -7,56 +7,23 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-fn channel<'a>(snapshot: &'a Value, id_or_name: &str) -> Result<&'a Value> {
-    let rows = snapshot["channels"]
-        .as_array()
-        .context("missing Yomori channels")?;
-    let mut found = rows.iter().filter(|row| row["id"] == id_or_name);
-    if let Some(row) = found.next() {
-        ensure!(found.next().is_none(), "duplicate channel identity");
-        return Ok(row);
-    }
-    let mut by_name = rows.iter().filter(|row| {
-        row["name"]
-            .as_str()
-            .is_some_and(|n| n.eq_ignore_ascii_case(id_or_name))
-    });
-    let row = by_name.next().context("channel not found")?;
-    ensure!(by_name.next().is_none(), "duplicate channel identity");
-    Ok(row)
+mod readiness;
+pub(crate) mod selection;
+use crate::queue::Access;
+use selection::{bound_channel, choose};
+
+pub(crate) fn channel_ready(api: &impl Backend, ch: &str, access: Access) -> Result<()> {
+    channel_snapshot(api, ch, access).map(|_| ())
 }
 
-// A display name is a selector, never a replacement for an already bound ID.
-pub(crate) fn bound_channel<'a>(snapshot: &'a Value, id: &str) -> Result<&'a Value> {
-    let row = channel(snapshot, id)?;
-    ensure!(row["id"] == id, "bound channel missing");
-    Ok(row)
+pub(crate) fn channel_snapshot(api: &impl Backend, ch: &str, access: Access) -> Result<Value> {
+    let status = api.call("yomori_status", json!({"log_lines":0}))?;
+    readiness::check_channel(&status, ch, access)?;
+    Ok(status)
 }
 
 fn ready(row: &Value) -> bool {
     row["state"] == "Connected" && row["ready"] == true && row["online"] == true
-}
-
-fn choose(snapshot: &Value, requested: Option<&str>) -> Result<String> {
-    let rows = snapshot["channels"]
-        .as_array()
-        .context("missing Yomori channels")?;
-    if let Some(id) = requested {
-        ensure!(!id.is_empty(), "channel_id must not be empty");
-        let row = channel(snapshot, id)?;
-        return row["id"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .context("configured channel has no safe identity");
-    }
-    ensure!(!rows.is_empty(), "no configured Yomori channels");
-    ensure!(rows.len() == 1, "select a channel in SaveMyLiver");
-    rows[0]["id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .context("configured channel has no safe identity")
 }
 
 fn result(snapshot: Value, id: &str, reused: bool) -> Result<Value> {

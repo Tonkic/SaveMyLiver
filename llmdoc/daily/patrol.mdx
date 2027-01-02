@@ -32,6 +32,8 @@ code:
 
 **观察和派发分开。** `patrol.rs` 的 `run` 区分预检、挂接与启动。`check` 不派发，`start` 和 `resume` 要完全访问和输入确认。`worker` 按通道采样；`patrol/policy.rs` 的 `Progress::observe` 只从时间和观察结果判断。另一路前进不能重置本路停滞计时。STOP 或观察缺口不能当作已释放。
 
+预检和停滞采样通过 `binding::observe` 只读定位，已经选定的通道按 ID 复核；有已准备的观察目标时直接复用。不要从 `scripts` 引用 `window`，也不要在观察阶段调用连接准备。回归见 `watch_and_stall_sampling_only_use_the_selected_inventory`。
+
 **判断结束。** `queue_policy.rs` 的 `observe_queue` 先要见过目标运行，再看到无异常空闲。`can_recover` 比并行派发更严格。接管前核实原通道、运行 ID 和输入释放，解决记录不能代替停止，队列结束不证明已领奖。只补领奖另查补领主题。
 
 回归从 `src/scripts.rs` 的 `idle_and_other_channels_do_not_prove_completion`、`foreign_idle_and_conflicting_task_ids_never_confirm_handoff` 和 `patrol.rs` 的观察锁测试开始。
