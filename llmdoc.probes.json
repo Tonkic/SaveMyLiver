@@ -60,6 +60,7 @@
     { "path": "src/desktop/overview.rs", "expectOwner": "desktop/manager.mdx" },
     { "path": "docs/assets/savemyliver-icon.png", "expectOwner": "desktop/assets.mdx" },
     { "path": "src/native_session/transition/windows_host/services.rs", "expectOwner": "desktop/native.mdx" },
+    { "path": "src/native_host/batch.rs", "expectOwner": "desktop/native.mdx" },
     { "path": "src/desktop/update/switch/apply.rs", "expectOwner": "desktop/update.mdx" },
     { "path": "tools/check_architecture.py", "expectOwner": "engineering/roadmap.mdx" },
     { "path": "docs/developer/map.js", "expectOwner": "engineering/roadmap.mdx" },

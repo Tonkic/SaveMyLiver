@@ -3,7 +3,8 @@ use super::*;
 
 impl Desktop {
     pub(super) fn refresh_overview_if_due(&mut self) {
-        if self.job.is_some()
+        if !self.session.legacy()
+            || self.job.is_some()
             || self.overview.is_some()
             || self.last_overview.elapsed() < Duration::from_secs(5)
         {
@@ -27,6 +28,9 @@ impl Desktop {
             Err(_) => Err(anyhow::anyhow!("刷新线程退出")),
         };
         self.overview = None;
+        if !self.session.legacy() {
+            return;
+        }
         self.apply_overview(result, true);
     }
 
@@ -159,6 +163,11 @@ mod tests {
         let mut app = Desktop::initial();
         assert!(app.session.native());
         app.session.example("active");
+        app.runs.insert(
+            "local".into(),
+            json!({"state":"running","pack":"demo","id":"one"}),
+        );
+        app.connection_state = Some(json!({"queue_running":true}));
         app.last = Instant::now();
         app.last_overview = Instant::now() - Duration::from_secs(60);
         let ctx = egui::Context::default();

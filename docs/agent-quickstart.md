@@ -103,10 +103,10 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 默认用户目录：Windows 为 `%LOCALAPPDATA%\SaveMyLiver`，其他平台为 `$XDG_DATA_HOME/savemyliver` 或 `~/.local/share/savemyliver`。可在宿主环境设置绝对路径 `SML_HOME`。以下 `local/` 和 `runs/` 都相对用户目录，不在源码树内。用 UTF-8 无 BOM 保存 JSON。只允许自己写入这些目录，所有并发客户端应使用同一用户目录。
 
-1. 在 Yomori 主控中人工创建副会话通道并开启本机 MCP（设置 → 开发者）。如果主控尚未启动，可调用 `yomori_launch`（或运行 `.\savemyliver.exe yomori-launch`）从标准安装路径拉起主控并等待回环端口 `23100`（可用 `SML_YOMORI_PORT` 覆盖）就绪。运行 `savemyliver doctor` 或 `game_targets` 核对主控协议与通道状态。需要认证时由宿主安全注入 `YOMORI_MCP_TOKEN`，不要贴到对话或提交文件。
-2. **窗口目标无需强制预先登记**：`game_view`、`game_wait`、`game_observe`、`game_input`、`game_align`、`game_navigate`、`event_record`、`event_watch`、`event_execute` 和 `event_handoff` 均支持不查 `local/targets.json`，直接传 `channel`（通道名或 ID）和可选 `process_exe`（单通道在线时甚至可省略），自动识别通道分辨率、窗口客户区偏移与尺寸；可先用 `game_targets`（传 `channel`）列出副会话中的可见窗口。如果希望复用固定别名或在 `standard` 模式下保存 `approved` 摘要，可用 `game_target`（`action: "save"`）登记，其中 `process_exe`、`adapter_luid`、`size`、`port` 和 `transport`（默认 `auto`）均为可选字段。
-3. `game_targets` 始终只读，返回 Yomori 能力探测（包括 `screenshot`、`window_input`、`move_relative`、`input_protocol`、`window_manage`、`scripts` 等）、通道状态及本地 `registered_targets`；传 `channel`/`process_exe` 可枚举可见窗口，传 `scope: "registered"` 可离线查看本地登记目标，传 `include_yomori_tools: true` 可附带 Yomori 工具清单。`game_connect` 支持传 `target`（兼容已登记别名或直接传实时通道名/ID）、`channel`（名称或 ID）或 `channel_id` 连接或（`full` 模式下）断开副会话。`game_target`（`action: "save"`）在 Yomori 在线时会自动把传入的通道名解析为真实通道 ID 后保存。
-4. **每日任务统一归口 Yomori**：用 `daily_update` 预览配置差异。用 `script_tasks` 核对已审阅任务，通过 `script_patrol` 或 `script_run` 交接。不能用原始透传替代配置检查、截图、控制或队列安全检查。
+1. **桌面分身不需要 Yomori。** 用 `doctor` 或无参数 `game_targets` 检查原生状态。按[桌面分身指南](session-backends.md#通过-mcp-选择目标)取得本人授权的 `session`，再列出目标窗口。使用原有通道时，才需在 Yomori 中创建通道、开启本机 MCP，并用 `game_targets` 传 `backend:"yomori"` 检查。
+2. **指定操作环境。** 桌面分身窗口工具传原 `session` 和 `process_exe`。旧通道传 `channel_id`、`channel` 或已登记的 `target`。只传进程名不会选择旧主控。旧版依赖单通道推断的调用，应显式加 `backend:"yomori"` 或指定通道。
+3. `game_targets` 只读。传 `scope:"registered"` 离线查看本地登记目标；传 `scope:"windows"` 查询旧通道窗口。`game_connect` 可按 `target`、`channel` 或 `channel_id` 连接原有通道，断开需完全访问权限。`game_target` 可保存旧通道别名，不授权输入。
+4. **按分身方式提交任务**：桌面分身使用 `provider:"builtin"` 和原 `session`，只提交[已核准的本机队列](session-backends.md#按顺序运行本机队列)。旧通道用 `daily_update` 预览配置差异，用 `script_tasks` 核对已审阅任务，通过 `script_patrol` 或 `script_run` 交接。不能混用授权或改用原始透传。
 5. 用 `game_observe` 核对双帧，用 `event_context` 审阅[活动图](design.md)和 `digest`。普通活动在 `standard` 下需要目标的 `approved` 和明确确认，在 `full` 下可免本机摘要批准。执行含 `sequence` 的图仍要传摘要和 `confirm_input:true`，并使用控制租约。实验版只能在已有 `full` 下按[试跑步骤](exploration.md#复用已经确认的片段)执行，另需同轮演练凭据。
 6. 普通活动用 `event_watch` 只读演练，用 `event_execute` 发送真实输入（兼容租约和无状态协议）。实验试跑和动作序列另有[权限要求](#sml-访问模式)。`walkthrough` 和 `reuse` 只能模拟；[tv-entry](../event_packs/tv-entry/graph.json) 按一次 F4 后交接，可能打开调频页。遇到意外请遵循[恢复步骤](evidence-memory.md)。
 
@@ -136,11 +136,11 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 | `game_connect` | 按需连接已有通道（支持 `target`、`channel` 名称/ID、`channel_id`）；`full` 模式支持重连及 `disconnect: true`。选定通道后会在锁内复核原 ID 和状态。若通道已被替换或连接超时，先用 `game_targets` 重新核对，不要反复提交请求 | 无 |
 | `yomori_call` | `full` 模式：极薄透传调用本机 Yomori 任意 MCP 工具（如 `yomori_tasks`、`yomori_scripts`）并返回完整响应 | 按需 |
 | `daily_update` | [搭建或更新每日任务](#搭建或更新每日任务)。从 `status` 开始；用 `help` 离线查动作和参数 | 写入需 `full`、摘要和明确确认 |
-| `script_tasks` | 每轮用 `skills:true` [发现本机脚本能力](#主动发现本机脚本能力)。不传参数时列出任务、安装项目和通道队列状态，隐藏本机路径 | 无 |
+| `script_tasks` | 无参数只列本机已安装并启用的脚本。桌面分身用 `provider:"builtin"` 和原 `session` 查核准项。旧通道用 `provider:"yomori"` 或 `channel_id` [发现脚本能力](#主动发现本机脚本能力) | 无 |
 | `script_patrol` | [按通道巡检与恢复](#脚本巡检与恢复)。等待异常或结束，跨会话查看阻塞和已复核的恢复经验 | 修改需 `full` 和 `confirm_input: true` |
 | `ai_takeover` | [AI 接管](#ai-接管)。检查原运行，按提供方交还 | 不自行启动或重试；交还需核实结果、释放和输入授权 |
 | `script_author` | [脚本创作](plugins.md#脚本创作)。编写图、调整配置、离线推演 | 保存、安装和本机配置需 `full`。安装和运行分别授权 |
-| `script_run` | 受控调用或监控 Yomori 已配置脚本。支持启动前 `pre_check`、资源检查 `resource_guard`、结束后 `post_check`、`stop_watch`、静默检测、窗口摘要和进度查询。 | 按需 |
+| `script_run` | 桌面分身可单独运行脚本，或用 `queue`、`queue_status`、`queue_stop` 管理本机队列。旧通道另支持 `pre_check`、`resource_guard`、`post_check`、`stop_watch`、静默检测、窗口摘要和进度查询。 | 按需 |
 | `script_recover` | 按[本机配方只补领奖](#只领奖恢复)，不重启整套日常。 | `full` 和 `confirm_input:true` |
 | `guide_search` | 只读联网搜索游戏攻略/配队/装备/解谜（传 `query`，默认免 Key DuckDuckGo Lite/Wikipedia，支持宿主环境变量注入 `BOCHA_API_KEY`/`TAVILY_API_KEY`/`BRAVE_API_KEY`/`SML_SEARCH_URL`），或传 `url` 提取单个公开网页纯文本（防内网 SSRF、不绕过验证码，仅供不可信参考） | 无 |
 | `game_input` | `full` 模式。桌面分身按 `native_actions` 传[单个已确认的动作](session-backends.md#通过-mcp-选择目标)：`invoke_button`、`click` 或 `key`。旧通道兼容新旧 Yomori 协议，支持单步或批量 `click`（可传 `pre_hover_ms`）、`move`、`move_relative`、`drag`、`wheel`、`key`、`chord`（2–4 键）、`type`、`wait`、`raw`。旧通道 v2 自动置前后等待焦点稳定（`activate_settle_ms` 默认 60 毫秒），`include_image:true` 可返回结果画面 | 按需 |
@@ -286,7 +286,7 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 ## 主动发现本机脚本能力
 
-每轮游戏核实副会话和原生画面后，Agent 先调用一次 `script_tasks`，无需用户指明脚本名或能力。示例：`{"skills":true,"channel_id":"CHANNEL_ID","game_name":"绝区零"}`。将占位符换为已核实的通道 ID。需要包含 `skills` 参数的版本。只想盘点本机时，传 `{"skills":true}` 即可，不会启动游戏。
+每轮核实副会话和原生画面后，先调用 `script_tasks`。桌面分身传 `provider:"builtin"` 和原 `session`；无参数的安装清单不代表已经核准。旧通道示例：`{"skills":true,"channel_id":"CHANNEL_ID","game_name":"绝区零"}`。将占位符换为已核实的通道 ID。只盘点旧通道预设时，传 `{"provider":"yomori","skills":true}`。
 
 | 结果 | 如何使用 |
 | --- | --- |
@@ -309,16 +309,16 @@ Get-Content -Raw examples/replay.json | .\savemyliver.exe call event_run -
 
 ## 每日任务与 Yomori 脚本交接
 
-每日脚本配置、通道任务绑定与队列状态统一保存在 Yomori 中，SML 不维护第二套每日白名单或脚本安装器；在需要于活动流程中安全调用本机已有脚本（如日常或自动战斗脚本）时，提供单输入源交接能力：
+以下说明适用于旧通道。其每日配置、任务绑定与队列状态仍保存在 Yomori。本机队列由分身独立管理，参见[按顺序运行本机队列](session-backends.md#按顺序运行本机队列)。
 
-- 使用 `script_tasks` 只读查看 Yomori 中已配置的任务与通道就绪状态（自动隐藏本机路径）。
+- 旧通道的 `script_tasks`、`script_run` 和 `script_patrol` 请指定通道或 `provider:"yomori"`。未指定通道时，旧主控的全局查询和停止都需明确选择提供方。无参数 `script_tasks` 不访问旧主控。
 - 使用 `script_run`（`standard` 模式需显式传 `confirm_input: true`，`full` 模式可直接调用）按任务 ID、名称或序号启动并监控 Yomori 任务；启动前按目标通道检查 `STOP`、未决输入标记与通道级独占派发锁 `dispatch.<channel_id>.lock`，确保同通道不与 SML 活动执行争抢窗口输入，同时允许独立副会话并发运行。
 - 主控拒绝启动（`start rejected`）或启动回执丢失（`dispatch unconfirmed`）时，不报告交接成功。即使传了 `wait: false`，也要先查原通道状态，不要重复启动。
 - **先核对队列，再判断结果。** `queue.state` 为 `running`、`idle`、`abnormal` 或 `unknown`。`is_running` 和 `has_abnormal` 是原始全局标志，缺失或类型错误时为 `null`。指定通道时，状态还会核对归属和通道证据。`queue_idle: false` 表示未确认可用，不一定正在运行。
 - `game_targets` 的通道概览优先保留主控给出的归属。遇到跨通道同名任务且没有可区分的通道或任务 ID 时，不按列表顺序、开关或最近日志猜测。此时请核对本批次回执和对应通道的窗口，不凭概览停止或重新启动。
 - `game_targets` 可在多个就绪通道上分别返回 `running_task`。主控提供分通道队列时，以各自的任务为准；旧主控只有全局队列时，仍须先确认归属。遇到通道归属或任务编号冲突时，查看 `task_uncertain` 并核实现场，不凭前台窗口或启用清单猜测任务。窗口摘要中的可选 `pid` 不用于资源统计或输入授权。
 - `script_run` 的 `stop` 和 `status` 建议指定 `channel_id`。省略通道时，如果全局显示空闲，但已上报的通道队列仍在运行、异常或无法核验，`queue_idle` 为 `false`，手动停止返回 `stop_requested`，不会逐个通道补发停止请求。旧主控未提供通道队列时仍按全局标志判断。即使返回 `stopped`，也不能据此认定所有通道的输入都已释放。
-- 收到 `stop_requested` 后，如果已指定通道，用原 `channel_id` 调用 `script_run`，传入 `action: "status"`。如果停止时未指定通道，先用只读的 `script_tasks` 核对任务归属，再按已确认的通道查询。空闲不等于输入已释放。归属不明或释放未确认时，不要补发停止请求或接管输入。参见[队列状态与未决标记恢复](evidence-memory.md#队列状态与未决标记恢复)。
+- 收到 `stop_requested` 后，如果已指定通道，用原 `channel_id` 调用 `script_run`，传入 `action: "status"`。如果停止时未指定通道，先用 `script_tasks` 传 `provider:"yomori"` 核对任务归属，再按已确认的通道查询。空闲不等于输入已释放。归属不明或释放未确认时，不要补发停止请求或接管输入。参见[队列状态与未决标记恢复](evidence-memory.md#队列状态与未决标记恢复)。
 - 如果 `script_run` 启动后还没观察到运行就遇到 `STOP`，一次空闲快照不能排除延迟启动。此时即使 `queue.state` 是 `idle`，`queue_idle` 仍为 `false`。先确认脚本状态和输入释放，再接管。
 - `wait` 固定起始通道和首次确认的运行任务 ID，拿到通道锁后重新查询。若此时换了任务、从空闲变为运行或归属不明，返回 `queue_unknown`，不接管新任务。若锁内首次只见空闲，返回 `idle`，不当作完成。多通道环境下，如果主控未报告队列归属，请传入 `channel_id`。
 - `start` 按本次派发的任务清单和顺序核对运行任务。运行中已知的 ID 消失、变为无关任务或与通道信息冲突时，停止监控，不自动停止新任务。旧版主控始终不提供任务 ID 时，只能核对通道和队列状态。

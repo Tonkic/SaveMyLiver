@@ -105,6 +105,7 @@ LEAVES = {'anchors', 'ocr_text', 'window_identity', 'queue', 'dispatch', 'local_
 # Target names are intentionally independent of the diagram's display groups.
 POLICIES = {
     'modules/execution.rs': {'Cursor', 'event'},
+    'native_host/batch.rs': {'backend', 'script_engine', 'session_agent'},
     'window/observe.rs': {'geometry', 'anchors', 'frames', 'recognition', 'analysis'},
     'window/geometry.rs': {'recognition'},
     'window/native/preview.rs': {'event', 'modules', 'session_agent'},
@@ -155,6 +156,7 @@ def policy_violations(owner, text):
         'window/observe.rs': r'\b(?:with_source(?:_opts)?|next_with_lease|reopen_after_input|Source)\b',
         'window/native/preview.rs': r'\b(?:ControlFrame|Input|agent_request|dispatch_once)\b',
         'modules/execution.rs': r'\b(?:Instant|SystemTime|thread|sleep)\b',
+        'native_host/batch.rs': r'\b(?:Engine|Store|Request|Handler|agent_request|AgentScripts|Command|thread|sleep)\b',
     }
     if owner in restricted and (match := re.search(restricted[owner], code)):
         line = code.count('\n', 0, match.start()) + 1
@@ -176,7 +178,9 @@ def check_policies(src):
     for owner in sorted(POLICIES.keys() | NAVIGATION):
         path = src / owner
         parent = src / ('main.rs' if path.parent == src else path.parent.relative_to(src).as_posix() + '.rs')
-        if not path.is_file() or not re.search(rf'\bmod\s+{path.stem}\s*;', production_code(parent.read_text(encoding='utf8'))):
+        if not parent.is_file() and path.parent != src:
+            parent = path.parent / 'mod.rs'
+        if not path.is_file() or not parent.is_file() or not re.search(rf'\bmod\s+{path.stem}\s*;', production_code(parent.read_text(encoding='utf8'))):
             yield f'src/{owner}: missing policy or module declaration in {parent.name}'
             continue
         yield from policy_violations(owner, path.read_text(encoding='utf8'))

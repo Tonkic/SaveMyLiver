@@ -58,6 +58,11 @@ impl crate::service::upgrade::UpdateCheck for UpdateSource<'_> {
     }
     fn queue(&self) -> Result<crate::service::upgrade::Queue<Value>> {
         use crate::service::upgrade::Queue;
+        // A native-only install never needs a loopback client. If a legacy
+        // process is present, keep the same safety check regardless of UI mode.
+        if yomori_absent()? {
+            return Ok(Queue::Absent);
+        }
         Ok(
             match Local::new()
                 .and_then(|api| api.raw_call("yomori_status", json!({"log_lines":0}), Some(3)))
@@ -66,7 +71,6 @@ impl crate::service::upgrade::UpdateCheck for UpdateSource<'_> {
                 Ok(reply) if reply["structured"]["queue"]["isRunning"] == true => {
                     Queue::Busy(reply)
                 }
-                Err(_) if yomori_absent()? => Queue::Absent,
                 _ => Queue::Unknown,
             },
         )

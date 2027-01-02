@@ -78,7 +78,11 @@ impl Pipe {
         Ok(())
     }
 
-    pub(super) fn accept(&self, live: &dyn Fn() -> Result<()>) -> Result<()> {
+    pub(super) fn accept(
+        &self,
+        live: &dyn Fn() -> Result<()>,
+        mut idle: impl FnMut() -> Result<()>,
+    ) -> Result<()> {
         live()?;
         let mut op = Pending::new(self.raw())?;
         if unsafe { ConnectNamedPipe(self.raw(), op.io.get()) } == 0 {
@@ -88,6 +92,7 @@ impl Pipe {
                     op.active = true;
                     while op.wait(500)?.is_none() {
                         live()?;
+                        idle()?;
                     }
                 }
                 error => return Err(io::Error::from_raw_os_error(error as i32).into()),

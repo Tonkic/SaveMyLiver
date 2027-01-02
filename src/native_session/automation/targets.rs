@@ -132,6 +132,11 @@ impl<H: Handler> Handler for Checked<H> {
         ops
     }
 
+    fn idle(&mut self, session: &SessionKey) -> anyhow::Result<()> {
+        self.grant.live()?;
+        self.inner.idle(session)
+    }
+
     fn handle(&mut self, call: &Call<'_>, request: Request) -> Result<Reply, Failure> {
         match &request {
             Request::TargetList => return self.grant.automation_targets(call).map(Reply::Targets),

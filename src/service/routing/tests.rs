@@ -406,7 +406,7 @@ fn malformed_and_mixed_selectors_fail_before_measurement_or_connection() {
 }
 
 #[test]
-fn only_an_omitted_provider_may_default_to_legacy() {
+fn invalid_providers_never_select_a_default() {
     for provider in [json!("automas"), Value::Null, json!(false), json!("other")] {
         for (name, mut args) in [
             ("script_tasks", json!({})),
@@ -526,4 +526,72 @@ fn unavailable_builtin_tasks_do_not_retry_yomori() {
         err.to_string()
             .contains("native script provider is unsupported")
     );
+}
+
+#[test]
+fn native_queue_requires_explicit_order_identity_and_confirmation() -> Result<()> {
+    let row = json!({"task_id":"one","digest":"a".repeat(64)});
+    let req = json!({"provider":"builtin","session":native(),"action":"queue","items":[row,{"task_id":"two","digest":"b".repeat(64)}],"confirm_input":true});
+    let mut valid = req.clone();
+    assert!(matches!(
+        prepare("script_run", &mut valid)?,
+        Route::Provider
+    ));
+    assert_eq!(req, valid);
+    for (key, value) in [
+        ("provider", json!("yomori")),
+        ("session", multi()),
+        ("confirm_input", json!(false)),
+        ("channel_id", json!("demo")),
+        ("items", json!([])),
+        ("items", json!([row, row])),
+        (
+            "items",
+            json!([{ "task_id":"one", "digest":"a".repeat(64), "path":"file" }]),
+        ),
+        ("items", json!([{"task_id":"one"}])),
+    ] {
+        let mut bad = req.clone();
+        bad[key] = value;
+        assert!(prepare("script_run", &mut bad).is_err(), "{key}");
+    }
+    for action in ["queue_status", "queue_stop"] {
+        let mut args = json!({"provider":"builtin","session":native(),"action":action,"batch_id":"d".repeat(32)});
+        if action == "queue_stop" {
+            assert!(prepare("script_run", &mut args).is_err());
+            args["confirm_input"] = json!(true);
+        }
+        assert!(matches!(prepare("script_run", &mut args)?, Route::Provider));
+        args["run_id"] = json!("wrong");
+        assert!(prepare("script_run", &mut args).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn unbound_discovery_never_selects_a_controller() -> Result<()> {
+    assert!(matches!(
+        prepare("script_tasks", &mut json!({}))?,
+        Route::Installed
+    ));
+    assert!(matches!(
+        prepare("game_targets", &mut json!({"include_yomori_tools": false}))?,
+        Route::NativeStatus
+    ));
+    for (tool, mut args) in [
+        ("game_targets", json!({"process_exe":"demo.exe"})),
+        ("game_view", json!({"process_exe":"demo.exe"})),
+        ("game_connect", json!({})),
+        ("script_tasks", json!({"skills":true})),
+        ("script_run", json!({"action":"status"})),
+    ] {
+        assert!(prepare(tool, &mut args).is_err());
+        args[if tool.starts_with("game_") {
+            "backend"
+        } else {
+            "provider"
+        }] = json!("yomori");
+        assert!(matches!(prepare(tool, &mut args)?, Route::Legacy));
+    }
+    Ok(())
 }

@@ -122,6 +122,42 @@ mod agent {
             }
         }
 
+        pub(crate) fn check_list(
+            &mut self,
+            pin: &SessionKey,
+            tasks: &[crate::session_agent::Task],
+        ) -> Result<()> {
+            let approved = self.ensure_engine(pin)?.tasks(pin)?;
+            ensure!(
+                tasks.iter().all(|item| approved
+                    .iter()
+                    .any(|t| t.task_id == item.task_id && t.digest == item.digest)),
+                "队列中有任务未核准或已变化"
+            );
+            Ok(())
+        }
+
+        pub(crate) fn start_task(
+            &mut self,
+            pin: &SessionKey,
+            id: &str,
+            digest: &str,
+            check: impl Fn() -> Result<()>,
+        ) -> Result<Report> {
+            ensure!(!self.busy(), "分身仍有任务");
+            let report = self.ensure_engine(pin)?.start(pin, id, digest, || {
+                crate::local_paths::access::require_full_access()?;
+                check()
+            })?;
+            self.active_run = Some(report.run_id.clone());
+            Ok(report)
+        }
+
+        pub(crate) fn progress(&mut self, pin: &SessionKey, run: &str) -> Result<Report> {
+            ensure!(self.active_run.as_deref() == Some(run), "运行实例已变化");
+            self.ensure_engine(pin)?.track(pin, run)
+        }
+
         pub(crate) fn handle(
             &mut self,
             call: &Call<'_>,
@@ -157,15 +193,9 @@ mod agent {
                     if self.busy() {
                         return Err(Failure::Busy);
                     }
-                    let engine = self.ensure_engine(&pin).map_err(|_| Failure::Unavailable)?;
-                    let report = engine
-                        .start(&pin, &task_id, &digest, || {
-                            crate::local_paths::access::require_full_access()?;
-                            call.recheck()
-                        })
-                        // Err means ResumeThread was never attempted.
+                    let report = self
+                        .start_task(&pin, &task_id, &digest, || call.recheck())
                         .map_err(|_| Failure::Unavailable)?;
-                    self.active_run = Some(report.run_id.clone());
                     Self::run_reply(report)
                 }
                 Request::Track { run_id } => {

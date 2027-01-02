@@ -7,6 +7,7 @@ fn run() -> Run {
         id: "job1".into(),
         state: "running".into(),
         released: false,
+        queue: None,
     }
 }
 
@@ -96,4 +97,34 @@ fn mismatched_install_digest_never_starts_a_worker() {
     };
     panel.install(&egui::Context::default());
     assert!(panel.job.is_none() && panel.message.contains("不匹配"));
+}
+
+#[test]
+fn queue_panel_tracks_the_exact_session_order_and_digest() -> Result<()> {
+    let mut panel = Panel::default();
+    panel.example();
+    let mut tasks = panel.tasks;
+    let mut next = tasks[0].clone();
+    next.task_id = "next".into();
+    next.digest = "b".repeat(64);
+    tasks.push(next);
+    let session = run().session;
+    let mut reply = json!({"session":session,"batch_id":"c".repeat(32),"run_id":"first","position":1,"total":2,"task_id":tasks[0].task_id,"digest":tasks[0].digest,"state":"running","released":false,"release":"held"});
+    let mut q = Run::queued(session, tasks.clone(), &reply)?;
+    let old = reply.clone();
+    reply["position"] = json!(2);
+    assert!(q.update(&reply).is_err());
+    reply["task_id"] = json!(tasks[1].task_id);
+    reply["digest"] = json!(tasks[1].digest);
+    assert!(q.update(&reply).is_err());
+    reply["run_id"] = json!("second");
+    q.update(&reply)?;
+    assert!(q.update(&old).is_err());
+    reply["state"] = json!("ended");
+    assert!(q.update(&reply).is_err());
+    reply["released"] = json!(true);
+    reply["release"] = json!("verified");
+    q.update(&reply)?;
+    assert!(q.released);
+    Ok(())
 }

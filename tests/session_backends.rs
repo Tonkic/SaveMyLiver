@@ -124,7 +124,6 @@ fn unavailable_yomori_does_not_switch_default_backends() {
     for args in [
         &["call", "game_targets", r#"{"scope":"all"}"#][..],
         &["call", "game_targets", r#"{"backend":"yomori"}"#],
-        &["call", "script_tasks"],
         &["call", "script_tasks", r#"{"provider":"yomori"}"#],
     ] {
         let err = cli(home, args, false);
@@ -152,6 +151,16 @@ fn unavailable_yomori_does_not_switch_default_backends() {
             json!({"backend":"yomori","scope":"registered"})
         )
     );
+    let installed = call(home, "script_tasks", json!({}));
+    assert_eq!(installed["provider"], "builtin");
+    assert_eq!(installed["inventory"], "installed");
+    assert_eq!(installed["tasks"], json!([]));
+    assert_eq!(installed["input_authorized"], false);
+    assert_eq!(installed["session_verified"], false);
+    for name in ["game_connect", "game_view", "game_input", "script_run"] {
+        let err = cli(home, &["call", name, "{}"], false);
+        assert!(!err.contains("invalid port"), "{name}: {err}");
+    }
     let help = call(home, "script_run", json!({"action":"help"}));
     assert!(help["wait_events"].is_string());
     assert_eq!(
@@ -203,7 +212,15 @@ fn cli_advertises_additive_selectors_without_requiring_legacy_callers_to_opt_in(
     let actions = schema("script_run")["properties"]["action"]["enum"]
         .as_array()
         .unwrap();
-    for action in ["help", "wait_events", "handoff", "track"] {
+    for action in [
+        "help",
+        "wait_events",
+        "handoff",
+        "track",
+        "queue",
+        "queue_status",
+        "queue_stop",
+    ] {
         assert!(actions.contains(&json!(action)), "missing {action}");
     }
 }

@@ -120,6 +120,66 @@ impl Panel {
         if self.tasks.is_empty() {
             return;
         }
+        if let Some(link) = &self.connection
+            && self.tasks.iter().any(|t| link.permits(t))
+        {
+            if let Some(chosen) = &mut self.selection {
+                let mut cancel = false;
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            full && !chosen.is_empty() && self.job.is_none(),
+                            primary(ui, format!("核对队列（{}）", chosen.len())),
+                        )
+                        .clicked()
+                    {
+                        self.review = Some(Review::Queue(link.session.clone(), chosen.clone()));
+                    }
+                    cancel = controls::outlined_pill(ui, "取消", false, true).clicked();
+                });
+                if cancel {
+                    self.selection = None;
+                    return;
+                }
+                ui.add_space(surface::GAP);
+                controls::list_panel(ui, |ui| {
+                    for task in self.tasks.iter().filter(|t| link.permits(t)) {
+                        let index = chosen.iter().position(|t| t == task);
+                        let mut on = index.is_some();
+                        let label = index.map_or_else(
+                            || task.name.clone(),
+                            |n| format!("{}. {}", n + 1, task.name),
+                        );
+                        if ui
+                            .add_enabled(
+                                on || chosen.len() < 16,
+                                egui::Checkbox::new(&mut on, label),
+                            )
+                            .changed()
+                        {
+                            if let Some(i) = index {
+                                chosen.remove(i);
+                            } else {
+                                chosen.push(task.clone());
+                            }
+                        }
+                        ui.add_space(8.);
+                    }
+                });
+                return;
+            }
+            if ui
+                .add_enabled(
+                    full && self.job.is_none(),
+                    primary(ui, "本机队列").sized(ui.available_width()),
+                )
+                .on_hover_text("按勾选顺序运行本次核准的脚本，最多 16 项，需要完全访问")
+                .clicked()
+            {
+                self.selection = Some(Vec::new());
+            }
+            ui.add_space(surface::GAP);
+        }
         let tasks = self.tasks.clone();
         controls::list_panel(ui, |ui| {
             for (index, task) in tasks.iter().enumerate() {
@@ -189,13 +249,18 @@ impl Panel {
         let name = run.name.clone();
         let released = run.released;
         let state = match (released, run.state.as_str()) {
+            (true, "stopped") => "队列已停止，已释放",
+            (true, "blocked") => "已释放，下一项未能启动，队列已结束",
             (true, "failed") => "运行失败，已释放",
             (true, _) => "已结束，已释放",
             (_, "running") => "运行中",
+            (_, "stopping") if run.queue.is_some() => "正在停止队列，请在分身里核实释放",
             (_, "stopping") => "正在停止",
             _ => "请在分身里确认键鼠已释放",
         };
-        let stoppable = !released && run.state == "running";
+        let queued = run.queue.is_some();
+        let stoppable =
+            !released && (run.state == "running" || (queued && run.state == "awaiting_release"));
         controls::card(ui, |ui| {
             ui.heading(name);
             ui.add_space(8.);
@@ -205,7 +270,14 @@ impl Panel {
                 if ui
                     .add_enabled(
                         full && self.job.is_none(),
-                        surface::Button::secondary(ui, "停止脚本"),
+                        surface::Button::secondary(
+                            ui,
+                            if queued {
+                                "停止队列"
+                            } else {
+                                "停止脚本"
+                            },
+                        ),
                     )
                     .on_hover_text(if full {
                         "停止任务并等待分身确认输入已释放"
@@ -222,6 +294,41 @@ impl Panel {
 
     fn show_review(&mut self, ui: &mut Ui, full: bool) {
         let (task, action, is_start) = match self.review.as_ref().unwrap() {
+            Review::Queue(session, tasks) => {
+                let mut confirm = false;
+                let mut cancel = false;
+                controls::card(ui, |ui| {
+                    ui.heading(format!(
+                        "分身 {} · {} 项脚本",
+                        session["session_id"],
+                        tasks.len()
+                    ));
+                    ui.add_space(8.);
+                    ui.label("脚本可能操作游戏并消耗资源。按以下顺序运行，每项正常退出并在分身里确认释放后才会继续。失败或停止将取消剩余项。");
+                    for (i, t) in tasks.iter().enumerate() {
+                        ui.push_id(i, |ui| {
+                            ui.collapsing(
+                                format!("{}. {} · v{}", i + 1, t.name, t.version),
+                                |ui| {
+                                    ui.label(&t.task_id);
+                                    ui.label(&t.digest);
+                                },
+                            );
+                        });
+                    }
+                    ui.add_space(16.);
+                    ui.horizontal(|ui| {
+                        confirm = ui.add_enabled(full, primary(ui, "确认运行队列")).clicked();
+                        cancel = controls::outlined_pill(ui, "返回", false, true).clicked();
+                    });
+                });
+                if confirm {
+                    self.confirm(ui.ctx(), full);
+                } else if cancel {
+                    self.review = None;
+                }
+                return;
+            }
             Review::Start(_, task) => (task.clone(), "确认运行", true),
             Review::Disable(task) => (task.clone(), "确认停用", false),
         };

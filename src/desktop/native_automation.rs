@@ -19,6 +19,7 @@ pub(super) struct Panel {
     preview: Option<Preview>,
     review: Option<Review>,
     run: Option<Run>,
+    selection: Option<Vec<Task>>,
     job: Option<Job>,
     message: String,
     locked: bool,
@@ -48,6 +49,7 @@ struct Preview {
 
 enum Review {
     Start(Value, Task),
+    Queue(Value, Vec<Task>),
     Disable(Task),
 }
 
@@ -57,10 +59,58 @@ struct Run {
     id: String,
     state: String,
     released: bool,
+    queue: Option<Progress>,
 }
 
 impl Run {
+    fn queued(session: Value, tasks: Vec<Task>, reply: &Value) -> Result<Self> {
+        let mut run = Self {
+            name: String::new(),
+            session,
+            id: crate::queue::batch_id(&reply["batch_id"])?.into(),
+            state: String::new(),
+            released: false,
+            queue: Some(Progress {
+                tasks,
+                position: 0,
+                run_id: String::new(),
+            }),
+        };
+        ensure!(reply["position"] == 1 && reply["state"] == "running");
+        run.update(reply)?;
+        Ok(run)
+    }
     fn update(&mut self, reply: &Value) -> Result<()> {
+        if let Some(q) = &mut self.queue {
+            ensure!(
+                !self.released
+                    && reply["session"] == self.session
+                    && reply["batch_id"] == self.id
+                    && reply["total"] == q.tasks.len()
+            );
+            let pos = reply["position"].as_u64().unwrap_or(0) as usize;
+            ensure!((1..=q.tasks.len()).contains(&pos) && pos >= q.position);
+            let task = &q.tasks[pos - 1];
+            let run_id = crate::queue::id(&reply["run_id"])?;
+            ensure!(
+                reply["task_id"] == task.task_id
+                    && reply["digest"] == task.digest
+                    && (q.position == pos) == (run_id == q.run_id)
+            );
+            let state = reply["state"].as_str().unwrap_or_default();
+            let released = matches!(state, "ended" | "failed" | "stopped" | "blocked");
+            ensure!(
+                (released || matches!(state, "running" | "stopping" | "awaiting_release"))
+                    && reply["released"] == released
+                    && reply["release"] == if released { "verified" } else { "held" }
+            );
+            q.position = pos;
+            q.run_id = run_id.into();
+            self.name = format!("{pos}/{} · {}", q.tasks.len(), task.name);
+            self.state = state.into();
+            self.released = released;
+            return Ok(());
+        }
         ensure!(reply["session"] == self.session && reply["run_id"] == self.id);
         let state = reply["state"].as_str().unwrap_or_default();
         ensure!(matches!(state, "running" | "stopping" | "ended" | "failed"));
@@ -116,12 +166,29 @@ impl Panel {
         });
     }
 
+    fn choose_queue(&mut self, ctx: &egui::Context, session: Value, tasks: Vec<Task>) {
+        self.selection = None;
+        self.start(Work::Start, ctx, move || {
+            let items: Vec<_> = tasks
+                .iter()
+                .map(|task| json!({"task_id":task.task_id,"digest":task.digest}))
+                .collect();
+            let request = json!({
+                "provider":"builtin", "session":session, "action":"queue",
+                "items":items, "confirm_input":true
+            });
+            let value = execute("script_run", &request)?;
+            Ok(Reply::Started(Run::queued(session, tasks, &value)?))
+        });
+    }
+
     fn running(&self) -> bool {
         self.run.as_ref().is_some_and(|r| !r.released)
     }
     pub(super) fn busy(&self) -> bool {
         self.job.is_some()
             || self.review.is_some()
+            || self.selection.is_some()
             || self.preview.is_some()
             || self.running()
             || self.locked
@@ -167,6 +234,7 @@ impl Panel {
         match reply {
             Ok(Reply::List(tasks)) => {
                 self.tasks = tasks;
+                self.selection = None;
                 if matches!(kind, Work::Change) {
                     self.preview = None;
                     self.connection = None;
@@ -175,6 +243,7 @@ impl Panel {
             }
             Ok(Reply::Connected(connection, tasks)) => {
                 self.tasks = tasks;
+                self.selection = None;
                 self.connection = Some(connection);
             }
             Ok(Reply::Preview(preview)) => self.preview = Some(preview),
@@ -211,6 +280,7 @@ impl Panel {
         {
             self.connection = None;
             self.review = None;
+            self.selection = None;
         }
         if visible && !self.loaded && !self.busy() {
             self.load(ctx);
@@ -257,10 +327,12 @@ impl Panel {
         let Some(run) = self.run.as_ref().filter(|r| !r.released && !self.locked) else {
             return;
         };
-        let mut args =
-            json!({"provider":"builtin","session":run.session,"run_id":run.id,"action":"track"});
+        let mut args = if run.queue.is_some() {
+            json!({"provider":"builtin","session":run.session,"batch_id":run.id,"action":if stop {"queue_stop"} else {"queue_status"}})
+        } else {
+            json!({"provider":"builtin","session":run.session,"run_id":run.id,"action":if stop {"stop"} else {"track"}})
+        };
         if stop {
-            args["action"] = json!("stop");
             args["confirm_input"] = json!(true);
         }
         self.start(
@@ -275,6 +347,16 @@ impl Panel {
             return;
         }
         match self.review.take() {
+            Some(Review::Queue(session, tasks))
+                if full
+                    && (1..=16).contains(&tasks.len())
+                    && self.connection.as_ref().is_some_and(|c| {
+                        c.session == session
+                            && tasks.iter().all(|t| c.permits(t) && self.tasks.contains(t))
+                    }) =>
+            {
+                self.choose_queue(ctx, session, tasks)
+            }
             Some(Review::Start(session, task))
                 if full
                     && self
@@ -284,7 +366,7 @@ impl Panel {
             {
                 self.start(Work::Start, ctx, move || {
                     let value = execute("script_run", &json!({"provider":"builtin","action":"start","session":session,"task_id":task.task_id,"digest":task.digest,"confirm_input":true}))?;
-                    let mut run = Run {name:task.name, session, id:crate::queue::id(&value["run_id"])?.into(), state:String::new(), released:false};
+                    let mut run = Run {name:task.name, session, id:crate::queue::id(&value["run_id"])?.into(), state:String::new(), released:false,queue:None};
                     run.update(&value)?;
                     Ok(Reply::Started(run))
                 });
@@ -337,4 +419,10 @@ impl Panel {
         });
         self.tasks = vec![task];
     }
+}
+
+struct Progress {
+    tasks: Vec<Task>,
+    position: usize,
+    run_id: String,
 }

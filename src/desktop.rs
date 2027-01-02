@@ -1434,10 +1434,21 @@ impl Desktop {
             } else {
                 controls::card(ui, |ui| self.automation.show_run(ui, self.full_access));
             }
-            if !self.daily_running() && self.runs.values().all(|run| run["state"] != "running") {
-                return;
+            if self.daily_running() {
+                caption(ui, "有原有通道的运行记录，请切回原有通道核实状态。");
             }
-            caption(ui, "原有通道");
+            let running: Vec<_> = self
+                .runs
+                .iter()
+                .filter(|(_, r)| r["state"] == "running")
+                .map(|(id, r)| (id.clone(), r.clone()))
+                .collect();
+            for (id, run) in running {
+                ui.push_id(&id, |ui| {
+                    controls::card(ui, |ui| self.sml_run_inline(ui, &id, &run))
+                });
+            }
+            return;
         }
         self.refresh_overview_if_due();
         self.yomori_card(ui);

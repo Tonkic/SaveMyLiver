@@ -15,7 +15,7 @@ const MCP_INSTRUCTIONS: &str = "护肝酱：实机只用宿主直连的 SML MCP�
 中断用 ai_takeover：kind=script 查原批次，kind=patrol 查已有巡检，kind=event 仅按返回的断点检查并交还。原窗口、效果和释放不明时只查状态；交还不重启。\n\
 需要自行编写或调整 Rust 快系统脚本时，用 script_author 的 preview、stage、read、replay。仅创作声明式图，安装需单独授权，安装不是运行许可。每日配置走 daily_update 的计划与确认流程，不直接改第三方文件。\n\
 exploration promote 仅整理已验证范围，另获安装许可才用 plugin_manage install_experiment；绝不自动上传。\n\
-每轮游戏主动查一次 script_tasks(skills:true,game_name,channel_id)，不等用户点名。优先复用已授权且审阅过的对应任务；预设或名称不是授权。交接前查 script_patrol status，再用 script_patrol 或 script_run；不逐帧硬打，不用日常代替战斗，核实释放后再接管。配置用 daily_update，从 status 开始。";
+桌面分身用 script_tasks(provider:builtin,session) 查本代核准项，script_run 的 queue 只提交已确认的完整清单，按原 batch_id 查询或停止。旧通道每轮主动查一次 script_tasks(skills:true,game_name,channel_id)。优先复用已授权且审阅过的对应任务；预设或名称不是授权。旧通道交接前查 script_patrol status，再用 script_patrol 或 script_run；不逐帧硬打，不用日常代替战斗，核实释放后再接管。旧配置用 daily_update，从 status 开始。";
 
 pub fn tools() -> Vec<Value> {
     let text = json!({"type":"string"});
@@ -59,7 +59,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "script_tasks",
-        "只读查任务。每轮先用 skills:true 按 game_name 发现本机任务与预设，capability 可选。无 skills 时两词一起筛选任务名。",
+        "无参数只列本机已安装脚本，不代表已经授权。桌面分身用 provider:builtin 和 session 查核准项。旧通道传 provider:yomori 或 channel_id，可用 skills:true 按 game_name 发现任务与预设。",
         json!({"channel":text,"channel_id":text,"enabled_only":flag,"skills":flag,"game_name":text,"capability":text}),
         &[],
         true,
@@ -88,7 +88,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "script_run",
-        "已审阅任务。默认 start 等 300 秒，超时尝试停止；status 查队列，run 查实例，wait_events 只等事件。review 预约退出验收；handoff 申请交接，核实后 continue/skip/restart。新动作参数见 help。stop_requested 不等于已释放。",
+        "桌面分身用 provider:builtin 和 session。queue 提交固定清单，queue_status 查询，queue_stop 停止；启停需确认。旧通道 start 默认等 300 秒，status 查队列，run 查实例，wait_events 等事件，review 预约验收，handoff 申请交接。stop_requested 不等于已释放。",
         json!({"action":{"type":"string","enum":["start","status","wait","stop"]},"channel":text,"channel_id":text,"process_exe":text,"task":text,"tasks":{"type":"array","items":text,"minItems":1,"maxItems":16},"confirm_input":yes,"auto_connect":flag,"wait":flag,"timeout_secs":{"type":"integer","minimum":1,"maximum":3600},"poll_ms":{"type":"integer","minimum":200,"maximum":5000},"stop_on_timeout":flag,"stop_script_only":flag,"stall_timeout_secs":{"type":"integer","minimum":10,"maximum":1800},"stop_on_stall":flag,"stall_threshold":{"type":"number","minimum":0.0005,"maximum":0.05},"pre_check":{"type":"object"},"post_check":{"type":"object"},"stop_watch":{"type":"object"},"resource_guard":{"type":"object"},"include_image":flag,"full_resolution":flag,"format":{"type":"string","enum":["png","jpeg"]},"quality":{"type":"integer","minimum":30,"maximum":95},"max_width":{"type":"integer","minimum":160,"maximum":3840},"regions":{"type":"array","minItems":1,"maxItems":8,"items":region},"exclude_cursor":flag}),
         &[],
         false,
@@ -109,7 +109,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "game_connect",
-        "Yomori：连接或（full 模式下）断开已有副会话，可传 target、channel 或 channel_id，单通道可省略。多会话：传 multi 清单的完整 key 作为 session 和 confirm_connect:true，仅复核连接计划，不登录、不连接。",
+        "旧通道：指定 target、channel、channel_id 或 backend:yomori 后连接；full 模式下可断开。多会话：传 multi 清单的完整 key 作为 session 和 confirm_connect:true，仅复核连接计划，不登录、不连接。",
         json!({"target":text,"channel":text,"channel_id":text,"disconnect":flag,"confirm_connect":yes}),
         &[],
         false,

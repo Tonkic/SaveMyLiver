@@ -85,6 +85,8 @@
 
 提交前，管理器在原通道创建 `input.<通道标识>.pending`，主控明确返回启动成功后移除。新记录包含 `kind:"daily_start"`、通道、任务编号列表、提交时间 `created_at`（Unix 秒）和本地 `operation_id`。这个编号不是主控的键鼠 `request_id`。`input_status` 只展示这些信息，不重发。旧空记录也可能来自脚本启动，不能据此推断某个按键失败。
 
+以下全局查询和停止只针对旧通道。未指定通道时，`script_run` 和 `script_tasks` 都要传 `provider:"yomori"`。无参数 `script_tasks` 只列本机脚本，不提供旧队列证据。桌面分身请按[本机队列](session-backends.md#按顺序运行本机队列)的原批次核对。
+
 未指定通道调用 `script_run` 的 `stop` 或 `status` 时，`queue.is_running: false` 只表示全局标志为未运行，不等于已确认空闲。即使全局队列报告正常空闲，若已上报的通道仍在运行或其队列证据无法核验，`queue.state` 也会返回 `unknown`；确认通道异常时返回 `abnormal`。这两种情况下，`queue_idle` 都为 `false`。
 
 未指定通道的停止请求不会绑定具体通道。看到 `stop_requested` 后，先用只读的 `script_tasks` 核对任务与通道的对应关系。能确认目标时，再向 `script_run` 传入该 `channel_id` 和 `action: "status"`，核对任务状态和输入释放。归属不明或释放未确认时，不要补发停止请求或接管输入。

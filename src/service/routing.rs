@@ -11,6 +11,7 @@ mod tests;
 pub(super) enum Route {
     Legacy,
     NativeStatus,
+    Installed,
     NativeWindows,
     Agent,
     Targets(SessionKey),
@@ -121,13 +122,26 @@ pub(super) fn select(name: &str, args: &mut Value) -> Result<Route> {
     {
         let backend = args.as_object_mut().unwrap().remove("backend");
         let route = if name == "game_targets"
-            && only(args, &[])
+            && only(args, &["include_yomori_tools"])
+            && args["include_yomori_tools"] != true
             && backend.as_ref().is_none_or(|b| b == "native")
         {
             Route::NativeStatus
         } else {
             game(name, args)?
         };
+        if matches!(route, Route::Legacy) && backend.is_none() {
+            // Neither an executable name nor auto_connect selects an external controller.
+            let selected = ["channel_id", "channel", "target"]
+                .iter()
+                .any(|k| args[*k].as_str().is_some_and(|s| !s.trim().is_empty()));
+            ensure!(
+                selected
+                    || (name == "game_targets"
+                        && (args.get("scope").is_some() || args["include_yomori_tools"] == true)),
+                "specify a native session or an explicit legacy backend, channel or target"
+            );
+        }
         let expected = match route {
             Route::Legacy => "yomori",
             Route::Multi | Route::Plan(_) => "multi",

@@ -44,6 +44,12 @@ fn owners_block_each_other_but_not_read_only_inspection_or_cleanup() {
         Request::TaskList,
         Request::Track { run_id: "a".into() },
         Request::Stop { run_id: "a".into() },
+        Request::QueueStatus {
+            batch_id: "b".repeat(32),
+        },
+        Request::QueueStop {
+            batch_id: "b".repeat(32),
+        },
     ] {
         assert!(check_owner(&request, true, true).is_ok());
     }
@@ -59,6 +65,15 @@ fn owners_block_each_other_but_not_read_only_inspection_or_cleanup() {
     let control = Request::ControlFrame {
         target: target.clone(),
     };
+    let queue = Request::Queue {
+        tasks: vec![crate::session_agent::Task {
+            task_id: "demo".into(),
+            digest: "a".repeat(64),
+        }],
+    };
+    assert_eq!(check_owner(&queue, false, true), Err(Failure::Busy));
+    assert_eq!(check_owner(&queue, true, false), Err(Failure::Busy));
+    assert!(check_owner(&queue, false, false).is_ok());
     assert_eq!(check_owner(&run, false, true), Err(Failure::Busy));
     assert_eq!(check_owner(&run, true, false), Err(Failure::Busy));
     assert_eq!(check_owner(&control, true, false), Err(Failure::Busy));

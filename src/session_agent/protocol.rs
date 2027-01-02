@@ -85,6 +85,15 @@ pub(crate) enum Action {
 pub(crate) enum Request {
     Discover,
     TaskList,
+    Queue {
+        tasks: Vec<Task>,
+    },
+    QueueStatus {
+        batch_id: String,
+    },
+    QueueStop {
+        batch_id: String,
+    },
     Run {
         task_id: String,
         digest: String,
@@ -113,7 +122,7 @@ pub(crate) enum Request {
     },
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Task {
     pub task_id: String,
@@ -141,6 +150,7 @@ pub(crate) enum Release {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Reply {
+    Batch(BatchStatus),
     Capabilities(Vec<Operation>),
     Tasks(Vec<Task>),
     Run {
@@ -187,9 +197,9 @@ impl Request {
         match self {
             Self::Discover => Operation::Status,
             Self::TaskList => Operation::TaskList(Builtin),
-            Self::Run { .. } => Operation::Run(Builtin),
-            Self::Track { .. } => Operation::Track(Builtin),
-            Self::Stop { .. } => Operation::Stop(Builtin),
+            Self::Run { .. } | Self::Queue { .. } => Operation::Run(Builtin),
+            Self::Track { .. } | Self::QueueStatus { .. } => Operation::Track(Builtin),
+            Self::Stop { .. } | Self::QueueStop { .. } => Operation::Stop(Builtin),
             Self::TargetList => Operation::WindowList,
             Self::Frame { .. } => Operation::D3d11,
             Self::Input {
@@ -213,6 +223,8 @@ impl Request {
             self,
             // Tracking an ended Job may consume a local release confirmation.
             Self::Run { .. }
+                | Self::Queue { .. }
+                | Self::QueueStop { .. }
                 | Self::Stop { .. }
                 | Self::Track { .. }
                 | Self::ControlFrame { .. }
@@ -224,6 +236,17 @@ impl Request {
         let valid = match self {
             Self::Discover | Self::TaskList | Self::TargetList => true,
             Self::Run { task_id, digest } => task_valid(task_id, digest),
+            Self::Queue { tasks } => {
+                let mut ids = std::collections::BTreeSet::new();
+                (1..=16).contains(&tasks.len())
+                    && tasks.iter().all(|t| {
+                        task_valid(&t.task_id, &t.digest)
+                            && ids.insert(t.task_id.to_ascii_lowercase())
+                    })
+            }
+            Self::QueueStatus { batch_id } | Self::QueueStop { batch_id } => {
+                super::valid_id(batch_id)
+            }
             Self::Track { run_id } | Self::Stop { run_id } => crate::queue::token(run_id),
             Self::Frame { target } | Self::ControlFrame { target } => target.valid(),
             Self::Input {
@@ -261,6 +284,20 @@ impl Request {
                 }
                 .allows(op, false)
             }),
+            (Self::Queue { tasks }, Reply::Batch(b)) => {
+                b.valid()
+                    && b.position == 1
+                    && b.total == tasks.len()
+                    && b.state == BatchState::Running
+                    && tasks
+                        .first()
+                        .is_some_and(|task| task.task_id == b.task_id && task.digest == b.digest)
+            }
+            (Self::QueueStatus { batch_id } | Self::QueueStop { batch_id }, Reply::Batch(b)) => {
+                b.valid()
+                    && *batch_id == b.batch_id
+                    && (!matches!(self, Self::QueueStop { .. }) || b.state != BatchState::Running)
+            }
             (Self::TaskList, Reply::Tasks(tasks)) => {
                 tasks.iter().all(|t| task_valid(&t.task_id, &t.digest))
             }
@@ -327,5 +364,45 @@ impl Request {
             ) => true,
             _ => false,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BatchState {
+    Running,
+    Stopping,
+    AwaitingRelease,
+    Ended,
+    Failed,
+    Stopped,
+    Blocked,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BatchStatus {
+    pub batch_id: String,
+    pub run_id: String,
+    pub task_id: String,
+    pub digest: String,
+    pub position: usize,
+    pub total: usize,
+    pub state: BatchState,
+    pub released: bool,
+}
+
+impl BatchStatus {
+    fn valid(&self) -> bool {
+        use BatchState::*;
+        super::valid_id(&self.batch_id)
+            && super::valid_id(&self.run_id)
+            && self.batch_id != self.run_id
+            && task_valid(&self.task_id, &self.digest)
+            && (1..=16).contains(&self.total)
+            && (1..=self.total).contains(&self.position)
+            && (self.state != Ended || self.position == self.total)
+            && (self.state != Blocked || self.position < self.total)
+            && self.released == matches!(self.state, Ended | Failed | Stopped | Blocked)
     }
 }

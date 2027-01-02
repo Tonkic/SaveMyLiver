@@ -41,7 +41,7 @@ fn ask_release(pin: &SessionKey, run: &str) -> Result<Review> {
     // not acknowledge anything. A later Track checks the live ticket again.
     let (tx, rx) = std::sync::mpsc::channel();
     let text = format!(
-        "运行 {run} 的进程树已退出。\n\n请检查本分身：任务已停止操作、按键和鼠标均已释放，且没有其他输入方。全部确认后才能选择“是”，并再次查询此运行以核销。\n\n如有疑问，选“否”保留未决。此操作不代表游戏任务成功。"
+        "运行 {run} 的进程树已退出。\n\n请检查本分身：任务已停止操作、按键和鼠标均已释放，且没有其他输入方。全部确认后才能选择“是”。本机队列可能继续启动已核准的下一项；单任务需要再次查询。\n\n如有疑问，选“否”保留未决。此操作不代表游戏任务成功。"
     );
     std::thread::Builder::new()
         .name("native-release-review".into())
@@ -80,6 +80,7 @@ pub(crate) fn offer() -> Result<()> {
             controls,
             scripts: AgentScripts::new(consent, grant, approved),
             review: None,
+            batch: None,
             fenced: false,
         })
     })
@@ -90,24 +91,30 @@ struct Worker {
     controls: Controls,
     scripts: AgentScripts,
     review: Option<Review>,
+    batch: Option<super::batch::Batch>,
     fenced: bool,
 }
 
 impl Worker {
-    fn review_exit(&mut self, call: &Call<'_>, run: &str) -> Result<bool> {
+    fn review_exit(
+        &mut self,
+        pin: &SessionKey,
+        run: &str,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<bool> {
         ensure!(!self.fenced && !self.controls.busy() && self.scripts.busy());
-        call.recheck()?;
+        check()?;
         let Some(review) = &mut self.review else {
-            self.review = Some(ask_release(call.session, run)?);
+            self.review = Some(ask_release(pin, run)?);
             return Ok(false);
         };
-        if !review.ready(call.session, run)? {
+        if !review.ready(pin, run)? {
             return Ok(false);
         }
         let controls = &mut self.controls;
-        self.scripts.settle(call.session, run, || {
+        self.scripts.settle(pin, run, || {
             ensure!(!controls.busy(), "输入仍被占用");
-            call.recheck()
+            check()
         })?;
         self.review = None;
         Ok(true)
@@ -115,6 +122,42 @@ impl Worker {
 }
 
 impl Handler for Worker {
+    fn idle(&mut self, pin: &SessionKey) -> Result<()> {
+        if self.fenced || self.batch.as_ref().is_none_or(|b| b.status.released) {
+            return Ok(());
+        }
+        // An error retires the listener; never put uncertain work back on the queue.
+        let mut batch = self.batch.take().expect("active batch");
+        let report = self.scripts.progress(pin, &batch.status.run_id)?;
+        let next = batch.observe(&report, || self.review_exit(pin, &report.run_id, || Ok(())))?;
+        if let Some(task) = next {
+            let crate::backend::Id::Number(slot) = pin.session_id else {
+                anyhow::bail!("分身已变化")
+            };
+            let root = crate::local_paths::home()?;
+            let lane = format!("native-{slot}");
+            // A refusal before resume ends the list. An uncertain resume must fence it.
+            let started = crate::dispatch::direct_guard(&root, &lane, false, || {
+                ensure!(!self.controls.busy() && !Store::pending(pin)?);
+                Ok(())
+            })
+            .and_then(|(_lock, _)| {
+                self.scripts
+                    .start_task(pin, &task.task_id, &task.digest, || {
+                        crate::dispatch::require_daily_settled(&root)?;
+                        crate::dispatch::require_update_settled(&root)
+                    })
+            });
+            if let Ok(started) = started {
+                batch.started(&started)?;
+            } else {
+                ensure!(!Store::pending(pin)?, "下一项启动标记未核销");
+            }
+        }
+        self.batch = Some(batch);
+        Ok(())
+    }
+
     fn probe(&mut self, pin: &SessionKey) -> Vec<Operation> {
         let mut ops = self.scripts.probe(pin);
         if !self.fenced && self.frames.probe(pin) {
@@ -164,6 +207,51 @@ impl Handler for Worker {
                     call.recheck().map_err(|_| Failure::Stale)
                 })
             }
+            Request::Queue { tasks } => {
+                let pin = call.session;
+                let first = tasks.first().ok_or(Failure::Invalid)?;
+                self.scripts
+                    .check_list(pin, &tasks)
+                    .map_err(|_| Failure::Denied)?;
+                let report = self
+                    .scripts
+                    .start_task(pin, &first.task_id, &first.digest, || call.recheck())
+                    .map_err(|_| Failure::Unavailable)?;
+                let batch = super::batch::Batch::begin(pin, tasks, &report)
+                    .map_err(|_| Failure::Unknown)?;
+                let status = batch.status.clone();
+                self.batch = Some(batch);
+                Ok(Reply::Batch(status))
+            }
+            Request::QueueStatus { ref batch_id } | Request::QueueStop { ref batch_id } => {
+                let batch = self
+                    .batch
+                    .as_mut()
+                    .filter(|b| &b.status.batch_id == batch_id && !self.fenced)
+                    .ok_or(Failure::Stale)?;
+                if matches!(request, Request::QueueStop { .. }) && !batch.status.released {
+                    crate::local_paths::access::require_full_access()
+                        .map_err(|_| Failure::Denied)?;
+                    if batch.cancel() {
+                        let stop = Request::Stop {
+                            run_id: batch.status.run_id.clone(),
+                        };
+                        match self.scripts.handle(call, stop) {
+                            Ok(Reply::Run {
+                                state: RunState::Stopping | RunState::Ended | RunState::Failed,
+                                ..
+                            }) => (),
+                            _ => return Err(Failure::Unknown),
+                        }
+                    }
+                }
+                Ok(Reply::Batch(batch.status.clone()))
+            }
+            Request::Track { .. } | Request::Stop { .. }
+                if self.batch.as_ref().is_some_and(|b| !b.status.released) =>
+            {
+                Err(Failure::Busy)
+            }
             Request::Track { .. } => {
                 let mut reply = self.scripts.handle(call, request)?;
                 if let Reply::Run {
@@ -174,7 +262,7 @@ impl Handler for Worker {
                     && matches!(release, Release::Held)
                     && !self.fenced
                     && self
-                        .review_exit(call, run_id)
+                        .review_exit(call.session, run_id, || call.recheck())
                         .map_err(|_| Failure::Unknown)?
                 {
                     *release = Release::Verified;

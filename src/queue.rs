@@ -21,6 +21,42 @@ pub fn id(v: &Value) -> Result<&str> {
         .context("invalid identifier")
 }
 
+pub(crate) fn batch_id(value: &Value) -> Result<&str> {
+    value
+        .as_str()
+        .filter(|s| {
+            s.len() == 32
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+        .context("invalid native batch ID")
+}
+
+pub(crate) fn reviewed_items(value: &Value) -> Result<()> {
+    let items = value.as_array().context("native queue requires items")?;
+    anyhow::ensure!(
+        (1..=16).contains(&items.len()),
+        "expected 1..=16 approved tasks"
+    );
+    let mut seen = std::collections::BTreeSet::new();
+    for item in items {
+        let task = id(&item["task_id"])?;
+        anyhow::ensure!(
+            item.as_object().is_some_and(|m| m.len() == 2)
+                && task.len() <= 64
+                && task.starts_with(|c: char| c.is_ascii_lowercase())
+                && !task.bytes().any(|b| b.is_ascii_uppercase())
+                && seen.insert(task)
+                && digest(&item["digest"])
+                && item["digest"]
+                    .as_str()
+                    .is_some_and(|d| !d.bytes().any(|b| b.is_ascii_uppercase())),
+            "invalid or duplicate native task"
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn queue_state(q: &Value) -> QueueState {
     let state = QueueState::classify(q["isRunning"].as_bool(), q["hasAbnormal"].as_bool());
     if state != QueueState::Abnormal

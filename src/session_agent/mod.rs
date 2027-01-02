@@ -72,6 +72,11 @@ impl Call<'_> {
 /// A definite error means *not dispatched*. Return Unknown for any doubt.
 pub(crate) trait Handler {
     fn probe(&mut self, session: &SessionKey) -> Vec<Operation>;
+    /// Service already acknowledged work, never as a side effect of a read request.
+    #[cfg(windows)]
+    fn idle(&mut self, _session: &SessionKey) -> Result<()> {
+        Ok(())
+    }
     fn handle(&mut self, call: &Call<'_>, request: Request) -> Result<Reply, Failure>;
     /// Stop accepting effects, cancel owned work and verify release. Called on
     /// uncertainty and again at shutdown; must be idempotent. Never clear an

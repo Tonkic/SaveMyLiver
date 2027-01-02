@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 pub(super) fn schema(name: &str, fields: &mut Value) {
     fields["provider"] = json!({"type":"string","enum":["yomori","builtin"],
-        "description":"省略沿用 Yomori。builtin 须原生 session；启动用 task 和 task_digest，启停须 confirm_input:true；按 run_id 查状态或停止。"});
+        "description":"桌面分身用 builtin 和原生 session。单任务用 task 和 task_digest；本机队列用 queue 和 items，queue_status、queue_stop 用 batch_id。启停须 confirm_input:true。旧通道使用 yomori。"});
     if name == "script_tasks" {
         fields["action"] = json!({"type":"string","enum":["list","status","inventory"],
             "description":"builtin 默认 list。Yomori 原入口省略；显式 provider:yomori + inventory 查协议清单，须 channel_id，日历另传 day、rule。"});
@@ -17,6 +17,11 @@ pub(super) fn schema(name: &str, fields: &mut Value) {
     let actions = fields["action"]["enum"].as_array_mut().unwrap();
     actions.push(json!("track"));
     if name == "script_run" {
+        actions.extend([json!("queue"), json!("queue_status"), json!("queue_stop")]);
+        fields["items"] = json!({"type":"array","minItems":1,"maxItems":16,
+            "description":"仅 builtin queue。按确认顺序原样传回本次分身核准的任务 ID 和完整摘要。",
+            "items":{"type":"object","additionalProperties":false,"required":["task_id","digest"],
+            "properties":{"task_id":{"type":"string"},"digest":{"type":"string","pattern":"^[0-9a-f]{64}$"}}}});
         fields["task_id"] =
             json!({"type":"string","description":"仅 builtin，task 的兼容字段，不可同时传入"});
         fields["digest"] = json!({"type":"string","description":"仅 builtin，task_digest 的兼容字段，不可同时传入"});
@@ -24,7 +29,10 @@ pub(super) fn schema(name: &str, fields: &mut Value) {
 }
 
 pub(super) fn select(name: &str, args: &mut Value) -> Result<Route> {
-    // Only omission may select the legacy default, never an explicit null.
+    // Bare discovery is local only. Installed tasks are not an automation grant.
+    if name == "script_tasks" && only(args, &[]) {
+        return Ok(Route::Installed);
+    }
     ensure!(
         args.get("provider").is_none_or(Value::is_string),
         "invalid script provider"
@@ -55,15 +63,29 @@ pub(super) fn select(name: &str, args: &mut Value) -> Result<Route> {
             );
         }
         None | Some("yomori") => {
+            if args.get("provider").is_none() {
+                let scoped = ["channel_id", "channel", "batch_id", "run_id"]
+                    .iter()
+                    .any(|k| args[*k].as_str().is_some_and(|s| !s.trim().is_empty()));
+                let offline = (name == "script_run" && args["action"] == "help")
+                    || (name == "script_patrol" && args["action"] == "status");
+                ensure!(
+                    offline || scoped,
+                    "specify a script provider or an existing channel"
+                );
+            }
             ensure!(
-                ["day", "rule", "expected_revision"]
+                ["day", "rule", "expected_revision", "items"]
                     .iter()
                     .all(|key| args.get(*key).is_none())
                     && args.get("session").is_none()
                     && args.get("task_id").is_none()
                     && args.get("digest").is_none()
                     && (name != "script_tasks" || args.get("action").is_none())
-                    && !matches!(args["action"].as_str(), Some("track" | "snapshot")),
+                    && !matches!(
+                        args["action"].as_str(),
+                        Some("track" | "snapshot" | "queue" | "queue_status" | "queue_stop")
+                    ),
                 "unsupported Yomori script options"
             );
             args.as_object_mut().unwrap().remove("provider");
@@ -90,6 +112,26 @@ fn builtin(name: &str, args: &mut Value) -> Result<()> {
                 only(args, &["provider", "session", "action"]),
                 "unsupported builtin task filters"
             );
+        }
+        ("script_run", Some("queue")) => {
+            ensure!(
+                only(
+                    args,
+                    &["provider", "session", "action", "items", "confirm_input"]
+                ) && args["confirm_input"] == true,
+                "confirm the reviewed native queue"
+            );
+            crate::queue::reviewed_items(&args["items"])?;
+        }
+        ("script_run", Some("queue_status" | "queue_stop")) => {
+            ensure!(
+                only(
+                    args,
+                    &["provider", "session", "action", "batch_id", "confirm_input"]
+                ) && (args["action"] == "queue_stop") == (args["confirm_input"] == true),
+                "invalid native queue operation"
+            );
+            crate::queue::batch_id(&args["batch_id"])?;
         }
         ("script_run", Some("start")) => {
             let fields = args.as_object_mut().unwrap();

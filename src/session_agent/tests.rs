@@ -321,10 +321,13 @@ fn offline_duplex_single_instance_peer_and_timeout() -> Result<()> {
     assert!(Pipe::listen(id, &me).is_err());
     let deadline = Instant::now() + Duration::from_secs(5);
     let worker = std::thread::spawn(move || -> Result<()> {
-        server.accept(&|| {
-            ensure!(Instant::now() < deadline);
-            Ok(())
-        })?;
+        server.accept(
+            &|| {
+                ensure!(Instant::now() < deadline);
+                Ok(())
+            },
+            || Ok(()),
+        )?;
         let _peer = me.peer(server.raw(), session, true)?;
         assert!(
             me.peer(server.raw(), session.wrapping_add(1), true)
@@ -363,10 +366,13 @@ fn lost_ack_locks_the_generation_after_one_dispatch() -> Result<()> {
     let server = Pipe::listen(0, &me)?;
     let deadline = Instant::now() + Duration::from_secs(5);
     let worker = std::thread::spawn(move || -> Result<()> {
-        server.accept(&|| {
-            ensure!(Instant::now() < deadline);
-            Ok(())
-        })?;
+        server.accept(
+            &|| {
+                ensure!(Instant::now() < deadline);
+                Ok(())
+            },
+            || Ok(()),
+        )?;
         let _peer = me.peer(server.raw(), session, true)?;
         let mut agent = start();
         let mut stub = Stub::new();
@@ -397,4 +403,59 @@ fn lost_ack_locks_the_generation_after_one_dispatch() -> Result<()> {
     assert!(matches!(receipt.result, Ok(Reply::Run { .. })));
     drop(client);
     worker.join().unwrap()
+}
+
+#[test]
+fn queue_receipt_is_bound_to_the_reviewed_head_and_live_batch() {
+    let t = Task {
+        task_id: "one".into(),
+        digest: "a".repeat(64),
+    };
+    assert!(
+        Request::Queue {
+            tasks: vec![t.clone(), t.clone()]
+        }
+        .validate()
+        .is_err()
+    );
+    let q = Request::Queue {
+        tasks: vec![
+            t.clone(),
+            Task {
+                task_id: "two".into(),
+                digest: "b".repeat(64),
+            },
+        ],
+    };
+    let mut status = BatchStatus {
+        batch_id: "c".repeat(32),
+        run_id: "d".repeat(32),
+        position: 1,
+        total: 2,
+        task_id: t.task_id,
+        digest: t.digest,
+        state: BatchState::Running,
+        released: false,
+    };
+    assert!(q.validate().is_ok() && q.mutates() && q.accepts(&Reply::Batch(status.clone())));
+    let read = Request::QueueStatus {
+        batch_id: status.batch_id.clone(),
+    };
+    let stop = Request::QueueStop {
+        batch_id: status.batch_id.clone(),
+    };
+    assert!(!read.mutates() && stop.mutates());
+    assert!(
+        read.accepts(&Reply::Batch(status.clone())) && !stop.accepts(&Reply::Batch(status.clone()))
+    );
+    status.digest = "f".repeat(64);
+    assert!(!q.accepts(&Reply::Batch(status.clone())));
+    status.released = true;
+    assert!(!read.accepts(&Reply::Batch(status.clone())));
+    status.state = BatchState::Ended;
+    assert!(!read.accepts(&Reply::Batch(status.clone())));
+    status.state = BatchState::Stopped;
+    assert!(stop.accepts(&Reply::Batch(status.clone())));
+    status.batch_id = "e".repeat(32);
+    assert!(!stop.accepts(&Reply::Batch(status)));
 }

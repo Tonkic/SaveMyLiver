@@ -38,8 +38,15 @@ pub(crate) fn serve(
     live()?;
     let pipe = Pipe::listen(child, &local)?;
     let worker = || -> Result<()> {
+        let mut last_tick = Instant::now();
         loop {
-            pipe.accept(&live)?;
+            pipe.accept(&live, || {
+                if !agent.locked {
+                    handler.idle(&agent.session)?;
+                    last_tick = Instant::now();
+                }
+                Ok(())
+            })?;
             let was_locked = agent.locked;
             if let Ok(peer) = local.peer(pipe.raw(), console, true) {
                 let check = || {
@@ -53,6 +60,13 @@ pub(crate) fn serve(
             pipe.disconnect()?;
             if agent.locked && !was_locked {
                 handler.shutdown(&agent.session)?;
+            }
+            // A busy read-only client must not starve release checks. Never schedule
+            // between a mutating request and its acknowledged receipt.
+            if !agent.locked && last_tick.elapsed() >= Duration::from_millis(500) {
+                live()?;
+                handler.idle(&agent.session)?;
+                last_tick = Instant::now();
             }
         }
     };

@@ -35,7 +35,7 @@ code:
 
 - 首页：`landing.rs` 只显示首次引导、分身选择和当前路线的操作。`PAGES` 保留托盘页码，顺序为首页、脚本、监控、社区、设置。解释收进使用引导、展开详情或悬停，按钮旁不放操作说明。
 - 脚本：`scripts_page` 展示本机脚本和辅助脚本，只有原有通道才进入 `legacy_scripts`。`onboarding/` 的目录、扫描、图标和提示词负责选择，不证明自动化可用。游戏别名见 `catalog/games.json`，图标来源和摘要见 `catalog/game-icons.txt`。`download.rs` 展开目录项不应安装。
-- 刷新：`overview.rs` 的 `refresh_overview_if_due` 在后台取快照。前台作业改变状态后丢弃迟到结果，不改用户正在点击的对象。`resources.rs` 的 CPU、内存和显存是整机数据，不归因给某个分身。
+- 刷新：只有显式选用原有通道时，`overview.rs` 的 `refresh_overview_if_due` 才在后台取旧主控快照。切回原生后丢弃迟到结果，运行记录只在本机读取，不触发旧通道查询。`resources.rs` 的 CPU、内存和显存是整机数据，不归因给某个分身。
 - 停止：`repair::latest` 给交接视图补充提案。`monitor::request_stop` 直接从 `journal/live.rs` 复核运行 ID 和可取消状态；帧诊断不是完成凭据。停止 Yomori 脚本另走 `stop_yomori_queue`，不能复用活动取消标记。
 
 回归：`overview.rs` 的 `foreground_job_discards_late_snapshot`、`same_snapshot_paints_identically_during_and_after_poll`；`monitor.rs` 的 `late_confirmation_cannot_finish_a_transition`。界面要求见 `docs/ui-design.md`。

@@ -196,11 +196,16 @@ fn compact_error(raw: &str) -> String {
 }
 
 impl Local {
-    pub fn new() -> Result<Self> {
+    pub(crate) fn configured_port() -> Result<u16> {
         let port = env::var("SML_YOMORI_PORT")
             .unwrap_or_else(|_| "23100".into())
             .parse()?;
         ensure!(port != 0, "invalid port");
+        Ok(port)
+    }
+
+    pub fn new() -> Result<Self> {
+        let port = Self::configured_port()?;
         let client = Client::builder()
             .no_proxy()
             .redirect(redirect::Policy::none())

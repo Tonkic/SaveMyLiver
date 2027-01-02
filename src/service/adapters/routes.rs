@@ -8,6 +8,18 @@ pub(in crate::service) fn execute(route: Route, name: &str, args: &Value) -> Res
     match route {
         Route::Legacy => bail!("expected an explicit route"),
         Route::NativeStatus => crate::native_session::status(),
+        Route::Installed => {
+            #[cfg(windows)]
+            let tasks: Vec<Value> = crate::script_engine::Store::open()?.list()?.into_iter()
+                .map(|task| serde_json::json!({"task_id":task.task_id,"name":task.name,"version":task.version,"digest":task.digest}))
+                .collect();
+            #[cfg(not(windows))]
+            let tasks: Vec<Value> = Vec::new();
+            Ok(
+                serde_json::json!({"provider":"builtin","inventory":"installed","supported":cfg!(windows),
+                "tasks":tasks,"input_authorized":false,"session_verified":false}),
+            )
+        }
         Route::NativeWindows => crate::native_session::windows(args["process_exe"].as_str()),
         Route::Agent => {
             #[cfg(windows)]

@@ -6,6 +6,16 @@ from tools.check_architecture import policy_violations, references, scan, violat
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_native_batch_only_reads_reports_and_pins(self):
+        owner = 'native_host/batch.rs'
+        for bad in ('use crate::yomori::Local;', 'crate::window::run();', 'use super::worker;',
+                    'use crate::script_engine::Engine;', 'use crate::session_agent::Request;',
+                    'crate::scripts::providers::execute();', 'std::fs::read(path);'):
+            with self.subTest(code=bad):
+                self.assertTrue(list(policy_violations(owner, bad)))
+        self.assertFalse(list(policy_violations(owner,
+            'use crate::{backend::SessionKey, script_engine::{Report, State}, session_agent::BatchStatus};')))
+
     def test_shared_data_types_do_not_grant_control(self):
         for code in ('crate::frames::with_source(api, t, true, area, run);',
                      'use crate::frames::{Frame, Source as Capture};', 's.next_with_lease(id, n);'):

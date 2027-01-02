@@ -206,7 +206,7 @@ pub fn state(args: &Value) -> Result<Value> {
         .all(|k| args.get(*k).is_none()),
         "specify input_status, input_request or input_resolve"
     );
-    let port = Local::new().map(|l| l.port).unwrap_or(23100);
+    let port = Local::configured_port().unwrap_or(23100);
     state_in(&packs::home()?, args, port)
 }
 

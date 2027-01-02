@@ -11,6 +11,16 @@
 
 启停脚本需要护肝酱的完全访问权限。主桌面的管理员权限不能代替分身授权。请勿以管理员身份运行分身内的护肝酱或脚本。安装或升级脚本后需在分身内重新授权。
 
+## 按顺序运行本机队列
+
+不需要 Yomori。先按上面的步骤在桌面分身中核准脚本，再在主桌面选择 **脚本 → 连接分身 → 本机队列**。
+
+1. 按希望执行的顺序勾选 1–16 个不同的脚本。取消勾选后重新勾选可移到末尾。
+2. 选择 **核对队列**，检查分身、顺序、版本和资源预算。展开任务可查 ID 和摘要。选择 **确认运行队列** 后，分身独立处理这一批任务。
+3. 在 **脚本** 或 **监控** 查看进度。每项进程树退出后，先在分身内核实输入已释放。只有正常退出、本人确认释放且下一项通过复核时才继续。**停止队列** 会取消后续项，并在需要时请求停止当前项。请等待释放确认。
+
+失败、授权过期、断开或结果不明时不要重提整批。关闭管理器或停止查询不是取消队列。队列不导入原有通道、账号或日历，不跨分身，不在代理重启后自动续跑。脚本退出和释放都不证明游戏目标达成。实际执行仍需在目标 Windows 环境验收。
+
 ## 只看窗口或取消授权
 
 - 只想核对程序和窗口大小：在分身里双击护肝酱，选择 **仅查看窗口** 并确认，回主桌面选择[查看窗口](agent-quickstart.md#列出分身窗口实验)。此权限最多 5 分钟，不能截图或启动脚本。
@@ -40,12 +50,15 @@
 ## 通过 MCP 选择目标
 
 - `doctor` 和无参数 `game_targets` 只查原生状态。旧通道清单须明确传 `backend:"yomori"` 或 `scope:"all"`。已登记的通道、别名和脚本请求不随首页偏好重定向。
+- 无参数 `script_tasks` 返回本机已安装并启用的脚本，`inventory:"installed"` 不说明分身授权。查询原有通道时指定 `channel_id` 或 `provider:"yomori"`。旧窗口工具不再仅凭进程名推断主控；指定通道、别名或 `backend:"yomori"`。
 - `game_targets` 传 `scope:"native_agent"`，保留返回的完整 `session`。再传 `scope:"native_targets"` 和该 `session` 查询授权窗口。`game_view`、`game_observe` 和 `game_wait` 使用同一 `session` 和唯一 `process_exe`，不混用通道、别名或自动连接。
 - 操作前核对 `native_actions`、本次授权、唯一前台目标和实际收到的 D3D11 画面。`game_input` 须传原 `session`、`process_exe`、`confirm_input:true` 和清单内的单个 `action`。坐标用原始客户区像素，不用缩略图像素。发现能力不等于获准操作。
   - 标准按钮：`{"type":"invoke_button","name":"刷新","x":120,"y":64}`。名称须完整匹配。`invoked:true` 表示按钮调用返回成功。
   - 定向左键：`{"type":"click","x":120,"y":64}`。单键：`{"type":"key","key":"W","hold_ms":300}`。时长为 1–2000 毫秒，默认 60 毫秒。支持英文字母、数字、方向键（`LEFT`、`RIGHT`、`UP`、`DOWN`）、`SPACE`、`ENTER`、`ESC`、`TAB` 和 `BACKSPACE`。
   - `message_pair_confirmed:true` 表示窗口消息的按下、抬起和后续检查已返回，不证明游戏已处理或内部按键状态已释放。操作后用新画面核实效果，不根据回执推断进度或奖励。
 - `script_tasks` 传 `provider:"builtin"` 和 `session` 取得核准清单。`script_run` 启动时另传 `action:"start"`、`task`、`task_digest` 和 `confirm_input:true`。跟踪用 `action:"track"` 和 `run_id`；停止用 `action:"stop"`、`run_id` 和 `confirm_input:true`。始终保留原 `provider` 与 `session`。进程树退出后，在分身内确认释放，再查询同一运行。`held` 不能交接，`unknown` 不得重试。
+- 本机队列用 `script_run`，传 `provider:"builtin"`、原 `session`、`action:"queue"`、`confirm_input:true` 和 `items`。`items` 是按确认顺序排列的 `script_tasks` 返回项，每项只含 `task_id`、`digest`。只提交一次，保留 `batch_id`。用相同的 `provider`、`session` 和 `batch_id` 查询 `action:"queue_status"` 或停止 `action:"queue_stop"`，停止另需 `confirm_input:true`。不要把当前项的 `run_id` 当成批次号。
+- `position` 从 1 开始，`total` 为总数。`awaiting_release` 等待本人核实；`stopping` 仍未确认释放。`ended` 表示队列已结束，`failed` 表示当前项失败，`stopped` 表示已停，`blocked` 表示当前项已释放但下一项未能启动。仅在 `release:"verified"` 时认定这一批已释放。代理只保留最近一批的状态。
 - `game_targets` 传 `scope:"multi"` 查看其他 Windows 会话。`supported_states` 是可识别状态，`sessions` 是实际发现的会话。将一行的 `key` 作为 `game_connect` 的 `session`，另传 `confirm_connect:true`，只获取连接计划，不会建立连接。
 - `script_tasks` 传 `provider:"yomori"`、`action:"inventory"` 和 `channel_id` 查看旧通道协议清单。日历模式另传 `day`、`rule`，可用 `expected_revision` 限定修订号。日历查询只读，不能当作旧任务提交。
 

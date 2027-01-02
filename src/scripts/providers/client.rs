@@ -34,6 +34,18 @@ fn builtin(name: &str, args: &Value) -> Result<Value> {
         .context("explicit builtin action required")?;
     match (name, action) {
         ("script_tasks", "list" | "status") => fields(args, &["session"])?,
+        ("script_run", "queue") => {
+            fields(args, &["session", "items", "confirm_input"])?;
+            crate::queue::reviewed_items(&args["items"])?;
+        }
+        ("script_run", "queue_status" | "queue_stop") => {
+            fields(args, &["session", "batch_id", "confirm_input"])?;
+            crate::queue::batch_id(&args["batch_id"])?;
+            ensure!(
+                action == "queue_stop" || args.get("confirm_input").is_none(),
+                "unexpected confirmation"
+            );
+        }
         ("script_run", "start") => {
             fields(args, &["session", "task_id", "digest", "confirm_input"])?;
             crate::queue::id(&args["task_id"])?;
@@ -45,7 +57,7 @@ fn builtin(name: &str, args: &Value) -> Result<Value> {
         }
         _ => bail!("unsupported builtin script action"),
     }
-    if matches!(action, "start" | "stop") {
+    if matches!(action, "start" | "stop" | "queue" | "queue_stop") {
         ensure!(
             args["confirm_input"] == true,
             "confirm_input: true required"
@@ -70,6 +82,24 @@ fn native_request(pin: &SessionKey, name: &str, action: &str, args: &Value) -> R
     use serde_json::json;
     let (op, request) = match (name, action) {
         ("script_tasks", _) => (Operation::TaskList(Builtin), Request::TaskList),
+        (_, "queue") => (
+            Operation::Run(Builtin),
+            Request::Queue {
+                tasks: serde_json::from_value(args["items"].clone())?,
+            },
+        ),
+        (_, "queue_status") => (
+            Operation::Track(Builtin),
+            Request::QueueStatus {
+                batch_id: crate::queue::batch_id(&args["batch_id"])?.into(),
+            },
+        ),
+        (_, "queue_stop") => (
+            Operation::Stop(Builtin),
+            Request::QueueStop {
+                batch_id: crate::queue::batch_id(&args["batch_id"])?.into(),
+            },
+        ),
         (_, "start") => (
             Operation::Run(Builtin),
             Request::Run {
@@ -96,8 +126,8 @@ fn native_request(pin: &SessionKey, name: &str, action: &str, args: &Value) -> R
     };
     let lane = format!("native-{id}");
     let _owner = match request {
-        Request::TaskList => None,
-        Request::Run { .. } => Some(
+        Request::TaskList | Request::QueueStatus { .. } => None,
+        Request::Run { .. } | Request::Queue { .. } => Some(
             dispatch::direct_guard(&root, &lane, false, || {
                 ensure!(
                     !crate::script_engine::Store::pending(pin)?,
@@ -113,6 +143,13 @@ fn native_request(pin: &SessionKey, name: &str, action: &str, args: &Value) -> R
     route(std::slice::from_ref(&live), pin, op)?;
     match native_session::agent_request(pin, request)? {
         Reply::Tasks(tasks) => Ok(json!({"session":pin,"tasks":tasks})),
+        Reply::Batch(batch) => {
+            let mut result = serde_json::to_value(&batch)?;
+            result["session"] = json!(pin);
+            result["release"] = json!(if batch.released { "verified" } else { "held" });
+            result["rewards_verified"] = json!(false);
+            Ok(result)
+        }
         Reply::Run {
             run_id,
             state,
