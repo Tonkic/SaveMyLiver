@@ -340,7 +340,6 @@ impl Panel {
             ui.label("暂无运行中的脚本");
             return;
         };
-        let name = run.name.clone();
         let released = run.released;
         let state = match (released, run.state.as_str()) {
             (true, "stopped") => "队列已停止，已释放",
@@ -355,13 +354,14 @@ impl Panel {
         let queued = run.queue.is_some();
         let stoppable =
             !released && (run.state == "running" || (queued && run.state == "awaiting_release"));
+        let mut stop = false;
         controls::card(ui, |ui| {
-            ui.heading(name);
+            ui.heading(&run.name);
             ui.add_space(8.);
             ui.label(state);
             if stoppable {
                 ui.add_space(16.);
-                if ui
+                stop = ui
                     .add_enabled(
                         full && self.job.is_none(),
                         surface::Button::secondary(
@@ -378,12 +378,22 @@ impl Panel {
                     } else {
                         "请在分身里撤销授权"
                     })
-                    .clicked()
-                {
-                    self.status(ui.ctx(), true);
-                }
+                    .clicked();
+            }
+            if let Some(queue) = &run.queue {
+                ui.add_space(surface::GAP);
+                controls::disclosure(
+                    ui,
+                    ("native_queue", &run.id),
+                    "队列详情",
+                    Some(&format!("分身 {}", run.session["session_id"])),
+                    |ui| queue.show_rows(ui, &run.state),
+                );
             }
         });
+        if stop {
+            self.status(ui.ctx(), true);
+        }
     }
 
     fn show_review(&mut self, ui: &mut Ui, full: bool) {
@@ -493,6 +503,24 @@ impl Panel {
         } else if cancel {
             self.preview = None;
             self.message.clear();
+        }
+    }
+}
+
+impl Progress {
+    fn show_rows(&self, ui: &mut Ui, state: &str) {
+        for (index, (task, status)) in self.rows(state).enumerate() {
+            ui.horizontal(|ui| {
+                let label = egui::RichText::new(format!("{}. {}", index + 1, task.name)).size(16.);
+                let width = (ui.available_width() - 92.).max(48.);
+                controls::left_label(ui, width, 28., label).on_hover_text(format!(
+                    "{} · v{}\n任务 ID：{}\n摘要：{}",
+                    task.name, task.version, task.task_id, task.digest
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(status).size(14.));
+                });
+            });
         }
     }
 }

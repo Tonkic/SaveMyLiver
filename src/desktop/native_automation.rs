@@ -454,3 +454,26 @@ struct Progress {
     position: usize,
     run_id: String,
 }
+
+impl Progress {
+    // The receipt identifies the last task that started, even when the next start was blocked.
+    fn rows(&self, state: &str) -> impl Iterator<Item = (&Task, &'static str)> {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        self.tasks.iter().enumerate().map(move |(index, task)| {
+            let position = index + 1;
+            let status = match (position.cmp(&self.position), state) {
+                (Less, _) | (Equal, "ended" | "blocked") => "已释放",
+                (Equal, "running") => "运行中",
+                (Equal, "awaiting_release") => "待确认释放",
+                (Equal, "stopping") => "正在停止",
+                (Equal, "stopped") => "已停止",
+                (Equal, "failed") => "运行失败",
+                (Equal, _) => "待核对",
+                (Greater, "running" | "awaiting_release") => "排队中",
+                (Greater, "blocked") if position == self.position + 1 => "未能启动",
+                (Greater, _) => "未启动",
+            };
+            (task, status)
+        })
+    }
+}
