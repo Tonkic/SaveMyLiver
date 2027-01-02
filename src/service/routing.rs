@@ -10,6 +10,7 @@ mod tests;
 
 pub(super) enum Route {
     Legacy,
+    TrialReceipt,
     NativeStatus,
     Installed,
     NativeWindows,
@@ -135,6 +136,15 @@ pub(super) fn select(name: &str, args: &mut Value) -> Result<Route> {
             let selected = ["channel_id", "channel", "target"]
                 .iter()
                 .any(|k| args[*k].as_str().is_some_and(|s| !s.trim().is_empty()));
+            // A duplicate trial can be looked up without a current session. This
+            // route has no measurement/dispatch fallback if the record is absent.
+            if name == "event_execute"
+                && args["experiment"].is_object()
+                && args["trial_id"].is_string()
+                && only(args, &["experiment", "pack", "digest", "trial_id"])
+            {
+                return Ok(Route::TrialReceipt);
+            }
             ensure!(
                 selected
                     || (name == "game_targets"

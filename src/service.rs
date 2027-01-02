@@ -503,6 +503,9 @@ fn prepare(name: &str, args: &mut Value) -> Result<routing::Route> {
 
 pub fn dispatch(name: &str, mut args: Value) -> Result<Value> {
     let route = prepare(name, &mut args)?;
+    if matches!(route, routing::Route::TrialReceipt) {
+        return adapters::execute(route, name, &args);
+    }
     // Trial routing and exploration can run a Yomori program before invoke().
     // A pinned call must never enter those paths, even on adapter failure.
     if !matches!(route, routing::Route::Legacy) {

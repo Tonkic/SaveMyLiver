@@ -595,3 +595,16 @@ fn unbound_discovery_never_selects_a_controller() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn unbound_trial_lookup_cannot_become_a_dispatch() -> Result<()> {
+    let mut args = json!({"pack":"demo", "digest":"b".repeat(64), "activity_id":"smlx-r2",
+        "experiment":{"round_id":"r2"}, "trial_id":"76477e16-5ca9-40e9-a0eb-c4619497d281"});
+    assert!(matches!(
+        prepare("event_execute", &mut args)?,
+        Route::TrialReceipt
+    ));
+    args["confirm_input"] = json!(true);
+    assert!(prepare("event_execute", &mut args).is_err());
+    Ok(())
+}

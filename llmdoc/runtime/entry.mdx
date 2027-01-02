@@ -33,6 +33,8 @@ code:
 
 无参数 `script_tasks` 走 `Route::Installed`，只列本机启用项，不能当作分身核准清单。后者用 `provider:builtin` 和原 `session`。旧脚本请求须指定 `provider:yomori`、通道或原实例；离线帮助和本地巡检状态除外。窗口操作只传进程名时不会推断旧后端。回归看 `unbound_discovery_never_selects_a_controller` 和 `tests/session_backends.rs` 的无效端口用例。
 
+无目标的实验 `event_execute` 仅允许按原实验、包摘要、活动和 `trial_id` 离线回查。`Route::TrialReceipt` 不进入计量或执行；原记录不存在就拒绝。回归看 `experiment_reopens_without_installing_or_replaying_input`。
+
 查询契约在 `service/ports.rs`，本机绑定在 `service/adapters/queries.rs`。`local_paths/access.rs` 维护访问模式和兼容设置，`local_state::snapshot` 提供只读标记视图。不要通过活动修复模块查权限或从观察路径调用可写管理入口。
 
 `service/usage.rs` 做计量，`service/keyframe.rs` 负责显式留档，`service/recovery.rs` 提供中断处置提示，不实现脚本补领。只有实际收到原生 MCP 图片才能确认图像链路；工具存在、文本元数据、离线样例都不够。缺图时停止实机操作，不转用命令行或桌面截图。

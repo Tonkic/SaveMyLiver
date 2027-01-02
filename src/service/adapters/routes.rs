@@ -7,6 +7,8 @@ use serde_json::Value;
 pub(in crate::service) fn execute(route: Route, name: &str, args: &Value) -> Result<Value> {
     match route {
         Route::Legacy => bail!("expected an explicit route"),
+        Route::TrialReceipt => crate::exploration::trial::route(name, args)?
+            .ok_or_else(|| anyhow::anyhow!("trial receipt unavailable; not dispatched")),
         Route::NativeStatus => crate::native_session::status(),
         Route::Installed => {
             #[cfg(windows)]
