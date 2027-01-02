@@ -446,6 +446,28 @@
       "private": false
     },
     {
+      "id": "1032f5ccf5034ea9939dd8f8da727023",
+      "goal": "desktop",
+      "text": "桌面分身的本机队列提交后，只看到当前脚本，不好判断还有哪些没跑。希望在脚本和监控页能展开查看原来的顺序和每项进度，分清已释放、没能启动和还没运行的任务。查看时不要打断运行，也别重复启动。",
+      "agent": "PI-Desktop",
+      "model": "",
+      "source": "摘要",
+      "date": "2027-01-02",
+      "capturedAt": "2027-01-02T05:19:10-08:00",
+      "codeFiles": [
+        "src/desktop/native_automation.rs",
+        "src/desktop/native_automation/tests.rs",
+        "src/desktop/native_automation/view.rs"
+      ],
+      "changes": {},
+      "note": "",
+      "related": [
+        "scripts"
+      ],
+      "aiSummary": true,
+      "private": false
+    },
+    {
       "id": "be2a615437a24e76be73499c04652434",
       "goal": "run",
       "text": "我想让 AI 在桌面分身里按我的授权点一下游戏画面，或者按一个键并短暂按住。把这些操作和标准按钮分开授权，只操作核对过的窗口，结果不明就停。按分层图把业务、输入规则和具体实现分开，以后加功能也别让模块互相调度。",
